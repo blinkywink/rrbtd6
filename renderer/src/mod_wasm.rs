@@ -58,6 +58,8 @@ pub struct Script {
     /// Where the guest's command buffer header is (`rtd6_commands`): `ptr`, `len`, little-endian u32s.
     /// None: the module sends no commands (it doesn't export `rtd6_commands`).
     commands_at: Option<usize>,
+    /// Where the guest's panic message header is (`rtd6_panic`), if it has one.
+    panic_at: Option<usize>,
     /// The checksum's view of the memory, kept between checksums (`hash_state`).
     memory_hash: std::sync::Mutex<MemoryHash>,
 }
@@ -201,6 +203,35 @@ fn entity<R>(c: &mut Caller<'_, Host>, gone: R, f: impl FnOnce(&crate::mod_refs:
 fn write_out(c: &mut Caller<'_, Host>, ptr: u32, bytes: &[u8]) -> Result<(), wasmi::Error> {
     let m = c.get_export("memory").and_then(|m| m.into_memory()).ok_or_else(|| wasmi::Error::new("no memory"))?;
     m.write(c, ptr as usize, bytes).map_err(|_| wasmi::Error::new("bad pointer"))
+}
+
+/// A guest built with the SDK leaves its panic message in its own memory (`rtd6_panic` returns
+/// the header: `ptr`, `len`, little-endian u32s; `abi.rs`, "Panics"). The address of that header.
+pub(crate) fn panic_header<T>(instance: &wasmi::Instance, store: &mut Store<T>) -> Option<usize> {
+    let f = instance.get_typed_func::<(), u32>(&*store, "rtd6_panic").ok()?;
+    f.call(store, ()).ok().map(|at| at as usize)
+}
+/// The message a trapped guest left (untrusted: bounds checked, at most 256 bytes, made printable),
+/// and its `len` set back to 0.
+pub(crate) fn take_panic(data: &mut [u8], at: usize) -> Option<String> {
+    let head = data.get_mut(at..at.checked_add(8)?)?;
+    let word = |i: usize| u32::from_le_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]) as usize;
+    let (ptr, len) = (word(0), word(4).min(256));
+    head[4..8].fill(0);
+    if len == 0 { return None; }
+    let text = String::from_utf8_lossy(data.get(ptr..ptr.checked_add(len)?)?);
+    Some(text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect())
+}
+/// A failed call in words a mod author can act on: what stopped it, and what the guest said.
+pub(crate) fn explain(e: &wasmi::Error, fuel: u64, said: Option<String>) -> String {
+    use wasmi::TrapCode;
+    match (e.as_trap_code(), said) {
+        (Some(TrapCode::OutOfFuel), _) => format!("ran out of fuel ({fuel} for this call): a loop that doesn't end, or too much work in one hook"),
+        (Some(TrapCode::UnreachableCodeReached), Some(said)) => format!("panicked: {said}"),
+        (Some(TrapCode::UnreachableCodeReached), None) => "panicked (unreachable; build with the current rtd6-mod SDK to see the message)".into(),
+        (_, Some(said)) => format!("{e} ({said})"),
+        (_, None) => e.to_string(),
+    }
 }
 
 fn view<'a>(c: &'a Caller<'_, Host>) -> Option<&'a dyn View> {
@@ -424,7 +455,8 @@ impl Script {
             Err(_) if instance.get_export(&store, "rtd6_commands").is_none() => None,
             Err(_) => return Err("rtd6_commands must be a function () -> i32".into()),
         };
-        let mut s = Self { store, hooks, instance, state_names, commands_at, memory_hash: Default::default() };
+        let panic_at = panic_header(&instance, &mut store);
+        let mut s = Self { store, hooks, instance, state_names, commands_at, panic_at, memory_hash: Default::default() };
         s.take_commands().map_err(|e| format!("rtd6_commands: {e}"))?;
         Ok(s)
     }
@@ -471,7 +503,11 @@ impl Script {
         self.store.data_mut().view = None;
         // Read (and reset) even after a trap, so nothing carries into the next hook.
         let commands = self.take_commands();
-        let result = run.map_err(|e| e.to_string()).and_then(|()| {
+        let said = run.as_ref().err().and(self.panic_at).and_then(|at| {
+            let memory = self.instance.get_memory(&self.store, "memory")?;
+            take_panic(memory.data_mut(&mut self.store), at)
+        });
+        let result = run.map_err(|e| explain(&e, fuel, said)).and_then(|()| {
             let h = self.store.data_mut();
             Ok(Output { decision: std::mem::take(&mut h.decision), published: h.published.take(), to_present: std::mem::take(&mut h.to_present), commands: commands? })
         });
@@ -606,6 +642,31 @@ mod tests {
         let (b, used_b) = script().call("on_tick", &Fake, 5000);
         assert!(a.is_err() && b.is_err());
         assert_eq!(used_a, used_b);
+    }
+    #[test] fn a_trap_says_what_went_wrong() {
+        // Out of fuel reads as that, with the call's budget.
+        let e = script().call("on_tick", &Fake, 5000).0.err().unwrap();
+        assert!(e.contains("ran out of fuel (5000 for this call)"), "{e}");
+        // A guest with the SDK's panic buffer (header at 200: ptr, len; message at 300).
+        let guest = |len: u32, ptr: u32| wat::parse_str(format!(r#"(module (memory (export "memory") 1)
+            (data (i32.const 300) "index out of bounds\n(src/lib.rs:41)")
+            (func (export "rtd6_panic") (result i32) (i32.store (i32.const 200) (i32.const {ptr})) (i32.const 200))
+            (func (export "on_pop") (i32.store (i32.const 204) (i32.const {len})) unreachable)
+            (func (export "on_tick") (i32.store (i32.const 204) (i32.const {len}))))"#)).unwrap();
+        let mut s = Script::new(&guest(35, 300), 2).unwrap();
+        // (A message is read only after a trap.)
+        s.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
+        let e = s.call("on_pop", &Fake, CALL_FUEL).0.err().unwrap();
+        assert_eq!(e, "panicked: index out of bounds (src/lib.rs:41)", "control characters become spaces");
+        // A lying header is no message, never a crash: outside memory, or absurdly long.
+        for (len, ptr) in [(35, 70_000), (u32::MAX, 70_000), (35, u32::MAX)] {
+            let e = Script::new(&guest(len, ptr), 2).unwrap().call("on_pop", &Fake, CALL_FUEL).0.err().unwrap();
+            assert!(e.starts_with("panicked"), "{e}");
+        }
+        // Without the export: still clear that it panicked.
+        let plain = wat::parse_str(r#"(module (memory (export "memory") 1) (func (export "on_pop") unreachable))"#).unwrap();
+        let e = Script::new(&plain, 2).unwrap().call("on_pop", &Fake, CALL_FUEL).0.err().unwrap();
+        assert!(e.starts_with("panicked (unreachable"), "{e}");
     }
     #[test] fn unknown_imports_and_oversized_memory_are_refused() {
         for bad in [r#"(module (import "env" "open" (func)))"#, r#"(module (memory 100))"#] {

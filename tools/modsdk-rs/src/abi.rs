@@ -23,6 +23,13 @@
 //! `before_*` hooks send none. The host calls `rtd6_commands` once at load and refuses a module
 //! without it. A whole-number f64 reads as an integer, so integer fields take any number.
 //!
+//! Panics. A module may export `rtd6_panic() -> u32`, returning the address of a header of two
+//! little-endian u32s: `ptr`, `len`. Before it traps, the guest writes a message (UTF-8, at most
+//! 256 bytes) at `ptr` and then sets `len`. After a trapped hook (or `on_frame`) the host reads it,
+//! shows it with the error that turns the script off, and sets `len` to 0. The host calls
+//! `rtd6_panic` once at load; a module without it only reports "unreachable". The SDK's panic
+//! handler does this (feature `panic-message`, on by default).
+//!
 //! Keep one import per line in the form `#[link_name = "x"] pub(crate) fn host_x(a: T, ...) -> R;`
 //! preceded by a `/// Needs api_version N` line: the host test parses exactly that.
 

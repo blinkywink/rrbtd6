@@ -205,7 +205,8 @@ impl Game {
             if let Some(slot) = tags.iter_mut().find(|(n, _, _)| n == &tag.name) {
                 slot.1 = exp;
                 slot.2 = tag.children;
-            } else {
+            } else if tags.len() < MOD_TAGS_PER_BLOON {
+                // (Past that a new tag is dropped: every `has_tag` reads the whole list.)
                 tags.push((tag.name.clone(), exp, tag.children));
             }
         }
@@ -422,3 +423,6 @@ impl Game {
         }
     }
 }
+
+/// How many mod tags one bloon holds at a time (`entity_patch`'s `tag_add`).
+pub(crate) const MOD_TAGS_PER_BLOON: usize = 32;

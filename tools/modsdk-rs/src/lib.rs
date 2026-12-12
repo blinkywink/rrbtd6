@@ -8,9 +8,72 @@ mod abi;
 #[path = "schema_gen.rs"] pub mod fields;
 use abi::*;
 
+// Panics. A panic traps (`unreachable`), which ends the hook and turns the script off for the rest
+// of the match. With the `panic-message` feature (on by default) the message and its file:line are
+// left in a small buffer the host reads after the trap and shows the player, so a mod author sees
+// "panicked: index out of bounds (src/lib.rs:41)" and not just "unreachable". It costs a few KiB of
+// formatting code; a mod that wants the smallest module turns the feature off.
+#[cfg(feature = "panic-message")]
+mod panic_message {
+    pub const BYTES: usize = 256;
+    #[repr(C)]
+    pub struct Header { pub ptr: u32, pub len: u32 }
+    pub static mut HEADER: Header = Header { ptr: 0, len: 0 };
+    pub static mut BUFFER: [u8; BYTES] = [0; BYTES];
+    /// The panic message's header, for the host (called once at load).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn rtd6_panic() -> u32 {
+        // SAFETY: a Wasm module runs one call at a time; the host only reads between calls.
+        unsafe {
+            HEADER.ptr = (&raw const BUFFER) as usize as u32;
+            (&raw const HEADER) as usize as u32
+        }
+    }
+    /// Writes into the buffer, dropping what doesn't fit (whole characters only).
+    pub struct Text { pub at: usize }
+    impl core::fmt::Write for Text {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let mut n = s.len().min(BYTES - self.at);
+            while !s.is_char_boundary(n) { n -= 1; }
+            // SAFETY: `at..at + n` is inside the buffer; one call at a time.
+            unsafe { core::ptr::copy_nonoverlapping(s.as_ptr(), ((&raw mut BUFFER) as *mut u8).add(self.at), n); }
+            self.at += n;
+            Ok(())
+        }
+    }
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn record(info: &core::panic::PanicInfo) {
+        use core::fmt::Write as _;
+        let mut text = Text { at: 0 };
+        let _ = write!(text, "{}", info.message());
+        if let Some(l) = info.location() { let _ = write!(text, " ({}:{})", l.file(), l.line()); }
+        // SAFETY: as above. (`len` last: the host reads the message only once it is whole.)
+        unsafe { HEADER.len = text.at as u32; }
+    }
+}
+#[cfg(all(test, feature = "panic-message"))]
+mod panic_message_tests {
+    use super::panic_message::*;
+    use core::fmt::Write as _;
+    #[test]
+    fn a_long_message_is_cut_at_a_whole_character() {
+        let mut t = Text { at: 0 };
+        for _ in 0..100 { t.write_str("h\u{e9}llo ").unwrap(); }
+        assert!(t.at <= BYTES && t.at > BYTES - 4);
+        let written = unsafe { core::slice::from_raw_parts((&raw const BUFFER) as *const u8, t.at) };
+        assert!(core::str::from_utf8(written).is_ok());
+        // Full: more is dropped, not written past the end.
+        t.write_str("more").unwrap();
+        assert!(t.at <= BYTES);
+    }
+}
 #[cfg(target_arch = "wasm32")]
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! { core::arch::wasm32::unreachable() }
+fn panic(_info: &core::panic::PanicInfo) -> ! {
+    #[cfg(feature = "panic-message")]
+    panic_message::record(_info);
+    core::arch::wasm32::unreachable()
+}
 
 macro_rules! numbers {
     ($($name:ident = $field:expr),*) => { $(pub fn $name() -> f64 { unsafe { host_num($field) } })* };

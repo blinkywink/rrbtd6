@@ -177,6 +177,8 @@ mod mod_bench;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
+/// The most bloons the sandbox / mod spawn queue holds.
+const SPAWN_QUEUE_MAX: usize = 100_000;
 /// A queued sandbox spawn with no track of its own (`Game::sandbox_queue`).
 const ROTATE: u8 = u8::MAX;
 /// `Constants.worldXMin/Max`, `worldZMin/Max` (the wide-screen flag that adds 28 to X is
@@ -9893,6 +9895,8 @@ impl Game {
         }
         let Some(&k) = tries.iter().find_map(|n| self.by_name.get(n)) else { return false };
         let gap = (spacing.dmax(0.0) * FPS).round() as u64;
+        // (A script may ask every tick: what waits to spawn has a ceiling.)
+        if self.sandbox_queue.len() + count as usize > SPAWN_QUEUE_MAX { return false; }
         for i in 0..count as u64 {
             self.sandbox_queue.push((self.steps + i * gap, k, path.unwrap_or(ROTATE)));
         }

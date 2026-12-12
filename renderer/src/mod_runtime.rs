@@ -585,14 +585,23 @@ fn sha256(b:&[u8])->String{
     use sha2::Digest as _;
     sha2::Sha256::digest(b).iter().map(|x|format!("{x:02x}")).collect()
 }
-/// Reads each module from `mods/<mod id>/` (a script's ID is `<mod id>:<name>`), checking its hash.
-/// One that is missing or differs stays empty and its script is disabled.
+/// Reads each module from its mod's folder (a script's ID is `<mod id>:<name>`), checking its hash.
+/// One that is missing or differs stays empty and its script is disabled. The folder is usually
+/// `mods/<mod id>/`; a local mod may sit in a folder named otherwise (a copy, a download's name),
+/// so when the file isn't there the folder whose manifest has that id is used.
 pub fn load_modules(mods:&std::path::Path,scripts:&mut [Definition]){
-    let read=|owner:&str,file:&str,digest:&str,max:usize|{
-        let path=mods.join(owner).join(file);
+    let read_in=|folder:&str,file:&str,digest:&str,max:usize|{
+        let path=mods.join(folder).join(file);
         std::fs::metadata(&path).ok().filter(|m|m.len()<=max as u64)
             .and_then(|_|std::fs::read(&path).ok()).filter(|b|sha256(b).eq_ignore_ascii_case(digest))
     };
+    // (Scanned once, and only if some module isn't under its id.)
+    let catalog=std::cell::OnceCell::new();
+    let read=|owner:&str,file:&str,digest:&str,max:usize|read_in(owner,file,digest,max).or_else(||{
+        let catalog=catalog.get_or_init(||crate::modding::Catalog::scan(mods));
+        catalog.entries.iter().filter(|e|e.folder!=owner&&e.manifest.as_ref().is_ok_and(|m|m.id==owner))
+            .find_map(|e|read_in(&e.folder,file,digest,max))
+    });
     for d in scripts.iter_mut().filter(|d|!d.module.is_empty()||!d.present.is_none()){
         let owner=d.id.split(':').next().unwrap_or("").to_owned();
         if !d.module.is_empty(){match read(&owner,&d.module,&d.digest,crate::mod_wasm::MAX_BYTES){Some(b)=>d.bytes=std::sync::Arc::new(b),None=>eprintln!("Mod script {}: {} is missing or changed",d.id,d.module)}}
@@ -1320,6 +1329,13 @@ mod tests {
             digest:digest.into(),bytes:Default::default(),tick_interval:60};
         let mut defs=[def(&sha256(b"abc")),def(&sha256(b"abd"))];
         defs[0].validate().unwrap();
+        load_modules(&mods,&mut defs);
+        assert_eq!(defs[0].bytes.as_slice(),b"abc");
+        assert!(defs[1].bytes.is_empty());
+        // The same mod in a folder not named after its id: found by its manifest.
+        std::fs::rename(mods.join("m"),mods.join("m-copy")).unwrap();
+        std::fs::write(mods.join("m-copy/mod.json"),r#"{"api_version":1,"id":"m","name":"M","version":"1.0"}"#).unwrap();
+        let mut defs=[def(&sha256(b"abc")),def(&sha256(b"abd"))];
         load_modules(&mods,&mut defs);
         std::fs::remove_dir_all(&mods).unwrap();
         assert_eq!(defs[0].bytes.as_slice(),b"abc");

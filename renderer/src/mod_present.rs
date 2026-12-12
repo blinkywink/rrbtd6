@@ -191,6 +191,8 @@ pub struct Module {
     store: Store<Host>, on_frame: TypedFunc<f64, ()>, memory: wasmi::Memory,
     /// Where its block is (`rtd6_present()`).
     block: usize,
+    /// Where its panic message header is (`rtd6_panic`), if it has one.
+    panic_at: Option<usize>,
     /// The published buffer last copied in (it is copied again only when it changes).
     last_published: Option<Arc<[u8]>>,
     /// The sim module's `to_present` messages not delivered yet, oldest first.
@@ -311,7 +313,8 @@ impl Module {
         if block % 8 != 0 || block.checked_add(blk::BYTES).is_none_or(|end| end > memory.data_size(&store)) {
             return Err("Presentation module's block (rtd6_present) is not 8-aligned inside its memory".into());
         }
-        Ok(Self { store, on_frame, memory, block, last_published: None, inbox: Default::default(), dropped: 0, frames: 0 })
+        let panic_at = crate::mod_wasm::panic_header(&instance, &mut store);
+        Ok(Self { store, on_frame, memory, block, panic_at, last_published: None, inbox: Default::default(), dropped: 0, frames: 0 })
     }
     /// Tests: the guest's memory.
     #[cfg(test)] fn memory(&self) -> Vec<u8> { self.memory.data(&self.store).to_vec() }
@@ -498,7 +501,10 @@ impl Module {
         let run = self.on_frame.call(&mut self.store, dt);
         let mut used = fuel - self.store.get_fuel().unwrap_or(0);
         let frame = self.store.data_mut().frame.take().unwrap_or_default();
-        if let Err(e) = run { return (Err(e.to_string()), used); }
+        if let Err(e) = run {
+            let said = self.panic_at.and_then(|at| crate::mod_wasm::take_panic(self.memory.data_mut(&mut self.store), at));
+            return (Err(crate::mod_wasm::explain(&e, fuel, said)), used);
+        }
         let read = self.read_block(room, &frame);
         self.clear_block();
         match read {

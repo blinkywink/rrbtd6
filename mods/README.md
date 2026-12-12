@@ -594,6 +594,11 @@ limit is skipped for that step; passing the per-call limit disables the script, 
 SDK's. Formatting floats is the usual fuel sink: `core::fmt` spends thousands of instructions per
 `{}` / `{:.2}` on an `f64`, so 40 commands with float positions can use up a call. Write
 whole-number values as integers (`x as i64`) and keep the floats formatted per call few.
+A script that fails is off for the rest of the match, and a toast says which and why: "ran out of
+fuel", or for a Rust panic its message and place ("panicked: index out of bounds: the len is 3 but
+the index is 5 (src/lib.rs:9)"). The SDK keeps the message for the host (feature `panic-message`,
+on by default, about 2 KiB in a module that can panic; `default-features = false` leaves it out).
+A bloon holds at most 32 mod tags, and at most 100,000 spawns wait in the queue.
 Rhai and Wasm scripts compose. Rhai scripts run in the Rhai interpreter unless compiled.
 
 The raw imports (module `rtd6`: names, signatures, return values, the `api_version` each needs, field ids) are

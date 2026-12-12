@@ -635,3 +635,6 @@ accounts for applicable runtime fixes. It exits nonzero on differences.
   purpose); a pointer-lock mod (first-person) releases the mouse on Escape and stays released.
 - [ ] A modded ability whose `on_ability` upgrades another tower (a carrier to tier 5) no longer
   crashes or acts on the wrong tower; hero level-ups with an `on_tower_upgraded` script still fire once per level.
+- [ ] Wasm panic message: make an example index past an array in a hook, rebuild it, and check the
+  toast reads "panicked: ... (src/lib.rs:N)". Copy a Wasm example's folder under another name
+  (same id) and check its script still runs.
