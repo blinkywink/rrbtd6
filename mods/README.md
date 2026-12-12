@@ -58,6 +58,13 @@ enabled in the same local or room mod set and loads before the add-on.
 The client reports missing requirements and cycles. Players choose which mods
 to install and enable. Requirements use IDs and have no version constraints.
 
+Use `"load_after": ["optional-mod"]` or `mod.load_after("optional-mod")` when a
+compatibility patch needs to run second only if the other mod is enabled. It
+does not require or enable that mod. Use `"conflicts": ["alternative-mod"]`
+or `mod.conflict_with("alternative-mod")` when two mods cannot share a local
+or co-op mod set. A declaration in either manifest is enough. The client reports
+the pair so players can choose which one to disable.
+
 - `tower`: `{op,id,base,patch?}` clones a non-hero tower, tiers, shop entry and shared visual
   references. `patch` changes existing base fields such as cost/range/icon. Use namespaced
   IDs (the SDK prefixes the mod ID). No game assets are copied or distributed.

@@ -41,6 +41,12 @@ pub struct Manifest {
     /// Other enabled mod IDs whose content must be applied first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    /// Apply after these mods only when they are enabled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub load_after: Vec<String>,
+    /// IDs that cannot be enabled with this mod.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
     /// Utility switches (UTILITY_SWITCHES) this mod offers, with their defaults; each can be turned on
     /// or off in the Mods screen (`mod_switches`). Local single-player only: never in co-op rooms or
     /// official events.
@@ -80,16 +86,15 @@ pub fn refresh_utility(root:&Path){
     let overrides=switch_overrides(root);
     let mut on=HashSet::new();
     let catalog = Catalog::scan(&directory(root));
-    let mut active: Vec<_> = catalog.entries.iter().filter_map(|e| e.manifest.as_ref().ok())
+    let active: Vec<_> = catalog.entries.iter().filter_map(|e| e.manifest.as_ref().ok())
         .filter(|m| enabled.contains(&m.id)).collect();
-    // A mod's switches can apply only after the switches of all of its dependencies.
-    let mut processed = HashSet::new();
-    loop {
-        let Some(index) = active.iter().position(|m| m.requires.iter().all(|id| processed.contains(id.as_str()))) else {
-            break;
-        };
-        let m = active.swap_remove(index);
-        processed.insert(m.id.as_str());
+    let present: HashSet<_> = active.iter().map(|m| m.id.as_str()).collect();
+    // One declaration disables both incompatible mods' switches. Independent switches
+    // can still apply even if another part of the enabled set has an error.
+    let incompatible: HashSet<_> = conflicts_in(&active, &present)
+        .flat_map(|(mod_id, conflict_id)| [mod_id, conflict_id]).collect();
+    let eligible: Vec<_> = active.iter().copied().filter(|m| !incompatible.contains(m.id.as_str())).collect();
+    for m in ready_manifests(&eligible) {
         for (key, value) in m.switches(&overrides) {
             if value { on.insert(key); }
         }
@@ -275,14 +280,19 @@ impl Manifest {
         if !valid_mod_id(&m.id) {
             return Err("ID must be 1-64 lowercase letters, digits, dots, hyphens or underscores; start with a letter or digit".into());
         }
-        let mut required = HashSet::new();
-        if m.requires.len() > 32 {
-            return Err("A mod can require at most 32 other mods".into());
-        }
-        for id in &m.requires {
-            if !valid_mod_id(id) || id == &m.id || !required.insert(id) {
-                return Err(format!("Invalid, repeated or self-referencing mod requirement: {id}"));
+        for (field, ids) in [("requires", &m.requires), ("load_after", &m.load_after), ("conflicts", &m.conflicts)] {
+            if ids.len() > 32 {
+                return Err(format!("{field} accepts at most 32 mod IDs"));
             }
+            let mut seen = HashSet::new();
+            for id in ids {
+                if !valid_mod_id(id) || id == &m.id || !seen.insert(id) {
+                    return Err(format!("{field} contains an invalid, repeated or self-referencing ID: {id}"));
+                }
+            }
+        }
+        if let Some(id) = m.conflicts.iter().find(|id| m.requires.contains(id)) {
+            return Err(format!("Mod '{id}' cannot be both required and incompatible"));
         }
         for (key,value,max) in [("Name",m.name.as_str(),80),("Version",m.version.as_str(),32),("Description",m.description.as_str(),1024)]{
             if value.len()>max||value.chars().any(char::is_control)||(key!="Description"&&value.trim().is_empty()){
@@ -423,9 +433,36 @@ fn valid_mod_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
 }
 
-/// Apply a dependency before its dependants. Among ready mods, preserve the caller's order.
+fn conflicts_in<'a>(
+    mods: &'a [&'a Manifest], present: &'a HashSet<&'a str>,
+) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
+    mods.iter().flat_map(move |m| m.conflicts.iter()
+        .filter(move |id| present.contains(id.as_str()))
+        .map(move |id| (m.id.as_str(), id.as_str())))
+}
+
+/// The mods reachable from a valid set of dependencies and ordering rules. Among ready mods,
+/// preserve the caller's order.
+fn ready_manifests<'a>(mods: &[&'a Manifest]) -> Vec<&'a Manifest> {
+    if mods.iter().all(|m| m.requires.is_empty() && m.load_after.is_empty()) {
+        return mods.to_vec();
+    }
+    let present: HashSet<_> = mods.iter().map(|m| m.id.as_str()).collect();
+    let mut ready = HashSet::new();
+    let mut ordered = Vec::with_capacity(mods.len());
+    while let Some(m) = mods.iter().copied().find(|m| {
+        !ready.contains(m.id.as_str())
+            && m.requires.iter().all(|id| ready.contains(id.as_str()))
+            && m.load_after.iter().all(|id| !present.contains(id.as_str()) || ready.contains(id.as_str()))
+    }) {
+        ready.insert(m.id.as_str());
+        ordered.push(m);
+    }
+    ordered
+}
+
 fn dependency_order<'a>(mods: &[&'a Manifest]) -> Result<Vec<&'a Manifest>, String> {
-    if mods.iter().all(|m| m.requires.is_empty()) {
+    if mods.iter().all(|m| m.requires.is_empty() && m.load_after.is_empty() && m.conflicts.is_empty()) {
         return Ok(mods.to_vec());
     }
     let present: HashSet<_> = mods.iter().map(|m| m.id.as_str()).collect();
@@ -434,18 +471,15 @@ fn dependency_order<'a>(mods: &[&'a Manifest]) -> Result<Vec<&'a Manifest>, Stri
             return Err(format!("{} requires mod '{id}'. Install and enable it in this mod set.", m.name));
         }
     }
-    let mut ready = HashSet::new();
-    let mut ordered = Vec::with_capacity(mods.len());
-    while ordered.len() < mods.len() {
-        let Some(m) = mods.iter().copied().find(|m| {
-            !ready.contains(m.id.as_str()) && m.requires.iter().all(|id| ready.contains(id.as_str()))
-        }) else {
-            let blocked = mods.iter().filter(|m| !ready.contains(m.id.as_str()))
-                .map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ");
-            return Err(format!("Circular mod requirements block: {blocked}."));
-        };
-        ready.insert(m.id.as_str());
-        ordered.push(m);
+    if let Some((mod_id, conflict_id)) = conflicts_in(mods, &present).next() {
+        return Err(format!("Mod '{mod_id}' conflicts with '{conflict_id}'. Disable one to use this mod set."));
+    }
+    let ordered = ready_manifests(mods);
+    if ordered.len() != mods.len() {
+        let ready: HashSet<_> = ordered.iter().map(|m| m.id.as_str()).collect();
+        let blocked = mods.iter().filter(|m| !ready.contains(m.id.as_str()))
+            .map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ");
+        return Err(format!("Circular mod ordering rules block: {blocked}. Check requires and load_after."));
     }
     Ok(ordered)
 }
@@ -804,19 +838,59 @@ mod tests{
     }
 
     #[test]
+    fn optional_ordering_and_conflicts_use_only_enabled_mods() {
+        let make = |id, fields: serde_json::Value| {
+            let mut value = manifest(id);
+            value.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            Manifest::parse(value.to_string().as_bytes()).unwrap()
+        };
+        let patch = make("patch", json!({"load_after": ["base"], "conflicts": ["alternative"]}));
+        let base_mod = make("base", json!({}));
+        let alternative = make("alternative", json!({}));
+        let unrelated = make("unrelated", json!({}));
+        let order = |mods: &[&Manifest]| dependency_order(mods)
+            .map(|mods| mods.iter().map(|m| m.id.clone()).collect::<Vec<_>>());
+
+        assert_eq!(order(&[&patch]).unwrap(), ["patch"]);
+        assert_eq!(order(&[&patch, &unrelated, &base_mod]).unwrap(), ["unrelated", "base", "patch"]);
+        for set in [[&alternative, &patch], [&patch, &alternative]] {
+            let error = order(&set).unwrap_err();
+            assert!(error.contains("'patch' conflicts with 'alternative'"));
+            let packages = set.map(|m| rrbtd6_coop::ModPackage::with_assets(
+                serde_json::to_string(m).unwrap(), vec![]).unwrap());
+            assert!(room_json("{}", &packages).unwrap_err().contains("conflicts with"));
+        }
+        let cycle = make("base", json!({"requires": ["patch"]}));
+        assert!(order(&[&patch, &cycle]).unwrap_err().contains("Circular"));
+        for fields in [json!({"load_after": ["bad", "bad"]}), json!({"conflicts": ["patch"]}),
+            json!({"requires": ["base"], "conflicts": ["base"]})] {
+            let mut value = manifest("patch");
+            value.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            assert!(Manifest::parse(value.to_string().as_bytes()).is_err());
+        }
+    }
+
+    #[test]
     #[ignore = "requires locally extracted game data"]
-    fn room_dependency_runs_before_addon_content() {
+    fn room_ordering_runs_base_before_addon_content() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
         let original = std::fs::read_to_string(root.join("game/game.json")).unwrap();
-        let mut addon = manifest("addon");
-        addon["requires"] = json!(["framework"]);
-        addon["content"] = json!([{"op": "copy", "from": "/start/cash", "path": "/start/lives"}]);
         let mut framework = manifest("framework");
         framework["content"] = json!([{"op": "set", "path": "/start/cash", "value": 780.0}]);
-        let packages = [addon, framework].map(|m| rrbtd6_coop::ModPackage::with_assets(m.to_string(), vec![]).unwrap());
-        let compiled = room_json(&original, &packages).unwrap().unwrap();
-        let game: serde_json::Value = serde_json::from_str(&compiled).unwrap();
-        assert_eq!(game["start"]["lives"].as_f64(), Some(780.0));
+        let package = |m: &serde_json::Value| rrbtd6_coop::ModPackage::with_assets(m.to_string(), vec![]).unwrap();
+        for field in ["requires", "load_after"] {
+            let mut addon = manifest("addon");
+            addon[field] = json!(["framework"]);
+            addon["content"] = json!([{"op": "copy", "from": "/start/cash", "path": "/start/lives"}]);
+            let compiled = room_json(&original, &[package(&addon), package(&framework)]).unwrap().unwrap();
+            let game: serde_json::Value = serde_json::from_str(&compiled).unwrap();
+            assert_eq!(game["start"]["lives"].as_f64(), Some(780.0), "{field}");
+            if field == "load_after" {
+                let compiled = room_json(&original, &[package(&addon)]).unwrap().unwrap();
+                let game: serde_json::Value = serde_json::from_str(&compiled).unwrap();
+                assert_eq!(game["start"]["lives"], game["start"]["cash"]);
+            }
+        }
     }
 
     #[test]

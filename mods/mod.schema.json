@@ -37,6 +37,26 @@
         "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
       }
     },
+    "load_after": {
+      "description": "Other mod IDs to apply first when those mods are enabled.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      }
+    },
+    "conflicts": {
+      "description": "Other mod IDs that cannot be enabled together with this mod.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      }
+    },
     "description": {
       "type": "string",
       "maxLength": 1024

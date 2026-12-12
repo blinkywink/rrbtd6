@@ -10,7 +10,7 @@ intended differences in `docs/DEVIATIONS.md`.
 
 - Content Browser share codes open a mod preview before installation. Like counts are read-only and card clicks on them never start play.
 
-- Mod manifests can declare required mod IDs. Local and room content apply dependencies first and report missing or circular requirements. The SDK exposes require_mod.
+- Mod manifests can declare required mod IDs. Local and room content apply dependencies first and report missing or circular requirements. Optional load_after and explicit conflicts work in local and room mod sets.
 
 ## Workflow (owner rules)
 

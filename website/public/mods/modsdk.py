@@ -109,15 +109,29 @@ class Mod:
             raise ValueError(f"Bake assets/{asset} first with tools/mod_model.py")
         return f"mod:{self.id}/{asset}"
 
-    def require_mod(self, identifier):
-        """Require another enabled mod to load before this one."""
+    def _relate_mod(self, field, identifier):
         if not isinstance(identifier, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", identifier):
             raise ValueError("Expected a lowercase mod ID")
-        required = self.manifest.setdefault("requires", [])
-        if identifier == self.id or identifier in required or len(required) >= 32:
-            raise ValueError("Expected a new requirement other than this mod's own ID, up to 32")
-        required.append(identifier)
+        entries = self.manifest.get(field, [])
+        if identifier == self.id or identifier in entries or len(entries) >= 32:
+            raise ValueError(f"{field} expects a new mod ID other than this mod's own ID, up to 32")
+        opposite = {"conflicts": "requires", "requires": "conflicts"}.get(field)
+        if opposite and identifier in self.manifest.get(opposite, []):
+            raise ValueError(f"Mod {identifier} cannot be both required and incompatible")
+        self.manifest.setdefault(field, []).append(identifier)
         return self
+
+    def require_mod(self, identifier):
+        """Require another enabled mod to load before this one."""
+        return self._relate_mod("requires", identifier)
+
+    def load_after(self, identifier):
+        """Load after another mod when it is enabled."""
+        return self._relate_mod("load_after", identifier)
+
+    def conflict_with(self, identifier):
+        """Prevent this mod and an incompatible mod from loading together."""
+        return self._relate_mod("conflicts", identifier)
 
     def set(self, path, value):
         self.manifest["content"].append(dict(op="set", path=path, value=value))

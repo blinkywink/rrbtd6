@@ -21,6 +21,15 @@ class ModSdkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mod.require_mod(invalid)
 
+    def test_optional_ordering_and_conflicts(self):
+        mod = sdk.Mod("my-addon", "My Addon").load_after("optional-mod").conflict_with("alternate")
+        self.assertEqual(mod.manifest["load_after"], ["optional-mod"])
+        self.assertEqual(mod.manifest["conflicts"], ["alternate"])
+        with self.assertRaises(ValueError):
+            mod.require_mod("alternate")
+        with self.assertRaises(ValueError):
+            mod.load_after("my-addon")
+
     def test_quickstart_builds_with_no_third_party_dependencies(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "mod.json"
