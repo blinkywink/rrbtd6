@@ -360,8 +360,6 @@ pub struct FrontEnd {
     catalog: Option<Box<crate::game::Game>>,
     monkeys: Option<Node>,
     monkey_set: usize,
-    /// UpgradeModel.xpCost by upgrade name (ui/runtime/upgrade_xp.json).
-    upgrade_xp: std::collections::HashMap<String,f64>,
     heroes: Vec<crate::data::ShopItem>,
     hero_index: usize,
     hero_from: Screen,
@@ -777,8 +775,6 @@ impl FrontEnd {
             monkeys: None,
             // RRBTD6_MONKEY_SET=0..3: the Monkeys screen opens on that set (screenshots).
             monkey_set: std::env::var("RRBTD6_MONKEY_SET").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) % 4,
-            upgrade_xp: std::fs::read_to_string(root.join("ui/runtime/upgrade_xp.json")).ok()
-                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             heroes: std::fs::read_to_string(root.join("ui/runtime/hero_shop.json")).ok()
                 .and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default(),
             hero_index: 0,

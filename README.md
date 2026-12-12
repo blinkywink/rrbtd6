@@ -53,10 +53,10 @@ You need your own copy of Bloons TD 6. Everything else comes from the
   `RustTD6-linux.tar.gz` and run `RustTD6`. It installs into `~/.local/share/RustTD6` and offers desktop and app-menu
   shortcuts.
 
-Start RustTD6 from its shortcut (or the app) from then on: it updates itself and the game every time, and reads your BTD6 files
-again after BTD6 updates. BTD6 doesn't need to be running, and MelonLoader isn't needed. If something goes wrong,
-setup retries and repairs itself first; if it still can't finish it says what to do, and `setup.log` in the install
-folder has the details.
+From then on, start RustTD6 from its shortcut (or the app). Each start updates RustTD6 and re-reads your
+BTD6 files after a BTD6 update. BTD6 doesn't need to be running, and MelonLoader isn't needed. If something goes
+wrong, setup retries and repairs itself first. If it still can't finish, it says what to do, and `setup.log` in the
+install folder has the details.
 
 The installer and launcher only contact GitHub, python.org and PyPI. They never contact Ninja Kiwi.
 
@@ -96,7 +96,7 @@ You need [Rust](https://rustup.rs), Python 3 and Bloons TD 6 on Windows.
    sh tools/build_exe.sh
    ```
 
-Run the tests with `cargo test -p btd6-game` and `python -I tools/tests/test_<name>.py`.
+Run the tests with `sh tools/check.sh --rust` (the Python tests, plus `cargo test` for the game).
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ### macOS (development builds)

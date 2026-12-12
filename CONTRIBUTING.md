@@ -21,9 +21,11 @@ Run what your change touches:
 
 ```sh
 cargo check --workspace
-cargo test -p btd6-game
-python -I tools/tests/test_extraction_plan.py
+sh tools/check.sh --rust
 ```
+
+`check.sh` runs every Python test in `tools/tests/` and `cargo test` for the game, printing one line
+per test file and only the end of a failing log.
 
 - A change to a setup step needs its version bumped in `STEP_VERSIONS` (`tools/extract_all.py`), so
   existing installs pick it up.
