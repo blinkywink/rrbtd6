@@ -654,7 +654,7 @@ mod tests {
         assert!(head.abs()<1e-4);
         assert!((dist_to-10.0).abs()<1e-4);
         let p=Command::Prop{id:"p1".into(),asset:"mod:portal_monkey/portal".into(),pos:[10.0,0.0,20.0],rot:0.0,scale:1.5,anim:"Idle".into(),visible:true};
-        assert!(serde_json::to_value(&serde_json::json!({})).is_ok());
+        assert!(serde_json::to_value(serde_json::json!({})).is_ok());
         let _=(p,Command::PickMap{tag:"e1".into(),prompt:"Place portal".into()},Command::CancelPick,Command::TransformBloon{id:1,layer:None,bloon:"Red".into()});
     }
     #[test]
@@ -783,8 +783,8 @@ mod tests {
         for _ in 0..180 {game.step();}
         assert!(game.mod_runtime.active(),"mod script disabled during 050/005 wave!");
         let idm5=game.towers[m5].id;
-        assert!(game.mod_runtime.props.get(&("portal_monkey:portal".to_owned(),format!("pm_{idm5}_in_0"))).is_some());
-        assert!(game.mod_runtime.props.get(&in3).is_some(),"005 portal must exist");
+        assert!(game.mod_runtime.props.contains_key(&("portal_monkey:portal".to_owned(),format!("pm_{idm5}_in_0"))));
+        assert!(game.mod_runtime.props.contains_key(&in3),"005 portal must exist");
         assert!(game.mod_runtime.props.get(&("portal_monkey:portal".to_owned(),format!("pm_{t2}_in_0"))).is_some_and(|p|p.visible),"500 portal must remain visible");
     }
 }

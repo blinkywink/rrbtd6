@@ -57,7 +57,7 @@ mod tests{
     #[test]
     fn bundle_version_is_the_highest_of_the_run_after_the_product_name(){
         let mut d=b"junk 9.9 BloonsTD6\0\0\0\0".to_vec();
-        for s in ["1.0","1.0","57.4"]{d.extend(prefixed(s));while d.len()%4!=0{d.push(0);}}
+        for s in ["1.0","1.0","57.4"]{d.extend(prefixed(s));while !d.len().is_multiple_of(4){d.push(0);}}
         d.extend(b"\0\0\0\0\0\0\0\0\0\0\0\0");d.extend(prefixed("99.0"));
         assert_eq!(bundle_version(&d).as_deref(),Some("57.4"));
         assert_eq!(bundle_version(b"BloonsTD6 nothing here"),None);

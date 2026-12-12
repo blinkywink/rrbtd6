@@ -324,7 +324,6 @@ class PlanTests(unittest.TestCase):
             (root / "local_extracted/display_plans").mkdir(parents=True)
             (root / "local_extracted/display_plans/FutureTower.json").write_text(json.dumps({"towers": {
                 "000": {"prefab": "Assets/FutureTower.prefab", "bundle": "generated_assets_all_fixture.bundle"}}}))
-            failed = subprocess.CompletedProcess([], 7, stdout="", stderr="bake failed")
             with chdir(root), patch.object(sys, "argv", ["export_tower_tiers.py", "game", "FutureTower"]), \
                     patch("model_batch.run", side_effect=subprocess.CalledProcessError(7, "fixture-bake")), redirect_stdout(io.StringIO()):
                 with self.assertRaises(subprocess.CalledProcessError) as caught:

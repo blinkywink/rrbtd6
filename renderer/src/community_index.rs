@@ -256,9 +256,6 @@ impl Loader {
         let (tx, rx) = mpsc::channel();
         Self { kind, pager: Pager::default(), tx, rx, busy: false, last: None, generation: 0, sent_generation: 0 }
     }
-    pub fn busy(&self) -> bool {
-        self.busy
-    }
     /// Asks for what showing the first `want` rows of `sort` needs: meta.json first, then the next
     /// missing chunk. At most one request runs; call it again after `poll`.
     pub fn ensure(&mut self, sort: &str, want: usize) {
@@ -326,6 +323,7 @@ fn offline(e: String) -> String {
 }
 
 /// "Indexed 5,000 of 10,000 BTD6 community challenges (updated 2026-12-08)".
+#[cfg(test)]
 pub fn indexed_line(p: &Pager, kind: Kind, sort: &str) -> String {
     let what = match kind {
         Kind::Mods => "mods",
@@ -708,6 +706,7 @@ pub fn resolve_hero(c: &mut rrbtd6_coop::Challenge, hero: &str) {
 }
 
 /// The details' header line: "Medium Deflation on Tutorial • 835,019 plays • 147,161 upvotes • 92% wins".
+#[cfg(test)]
 pub fn details_line(body: &serde_json::Value) -> String {
     details_line_with(body, &|_, fallback| fallback.to_owned())
 }

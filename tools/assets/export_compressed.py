@@ -177,7 +177,6 @@ def encode_alpha(b: np.ndarray) -> np.ndarray:
     """BC3 alpha blocks (8-value mode) for (n, 16, 4) pixels: (n, 8) bytes."""
     a = b[..., 3].astype(np.int32)
     a0, a1 = a.max(1), a.min(1)
-    k = np.arange(8)
     w0 = np.array([7, 0, 6, 5, 4, 3, 2, 1])
     w1 = 7 - w0
     w1[0], w1[1] = 0, 7
