@@ -1,9 +1,8 @@
 ﻿//! What a Content Browser challenge card shows beyond the minimal community index (code, name,
 //! map, plays, upvotes): the creator's name, avatar and banner, and the win rate, from Ninja
 //! Kiwi's public Open Data API (`data.ninjakiwi.com/btd6/challenges/challenge/<code>` and
-//! `.../btd6/users/<id>`), fetched only for the cards on screen: one request at a time, never two
-//! within a second, each answer kept on disk (no retry loop: a failure is not asked again until
-//! the next run). Until an answer is in, the card shows the game's own empty placeholders.
+//! `.../btd6/users/<id>`), fetched only for the cards on screen: a bounded set of requests with a shared
+//! rate-limit cooldown. Successful responses stay on disk.
 use crate::community_index::{cached, challenge_folder, fetch_challenge_with};
 use crate::community_mods::now;
 use std::path::{Path, PathBuf};
@@ -16,15 +15,14 @@ const MAX_ANSWER: u64 = 1024 * 1024;
 const MAX_IMAGE: u64 = 2 * 1024 * 1024;
 /// (Banners are 2560 x 320.)
 const IMAGE_SIDE: u32 = 4096;
-/// (NK's player answers are sometimes slow; the queue is one at a time, so a stuck one must not hold it long.)
 const TIMEOUT: Duration = Duration::from_secs(8);
-/// One request at a time, a second apart (a person browsing a page of cards).
 /// A failed request waits this long before it is asked again.
 const RETRY: Duration = Duration::from_secs(45);
-/// No request holds the queue longer than this, whatever the socket does.
-const HARD: Duration = Duration::from_secs(12);
 const TRIES: u32 = 3;
-const GAP: Duration = Duration::from_secs(1);
+const GAP: Duration = Duration::from_millis(225);
+const MAX_IN_FLIGHT: usize = 4;
+const IDLE_SCAN_GAP: Duration = Duration::from_millis(150);
+const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(60);
 
 /// What a card shows of its challenge.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -41,6 +39,7 @@ pub struct Info {
     pub plays: u64,
     pub wins: u64,
     pub upvotes: u64,
+    pub upvotes_known: bool,
 }
 impl Info {
     /// ChallengePanel's win percentage text.
@@ -80,12 +79,13 @@ fn custom_map_code(body: &serde_json::Value) -> Option<&str> {
 fn preview_file(dir: &Path, code: &str) -> PathBuf { image_file(dir, &format!("map-{code}.png")) }
 /// Everything still missing for a card, in the order it is asked (a failed one is skipped by the
 /// driver, not allowed to hold up the rest).
-fn needs(dir: &Path, code: &str, maps: bool) -> Vec<Need> {
+fn needs(dir: &Path, code: &str, maps: bool, creator: &str) -> Vec<Need> {
     let Some((body, _)) = cached(&kept_dir(dir, maps), code) else {
         if !maps { return vec![Need::Challenge(code.to_owned())]; }
         let mut out = Vec::new();
         if !preview_file(dir, code).exists() { out.push(Need::MapPreview(code.to_owned())); }
         out.push(Need::MapBody(code.to_owned()));
+        creator_needs(dir, creator, &mut out);
         return out;
     };
     let mut out = Vec::new();
@@ -98,7 +98,12 @@ fn needs(dir: &Path, code: &str, maps: bool) -> Vec<Need> {
     if let Some(map) = custom_map_code(&body) {
         if !preview_file(dir, map).exists() { out.push(Need::MapPreview(map.to_owned())); }
     }
-    if let Some(id) = user_id(body["creator"].as_str().unwrap_or("")) {
+    creator_needs(dir, body["creator"].as_str().filter(|s| !s.is_empty()).unwrap_or(creator), &mut out);
+    out
+}
+
+fn creator_needs(dir: &Path, creator: &str, out: &mut Vec<Need>) {
+    if let Some(id) = user_id(creator) {
         match read_user(dir, &id) {
             None => out.push(Need::User(id)),
             Some(user) => for key in ["avatarURL", "bannerURL"] {
@@ -110,24 +115,24 @@ fn needs(dir: &Path, code: &str, maps: bool) -> Vec<Need> {
             },
         }
     }
-    out
 }
 /// The first of them (tests).
 #[cfg(test)]
-fn next_need(dir: &Path, code: &str, maps: bool) -> Option<Need> { needs(dir, code, maps).into_iter().next() }
+fn next_need(dir: &Path, code: &str, maps: bool) -> Option<Need> { needs(dir, code, maps, "").into_iter().next() }
 
 /// What the cards can show now, from what is kept.
 pub fn info(root: &Path, code: &str, maps: bool) -> Info {
+    info_with_creator(root, code, maps, "")
+}
+
+pub fn info_with_creator(root: &Path, code: &str, maps: bool, creator: &str) -> Info {
     let dir = challenge_folder(root);
-    let Some((body, _)) = cached(&kept_dir(&dir, maps), code) else {
-        let map_image = maps.then(|| preview_file(&dir, code)).filter(|p| p.exists());
-        return Info { map_image, ..Info::default() };
-    };
+    let body = cached(&kept_dir(&dir, maps), code).map(|(body, _)| body).unwrap_or_default();
     let n = |k: &str| body[k].as_u64().unwrap_or(0);
-    let mut out = Info { plays: n("plays"), wins: n("wins"), upvotes: n("upvotes"), ..Info::default() };
+    let mut out = Info { plays: n("plays"), wins: n("wins"), upvotes: n("upvotes"), upvotes_known: body["upvotes"].is_u64(), ..Info::default() };
     if maps { out.map_image = Some(preview_file(&dir, code)).filter(|p| p.exists()); }
     else if let Some(map) = custom_map_code(&body) { out.map_image = Some(preview_file(&dir, map)).filter(|p| p.exists()); }
-    if let Some(user) = user_id(body["creator"].as_str().unwrap_or("")).and_then(|id| read_user(&dir, &id)) {
+    if let Some(user) = user_id(body["creator"].as_str().filter(|s| !s.is_empty()).unwrap_or(creator)).and_then(|id| read_user(&dir, &id)) {
         out.creator = user["displayName"].as_str().map(|s| s.chars().take(40).collect());
         let file = |k: &str| user[k].as_str().and_then(image_name).map(|n| image_file(&dir, &n)).filter(|p| p.exists());
         let stem = |k: &str| user[k].as_str().and_then(image_name).and_then(|n| n.split_once('_').map(|(_, r)| r.trim_end_matches(".png").to_owned()));
@@ -142,10 +147,10 @@ pub fn info(root: &Path, code: &str, maps: bool) -> Info {
 pub struct Cards {
     tx: mpsc::Sender<(String, Result<(), String>)>,
     rx: mpsc::Receiver<(String, Result<(), String>)>,
-    busy: bool,
-    /// The request in flight and when it began: one that outlives HARD is given up on (its answer, if it ever comes, is dropped).
-    flying: Option<(String, Instant)>,
+    flying: std::collections::HashSet<String>,
     last: Option<Instant>,
+    last_scan: Option<Instant>,
+    rate_limited_at: Option<Instant>,
     /// What failed and when: asked again after RETRY (a transient answer shouldn't blank a card for the session).
     failed: std::collections::HashMap<String, Instant>,
     /// How many times each failed: after TRIES it is not asked again this run (NK has no answer for it).
@@ -154,36 +159,51 @@ pub struct Cards {
 impl Default for Cards {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { tx, rx, busy: false, flying: None, last: None, failed: std::collections::HashMap::new(), tries: std::collections::HashMap::new() }
+        Self { tx, rx, flying: Default::default(), last: None, last_scan: None, rate_limited_at: None, failed: std::collections::HashMap::new(), tries: std::collections::HashMap::new() }
     }
 }
 impl Cards {
+    pub fn preview_unavailable(&self, code: &str) -> bool {
+        self.failed.contains_key(&format!("p:{code}"))
+    }
+
     /// Drives the fetching for the codes on screen. `blocked`: another Open Data request is in
     /// flight (the one for an opened challenge): wait. True when an answer landed (repaint).
-    pub fn drive(&mut self, root: &Path, codes: &[String], blocked: bool, maps: bool) -> bool {
+    pub fn drive(&mut self, root: &Path, items: &[crate::community_index::Item], blocked: bool, maps: bool) -> bool {
         let mut landed = false;
-        while let Ok((key, r)) = self.rx.try_recv() {
-            if self.flying.as_ref().is_some_and(|(k, _)| *k == key) { self.busy = false; self.flying = None; }
+        while let Ok((key, result)) = self.rx.try_recv() {
+            self.flying.remove(&key);
             landed = true;
-            if r.is_err() { *self.tries.entry(key.clone()).or_default() += 1; self.failed.insert(key, Instant::now()); }
+            if let Err(error) = result {
+                if error == "429" {
+                    self.rate_limited_at = Some(Instant::now());
+                }
+                *self.tries.entry(key.clone()).or_default() += 1;
+                self.failed.insert(key, Instant::now());
+            }
         }
-        if let Some((k, t)) = self.flying.clone() {
-            if t.elapsed() > HARD { *self.tries.entry(k.clone()).or_default() += 1; self.failed.insert(k, Instant::now()); self.busy = false; self.flying = None; }
+        if cfg!(test) || blocked || self.flying.len() >= MAX_IN_FLIGHT
+            || self.rate_limited_at.is_some_and(|t| t.elapsed() < RATE_LIMIT_COOLDOWN)
+            || self.last.is_some_and(|t| t.elapsed() < GAP)
+        {
+            return landed;
         }
-        if cfg!(test) || self.busy || blocked || self.last.is_some_and(|t| t.elapsed() < GAP) { return landed; }
+        if !landed && self.last_scan.is_some_and(|t| t.elapsed() < IDLE_SCAN_GAP) {
+            return false;
+        }
+        self.last_scan = Some(Instant::now());
         let dir = challenge_folder(root);
         // Map previews need only the code. Keep them independent of metadata failures.
-        let needs: Vec<Need> = codes.iter().flat_map(|c| needs(&dir, c, maps)).collect();
-        let rank = |n: &Need| match n { Need::Challenge(_) | Need::MapPreview(_) => 0, Need::MapBody(_) => 1, Need::User(_) => 2, Need::Image(_) => 3 };
+        let needs: Vec<Need> = items.iter().flat_map(|item| needs(&dir, &item.id, maps, &item.creator)).collect();
+        let rank = |n: &Need| match n { Need::Challenge(_) | Need::MapPreview(_) => 0, Need::User(_) => 1, Need::MapBody(_) => 2, Need::Image(_) => 3 };
         let mut pick: Option<(String, Need)> = None;
         for need in needs {
             let key = match &need { Need::Challenge(c) => format!("c:{c}"), Need::User(u) => format!("u:{u}"), Need::Image(i) => format!("i:{i}"), Need::MapBody(c) => format!("m:{c}"), Need::MapPreview(c) => format!("p:{c}") };
-            if self.failed.get(&key).is_some_and(|t| t.elapsed() < RETRY) || self.tries.get(&key).is_some_and(|n| *n >= TRIES) { continue; }
+            if self.flying.contains(&key) || self.failed.get(&key).is_some_and(|t| t.elapsed() < RETRY) || self.tries.get(&key).is_some_and(|n| *n >= TRIES) { continue; }
             if pick.as_ref().is_none_or(|(_, p)| rank(&need) < rank(p)) { pick = Some((key, need)); }
         }
         if let Some((key, need)) = pick {
-            self.busy = true;
-            self.flying = Some((key.clone(), Instant::now()));
+            self.flying.insert(key.clone());
             self.last = Some(Instant::now());
             let tx = self.tx.clone();
             std::thread::spawn(move || {
@@ -204,10 +224,23 @@ impl Cards {
     }
 }
 
+fn fetch_image(url: &str) -> Result<Vec<u8>, String> {
+    let response = rrbtd6_coop::codes::https_fetch(url, MAX_IMAGE, None, TIMEOUT)?;
+    if !(200..300).contains(&response.status) { return Err(response.status.to_string()); }
+    Ok(response.body)
+}
+
 fn run(dir: &Path, need: Need) -> Result<(), String> {
     match need {
         Need::Challenge(code) => {
-            let mut body = fetch_challenge_with(dir, &code, now(), |url| rrbtd6_coop::codes::https_fetch(url, MAX_ANSWER, None, TIMEOUT))?;
+            let mut rate_limited = false;
+            let body = fetch_challenge_with(dir, &code, now(), |url| {
+                let response = rrbtd6_coop::codes::https_fetch(url, MAX_ANSWER, None, TIMEOUT)?;
+                rate_limited = response.status == 429;
+                Ok(response)
+            });
+            if rate_limited { return Err("429".into()); }
+            let mut body = body?;
             // A challenge on a community custom map: note which map (its preview is the card's picture).
             if body["map"].as_str() == Some(crate::custom_maps::EDITOR_MAP) && !body["_custom_map"].is_string() {
                 std::thread::sleep(GAP);
@@ -227,7 +260,7 @@ fn run(dir: &Path, need: Need) -> Result<(), String> {
         }
         Need::MapBody(code) => {
             let r = rrbtd6_coop::codes::https_fetch(&format!("{NK_MAP}{code}"), MAX_ANSWER, None, TIMEOUT)?;
-            if !(200..300).contains(&r.status) { return Err(format!("answered {}", r.status)); }
+            if !(200..300).contains(&r.status) { return Err(r.status.to_string()); }
             let v: serde_json::Value = serde_json::from_slice(&r.body).map_err(|e| e.to_string())?;
             if v["success"].as_bool() != Some(true) || !v["body"].is_object() { return Err("no such map".into()); }
             let b = &v["body"];
@@ -238,7 +271,7 @@ fn run(dir: &Path, need: Need) -> Result<(), String> {
         }
         Need::MapPreview(code) => {
             // (NK serves the preview as a JPEG; kept as a PNG, the sprites' format.)
-            let bytes = rrbtd6_coop::codes::https_get(&format!("{NK_MAP}{code}/preview"), MAX_IMAGE)?;
+            let bytes = fetch_image(&format!("{NK_MAP}{code}/preview"))?;
             let img = image::load_from_memory(&bytes).map_err(|_| "not a picture".to_owned())?;
             if img.width() > IMAGE_SIDE || img.height() > IMAGE_SIDE { return Err("image too large".into()); }
             std::fs::create_dir_all(dir.join("images")).map_err(|e| e.to_string())?;
@@ -246,7 +279,7 @@ fn run(dir: &Path, need: Need) -> Result<(), String> {
         }
         Need::User(id) => {
             let r = rrbtd6_coop::codes::https_fetch(&format!("{NK_USER}{id}"), MAX_ANSWER, None, TIMEOUT)?;
-            if !(200..300).contains(&r.status) { return Err(format!("answered {}", r.status)); }
+            if !(200..300).contains(&r.status) { return Err(r.status.to_string()); }
             let v: serde_json::Value = serde_json::from_slice(&r.body).map_err(|e| e.to_string())?;
             if v["success"].as_bool() != Some(true) { return Err("no such player".into()); }
             // (Only what a card shows is kept.)
@@ -257,7 +290,7 @@ fn run(dir: &Path, need: Need) -> Result<(), String> {
         }
         Need::Image(url) => {
             let name = image_name(&url).ok_or("odd image address")?;
-            let bytes = rrbtd6_coop::codes::https_get(&url, MAX_IMAGE)?;
+            let bytes = fetch_image(&url)?;
             let (w, h) = crate::modding::png_size(&bytes).ok_or("not a PNG")?;
             if w > IMAGE_SIDE || h > IMAGE_SIDE { return Err("image too large".into()); }
             std::fs::create_dir_all(dir.join("images")).map_err(|e| e.to_string())?;
@@ -276,7 +309,7 @@ mod tests {
         assert!(dir.starts_with(root.parent().unwrap()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("users")).unwrap();
-        assert!(matches!(needs(&dir, "ABCDEFG", true).as_slice(), [Need::MapPreview(_), Need::MapBody(_)]));
+        assert!(matches!(needs(&dir, "ABCDEFG", true, "").as_slice(), [Need::MapPreview(_), Need::MapBody(_)]));
         let preview = preview_file(&dir, "ABCDEFG");
         std::fs::create_dir_all(preview.parent().unwrap()).unwrap();
         std::fs::write(&preview, b"cached").unwrap();
@@ -284,11 +317,14 @@ mod tests {
         assert!(matches!(next_need(&dir, "ABCDEFG", true), Some(Need::MapBody(_))));
         assert!(matches!(next_need(&dir, "ABCDEFG", false), Some(Need::Challenge(_))));
         let id = "9fee1789d697f0ac4c178b1e0d73b774cb041eef9842dc3c";
+        let profile = format!("{NK_USER}{id}");
+        assert!(needs(&dir, "ABCDEFG", true, &profile).iter().any(|n| matches!(n, Need::User(u) if u == id)));
         let body = serde_json::json!({"map": "Cubism", "creator": format!("{NK_USER}{id}"), "plays": 8, "wins": 3});
         std::fs::write(dir.join("ABCDEFG.json"), serde_json::json!({"fetched": 1, "body": body}).to_string()).unwrap();
         assert!(matches!(next_need(&dir, "ABCDEFG", false), Some(Need::User(u)) if u == id));
         let av = "https://static-api.nkstatic.com/appdocs/4/assets/opendata/db32_ProfileAvatar01.png";
         std::fs::write(user_file(&dir, id), serde_json::json!({"fetched": 1, "body": {"displayName": "UberPotato", "avatarURL": av}}).to_string()).unwrap();
+        assert_eq!(info_with_creator(&root, "ABCDEFG", true, &profile).creator.as_deref(), Some("UberPotato"));
         assert!(matches!(next_need(&dir, "ABCDEFG", false), Some(Need::Image(u)) if u == av));
         std::fs::create_dir_all(dir.join("images")).unwrap();
         std::fs::write(image_file(&dir, "db32_ProfileAvatar01.png"), b"x").unwrap();

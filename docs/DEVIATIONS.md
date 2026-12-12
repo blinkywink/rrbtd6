@@ -161,7 +161,7 @@ places the clone is meant to differ, by the owner's request.
   and its all-mods switch in the extra settings (next to Double Cash / Fast Track) are hidden.
   58.0's Perks button there is Social Season Perks, removed with Social Seasons (section 10).
 - **Owner decision 2026-12-09, three places for mods:** (1) the **Mod Manager** popup (map / difficulty / mode select)
-- **Content Browser Maps tab (2026-12-09):** lists NK community maps (from the community maps index, else NK's public newest / trending / mostLiked lists: names and codes only, no like or play counts). A card downloads the map and opens the difficulty and mode choice on it, as MapPanel.OpenPlayScene does. Each visible card's plays, win rate, upvotes, creator and preview come from NK's public map API per card (one request at a time, cached). The cards are the game's map card (ContentBrowserMapPanel; the challenge card when setup hasn't extracted it). Maps play on a plain background until the custom map renderer exists (docs/dev custom maps notes).
+- **Content Browser Maps tab (2026-12-09):** lists NK community maps (from the community maps index, else NK's public newest / trending / mostLiked lists: names and codes only, no like or play counts). A card downloads the map and opens the difficulty and mode choice on it, as MapPanel.OpenPlayScene does. Each visible card's plays, win rate, upvotes, creator and preview come from NK's public map API per card (bounded parallel downloads and a disk cache). The cards are the game's map card (ContentBrowserMapPanel; the challenge card when setup hasn't extracted it). Maps play on a plain background until the custom map renderer exists (docs/dev custom maps notes).
   is the one place to enable mods and lists both kinds in one list, BTD6 mods first, then RustTD6's own, with a plain
   "BTD6 mods" / "RustTD6 mods" line above each group when both exist (our addition; up / down moves only within a group;
   All Mods covers both); (2) the **Content Browser** (Social > Browse + Play) is only for Ninja Kiwi's community content,
@@ -177,14 +177,14 @@ places the clone is meant to differ, by the owner's request.
   filters of earlier versions are gone (search remains).
 - **Browse Mods** (now Social's Custom Content > Play, see 14) opens 58.0's own **Content Browser** (ContentBrowserUI and its mod card
   ContentBrowserModPanel, exported by setup) on its Mods tab: Content Browser / Library tabs
-  (Library: the mods added here), the "Code / Search..." field (a 7-letter code adds that mod,
-  other text searches the rows loaded so far), the sort dropdown (a press steps through Most
+  (Library: installed and favourited mods), the "Code / Search..." field (a 7-letter code or Mod
+  share link opens its preview, other text searches the rows loaded so far), the sort dropdown (a press steps through Most
   upvoted / Most played / Newest: the published lists' orders, not NK's flavors), Refresh,
   Create (the Creator Hub, below), pages of 8 cards with the Icon Studio icon, name, maker and
   upvote count and the installed tick, and Page X of Y. The list loads in chunks of 96 as the
   player pages (the searching spinner while a page's chunk comes). The Odysseys / Maps filter
   tabs show dimmed and don't switch; **Challenges** is the Challenges tab below. Left out (no NK
-  account): advanced search, the mod type filter, likes, favourites, avatars and banners,
+  account): advanced search, the mod type filter, voting, mod avatars and banners,
   accolades, Nexus, curation and Continue. Pressing a card opens the game's own mod page over the
   browser (ModPackageView, as ModPanel.OnOpenClicked shows a published mod): the name, Icon
   Studio thumbnail, description, Mod Info with the version, upvotes and the share code (Copy puts
@@ -197,8 +197,9 @@ places the clone is meant to differ, by the owner's request.
   BTD6's community challenges with the game's own challenge card (ContentBrowserChallengePanel:
   the map's art, name, upvotes, Play) from the maintainer-published per-sort lists (Newest / Most
   played / Most upvoted, 5,000 each), loaded 96 at a time as the player pages. The card's maker
-  line shows the challenge's code (the published list has no maker); its win rate, likes,
-  favourites, accolades, completed tick and avatars are left out. "Code / Search..." takes a
+  line shows the creator name and avatar when available from the public profile. The
+  public data also supplies the win rate and like count. Favourites save locally.
+  Voting, accolades and the completed tick require account data. "Code / Search..." takes a
   challenge's code or join.btd6.com/Challenge link (opens it) or searches the rows loaded.
   Pressing a card shows the game's ChallengeRulesScreen over the browser (towers with counts and
   paths, starting rules, rules, modifiers) filled from Ninja Kiwi's public Open Data

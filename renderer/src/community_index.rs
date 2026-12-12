@@ -66,10 +66,13 @@ impl Kind {
 }
 
 /// One listed mod or challenge (the indexer's minimal record).
-#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq)]
 pub struct Item {
     pub id: String,
     pub name: String,
+    /// Public profile URL when supplied by the index.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub creator: String,
     /// The challenge's map id (BTD6's: "Tutorial", "Logs"); empty for mods.
     #[serde(default)]
     pub map: String,
@@ -778,7 +781,7 @@ mod tests {
         assert_eq!(p.next_chunk("newest", 3), None);
         assert_eq!(p.error("newest").as_deref(), Some("offline"));
         assert!(!p.pending("newest", 3));
-        p.insert("newest", 1, Ok(vec![Item { id: "CCCCCCC".into(), name: "C".into(), map: String::new(), created: String::new(), plays: 0, upvotes: 0 }]));
+        p.insert("newest", 1, Ok(vec![Item { id: "CCCCCCC".into(), name: "C".into(), creator: String::new(), map: String::new(), created: String::new(), plays: 0, upvotes: 0 }]));
         assert_eq!(p.rows("newest").iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["AAAAAAA", "BBBBBBB", "CCCCCCC"]);
         assert_eq!(p.next_chunk("newest", 100), None, "all loaded");
         assert!(p.error("newest").is_none());
