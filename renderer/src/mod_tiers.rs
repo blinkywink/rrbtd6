@@ -132,6 +132,15 @@ pub enum FixAction {
     Scale { path: String, by: f64 },
     /// Sets each value at `to` to a list of the first value at each `from` path (those found).
     Gather { from: Vec<String>, to: String },
+    /// Replace a ground attack with its alternate form and replay other paths on its weapon.
+    RebaseAttack {
+        source: String,
+        target: String,
+        base_path: usize,
+        cross_limit: u8,
+        #[serde(default)]
+        copy_changed: Option<String>,
+    },
 }
 
 /// A number in another state of the tower: `tier` is a `from_tier` template ("{0}00", "000").
@@ -178,6 +187,8 @@ pub struct MergeRules {
     /// With the merged state's range above right's, every attack (its abilities' too) reaches at
     /// least the merged range.
     pub new_attacks_reach_range: bool,
+    /// Convert extra shots to damage for radius-linked projectiles.
+    pub linked_emission_damage: bool,
     /// The state's own attacks reach at least its range.
     pub attacks_reach_tower_range: bool,
 }
@@ -197,6 +208,7 @@ impl Default for MergeRules {
             prefer_true: list(&["camo", "detect_camo", "ignore_blockers", "shared_range"]),
             shared_abilities: list(&["Super Monkey Beacon", "Monkey Boost Pro"]),
             new_attacks_reach_range: true,
+            linked_emission_damage: false,
             attacks_reach_tower_range: true,
         }
     }
@@ -277,7 +289,17 @@ impl Generate {
     pub fn apply(&self, game: &mut Value) -> Result<usize, String> {
         self.validate()?;
         let max_total = self.max_total.as_ref().map(Num::value).transpose()?.map_or(MAX_TOTAL, |v| v as u8);
-        let all = game.get_mut("tower_tiers").and_then(Value::as_object_mut).ok_or("Game data has no tower tiers")?;
+        let mut all: BTreeMap<_, _> = game.get("tower_tiers").and_then(Value::as_object)
+            .ok_or("Game data has no tower tiers")?.iter().collect();
+        // Power tower definitions live separately until Game::new. Include their
+        // tier tables here so the same priorities, caps and fixes apply.
+        if let Some(powers) = game.get("power_towers").and_then(Value::as_object) {
+            for (id, power) in powers {
+                if let Some(tt) = power.get("tiers") {
+                    all.entry(id).or_insert(tt);
+                }
+            }
+        }
         let ids: Vec<String> = match &self.towers {
             Some(list) => {
                 for id in list {
@@ -291,14 +313,19 @@ impl Generate {
                 }
                 list.clone()
             }
-            None => all.iter().filter(|(_, tt)| !is_hero(tt) && has_paths(tt)).map(|(k, _)| k.clone()).collect(),
+            None => all.into_iter().filter(|(_, tt)| !is_hero(tt) && has_paths(tt)).map(|(k, _)| k.clone()).collect(),
         };
         let reads = |v: &Value| serde_json::from_value::<crate::data::Tier>(v.clone()).is_ok();
         let mut made = 0;
         for id in ids {
             let priority = self.path_priority.get(&id).or_else(|| self.path_priority.get("default")).copied().unwrap_or(DEFAULT_PRIORITY);
             let fixes: Vec<&Fix> = self.fixes.iter().filter(|f| f.towers.as_ref().is_none_or(|t| t.contains(&id))).collect();
-            made += fill_tower(all.get_mut(&id).unwrap(), priority, max_total, &self.merge, &fixes, &reads);
+            let table = if game["tower_tiers"].get(&id).is_some() {
+                &mut game["tower_tiers"][&id]
+            } else {
+                &mut game["power_towers"][&id]["tiers"]
+            };
+            made += fill_tower(table, priority, max_total, &self.merge, &fixes, &reads);
         }
         Ok(made)
     }
@@ -440,7 +467,7 @@ pub fn fill_tower(tt: &mut Value, priority: [u8; 3], max_total: u8, rules: &Merg
         let before = tiers.clone();
         for k in &made {
             let t = triple(k).unwrap();
-            let ctx = FixCtx { tiers: t, states: &before };
+            let ctx = FixCtx { tiers: t, states: &before, rules: &rules };
             let mut s = before[k].clone();
             for fix in fixes.iter().filter(|f| (0..3).all(|p| t[p] >= f.when[p] && t[p] < f.below[p])) {
                 for action in &fix.actions {
@@ -479,6 +506,7 @@ struct Compiled {
     list_keys: Vec<String>,
     shared_abilities: Vec<String>,
     left_state_fields: Vec<String>,
+    linked_emission_damage: bool,
     reach: bool,
     small_ranges: bool,
 }
@@ -514,6 +542,7 @@ impl Compiled {
             list_keys: r.list_keys.clone(),
             shared_abilities: r.shared_abilities.clone(),
             left_state_fields: r.left_state_fields.clone(),
+            linked_emission_damage: r.linked_emission_damage,
             reach: r.new_attacks_reach_range,
             small_ranges: r.attacks_reach_tower_range,
         }
@@ -646,7 +675,8 @@ impl Compiled {
             (Value::Bool(x), Value::Bool(y)) if self.prefer_true.contains(&f) => Value::Bool(*x || *y),
             (Value::Bool(_), Value::Bool(_)) | (Value::String(_), Value::String(_)) => take_changed(l, r, a),
             (Value::Object(lo), Value::Object(ro)) => {
-                if !shallow && !self.same(l, r, false, field) {
+                // The caller already paired the two tier roots. Their qualified names differ.
+                if !field.is_empty() && !shallow && !self.same(l, r, false, field) {
                     return self.merge_different(lo, ro, a, field);
                 }
                 // An emission's ancestor of another kind is another C# type, without these fields.
@@ -661,6 +691,22 @@ impl Compiled {
                 for (k, rv) in ro {
                     if !lo.contains_key(k) {
                         out.insert(k.clone(), rv.clone());
+                    }
+                }
+                // DeepMerging.MergeDifferentModels keeps the linked weapon's emission.
+                if self.linked_emission_damage && l.pointer("/projectile/link_radius") == Some(&Value::Bool(true))
+                    && l.pointer("/emission/kind") != r.pointer("/emission/kind")
+                    && let Some(base) = a.and_then(|v| v.get("emission"))
+                    && let Some(right) = r.get("emission")
+                    && let Some(left) = l.get("emission")
+                {
+                    let count = |e: &Value| e.get("count").and_then(Value::as_f64).unwrap_or(1.0);
+                    out.insert("emission".into(), left.clone());
+                    if count(base) > 0.0
+                        && let Some(damage) = out.get_mut("projectile").and_then(|p| p.get_mut("damage"))
+                        && let Some(d) = damage.as_f64()
+                    {
+                        *damage = Value::from((d * count(right) / count(base)).round_ties_even());
                     }
                 }
                 Value::Object(out)
@@ -898,8 +944,89 @@ fn visit_mut(v: &mut Value, segs: &[Seg], create: bool, f: &mut dyn FnMut(&mut V
 pub struct FixCtx<'a> {
     pub tiers: [u8; 3],
     pub states: &'a Map<String, Value>,
+    rules: &'a Compiled,
 }
 impl FixCtx<'_> {
+    fn attack(&self, tiers: [u8; 3], name: &str) -> Option<&Value> {
+        self.states.get(&key(tiers))?["attacks"].as_array()?.iter().find(|a| a["model_name"] == name)
+    }
+
+    fn rebase_attack(&self, state: &mut Value, source: &str, target: &str, base: usize, limit: u8, copy_changed: Option<&str>) {
+        let Some(attacks) = state["attacks"].as_array_mut() else { return };
+        let Some(ground) = attacks.iter().find(|a| a["model_name"] == source).cloned() else { return };
+        let mut origin = [0; 3];
+        origin[base] = self.tiers[base];
+        let Some(template) = self.attack(origin, target) else {
+            // An attack introduced later on the base path supplies the firing geometry.
+            if let Some(later) = (origin[base] + 1..=5).find_map(|level| {
+                origin[base] = level;
+                self.attack(origin, target)
+            }) {
+                let mut converted = later.clone();
+                let mut weapon = ground["weapons"][0].clone();
+                for field in ["emission", "from_air"] {
+                    weapon[field] = later["weapons"][0][field].clone();
+                }
+                converted["weapons"][0] = weapon;
+                converted["range"] = ground["range"].clone();
+                attacks.retain(|a| a["model_name"] != source && a["model_name"] != target);
+                attacks.push(converted);
+            }
+            return;
+        };
+        let mut alternate = attacks.iter().find(|a| a["model_name"] == target).unwrap_or(template).clone();
+        let original = &template["weapons"][0];
+        let mut weapon = original.clone();
+        for (axis, level) in self.tiers.into_iter().enumerate() {
+            if axis == base || level == 0 { continue }
+            let mut cross = origin;
+            cross[axis] = level.min(limit);
+            if let Some(other) = self.attack(cross, target) {
+                weapon = self.rules.merge(&weapon, &other["weapons"][0], Some(original), "", false);
+            }
+            let single = |n| {
+                let mut tiers = [0; 3];
+                tiers[axis] = n;
+                self.attack(tiers, source)
+            };
+            let Some(ancestor) = (cross[axis]..level).find_map(single) else { continue };
+            let Some(right) = single(level) else { continue };
+            if original["name"] == ground["weapons"][0]["name"] {
+                let old = &ancestor["weapons"][0];
+                let new = &right["weapons"][0];
+                let emission = weapon["emission"].clone();
+                weapon = self.rules.merge(&weapon, new, Some(old), "", false);
+                if new["emission"]["kind"] != emission["kind"] {
+                    weapon["emission"] = emission;
+                }
+                if let Some(selector) = copy_changed
+                    && let Some(value) = first(new, selector).filter(|v| Some(*v) != first(old, selector))
+                {
+                    visit_mut(&mut weapon, &path(selector), false, &mut |v| *v = value.clone());
+                }
+            }
+            for field in ["exclude_tags", "require_tags", "exclude_bloons"] {
+                if let (Some(out), Some(old), Some(new)) = (alternate[field].as_array_mut(),
+                    ancestor[field].as_array(), right[field].as_array()) {
+                    out.retain(|v| !old.contains(v) || new.contains(v));
+                    out.extend(new.iter().filter(|v| !old.contains(v)).cloned());
+                }
+            }
+            for field in ["cant_moab", "only_moab"] {
+                if right[field] != ancestor[field] {
+                    alternate[field] = right[field].clone();
+                }
+            }
+        }
+        alternate["weapons"][0] = weapon;
+        attacks.retain(|a| a["model_name"] != source);
+        if let Some(current) = attacks.iter_mut().find(|a| a["model_name"] == target) {
+            *current = alternate;
+        } else {
+            attacks.push(alternate);
+        }
+    }
+
     /// A `from_tier` template ("{0}00": this state's top path tier, the others 0).
     fn state(&self, template: &str) -> Option<&Value> {
         self.states.get(&fill_tier(template, self.tiers)?)
@@ -970,6 +1097,15 @@ impl FixAction {
             FixAction::Scale { path, by } => {
                 finite(*by, "scale's by")?;
                 parse_path(path).map(drop)
+            }
+            FixAction::RebaseAttack { source, target, base_path, cross_limit, copy_changed } => {
+                if *base_path >= 3 || *cross_limit > 5 || source == target {
+                    return Err("rebase_attack needs distinct names, base_path 0..2 and cross_limit 0..5".into());
+                }
+                if let Some(selector) = copy_changed {
+                    parse_path(selector)?;
+                }
+                fields(&vec![source.clone(), target.clone()])
             }
             FixAction::Gather { from, to } => {
                 if from.is_empty() || from.len() > 16 {
@@ -1094,6 +1230,9 @@ impl FixAction {
                     *v = num(x * by, v.is_i64() || v.is_u64());
                 }
             }),
+            FixAction::RebaseAttack { source, target, base_path, cross_limit, copy_changed } => {
+                ctx.rebase_attack(state, source, target, *base_path, *cross_limit, copy_changed.as_deref());
+            }
             FixAction::Gather { from, to } => {
                 let got: Vec<Value> = from.iter().filter_map(|f| first(state, f).cloned()).collect();
                 visit_mut(state, &path(to), false, &mut |v| *v = Value::Array(got.clone()));
@@ -1324,7 +1463,7 @@ pub(crate) mod tests {
             {"do": "keep_first", "path": "/attacks", "where": "/weapons/*/emission/kind", "equals": "Line"}]}));
         let none = Map::new();
         for a in &f.actions {
-            a.apply(&mut s, &FixCtx { tiers: [0, 0, 0], states: &none });
+            a.apply(&mut s, &FixCtx { tiers: [0, 0, 0], states: &none, rules: &Compiled::new(&MergeRules::default()) });
         }
         assert_eq!(s["attacks"].as_array().unwrap().iter().map(|a| a["model_name"].as_str().unwrap()).collect::<Vec<_>>(), ["B", "A"], "one line attack, put last");
         assert!(s["attacks"].as_array().unwrap().iter().all(|a| a["camo"] == true), "a missing last field is added");
@@ -1348,7 +1487,7 @@ pub(crate) mod tests {
     #[test]
     fn deep_paths_filters_and_more_actions() {
         let none = Map::new();
-        let ctx = FixCtx { tiers: [0, 3, 2], states: &none };
+        let ctx = FixCtx { tiers: [0, 3, 2], states: &none, rules: &Compiled::new(&MergeRules::default()) };
         let mut s = json!({"attacks": [
             {"exclude_tags": ["Moabs", "Camo"], "cant_moab": true, "weapons": [
                 {"name": "MainFollowUp", "custom_start": 0.0, "projectile": {"pid": "Glob", "retarget": {"distance": 5}, "path": {"speed": 3},
@@ -1385,7 +1524,7 @@ pub(crate) mod tests {
         states.insert("000".into(), json!({"cap": 10, "theme": "Default"}));
         states.insert("030".into(), json!({"cap": 40, "theme": "Scrap", "mode": true}));
         states.insert("002".into(), json!({"cap": 15, "theme": "Default"}));
-        let ctx = FixCtx { tiers: [0, 3, 2], states: &states };
+        let ctx = FixCtx { tiers: [0, 3, 2], states: &states, rules: &Compiled::new(&MergeRules::default()) };
         let mut s = json!({"cap": 7, "theme": "Mixed", "mode": false});
         for a in [
             json!({"do": "set_from", "path": "/cap", "from": "/cap", "from_tier": "0{1}0", "times": [{"tier": "00{2}", "path": "/cap"}], "divide": [{"tier": "000", "path": "/cap"}]}),
@@ -1420,6 +1559,149 @@ pub(crate) mod tests {
 
     /// The BTD6 mod's check case: a 5-5-5 Spike Factory throws its Super Mines with Spike Storm,
     /// from the mod's own data (path priority and fixes).
+    #[test]
+    fn linked_damage_is_opt_in_and_rounds_to_even() {
+        let weapon = |kind: &str, count: u32| json!({
+            "emission": {"kind":kind,"count":count},
+            "projectile":{"link_radius":true,"damage":5.0}
+        });
+        let (left, right, base) = (weapon("Single", 1), weapon("Arc", 5), weapon("Arc", 2));
+        let mut rules = MergeRules::default();
+        let plain = merge_state(&rules, &left, &right, &base);
+        assert_eq!(plain["emission"]["count"], 5);
+        assert_eq!(plain["projectile"]["damage"], 5.0);
+        rules.linked_emission_damage = true;
+        let linked = merge_state(&rules, &left, &right, &base);
+        assert_eq!(linked["emission"], left["emission"]);
+        assert_eq!(linked["projectile"]["damage"], 12.0);
+    }
+
+    #[test]
+    fn qualified_tier_names_do_not_block_weapon_merges() {
+        let base = json!({"name":"Example-220","attacks":[{"model_name":"Main","weapons":[{"name":"A","rate":1.0}]}]});
+        let left = json!({"name":"Example-320","attacks":[{"model_name":"Main","weapons":[{"name":"A","rate":0.5}]}]});
+        let right = json!({"name":"Example-230","attacks":[{"model_name":"Main","weapons":[{"name":"B","rate":2.0}]}]});
+        let merged = merge_state(&MergeRules::default(), &left, &right, &base);
+        assert_eq!(merged["attacks"][0]["weapons"], json!([{"name":"A","rate":0.5},{"name":"B","rate":2.0}]));
+    }
+
+    #[test]
+    #[ignore = "requires local_extracted/game/game.json"]
+    fn extracted_crosspath_states() {
+        let mut game: Value = serde_json::from_slice(&std::fs::read(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json")
+        ).unwrap()).unwrap();
+        let mut edit = serde_json::from_slice::<Value>(
+            include_bytes!("../../mods/ultimate-crosspathing/mod.json")
+        ).unwrap()["content"][0].take();
+        edit.as_object_mut().unwrap().remove("op");
+        let spec: Generate = serde_json::from_value(edit).unwrap();
+        let count = spec.apply(&mut game).unwrap();
+        assert!(count >= 4374, "only generated {count} states");
+        let power = |id: &str| &game["power_towers"][id]["tiers"]["tiers"]["333"];
+        let beacon = power("SuperMonkeyBeacon");
+        assert_eq!(beacon["abilities"][0]["activate"][0]["lifespan"], 3.05);
+        assert_eq!(first(beacon, "/**/weapons/[name~=Third]/custom_start"), Some(&json!(3)));
+        let boost = &power("MonkeyBoostPro")["abilities"][0];
+        assert_eq!(boost["cooldown"], 60);
+        assert_eq!(boost["supports"][0]["lifespan"], 30);
+        assert_eq!(power("TechBotPrime")["attacks"], json!([]));
+        assert_eq!(power("TechBotPrime")["abilities"][0]["tech_link"]["in_radius"], true);
+        let tiers = &game["tower_tiers"];
+        let state = |id: &str, key: &str| &tiers[id]["tiers"][key];
+        let spike = state("SpikeFactory", "555");
+        let main = &spike["attacks"][0]["weapons"][0]["projectile"];
+        let storm = &spike["abilities"][0]["activate"][0]["attacks"][0]["weapons"][0]["projectile"];
+        assert_eq!(main["damage"], storm["damage"]);
+        assert_eq!(main["on_exhaust"], storm["on_exhaust"]);
+        let weapons = &state("MonkeyBuccaneer", "330")["attacks"][0]["weapons"];
+        for (index, orig) in [(4, 2), (5, 3)] {
+            assert!(weapons[index]["name"].as_str().unwrap().contains("Cannon"));
+            let base = &state("MonkeyBuccaneer", "230")["attacks"][0]["weapons"][orig];
+            assert_eq!(weapons[index]["rate"].as_f64().unwrap(), base["rate"].as_f64().unwrap() * 0.2);
+        }
+        let seek = &state("BoomerangMonkey", "503")["attacks"][0]["weapons"][0]["projectile"];
+        assert!(seek["path"].is_null() && !seek["retarget"].is_null() && seek["travel_strait"] == true);
+        let glue = &state("GlueGunner", "504")["attacks"][0];
+        assert_eq!(glue["exclude_tags"], json!([]));
+        assert_eq!(glue["weapons"][0]["projectile"]["exclude_tags"], json!([]));
+        assert_eq!(state("Bloonscrapper", "555")["abilities"][0]["loan"]["amount"], 1500.0);
+        for key in ["303", "404", "555"] {
+            let attacks = state("Bloonscrapper", key)["attacks"].as_array().unwrap();
+            assert_eq!(attacks.len(), 2, "{key}");
+            assert!(attacks.iter().all(|a| a["weapons"][0]["from_air"] == true), "{key}");
+        }
+        let scrap = state("Bloonscrapper", "555");
+        assert_eq!(first(scrap, "/abilities/**/scrap_proj/preloaded"), Some(&json!(1500.0)));
+        let scale = first(scrap, "/abilities/**/scrap_proj/max_scale").unwrap().as_f64().unwrap();
+        assert!((scale - 1.0162).abs() < 1e-6, "{scale}");
+        assert_eq!(state("BananaFarm", "532")["bank"]["collect_on_full"], true);
+        let ring = &state("TackShooter", "505")["attacks"][0]["weapons"][0];
+        assert_eq!(ring["emission"]["kind"], "Single");
+        assert_eq!(ring["projectile"]["damage"], 27.0);
+        let carrier = state("MonkeyBuccaneer", "552");
+        assert_eq!(carrier["attacks"][1]["weapons"][0]["max_subs"]["ids"], json!(["BuccaneerPlane"]));
+        assert!(carrier["attacks"][0]["weapons"].as_array().unwrap().iter().all(|w| w["emission"]["arc_off"].is_null()));
+        // Use the real simulation, including upgrade validation and ability spawning.
+        let mut data: crate::data::GameData = serde_json::from_value(game).unwrap();
+        data.upgrade_rules = Some(crate::modding::rules::UpgradeRules {
+            max_paths: 3, max_above: 3, ..Default::default()
+        });
+        let mut sim = crate::game::Game::new(data);
+        sim.cash = 1e9;
+        let def = sim.tower_defs.iter().position(|(n, _)| n == "SpikeFactory").unwrap();
+        let t = crate::game::tests_support::place_near(&mut sim, def, 300.0);
+        for path in 0..3 {
+            for _ in 0..5 {
+                assert!(sim.upgrade(t, path));
+            }
+        }
+        sim.start_round();
+        sim.towers[t].ability_cd.clear();
+        assert!(sim.activate_ability("Spike Storm"));
+        let mut coverage = [false; 10];
+        let samples: Vec<_> = (0..100).map(|i| sim.track.pos(sim.track.length() * i as f32 / 100.0)).collect();
+        for _ in 0..180 {
+            sim.step();
+            for p in &sim.projectiles {
+                if p.spec.damage >= 60.0 && !p.spec.on_exhaust.is_empty() {
+                    for (i, sample) in samples.iter().enumerate() {
+                        if (p.pos[0] - sample[0]).hypot(p.pos[1] - sample[1]) < 10.0 {
+                            coverage[i / 10] = true;
+                        }
+                    }
+                }
+            }
+        }
+        // The path includes off-map entry and exit segments. Compare against the
+        // actual target supplier, including the first and last eligible segments.
+        let mut eligible = [false; 10];
+        for set in &sim.towers[t].track_sets {
+            if set.key.contains("SpikeStorm") && let Some((points, _, _)) = &set.supply {
+                for (i, sample) in samples.iter().enumerate() {
+                    if points.iter().any(|p| (p[0] - sample[0]).hypot(p[1] - sample[1]) < 10.0) {
+                        eligible[i / 10] = true;
+                    }
+                }
+            }
+        }
+        assert!(eligible.iter().filter(|&&v| v).count() >= 8, "{eligible:?}");
+        assert!(eligible.iter().zip(coverage).all(|(&e, c)| !e || c), "{eligible:?} vs {coverage:?}");
+
+        let def = sim.tower_defs.iter().position(|(n, _)| n == "Bloonscrapper").unwrap();
+        let t = crate::game::tests_support::place_near(&mut sim, def, 450.0);
+        for path in 0..3 {
+            for _ in 0..5 {
+                assert!(sim.upgrade(t, path));
+            }
+        }
+        sim.towers[t].ability_cd.clear();
+        let before = sim.cash;
+        assert!(sim.activate_ability("ScrapT5Cash"));
+        assert_eq!(sim.cash - before, 1500.0);
+
+    }
+
     #[test]
     fn a_555_spike_factory_storms_super_mines() {
         let m: Value = serde_json::from_slice(include_bytes!("../../mods/ultimate-crosspathing/mod.json")).unwrap();

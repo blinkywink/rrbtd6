@@ -150,6 +150,7 @@
           "set"
         ],
         "new_attacks_reach_range": true,
+        "linked_emission_damage": true,
         "bitwise_and": [
           "immune",
           "cant_hit"
@@ -262,6 +263,11 @@
               "do": "set",
               "path": "/bank/auto",
               "value": true
+            },
+            {
+              "do": "set",
+              "path": "/bank/collect_on_full",
+              "value": true
             }
           ]
         },
@@ -348,11 +354,11 @@
           "actions": [
             {
               "do": "remove",
-              "path": "/**/effect_mods/[prevent=true]"
+              "path": "/**/effect_mods/[id=Glue&reset=true&tags=Moabs|Miniboss]"
             },
             {
               "do": "remove",
-              "path": "/**/exclude_tags/[=Moabs]"
+              "path": "/**/exclude_tags/[=Moabs|Bad|Boss|Bfb|Zomg]"
             },
             {
               "do": "set",
@@ -361,7 +367,7 @@
             },
             {
               "do": "set_max",
-              "path": "/**/effects/[kind=slow|dot|brittle]/lifespan"
+              "path": "/**/effects/[kind=slow|dot|pop_emit|pop_fx|destroy_emit]/lifespan"
             }
           ]
         },
@@ -465,6 +471,15 @@
               "do": "set",
               "path": "/attacks/*/turn_tower",
               "value": false
+            },
+            {
+              "do": "set",
+              "path": "/attacks/*/turn_body",
+              "value": false
+            },
+            {
+              "do": "remove",
+              "path": "/attacks/*/weapons/[aim_offset]/emission/arc_off"
             }
           ]
         },
@@ -499,6 +514,34 @@
               "do": "set",
               "path": "/tsm_theme",
               "value": "MermonkeyTrance"
+            }
+          ]
+        },
+        {
+          "towers": [
+            "Bloonscrapper"
+          ],
+          "when": [
+            0,
+            0,
+            3
+          ],
+          "actions": [
+            {
+              "do": "rebase_attack",
+              "source": "AttackModel_Attack_",
+              "target": "AttackAirUnitModel_AttackAirUnit_",
+              "base_path": 2,
+              "cross_limit": 2,
+              "copy_changed": "/**/scrapper_add/ignore"
+            },
+            {
+              "do": "rebase_attack",
+              "source": "AttackModel_MoabCloseAttack_",
+              "target": "AttackAirUnitModel_MoabCloseAttackAirUnit_",
+              "base_path": 2,
+              "cross_limit": 2,
+              "copy_changed": "/**/scrapper_add/ignore"
             }
           ]
         },
@@ -699,6 +742,91 @@
               "to": "/tsm_theme",
               "from_tier": "{0}00",
               "unless_same_in": "000"
+            },
+            {
+              "do": "set",
+              "path": "/abilities/[model=AbilityModel_ScrapCashAbility]/loan",
+              "value": {
+                "amount": 0.0,
+                "rate": 0.0
+              }
+            },
+            {
+              "do": "set_from",
+              "path": "/abilities/[model=AbilityModel_ScrapCashAbility]/loan/amount",
+              "from": "/scrapper/capacity",
+              "from_tier": "0{1}0",
+              "times": [
+                {
+                  "tier": "0{1}0",
+                  "path": "/scrapper/round_cash_value"
+                },
+                {
+                  "tier": "00{2}",
+                  "path": "/scrapper/capacity"
+                }
+              ],
+              "divide": [
+                {
+                  "tier": "000",
+                  "path": "/scrapper/capacity"
+                }
+              ]
+            },
+            {
+              "do": "set_from",
+              "path": "/abilities/**/scrap_proj/preloaded",
+              "from": "/scrapper/capacity",
+              "from_tier": "0{1}0",
+              "times": [
+                {
+                  "tier": "0{1}0",
+                  "path": "/scrapper/round_cash_value"
+                },
+                {
+                  "tier": "00{2}",
+                  "path": "/scrapper/capacity"
+                }
+              ],
+              "divide": [
+                {
+                  "tier": "000",
+                  "path": "/scrapper/capacity"
+                }
+              ]
+            },
+            {
+              "do": "set_from",
+              "path": "/abilities/**/scrap_proj/max_scale",
+              "from": "/abilities/**/scrap_proj/max_scale",
+              "from_tier": "0{1}0",
+              "add": -1
+            },
+            {
+              "do": "set_from",
+              "path": "/abilities/**/scrap_proj/max_scale",
+              "from": "/abilities/**/scrap_proj/max_scale",
+              "times": [
+                {
+                  "tier": "{0}00",
+                  "path": "/scrapper/capacity"
+                },
+                {
+                  "tier": "00{2}",
+                  "path": "/scrapper/capacity"
+                }
+              ],
+              "divide": [
+                {
+                  "tier": "000",
+                  "path": "/scrapper/capacity"
+                },
+                {
+                  "tier": "0{1}0",
+                  "path": "/scrapper/capacity"
+                }
+              ],
+              "add": 1
             }
           ]
         },
@@ -779,7 +907,97 @@
               "to": "/tsm_theme",
               "from_tier": "{0}00",
               "unless_same_in": "000"
+            },
+            {
+              "do": "set",
+              "path": "/abilities/[model=AbilityModel_ScrapCashAbility]/loan",
+              "value": {
+                "amount": 0.0,
+                "rate": 0.0
+              }
+            },
+            {
+              "do": "set_from",
+              "path": "/abilities/[model=AbilityModel_ScrapCashAbility]/loan/amount",
+              "from": "/scrapper/capacity",
+              "from_tier": "0{1}0",
+              "times": [
+                {
+                  "tier": "0{1}0",
+                  "path": "/scrapper/round_cash_value"
+                },
+                {
+                  "tier": "00{2}",
+                  "path": "/scrapper/capacity"
+                }
+              ],
+              "divide": [
+                {
+                  "tier": "000",
+                  "path": "/scrapper/capacity"
+                }
+              ]
+            },
+            {
+              "do": "set_from",
+              "path": "/abilities/**/scrap_proj/preloaded",
+              "from": "/scrapper/capacity",
+              "from_tier": "0{1}0",
+              "times": [
+                {
+                  "tier": "0{1}0",
+                  "path": "/scrapper/round_cash_value"
+                },
+                {
+                  "tier": "00{2}",
+                  "path": "/scrapper/capacity"
+                }
+              ],
+              "divide": [
+                {
+                  "tier": "000",
+                  "path": "/scrapper/capacity"
+                }
+              ]
+            },
+            {
+              "do": "set_from",
+              "path": "/abilities/**/scrap_proj/max_scale",
+              "from": "/abilities/**/scrap_proj/max_scale",
+              "from_tier": "0{1}0",
+              "add": -1
+            },
+            {
+              "do": "set_from",
+              "path": "/abilities/**/scrap_proj/max_scale",
+              "from": "/abilities/**/scrap_proj/max_scale",
+              "times": [
+                {
+                  "tier": "{0}00",
+                  "path": "/scrapper/capacity"
+                },
+                {
+                  "tier": "00{2}",
+                  "path": "/scrapper/capacity"
+                }
+              ],
+              "divide": [
+                {
+                  "tier": "000",
+                  "path": "/scrapper/capacity"
+                },
+                {
+                  "tier": "0{1}0",
+                  "path": "/scrapper/capacity"
+                }
+              ],
+              "add": 1
             }
+          ],
+          "below": [
+            3,
+            6,
+            6
           ]
         },
         {

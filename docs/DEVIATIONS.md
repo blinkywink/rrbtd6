@@ -808,7 +808,7 @@ claimed from the single final capture (concurrent asset work affects timings).
 - `mods/ultimate-crosspathing` is RustTD6's version of doombubbles' Ultimate Crosspathing for
   BTD6: up to 5-5-5 with a Max Tiers setting (7 to 15, default 15), Powers Pro towers capped at 9
   upgrades and the Beast Handler kept to two paths. It ships in the repo but isn't installed by
-  default. A generated state shows the model of the closest existing state, and upgrade prices
+  default. A generated state inherits its left parent's model, and upgrade prices
   and paragons are as in the base game. The BTD6 mod's path-priority table and merge rules are
   copied as data; the original builds new states by deep-merging the game's own models, which
   this follows on RustTD6's tower data.
@@ -827,12 +827,33 @@ claimed from the single final capture (concurrent asset work affects timings).
   Mermonkey's trance picker, Bloonscrapper top path shredding and its scrap mode (held bloons when
   another path is 3+, the mod's default), Super Monkey Beacon lengths and strike delays, Monkey
   Boost Pro cooldown and lengths, and Tech Bot Prime's NEUR0.MAP and Drone Ambush. Banana Salvage
-  auto-collect now sits on the bottom path's tier 2 (it was on the middle path). Guessed without
-  the game data, and listed in docs/dev/TO_TEST.md: which glue filters and effects RustTD6's
-  flattened data mixes, the Destroyer cannons' weapon places, the Reverberation tier, and how a
-  seeking projectile moves once its path is gone. Not needed here: Elite Sniper's support removal
-  (RustTD6 has no such support) and range links (a range link list merges whole). Not done: the
-  Bloonscrapper's air-unit rebuild and its scrap-to-cash ability swap, the carrier's emission
-  angles and plane filters, the Bank's runtime collect-when-full patch, the Ring of Fire emission
-  case, display text overrides, and "Create...On" behaviours matched by type. Flags flattened
-  from a behaviour's presence merge as changed values rather than being added like behaviours.
+  auto-collect now sits on the bottom path's tier 2.
+- Windows data audit against [upstream ff0f451](https://github.com/doombubbles/ultimate-crosspathing/tree/ff0f451).
+  A qualified state name used to stop the merge at its root. Parent states now merge even
+  when their names differ. Nested list items still use their own identities. The priority
+  table agrees with Towers.cs. Generation includes the separate Powers Pro tables.
+  On this extract the mod generates 4,104 regular states and 270 power states.
+- Ring of Fire keeps a linked projectile's emission and converts extra shots to damage.
+  Destroyer slots 4 and 5 (zero-based) are the two cannons, including their arc variants.
+  Their interval is divided by five **after** merging, so 3-3-0 uses 2-3-0 as its reference.
+  Carrier weapons use display facing with the extracted aim offsets. The plane spawner and its
+  three-plane filter already agree on BuccaneerPlane at both carrier tiers.
+- MOAB Glue clears the extracted tag exclusions and synchronizes slow and attached effect
+  durations. The export drops modifier names, so unnamed modifiers are identified by tag,
+  reset flag and effect ID. The 5-0-3 Boomerang has straight travel and retargeting without
+  a follow path. Storm Tremors and Reverberation are top upgrades 2 and 3 (zero-based
+  PowerProUpgradeModel tiers 1 and 2).
+- Bloonscrapper alternate attacks use the bottom path's weapon, replay the other vanilla
+  crosspaths, then apply later matching weapon and filter changes. A missing alternate
+  uses the next available firing template. Holding mode preloads scrap projectiles and
+  gives the cash ability a zero-recovery loan like Monkey-Nomics. The extracted cash
+  multiplier is 1. Generated auto banks collect on reaching capacity during production
+  and deposits. Existing vanilla states retain their ordinary collection timing.
+- **Remaining differences and limits.** RustTD6 stores flattened effects and flags. It
+  cannot distinguish every upstream behavior name, type, display reference or ordering
+  (including Create...On models). Attack display overrides, display text, runtime
+  target-provider rebuilding and exact carrier angles remain unverified. There is no
+  Elite Sniper target-supplier support to remove. Powers and Bloonscrapper use the
+  upstream default settings. The alternate scrap-mode switch is unavailable. The real
+  mod's generated Unity models were not available for a field-by-field comparison.
+  See docs/dev/TO_TEST.md for checks still needed.

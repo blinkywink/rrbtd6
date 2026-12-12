@@ -34,6 +34,8 @@ Message the other session before editing its files.
 
 ## Status (2026-12-02)
 
+- Ultimate Crosspathing Windows audit against ff0f451 fixed root name matching and Powers Pro generation. Run the ignored extracted_crosspath_states test. Remaining checks are in TO_TEST.md.
+
 - **TYPE sets (2026-12-10):** pending/types_t17 347/385, types_t20 346/385, types_t22 341/385 after P-WINDGROW / P-TAGSANY (data: tools/rec/patch_tags_any.py) / P-ACTOWN; types_t42 142 -> 215/286 after P-EMITABS / P-HITREGROWN / P-BIRDGROW; leads in research/sim/open-issues.md "TYPE SETS".
 - **BAD set (2026-12-09):** pending/bad 69/112 after P-ZONEBAD / P-GALVBAD / P-STATEBAD (BadImmunity filters zone slows, Galvanized stun, a shot's own state mutator), then P-SWITCHACTIVE / P-CANCELNOTARGET / P-EXHAUSTPASS (2026-12-10; wizard_050, mermonkey_050, tack_paragon now diverge much later); remaining 18 are tower one-offs, leads in research/sim/open-issues.md "BAD SET".
 - **0.845 (2026-12-10):** hosted data data-ad2628689a45 (game_data 32). BAD / boss immunity audit (P-WINDBAD ... P-FILTERBADIMM, P-ZONEBAD, P-GALVBAD), new coverage sets `bad` (70/112) and `types_t*` (bloon-type rounds, ~350/385 early, 215-224/286 later), all-rounds map runs (full140) queued. Map mechanics complete (gizmos, trains, statue, buy UI; map 132/135), Churchill/Brickell/Rosalia, Jungle's Bounty, Castle Revenge 9 paths, Dreadbloon (partial). Full Mac regression 5297/6130 sets incl. type rounds; no set dropped.

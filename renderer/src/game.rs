@@ -20281,6 +20281,9 @@ impl Game {
         let pos = tw.pos;
         // (Its text effect: "+$" + the amount at the tower.)
         self.cash_pops.push((pos, v as f64));
+        if self.towers[t].bank >= cap && self.tier(t).and_then(|tr| tr.bank.as_ref()).is_some_and(|b| b.auto && b.collect_on_full) {
+            self.collect_bank(t);
+        }
     }
 
     pub fn collect_bank(&mut self, t: usize) {
@@ -29002,6 +29005,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     let nc = tw.bank + v;
                                     tw.bank = if nc < bank.capacity { nc } else { bank.capacity };
                                     tw.bank_from += v;
+                                    if bank.collect_on_full && bank.auto && tw.bank >= bank.capacity {
+                                        self.collect_bank(t);
+                                    }
                                 }
                                 break 'shot;
                             }

@@ -564,35 +564,42 @@ claimed from the single final capture (concurrent asset work affects timings).
 - [ ] Monkey Village 0-0-5 (Monkey-Opolis): with no Banana Farm in the Village's range the upgrade shows "Requires Banana Farm" and can't be bought. With farms in range it costs $5,000 per farm (before discounts). Buying it removes those farms (no refund) and its crates pay more the more the farms were worth.
 - [ ] Monkey Village buff icons: two Villages near a tower show each buff icon once, with no "x2".
 
-## Ultimate Crosspathing mod (Claude, 2026-12-11)
-- [ ] Copy `mods/ultimate-crosspathing` into the Mods folder, Reload Mods, switch it on, start a new game. A Dart Monkey can go 4-3-3, then 5-5-5; each step's look matches the nearest normal upgrade, and it keeps attacking.
-- [ ] A few others at 5-5-5 (Bomb Shooter, Dartling Gunner, Wizard, Druid, Engineer): they place, fire and don't crash; their attacks hit at the tower's range.
-- [ ] Set Max Tiers to 7 in the mod's settings, restart: the eighth upgrade can't be bought. Back to 15 after Reset to Defaults.
-- [ ] Beast Handler still stops at two paths; Powers Pro towers stop at 9 upgrades.
-- [ ] Switch the mod off and restart: the usual 5-2-0 limit is back.
-- [ ] Co-op: the host enables it in the room; a guest is asked to allow it, then both can buy 5-5-5 and see the same states.
+## Ultimate Crosspathing (Windows data audit)
 
-## Ultimate Crosspathing faithful merge (Claude, 2026-12-12)
-- [ ] Spike Factory 5-5-5: Spike Storm (and Carpet of Spikes) throws Super Mines all along the track, and they explode like the tower's own mines.
-- [ ] Spike Factory 1-5-0 and 3-4-0: the storm throws that tower's own spikes (hot spikes at 3-4-0), not plain ones.
-- [ ] Dartling Gunner 4-x-5 or 5-x-4: only one beam attack fires (no doubled beam), and 4-x-x beams are thin.
-- [ ] Super Monkey 4-x-x with other paths (Sun Temple 4-2-5): the temple doesn't turn toward targets.
-- [ ] Monkey Buccaneer x-x-2+ crosspaths (e.g. 5-5-2): every attack, the planes too, hits camo.
-- [ ] Monkey Sub 2-5-5: every attack uses shared range (hits bloons another tower sees).
-- [ ] Banana Farm 5-3-2 and 3-5-2 (Monkey Bank with Banana Salvage): the bank pays its money out by itself, as a 0-3-2 does.
-- [ ] Sniper Monkey x-x-4+ crosspath: Supply Drop drops once per use. Bomb Shooter x-x-5 crosspath: Bomb Blitz fires once.
-- [ ] Ice Monkey 5-5-5: the slow zone reaches just past the tower's range circle.
-- [ ] A few 5-5-5s with two-path abilities (Super Monkey, Alchemist, Engineer): both abilities show and work.
-- [ ] Banana Farm 5-5-5, 5-3-0 and 5-0-3 (Monkey Bank or Marketplace with another path): no bananas to pick up; the cash goes straight in (to the bank where there is one). GUESS: the fix clears the banana's pickup and arrive-at-spot parts.
-- [ ] Glue Gunner 5-5-5 and 5-0-3 (MOAB Glue with another path): its glue sticks to MOABs and every glue effect lasts as long as its longest one. GUESS: RustTD6's data mixes the MOAB filter in with other tag filters, so check that 5-x-3 still hits what a 0-0-3 does and nothing it shouldn't.
-- [ ] Bomb Shooter 5-3-x and 3-3-x (MOAB Mauler with Cluster Bombs): the cluster explosions do the Mauler's extra MOAB and Ceramic damage.
-- [ ] Monkey Buccaneer 3-3-x (Destroyer with Cannon Ship): the cannons fire at a fifth of the 0-3-0's interval. GUESS: the real mod picks the attack's 5th and 6th weapons by place; check they are the cannons and not the darts.
-- [ ] Monkey Buccaneer 4-x-x (Aircraft Carrier): the ship doesn't turn to aim. 4-4-x: the Monkey Pirates hook ability still works without turning. Not done: the carrier's emission angles and plane sub-tower filters (need the game data).
-- [ ] Darts or boomerangs that seek (retarget on contact) merged with a path-following projectile: they fly straight and seek, rather than following the path shape. GUESS on how RustTD6 moves them after.
-- [ ] Mermonkey 5-x-4 and x-5-4 (Symphonic Resonance with another path): the upgrade menu shows the trance target picker, as a 0-0-4 does.
-- [ ] Bloonscrapper 4-0-5 and 5-x-x with middle below 3: MOABs block, and shredding time matches that top path tier's vanilla tower.
-- [ ] Bloonscrapper 0-3-3 to 5-5-5 (middle 3+ with another path 3+): it holds bloons like the other path, with capacity scaled by its bottom path. GUESS: the real mod also turns the scrap abilities into an IMF-style cash payout and preloads scrap projectiles; that part is not done. Bloonscrapper 2-5-2: it collects scrap like a 0-5-0.
-- [ ] Super Monkey Beacon (Powers Pro) crosspaths: the beacon attack lasts 2.05 s with Storm Tremors and 3.05 s with Reverberation, 0 otherwise, and its follow-up and third strikes wait 2 and 3 s first. GUESS: Reverberation taken to be the top path's tier 3 (Storm Tremors is its tier 2).
-- [ ] Monkey Boost Pro crosspaths: with Resistance the boost recharges in 60 s, and it lasts 15 s, 20 s with High Reps, 30 s with No Quit.
-- [ ] Tech Bot Prime crosspaths: NEUR0.MAP activates linked towers in its radius; with Drone Ambush Network the bot has no own attack and no separate Ambush Tech ability.
-- [ ] Look of new states: a 5-5-5 looks like the vanilla state its higher-priority parent line comes from (as in the BTD6 mod), not simply the nearest lower state.
+Run `cargo test -p btd6-game extracted_crosspath_states -- --ignored` with local game
+data. The test checks generated models, purchases 15 upgrades, activates Spike Storm,
+compares explosive mine coverage with the track supplier and activates ScrapT5Cash.
+Rendered checks used the game's autotest mode and isolated settings. Gallery cases
+exercise the selected state directly. They do not test purchases or the upgrade menu.
+
+- [x] Bought Spike Factory 5-5-5 and activated Spike Storm during round 55. Mines covered
+  the visible track and all eligible tenths of the simulation path. The first and last
+  tenths are outside the supplier's points on this map.
+- [x] With Max Tiers 7, Dart stopped at 5-2-0. With mods off it also stopped at 5-2-0.
+  With defaults Beast Handler stopped at 0-5-5 and all five Powers Pro reached 3-3-3.
+- [x] Rendered Dart 4-3-3 and 5-5-5, Bomb, Dartling, Wizard, Druid, Engineer, Ice,
+  Alchemist, Super Monkey and Glue at 5-5-5, and Tack 5-0-5 without a crash.
+- [x] On Spice Islands, rendered Buccaneer 3-3-0, 4-4-0, 5-5-2 and Sub 2-5-5.
+  Both takedowns activated and carrier planes spawned.
+- [x] Two rendered clients loaded the room manifest and matched at frame 180 after
+  placing, upgrading, fighting and selling. The fixture upgrades Dart to 1-0-0.
+- [ ] Repeat a 5-5-5 purchase on both clients and verify the guest approval screen.
+- [ ] Use the Mods UI to reset Max Tiers to 15. Verify new states' looks follow their
+  left parent chain and check costs and upgrade icons at each purchase.
+- [ ] Compare Storm explosions against ordinary Super Mines. Check hot spikes at
+  3-4-0 and the 1-5-0 storm. Both lower states rendered and Spike Storm activated.
+- [ ] Count beams and check width on Dartling 4-0-5 and 5-0-4. Check Temple 4-2-5
+  facing and both ability buttons on 5-5-5 Super Monkey, Alchemist and Engineer.
+- [ ] Verify carrier broadside angles, plane camo and Sub shared vision against camo
+  targets outside its own range. Check Mermonkey 5-0-4 and 0-5-4 trance picker.
+- [ ] Check bank payouts precisely at capacity on 5-3-2 and 3-5-2, and direct cash
+  without pickups on Farm 5-5-5, 5-3-0 and 5-0-3.
+- [ ] Count Supply Drop crates and Bomb Blitz triggers. Check Ice radius at range + 5.
+- [ ] Measure 5-5-5 and 5-0-3 Glue slow durations on MOABs and verify Boss and BAD
+  immunities. Check Mauler damage on cluster explosions at 5-3-5 and 3-3-5.
+- [ ] Compare 3-3-0 cannon intervals with 2-3-0 divided by five. Trace seeking
+  Boomerang 5-0-3 in flight after removing FollowPath.
+- [ ] Check 4-0-5 shredding, 0-3-3 and 5-5-5 held bloons, 2-5-2 scrap collection
+  and the preloaded projectile's impact. The 5-5-5 cash ability paid 1,500 in simulation.
+- [ ] Time Beacon follow-up and third strikes at 2 and 3 seconds and Boost durations
+  at 15, 20 and 30 seconds. Check Tech Bot radius links and drone behavior.

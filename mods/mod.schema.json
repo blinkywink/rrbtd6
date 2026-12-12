@@ -783,6 +783,7 @@
                       "pattern": "^\\S+$"
                     }
                   },
+                  "linked_emission_damage": { "type": "boolean" },
                   "new_attacks_reach_range": {
                     "type": "boolean",
                     "description": "With the merged range above the right state's, every attack (abilities' too) gets at least the merged range."
@@ -1095,6 +1096,19 @@
                               "by": {
                                 "type": "number"
                               }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["do", "source", "target", "base_path", "cross_limit"],
+                            "properties": {
+                              "do": { "const": "rebase_attack" },
+                              "source": { "type": "string", "minLength": 1, "maxLength": 64 },
+                              "target": { "type": "string", "minLength": 1, "maxLength": 64 },
+                              "base_path": { "type": "integer", "minimum": 0, "maximum": 2 },
+                              "copy_changed": { "type": "string" },
+                              "cross_limit": { "type": "integer", "minimum": 0, "maximum": 5 }
                             }
                           },
                           {

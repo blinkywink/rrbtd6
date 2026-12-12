@@ -126,10 +126,12 @@ other's numbers are added on top.
     Other flags and strings take right's value only when left still has the ancestor's.
   - `shared_abilities: ["Super Monkey Beacon","Monkey Boost Pro"]`: abilities whose names both
     start with one of these are the same ability.
+  - `linked_emission_damage` (default false) keeps a radius-linked projectile's left emission when kinds differ and scales damage by the right shot count divided by the ancestor count, rounded to nearest even.
   - `left_state_fields: ["portrait","tsm_theme","set"]`: copied whole from the left state.
   - `new_attacks_reach_range: true`: with the merged range above the right state's, every attack
     (abilities' too) gets at least the merged range.
   - `attacks_reach_tower_range: true`: the state's own attacks get at least its range.
+- Generation includes tier tables under `power_towers`. A bank with `auto` and `collect_on_full` enabled collects on deposits and production as well as at round end.
 - `fixes`: changes made to the new states once every state is made (as the BTD6 mod runs its
   post-merge fixes when the made towers load, so states are merged from unfixed parents), as
   `{towers?, when?, below?, actions}`. `when: [0,4,0]` applies it only to states with at least
@@ -154,6 +156,11 @@ other's numbers are added on top.
   - `{"do":"remove","path"}` takes out what the last part picks (a field, list parts).
   - `{"do":"set_max","path"}` sets every number at the path to the largest of them.
   - `{"do":"scale","path","by"}` multiplies every number at the path.
+  - `rebase_attack` replaces a named `source` attack with its `target` variant from
+    `base_path` (0-2). It replays vanilla crosspaths through `cross_limit`, then applies
+    higher-tier weapon changes for matching names and updates attack filters.
+    `copy_changed` optionally propagates a changed weapon field at a selector.
+    If the variant first appears later, its firing geometry is used with the source weapon.
   - `{"do":"gather","from":[...],"to"}` sets each value at `to` to a list of the first value at
     each `from` path.
 

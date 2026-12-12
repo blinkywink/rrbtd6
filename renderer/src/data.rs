@@ -4353,6 +4353,9 @@ pub struct Cash {
 pub struct Bank {
     pub capacity: f32,
     pub interest: f32,
+    /// Mods can also trigger auto-collection during deposits and production.
+    #[serde(default)]
+    pub collect_on_full: bool,
     pub auto: bool,
     /// BankDepositsModel.depositPercent (Monkey Knowledge), if the bank takes deposits.
     #[serde(default)]
