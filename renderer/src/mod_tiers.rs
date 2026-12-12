@@ -13,9 +13,11 @@
 //!   property sets keep what both pop, `keep` fields keep left's. Lists match each left part with
 //!   right's first same part (ModelsAreTheSame), right's unmatched parts added; parts that aren't
 //!   the same keep left's, but for emissions (more shots) and projectiles (a shallow merge).
-//! - Then each new state's `fixes` (the BTD6 mod's PostMergeFixes, as mod data) run.
-//! - Each new state looks like the closest existing state below it, highest priority path first
-//!   (`look_like` in the tower's tiers; main.rs overlay_mod_visuals).
+//! - Once every state is made, each new state's `fixes` (the BTD6 mod's PostMergeFixes, as mod
+//!   data) run, as the BTD6 mod runs them when its made towers load: parents merge unfixed.
+//! - Each new state looks like the existing state its left parents come from, since the BTD6
+//!   mod's merge starts from a copy of left (`look_like` in the tower's tiers; main.rs
+//!   overlay_mod_visuals).
 //!
 //! Nothing here runs unless an enabled mod asks for it; existing states are never replaced.
 
@@ -61,20 +63,28 @@ pub struct Fix {
     /// path's tier 4 upgrade). Every new state when not given.
     #[serde(default)]
     pub when: [u8; 3],
+    /// Each path's tier must be below this ([6, 3, 6]: a middle path below tier 3). No limit when
+    /// not given.
+    #[serde(default = "no_limit", skip_serializing_if = "is_no_limit")]
+    pub below: [u8; 3],
     /// What it does, in order.
     pub actions: Vec<FixAction>,
 }
 
 /// One change in a fix. Paths are "/"-separated field names inside a tier state ("/range",
-/// "/attacks/0/weapons/0/projectile"); in a list, a number picks one part, `*` every part and
-/// `[name=Bomb Blitz]` the parts whose field has that value. A path that finds nothing changes
-/// nothing.
+/// "/attacks/0/weapons/0/projectile"); in a list, a number picks one part and `*` every part;
+/// `**` is the value and every object inside it; `[name=Bomb Blitz]` keeps the parts (or, after
+/// `**`, the objects) whose field has that value (`a|b`: either; a list field: any of its parts),
+/// `[field]` those that have the field, `[name~=Third]` those whose field has that text in it,
+/// `[=Moabs]` the list parts that are that value, and `&` joins tests. A path that finds nothing changes nothing.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FixAction {
-    /// Sets the value at `path` (its last field is added when missing).
+    /// Sets the value at `path` (its last field is added when missing, except under `**`).
     Set { path: String, value: Value },
-    /// Sets the value at `path` to the number at `from` x `mult` + `add`.
+    /// Sets the value at `path` to the number at `from` (in the `from_tier` state when given),
+    /// times each `times` value, divided by each `divide` value, x `mult` + `add` (cut to a whole
+    /// number when the value it replaces is one).
     SetFrom {
         path: String,
         from: String,
@@ -82,9 +92,17 @@ pub enum FixAction {
         add: f64,
         #[serde(default = "one")]
         mult: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_tier: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        times: Vec<TierValue>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        divide: Vec<TierValue>,
     },
-    /// Replaces each value at `to` with a copy of the first value at `from`, without the copy's
-    /// `remove` fields and with the replaced value's own `keep` fields.
+    /// Replaces each value at `to` with a copy of the first value at `from` (in the `from_tier`
+    /// state when given), without the copy's `remove` fields and with the replaced value's own
+    /// `keep` fields. With `unless_same_in`, nothing is copied when that state has the same value
+    /// at `from`.
     Copy {
         from: String,
         to: String,
@@ -92,6 +110,10 @@ pub enum FixAction {
         keep: Vec<String>,
         #[serde(default)]
         remove: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_tier: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unless_same_in: Option<String>,
     },
     /// In each list at `path` with more than one part whose `where` value is `equals`: those
     /// parts are taken out and the first is put back at the end.
@@ -101,6 +123,29 @@ pub enum FixAction {
         where_: String,
         equals: Value,
     },
+    /// Takes out what the path's last part picks (a field, a list part, every part, or the
+    /// parts a `[...]` filter keeps).
+    Remove { path: String },
+    /// Sets every number at `path` to the largest of them.
+    SetMax { path: String },
+    /// Multiplies every number at `path` by `by`.
+    Scale { path: String, by: f64 },
+    /// Sets each value at `to` to a list of the first value at each `from` path (those found).
+    Gather { from: Vec<String>, to: String },
+}
+
+/// A number in another state of the tower: `tier` is a `from_tier` template ("{0}00", "000").
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TierValue {
+    pub tier: String,
+    pub path: String,
+}
+fn no_limit() -> [u8; 3] {
+    [6, 6, 6]
+}
+fn is_no_limit(b: &[u8; 3]) -> bool {
+    *b == [6, 6, 6]
 }
 fn one() -> f64 {
     1.0
@@ -146,7 +191,7 @@ impl Default for MergeRules {
             keep_containing: list(&["anim", "offset", "eject", "rate"]),
             scale: list(&["rate"]),
             scale_containing: list(&["pierce", "range"]),
-            list_keys: list(&["model_name", "name", "id"]),
+            list_keys: list(&["model_name", "name", "id", "tag"]),
             left_state_fields: list(&["portrait", "tsm_theme", "set"]),
             bitwise_and: list(&["immune", "cant_hit"]),
             prefer_true: list(&["camo", "detect_camo", "ignore_blockers", "shared_range"]),
@@ -214,6 +259,9 @@ impl Generate {
             }
             if fix.when.iter().any(|&t| t > 5) {
                 return Err(at("when gives a tier from 0 to 5 for each path".into()));
+            }
+            if fix.below.iter().any(|&t| !(1..=6).contains(&t)) || (0..3).any(|p| fix.when[p] >= fix.below[p]) {
+                return Err(at("below gives a tier from 1 to 6 for each path, above when's".into()));
             }
             if fix.actions.is_empty() || fix.actions.len() > 32 {
                 return Err(at("actions lists 1 to 32 changes".into()));
@@ -343,8 +391,11 @@ pub fn triple(k: &str) -> Option<[u8; 3]> {
 }
 
 /// One tower's missing states (the BTD6 mod's GenerateTask: passes over every tier state until
-/// none is new, each new state merged and then fixed). A merge that `reads` refuses is left out, as the BTD6 mod leaves out a tower
-/// whose merge fails. Each new state's look goes in `look_like`.
+/// none is new). A merge that `reads` refuses is left out, as the BTD6 mod leaves out a tower
+/// whose merge fails. As in the BTD6 mod, whose fixes run when the made towers load, the fixes
+/// change the new states only once all are made (so states are merged from unfixed parents); a
+/// fixed state that no longer reads stays unfixed. Each new state looks like the existing state
+/// its left parents come from (the BTD6 mod's merge starts from a copy of left), in `look_like`.
 pub fn fill_tower(tt: &mut Value, priority: [u8; 3], max_total: u8, rules: &MergeRules, fixes: &[&Fix], reads: &dyn Fn(&Value) -> bool) -> usize {
     let Some(tiers) = tt.get_mut("tiers").and_then(Value::as_object_mut) else { return 0 };
     let original: Vec<[u8; 3]> = tiers.keys().filter_map(|k| triple(k)).collect();
@@ -357,6 +408,7 @@ pub fn fill_tower(tt: &mut Value, priority: [u8; 3], max_total: u8, rules: &Merg
     let three_tier = top.iter().all(|&t| t == 3);
     let rules = Compiled::new(rules);
     let mut made = Vec::new();
+    let mut left_of: BTreeMap<String, [u8; 3]> = BTreeMap::new();
     loop {
         let mut new: Vec<(String, Value)> = Vec::new();
         for a in 0..=top[0] {
@@ -370,13 +422,9 @@ pub fn fill_tower(tt: &mut Value, priority: [u8; 3], max_total: u8, rules: &Merg
                     let (l, r) = parents(priority, t, three_tier);
                     let anc = [l[0].min(r[0]), l[1].min(r[1]), l[2].min(r[2])];
                     let (Some(lv), Some(rv), Some(av)) = (tiers.get(&key(l)), tiers.get(&key(r)), tiers.get(&key(anc))) else { continue };
-                    let mut m = rules.merge_state(lv, rv, av);
-                    for fix in fixes.iter().filter(|f| (0..3).all(|p| t[p] >= f.when[p])) {
-                        for action in &fix.actions {
-                            action.apply(&mut m);
-                        }
-                    }
+                    let m = rules.merge_state(lv, rv, av);
                     if reads(&m) {
+                        left_of.insert(key(t), l);
                         new.push((key(t), m));
                     }
                 }
@@ -388,24 +436,36 @@ pub fn fill_tower(tt: &mut Value, priority: [u8; 3], max_total: u8, rules: &Merg
         made.extend(new.iter().map(|(k, _)| k.clone()));
         tiers.extend(new);
     }
+    if !fixes.is_empty() && !made.is_empty() {
+        let before = tiers.clone();
+        for k in &made {
+            let t = triple(k).unwrap();
+            let ctx = FixCtx { tiers: t, states: &before };
+            let mut s = before[k].clone();
+            for fix in fixes.iter().filter(|f| (0..3).all(|p| t[p] >= f.when[p] && t[p] < f.below[p])) {
+                for action in &fix.actions {
+                    action.apply(&mut s, &ctx);
+                }
+            }
+            if reads(&s) {
+                tiers.insert(k.clone(), s);
+            }
+        }
+    }
     if !made.is_empty() {
         if !tt.get("look_like").is_some_and(Value::is_object) {
             tt["look_like"] = Value::Object(Map::new());
         }
         let look = tt["look_like"].as_object_mut().unwrap();
         for k in &made {
-            if let Some(from) = look_like(priority, triple(k).unwrap(), &original) {
-                look.insert(k.clone(), Value::String(key(from)));
+            let mut from = left_of[k];
+            while let Some(&l) = left_of.get(&key(from)) {
+                from = l;
             }
+            look.insert(k.clone(), Value::String(key(from)));
         }
     }
     made.len()
-}
-
-/// The existing state a new one looks like: the closest below it, highest priority path first.
-pub fn look_like(priority: [u8; 3], t: [u8; 3], have: &[[u8; 3]]) -> Option<[u8; 3]> {
-    let [h, m, l] = priority.map(usize::from);
-    have.iter().filter(|s| (0..3).all(|p| s[p] <= t[p])).max_by_key(|s| (s[h], s[m], s[l])).copied()
 }
 
 /// Merge rules with names lowercased once.
@@ -546,10 +606,14 @@ impl Compiled {
                 return false;
             }
         }
-        // An emission's type is its kind.
-        if field.contains("emission") {
-            return lo.get("kind") == ro.get("kind");
+        // An emission's type is its kind, and so is any other part's with a kind.
+        if field.contains("emission") || lo.get("kind").is_some_and(Value::is_string) && ro.get("kind").is_some_and(Value::is_string) {
+            return lo.get("kind") == ro.get("kind") && (field.contains("emission") || self.same_by_keys(lo, ro));
         }
+        self.same_by_keys(lo, ro)
+    }
+    /// ModelsAreTheSame's names: the first of `list_keys` either part has.
+    fn same_by_keys(&self, lo: &Map<String, Value>, ro: &Map<String, Value>) -> bool {
         for k in &self.list_keys {
             let (lk, rk) = (lo.get(k).and_then(Value::as_str), ro.get(k).and_then(Value::as_str));
             if lk.is_some() || rk.is_some() {
@@ -683,7 +747,21 @@ enum Seg {
     Key(String),
     Index(usize),
     All,
-    Where(String, String),
+    /// `**`: this value, when it is an object, and every object inside it.
+    Deep,
+    /// `[...]`: in a list its parts that pass, on an object the object if it passes.
+    Filter(Vec<Cond>),
+}
+/// One test in a `[...]` filter.
+#[derive(Debug, PartialEq)]
+enum Cond {
+    /// `[field]`: the field is there and not null.
+    Has(String),
+    /// `[field=a|b]`: the field (or, with no field, the value itself) is one of these; a list
+    /// field passes when any of its parts is.
+    Is(Option<String>, Vec<String>),
+    /// `[field~=text]`: the field is a string with that text in it.
+    Contains(String, String),
 }
 fn parse_path(p: &str) -> Result<Vec<Seg>, String> {
     let Some(rest) = p.strip_prefix('/') else { return Err(format!("path {p:?} must start with /")) };
@@ -699,9 +777,20 @@ fn parse_path(p: &str) -> Result<Vec<Seg>, String> {
                 Err(format!("path {p:?} has an empty part"))
             } else if s == "*" {
                 Ok(Seg::All)
+            } else if s == "**" {
+                Ok(Seg::Deep)
             } else if let Some(inner) = s.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                let (k, v) = inner.split_once('=').ok_or_else(|| format!("path {p:?}: {s} must be [field=value]"))?;
-                Ok(Seg::Where(k.to_string(), v.to_string()))
+                let bad = || format!("path {p:?}: {s} must be [field], [field=value], [field~=text], [=value] or several joined by &");
+                inner
+                    .split('&')
+                    .map(|c| match c.split_once('=') {
+                        Some((k, v)) if k.ends_with('~') && k.len() > 1 && !v.is_empty() => Ok(Cond::Contains(k.trim_end_matches('~').to_string(), v.to_string())),
+                        Some((k, v)) if !v.is_empty() && !k.ends_with('~') => Ok(Cond::Is((!k.is_empty()).then(|| k.to_string()), v.split('|').map(str::to_string).collect())),
+                        None if !c.is_empty() => Ok(Cond::Has(c.to_string())),
+                        _ => Err(bad()),
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(Seg::Filter)
             } else if let Ok(i) = s.parse::<usize>() {
                 Ok(Seg::Index(i))
             } else {
@@ -713,14 +802,26 @@ fn parse_path(p: &str) -> Result<Vec<Seg>, String> {
 fn path(p: &str) -> Vec<Seg> {
     parse_path(p).unwrap_or_default()
 }
-fn matches_where(v: &Value, k: &str, want: &str) -> bool {
-    match v.get(k) {
-        Some(Value::String(s)) => s == want,
-        Some(other) => other.to_string() == want,
-        None => false,
+fn is_one_of(v: &Value, wants: &[String]) -> bool {
+    match v {
+        Value::String(s) => wants.iter().any(|w| w == s),
+        Value::Array(a) => a.iter().any(|x| is_one_of(x, wants)),
+        Value::Null => false,
+        other => {
+            let s = other.to_string();
+            wants.iter().any(|w| *w == s || w.parse::<f64>().ok().zip(other.as_f64()).is_some_and(|(a, b)| a == b))
+        }
     }
 }
-/// The values at a path.
+fn passes(v: &Value, conds: &[Cond]) -> bool {
+    conds.iter().all(|c| match c {
+        Cond::Has(k) => v.get(k).is_some_and(|x| !x.is_null()),
+        Cond::Is(Some(k), wants) => v.get(k).is_some_and(|x| is_one_of(x, wants)),
+        Cond::Is(None, wants) => is_one_of(v, wants),
+        Cond::Contains(k, text) => v.get(k).and_then(Value::as_str).is_some_and(|s| s.contains(text.as_str())),
+    })
+}
+/// The values at a path, in order (outer parts before the parts inside them).
 fn select<'a>(v: &'a Value, segs: &[Seg], out: &mut Vec<&'a Value>) {
     let Some((s, rest)) = segs.split_first() else {
         out.push(v);
@@ -731,11 +832,23 @@ fn select<'a>(v: &'a Value, segs: &[Seg], out: &mut Vec<&'a Value>) {
         (Seg::Index(i), Value::Object(o)) => o.get(&i.to_string()).into_iter().for_each(|c| select(c, rest, out)),
         (Seg::Index(i), Value::Array(a)) => a.get(*i).into_iter().for_each(|c| select(c, rest, out)),
         (Seg::All, Value::Array(a)) => a.iter().for_each(|c| select(c, rest, out)),
-        (Seg::Where(k, want), Value::Array(a)) => a.iter().filter(|c| matches_where(c, k, want)).for_each(|c| select(c, rest, out)),
+        (Seg::Filter(c), Value::Array(a)) => a.iter().filter(|x| passes(x, c)).for_each(|x| select(x, rest, out)),
+        (Seg::Filter(c), Value::Object(_)) if passes(v, c) => select(v, rest, out),
+        (Seg::Deep, _) => {
+            if v.is_object() {
+                select(v, rest, out);
+            }
+            match v {
+                Value::Object(o) => o.values().for_each(|c| select(c, segs, out)),
+                Value::Array(a) => a.iter().for_each(|c| select(c, segs, out)),
+                _ => {}
+            }
+        }
         _ => {}
     }
 }
-/// Calls `f` on each value at a path (`create`: the last part may be a field to add).
+/// Calls `f` on each value at a path (`create`: the last part may be a field to add). Under `**`
+/// the parts inside an object are visited before it.
 fn visit_mut(v: &mut Value, segs: &[Seg], create: bool, f: &mut dyn FnMut(&mut Value)) {
     let Some((s, rest)) = segs.split_first() else {
         f(v);
@@ -761,10 +874,50 @@ fn visit_mut(v: &mut Value, segs: &[Seg], create: bool, f: &mut dyn FnMut(&mut V
             }
         }
         (Seg::All, Value::Array(a)) => a.iter_mut().for_each(|c| visit_mut(c, rest, create, f)),
-        (Seg::Where(k, want), Value::Array(a)) => a.iter_mut().filter(|c| matches_where(c, k, want)).for_each(|c| visit_mut(c, rest, create, f)),
+        (Seg::Filter(c), Value::Array(a)) => a.iter_mut().filter(|x| passes(x, c)).for_each(|x| visit_mut(x, rest, create, f)),
+        (Seg::Filter(c), v @ Value::Object(_)) => {
+            if passes(v, c) {
+                visit_mut(v, rest, create, f);
+            }
+        }
+        (Seg::Deep, v) => {
+            match v {
+                Value::Object(o) => o.values_mut().for_each(|c| visit_mut(c, segs, create, f)),
+                Value::Array(a) => a.iter_mut().for_each(|c| visit_mut(c, segs, create, f)),
+                _ => {}
+            }
+            if v.is_object() {
+                visit_mut(v, rest, create, f);
+            }
+        }
         _ => {}
     }
 }
+
+/// Where a fix runs: the state's tiers and every state of its tower before any fix.
+pub struct FixCtx<'a> {
+    pub tiers: [u8; 3],
+    pub states: &'a Map<String, Value>,
+}
+impl FixCtx<'_> {
+    /// A `from_tier` template ("{0}00": this state's top path tier, the others 0).
+    fn state(&self, template: &str) -> Option<&Value> {
+        self.states.get(&fill_tier(template, self.tiers)?)
+    }
+}
+fn fill_tier(template: &str, t: [u8; 3]) -> Option<String> {
+    let k = template.replace("{0}", &t[0].to_string()).replace("{1}", &t[1].to_string()).replace("{2}", &t[2].to_string());
+    triple(&k).filter(|x| x.iter().all(|&p| p <= 5)).map(|_| k)
+}
+fn first<'a>(v: &'a Value, p: &str) -> Option<&'a Value> {
+    let mut found = Vec::new();
+    select(v, &path(p), &mut found);
+    found.first().copied()
+}
+fn creates(p: &str) -> bool {
+    !path(p).contains(&Seg::Deep)
+}
+
 impl FixAction {
     fn validate(&self) -> Result<(), String> {
         let fields = |l: &Vec<String>| {
@@ -774,18 +927,35 @@ impl FixAction {
                 Ok(())
             }
         };
-        match self {
-            FixAction::Set { path, .. } => parse_path(path).map(drop),
-            FixAction::SetFrom { path, from, add, mult } => {
-                if !add.is_finite() || !mult.is_finite() {
-                    return Err("set_from's add and mult must be numbers".into());
-                }
-                parse_path(path)?;
-                parse_path(from).map(drop)
+        let tier = |t: &Option<String>| match t {
+            Some(t) if fill_tier(t, [0, 0, 0]).is_none() || t.len() > 16 => {
+                Err(format!("tier {t:?} must be three tiers, each a digit or {{0}}, {{1}} or {{2}} (this state's tier in that path)"))
             }
-            FixAction::Copy { from, to, keep, remove } => {
+            _ => Ok(()),
+        };
+        let finite = |x: f64, what: &str| if x.is_finite() { Ok(()) } else { Err(format!("{what} must be a number")) };
+        match self {
+            FixAction::Set { path, .. } | FixAction::SetMax { path } => parse_path(path).map(drop),
+            FixAction::SetFrom { path, from, add, mult, from_tier, times, divide } => {
+                finite(*add, "set_from's add")?;
+                finite(*mult, "set_from's mult")?;
+                parse_path(path)?;
+                parse_path(from)?;
+                tier(from_tier)?;
+                for r in times.iter().chain(divide) {
+                    tier(&Some(r.tier.clone()))?;
+                    parse_path(&r.path)?;
+                }
+                if times.len() + divide.len() > 8 {
+                    return Err("set_from takes at most 8 times and divide values".into());
+                }
+                Ok(())
+            }
+            FixAction::Copy { from, to, keep, remove, from_tier, unless_same_in } => {
                 parse_path(from)?;
                 parse_path(to)?;
+                tier(from_tier)?;
+                tier(unless_same_in)?;
                 fields(keep)?;
                 fields(remove)
             }
@@ -793,22 +963,63 @@ impl FixAction {
                 parse_path(path)?;
                 parse_path(where_).map(drop)
             }
+            FixAction::Remove { path } => match parse_path(path)?.last() {
+                None | Some(Seg::Deep) => Err(format!("remove's path {path:?} must end in a field, a number, * or a [...] filter")),
+                _ => Ok(()),
+            },
+            FixAction::Scale { path, by } => {
+                finite(*by, "scale's by")?;
+                parse_path(path).map(drop)
+            }
+            FixAction::Gather { from, to } => {
+                if from.is_empty() || from.len() > 16 {
+                    return Err("gather takes 1 to 16 from paths".into());
+                }
+                for f in from {
+                    parse_path(f)?;
+                }
+                parse_path(to).map(drop)
+            }
         }
     }
-    fn apply(&self, state: &mut Value) {
+    fn apply(&self, state: &mut Value, ctx: &FixCtx) {
         match self {
-            FixAction::Set { path: p, value } => visit_mut(state, &path(p), true, &mut |v| *v = value.clone()),
-            FixAction::SetFrom { path: p, from, add, mult } => {
-                let mut found = Vec::new();
-                select(state, &path(from), &mut found);
-                let Some(x) = found.first().and_then(|v| v.as_f64()) else { return };
+            FixAction::Set { path: p, value } => visit_mut(state, &path(p), creates(p), &mut |v| *v = value.clone()),
+            FixAction::SetFrom { path: p, from, add, mult, from_tier, times, divide } => {
+                let src = match from_tier {
+                    Some(t) => ctx.state(t),
+                    None => Some(&*state),
+                };
+                let Some(mut x) = src.and_then(|s| first(s, from)).and_then(Value::as_f64) else { return };
+                for (r, div) in times.iter().map(|r| (r, false)).chain(divide.iter().map(|r| (r, true))) {
+                    let Some(y) = ctx.state(&r.tier).and_then(|s| first(s, &r.path)).and_then(Value::as_f64) else { return };
+                    if div {
+                        if y == 0.0 {
+                            return;
+                        }
+                        x /= y;
+                    } else {
+                        x *= y;
+                    }
+                }
                 let to = x * mult + add;
-                visit_mut(state, &path(p), true, &mut |v| *v = num(to, v.is_i64() || v.is_u64()));
+                // (A whole-number field keeps whole numbers, cut toward 0 as C#'s int sums are.)
+                visit_mut(state, &path(p), creates(p), &mut |v| {
+                    let int = v.is_i64() || v.is_u64();
+                    *v = num(if int { to.trunc() } else { to }, int);
+                });
             }
-            FixAction::Copy { from, to, keep, remove } => {
-                let mut found = Vec::new();
-                select(state, &path(from), &mut found);
-                let Some(src) = found.first().map(|v| (*v).clone()) else { return };
+            FixAction::Copy { from, to, keep, remove, from_tier, unless_same_in } => {
+                let src = match from_tier {
+                    Some(t) => ctx.state(t),
+                    None => Some(&*state),
+                };
+                let Some(src) = src.and_then(|s| first(s, from)).cloned() else { return };
+                if let Some(t) = unless_same_in {
+                    if ctx.state(t).and_then(|s| first(s, from)) == Some(&src) {
+                        return;
+                    }
+                }
                 visit_mut(state, &path(to), false, &mut |v| {
                     let mut new = src.clone();
                     if let Some(o) = new.as_object_mut() {
@@ -847,6 +1058,45 @@ impl FixAction {
                         list.push(first);
                     }
                 });
+            }
+            FixAction::Remove { path: p } => {
+                let mut segs = path(p);
+                let Some(last) = segs.pop() else { return };
+                visit_mut(state, &segs, false, &mut |v| match (&last, v) {
+                    (Seg::Key(k), Value::Object(o)) => {
+                        o.remove(k);
+                    }
+                    (Seg::Index(i), Value::Object(o)) => {
+                        o.remove(&i.to_string());
+                    }
+                    (Seg::Index(i), Value::Array(a)) => {
+                        if *i < a.len() {
+                            a.remove(*i);
+                        }
+                    }
+                    (Seg::All, Value::Array(a)) => a.clear(),
+                    (Seg::Filter(c), Value::Array(a)) => a.retain(|x| !passes(x, c)),
+                    _ => {}
+                });
+            }
+            FixAction::SetMax { path: p } => {
+                let mut found = Vec::new();
+                select(state, &path(p), &mut found);
+                let Some(max) = found.iter().filter_map(|v| v.as_f64()).reduce(f64::max) else { return };
+                visit_mut(state, &path(p), false, &mut |v| {
+                    if v.is_number() {
+                        *v = num(max, v.is_i64() || v.is_u64());
+                    }
+                });
+            }
+            FixAction::Scale { path: p, by } => visit_mut(state, &path(p), false, &mut |v| {
+                if let Some(x) = v.as_f64() {
+                    *v = num(x * by, v.is_i64() || v.is_u64());
+                }
+            }),
+            FixAction::Gather { from, to } => {
+                let got: Vec<Value> = from.iter().filter_map(|f| first(state, f).cloned()).collect();
+                visit_mut(state, &path(to), false, &mut |v| *v = Value::Array(got.clone()));
             }
         }
     }
@@ -1072,8 +1322,9 @@ pub(crate) mod tests {
             {"do": "set_from", "path": "/zones/0/radius", "from": "/range", "add": 5},
             {"do": "copy", "from": "/attacks/0/weapons/0/projectile", "to": "/abilities/0/activate/*/attacks/*/weapons/0/projectile", "keep": ["age_random"], "remove": ["age_lifespan"]},
             {"do": "keep_first", "path": "/attacks", "where": "/weapons/*/emission/kind", "equals": "Line"}]}));
+        let none = Map::new();
         for a in &f.actions {
-            a.apply(&mut s);
+            a.apply(&mut s, &FixCtx { tiers: [0, 0, 0], states: &none });
         }
         assert_eq!(s["attacks"].as_array().unwrap().iter().map(|a| a["model_name"].as_str().unwrap()).collect::<Vec<_>>(), ["B", "A"], "one line attack, put last");
         assert!(s["attacks"].as_array().unwrap().iter().all(|a| a["camo"] == true), "a missing last field is added");
@@ -1085,10 +1336,86 @@ pub(crate) mod tests {
         for (bad, says) in [(json!({"fixes": [{"actions": [{"do": "set", "path": "attacks", "value": 1}]}]}), "fix 1: path \"attacks\" must start with /"),
             (json!({"fixes": [{"when": [6, 0, 0], "actions": [{"do": "set", "path": "/a", "value": 1}]}]}), "when gives a tier"),
             (json!({"fixes": [{"actions": []}]}), "1 to 32 changes"),
-            (json!({"fixes": [{"actions": [{"do": "set", "path": "/a/[x]", "value": 1}]}]}), "[field=value]")] {
+            (json!({"fixes": [{"actions": [{"do": "set", "path": "/a/[x=]", "value": 1}]}]}), "[field=value]"),
+            (json!({"fixes": [{"when": [0, 3, 0], "below": [6, 3, 6], "actions": [{"do": "set", "path": "/a", "value": 1}]}]}), "below gives a tier"),
+            (json!({"fixes": [{"actions": [{"do": "remove", "path": "/a/**"}]}]}), "remove's path"),
+            (json!({"fixes": [{"actions": [{"do": "copy", "from": "/a", "to": "/b", "from_tier": "{3}00"}]}]}), "must be three tiers")] {
             assert!(serde_json::from_value::<Generate>(bad).unwrap().validate().unwrap_err().contains(says), "{says}");
         }
         assert!(serde_json::from_value::<Generate>(json!({"fixes": [{"actions": [{"do": "nope", "path": "/a"}]}]})).is_err());
+    }
+
+    #[test]
+    fn deep_paths_filters_and_more_actions() {
+        let none = Map::new();
+        let ctx = FixCtx { tiers: [0, 3, 2], states: &none };
+        let mut s = json!({"attacks": [
+            {"exclude_tags": ["Moabs", "Camo"], "cant_moab": true, "weapons": [
+                {"name": "MainFollowUp", "custom_start": 0.0, "projectile": {"pid": "Glob", "retarget": {"distance": 5}, "path": {"speed": 3},
+                    "tag_mods": [{"tag": "Moabs", "mult": 3.0}], "effect_mods": [{"tags": ["Moabs"], "prevent": true}, {"tags": ["Ceramic"], "prevent": false}],
+                    "effects": [{"kind": "slow", "lifespan": 2.0}, {"kind": "dot", "lifespan": 11.0}, {"kind": "mark", "lifespan": 1.0}]}},
+                {"name": "Third", "rate": 1.0, "projectile": {"pid": "Explosion", "path": {"speed": 1}, "tag_mods": [{"tag": "Ceramic", "mult": 2.0}, {"tag": "Fortified", "mult": 2.0}]}}]}]});
+        for a in [
+            json!({"do": "set", "path": "/**/[retarget]/path", "value": null}),
+            json!({"do": "set", "path": "/**/missing", "value": 1}),
+            json!({"do": "remove", "path": "/**/effect_mods/[prevent=true]"}),
+            json!({"do": "remove", "path": "/**/exclude_tags/[=Moabs]"}),
+            json!({"do": "set_max", "path": "/**/effects/[kind=slow|dot]/lifespan"}),
+            json!({"do": "set", "path": "/**/weapons/[name~=FollowUp]/custom_start", "value": 2}),
+            json!({"do": "scale", "path": "/attacks/0/weapons/[name=Third]/rate", "by": 0.2}),
+            json!({"do": "gather", "from": ["/**/tag_mods/[tag=Moabs]", "/**/tag_mods/[tag=Ceramic]"], "to": "/**/[pid=Explosion]/tag_mods"}),
+        ] {
+            let a: FixAction = serde_json::from_value(a).unwrap();
+            a.validate().unwrap();
+            a.apply(&mut s, &ctx);
+        }
+        let w = &s["attacks"][0]["weapons"];
+        assert!(w[0]["projectile"]["path"].is_null(), "a seeking projectile loses its path");
+        assert_eq!(w[1]["projectile"]["path"], json!({"speed": 1}));
+        assert!(s.to_string().find("missing").is_none(), "set adds no fields under **");
+        assert_eq!(w[0]["projectile"]["effect_mods"], json!([{"tags": ["Ceramic"], "prevent": false}]));
+        assert_eq!(s["attacks"][0]["exclude_tags"], json!(["Camo"]));
+        let life: Vec<f64> = w[0]["projectile"]["effects"].as_array().unwrap().iter().map(|e| e["lifespan"].as_f64().unwrap()).collect();
+        assert_eq!(life, [11.0, 11.0, 1.0]);
+        assert_eq!(w[0]["custom_start"], json!(2));
+        assert_eq!(w[1]["rate"].as_f64().unwrap(), 0.2);
+        assert_eq!(w[1]["projectile"]["tag_mods"], json!([{"tag": "Moabs", "mult": 3.0}, {"tag": "Ceramic", "mult": 2.0}]));
+        // Another state's values: this one's middle path alone, scaled by its bottom path's.
+        let mut states = Map::new();
+        states.insert("000".into(), json!({"cap": 10, "theme": "Default"}));
+        states.insert("030".into(), json!({"cap": 40, "theme": "Scrap", "mode": true}));
+        states.insert("002".into(), json!({"cap": 15, "theme": "Default"}));
+        let ctx = FixCtx { tiers: [0, 3, 2], states: &states };
+        let mut s = json!({"cap": 7, "theme": "Mixed", "mode": false});
+        for a in [
+            json!({"do": "set_from", "path": "/cap", "from": "/cap", "from_tier": "0{1}0", "times": [{"tier": "00{2}", "path": "/cap"}], "divide": [{"tier": "000", "path": "/cap"}]}),
+            json!({"do": "copy", "from": "/mode", "to": "/mode", "from_tier": "0{1}0"}),
+            json!({"do": "copy", "from": "/theme", "to": "/theme", "from_tier": "00{2}"}),
+            json!({"do": "copy", "from": "/theme", "to": "/theme", "from_tier": "0{1}0", "unless_same_in": "000"}),
+        ] {
+            let a: FixAction = serde_json::from_value(a).unwrap();
+            a.validate().unwrap();
+            a.apply(&mut s, &ctx);
+        }
+        assert_eq!(s, json!({"cap": 60, "theme": "Scrap", "mode": true}));
+    }
+
+    #[test]
+    fn fixes_run_once_every_state_is_made_and_looks_follow_left() {
+        let mut tt = vanilla_tower();
+        let f = fix(json!({"when": [1, 0, 0], "below": [6, 6, 3], "actions": [{"do": "scale", "path": "/pierce", "by": 100}]}));
+        fill_tower(&mut tt, DART, MAX_TOTAL, &MergeRules::default(), &[&f], &|_| true);
+        let tiers = tt["tiers"].as_object().unwrap();
+        // 3-3-1 is fixed once (its parents were merged unfixed); 1-3-3 is not (bottom path 3).
+        assert_eq!(tiers["331"]["pierce"], json!(400));
+        assert_eq!(tiers["133"]["pierce"], json!(2));
+        assert_eq!(tiers["520"]["pierce"], json!(6), "vanilla states are never fixed");
+        // 5-5-5's left parents run back to one vanilla state, which it looks like.
+        let mut l = [5, 5, 5];
+        while tiers.contains_key(&key(l)) && vanilla_tower()["tiers"].get(key(l)).is_none() {
+            l = parents(DART, l, false).0;
+        }
+        assert_eq!(tt["look_like"]["555"], key(l));
     }
 
     /// The BTD6 mod's check case: a 5-5-5 Spike Factory throws its Super Mines with Spike Storm,
@@ -1170,9 +1497,10 @@ pub(crate) mod tests {
         let look = tt["look_like"].as_object().unwrap();
         assert_eq!(look.len(), made);
         assert!(look.get("520").is_none());
-        // Top path first, then bottom.
-        assert_eq!(look["333"], "302");
-        assert_eq!(look["033"], "023");
+        // Each looks like the existing state its left parents come from.
+        assert!(look.values().all(|v| tiers.contains_key(v.as_str().unwrap()) && vanilla_tower()["tiers"].get(v.as_str().unwrap()).is_some()));
+        let (l, _) = parents(DART, [3, 3, 3], false);
+        assert_eq!(look["333"], look.get(&key(l)).cloned().unwrap_or(Value::String(key(l))));
     }
 
     #[test]

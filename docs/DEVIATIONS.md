@@ -818,10 +818,21 @@ claimed from the single final capture (concurrent asset work affects timings).
   tower's own projectile (a 5-5-5 Spike Factory's Super Mines), Supply Drop and Bomb Blitz fire
   once, Crow's Nest camo, Advanced Intel shared range, Banana Salvage auto-collect, Sun Temple
   facing, Plasma Accelerator beam size and one line attack, and the Ice Monkey's slow zone at
-  range + 5. Differences that remain, because RustTD6's flattened tower data has no matching part
-  or the fix needs data checked first: Elite Sniper's support removal, homing projectiles
-  retargeting, range links, MOAB Glue overriding, Marketplace and Monkey Bank pickups, MOAB
-  Mauler cluster damage, Destroyer cannon rates, Powers Pro beacons, Mermonkey's theme,
-  Bloonscrapper and aircraft carrier fixes, the Ring of Fire emission case, display text
-  overrides, and "Create...On" behaviours matched by type. Flags flattened from a behaviour's
-  presence merge as changed values rather than being added like behaviours.
+  range + 5.
+- 2026-12-12 (later): fixes now run once every state is made, as the BTD6 mod runs them when its
+  towers load, and new states look like the vanilla state their left parents come from (the
+  mod's merge copies the left parent). More of the mod's fixes ship as data: seeking projectiles
+  lose a merged path, MOAB Glue's MOAB filters and glue lengths, Marketplace and Monkey Bank cash
+  paid at once, MOAB Mauler cluster damage, Destroyer cannon rates, Aircraft Carrier facing,
+  Mermonkey's trance picker, Bloonscrapper top path shredding and its scrap mode (held bloons when
+  another path is 3+, the mod's default), Super Monkey Beacon lengths and strike delays, Monkey
+  Boost Pro cooldown and lengths, and Tech Bot Prime's NEUR0.MAP and Drone Ambush. Banana Salvage
+  auto-collect now sits on the bottom path's tier 2 (it was on the middle path). Guessed without
+  the game data, and listed in docs/dev/TO_TEST.md: which glue filters and effects RustTD6's
+  flattened data mixes, the Destroyer cannons' weapon places, the Reverberation tier, and how a
+  seeking projectile moves once its path is gone. Not needed here: Elite Sniper's support removal
+  (RustTD6 has no such support) and range links (a range link list merges whole). Not done: the
+  Bloonscrapper's air-unit rebuild and its scrap-to-cash ability swap, the carrier's emission
+  angles and plane filters, the Bank's runtime collect-when-full patch, the Ring of Fire emission
+  case, display text overrides, and "Create...On" behaviours matched by type. Flags flattened
+  from a behaviour's presence merge as changed values rather than being added like behaviours.
