@@ -418,6 +418,7 @@ fn mod_tower_slots_survive_the_paragon() {
 /// Lightning pops after bloons were made or removed with the collision grid off (it is rebuilt
 /// only for the broad phase there): these seeds ran `GameGrid`'s upkeep out of step.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn druid_lightning_pops_with_a_stale_collision_grid() {
     for seed in [2, 4, 7, 9] {
         let mut g = game();

@@ -67,6 +67,7 @@ fn on_tick(ctx) { this.tick = ctx.player; if this.id != () { this.tp = get(tower
 "#;
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_player_on_hooks_coop_rhai() {
     let make = || coop(vec![rhai(PLAYERS)]);
     let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
@@ -86,6 +87,7 @@ fn mod_versus_player_on_hooks_coop_rhai() {
 }
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_player_on_hooks_single_player() {
     let mut g = game_with(vec![rhai(PLAYERS)]);
     let def = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
@@ -99,6 +101,7 @@ fn mod_versus_player_on_hooks_single_player() {
 /// Wasm: `num` 190 (`ctx.player`) and 173 (`event.player`) in `on_tower_placed`,
 /// paid as cash so the test reads them from the wallets (191 is read through Rhai's `get` above).
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_player_on_hooks_coop_wasm() {
     let (ten, twenty) = (cmd("cash", vec![("amount", V::F(10.0))]), cmd("cash", vec![("amount", V::F(20.0))]));
     let text = &format!(r#"(module
@@ -128,6 +131,7 @@ fn near_track(g: &Game, kind: &str, distance: f32) -> [f32; 2] {
 }
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_source_player_and_bloon_paths() {
     let script = r#"
 fn on_bloon_spawn(ctx) { this.sp = ctx.event.path; [] }
@@ -170,6 +174,7 @@ fn leave_game(keep: bool) -> (Game, Replica, u64, [f64; 4]) {
 }
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_players_and_leave_redistributes_by_default() {
     let (g, r, id, before) = leave_game(false);
     assert!(has(&g, "m:s", "start: [0, 1]") && has(&g, "m:s", "count: 2") && has(&g, "m:s", "c3: ()"));
@@ -179,6 +184,7 @@ fn mod_versus_players_and_leave_redistributes_by_default() {
 }
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_leave_redistribution_can_be_cancelled() {
     let (g, r, id, before) = leave_game(true);
     assert!(has(&g, "m:s", "asked: 1") && has(&g, "m:s", "left: 1") && has(&g, "m:s", "after: [0]"));
@@ -188,6 +194,7 @@ fn mod_versus_leave_redistribution_can_be_cancelled() {
 }
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_players_single_player() {
     let mut g = game_with(vec![rhai(SLOTS)]);
     g.step();
@@ -199,6 +206,7 @@ fn mod_versus_players_single_player() {
 /// `cash` from `on_tick` (outside any action) in co-op: once lost (the step overwrote `g.cash`
 /// with the wallets' total), now split evenly among the players.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_cash_outside_an_action_is_split() {
     let (mut g, mut r) = coop(vec![rhai(r#"fn on_tick(ctx) { if this.paid == () { this.paid = true; return [#{op: "cash", amount: 100}]; } [] }"#)]);
     let before = wallets(&g);
@@ -210,6 +218,7 @@ fn mod_versus_cash_outside_an_action_is_split() {
 /// `cash` with `player`: that wallet, in an action (the actor's is caught up first) or outside
 /// one; a slot not in the match changes nothing; `cash_of` reads the actor's live cash.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_cash_per_player() {
     let script = r#"
 fn on_round_start(ctx) { this.mine = cash_of(ctx.player); [#{op: "cash", amount: 10, player: 0}, #{op: "cash", amount: 1}, #{op: "cash", amount: 5, player: 3}] }
@@ -251,6 +260,7 @@ fn quad(scripts: Vec<Definition>) -> Game {
 /// `spawn` with `path` puts every bloon on that track (without, they take the spawn tracks in
 /// turn); `camo` picks the variant; `on_bloon_spawn` reports the track.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_spawn_on_a_path() {
     let script = r#"
 fn on_round_start(ctx) { [#{op: "spawn", name: "Pink", count: 3, spacing: 0.1, path: 2}, #{op: "spawn", name: "Blue", count: 1, spacing: 0, camo: true}] }
@@ -310,8 +320,10 @@ fn before_fire(ctx) {
     assert!((1..30).contains(&gap), "the cooldown was given back: {gap} ticks ({s})");
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_before_fire_skip_takes_the_next_candidate() { skip_next("DartMonkey", TargetMode::First); }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_before_fire_skip_last_strong_close_and_a_sniper() {
     for mode in [TargetMode::Last, TargetMode::Strong, TargetMode::Close] { skip_next("DartMonkey", mode); }
     skip_next("SniperMonkey", TargetMode::First);
@@ -329,6 +341,7 @@ fn mod_versus_docs_sample_compiles() {
 /// `target: <ref>` aims the emission at that bloon: the dart leaves towards the last Red, not
 /// the first.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_before_fire_target_override() {
     let script = r#"
 fn before_fire(ctx) {
@@ -361,6 +374,7 @@ fn before_fire(ctx) {
 /// Wasm (`decide` 8): a tower whose every target is skipped passes over each bloon once (the
 /// list holds them while they live) and then has nothing to shoot; co-op peers agree.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_before_fire_skip_everything_wasm_coop() {
     let text = r#"(module
         (import "rtd6" "num" (func $num (param i32) (result f64)))
@@ -408,6 +422,7 @@ fn fan_club(scripts: Vec<Definition>) -> (Game, Replica, u64, String) {
 }
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_before_ability_cancels_a_players_ability() {
     let script = r#"fn before_ability(ctx) { this.who = ctx.event.player; this.ability = ctx.event.ability; this.tower = ctx.event.tower.id; #{cancel: this.allow == ()} }
 fn on_round_end(ctx) { [] }"#;
@@ -432,6 +447,7 @@ fn on_round_end(ctx) { [] }"#;
 }
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_before_round_start_holds_the_round() {
     let script = r#"
 fn before_round_start(ctx) { this.who = ctx.event.player; this.asked += 1; #{cancel: this.allowed == ()} }
@@ -474,6 +490,7 @@ fn on_map_pick(ctx) { this.picked = ctx.event.player; [] }
 /// another player's press of its buttons or answer to its pick (both peers alike); one without
 /// `player` is everyone's, as before.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_per_player_widgets_popup_and_pick() {
     let make = || coop(vec![rhai(PER_PLAYER)]);
     let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
@@ -507,6 +524,7 @@ fn mod_versus_per_player_widgets_popup_and_pick() {
 /// A pick put away on the picker's own computer (Escape, or sent) is still accepted when it
 /// arrives: the check uses what was asked, not what is shown.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_dismissed_pick_still_validates() {
     let (mut g, mut r) = coop(vec![rhai(PER_PLAYER)]);
     let mut f = Frames::new();
@@ -525,6 +543,7 @@ fn mod_versus_dismissed_pick_still_validates() {
 /// `another_player_takes_over_hosting_from_the_frames_it_has`). The match stops; Continue,
 /// Restart and Freeplay are refused; both peers agree.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_end_match_on_player_left() {
     let script = r#"fn on_player_left(ctx) { [#{op: "end_match", winners: ctx.event.players}, #{op: "end_match", losers: ctx.event.players}] }"#;
     let make = || coop(vec![rhai(script)]);
@@ -554,6 +573,7 @@ fn mod_versus_end_match_on_player_left() {
 /// Single player: `winners: [0]` is a win, `losers: [0]` or no list a loss; two fields at once
 /// are refused (the script is disabled, nothing ends).
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_end_match_single_player() {
     let run = |cmd: &str| {
         let mut g = game_with(vec![rhai(&format!("fn on_round_start(ctx) {{ [{cmd}] }}"))]);
@@ -580,6 +600,7 @@ fn mod_versus_end_match_single_player() {
 /// action (that player's cash untouched) or from the step's own work; a player not in the match
 /// gets nothing. Peers agree.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_place_tower_for_a_player() {
     let make = |a: [f32; 2], b: [f32; 2]| coop(vec![rhai(&format!(r#"
 fn on_match_start(ctx) {{ [#{{op: "ui", widget: #{{id: "w", tree: #{{name: "B", active: true, children: []}}, actions: #{{"": "buy"}}}}}}] }}
@@ -609,6 +630,7 @@ fn on_tick(ctx) {{ if ctx.tick == 3 {{ return [#{{op: "place_tower", tower: "Dar
 /// `upgrade_tower` with `player`: only that player's own tower, paid from their wallet, noted as
 /// theirs (`on_tower_upgraded`); peers agree.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_upgrade_tower_for_a_player() {
     let make = |a: [f32; 2], b: [f32; 2]| coop(vec![rhai(&format!(r#"
 fn on_tick(ctx) {{
@@ -713,6 +735,7 @@ fn versus_lanes_on(script: Definition, arena: impl Fn(Vec<Definition>) -> (Game,
     assert_eq!(ra.digest(&ga), rb.digest(&gb));
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_lanes_example_rhai() {
     let source = include_str!("../../../tools/mod_examples/versus-lanes/lanes.rhai");
     versus_lanes(Definition { id: "versus-lanes:lanes".into(), tick_interval: 60, ..rhai(source) });
@@ -720,6 +743,7 @@ fn mod_versus_lanes_example_rhai() {
 /// The Wasm twin (`src/lib.rs`), when built (`cargo build --release --target
 /// wasm32-unknown-unknown` there, then `modsdk.py build`).
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_versus_lanes_example_wasm() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/versus-lanes"));
     // (Built, not skipped: a skip once hid the SDK dropping the send panels.)
@@ -782,6 +806,7 @@ fn twin_lanes_registers_validates_and_needs_its_model() {
 /// Two tracks; each side of the arena is nearer its own lane; the middle strip and the tracks
 /// hold no tower.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn twin_lanes_geometry_and_placement() {
     let root = twin_root("geometry", true);
     let g = Game::new(twin_data(&root, false));
@@ -811,6 +836,7 @@ fn twin_lanes_geometry_and_placement() {
 /// The example's Wasm module on its own map, installed from the built mod: the same match as on
 /// Infernal (panels, own-side placing, sends, faked lives, `end_match`), the peers agreeing.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn twin_lanes_plays_the_versus_match() {
     let root = twin_root("play", true);
     let script = twin_data(&root, true).mod_scripts.remove(0);

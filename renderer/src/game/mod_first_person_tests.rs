@@ -127,8 +127,10 @@ fn place_and_mine(name: &str) {
     assert_eq!((prop(&g, name, "b19_7_1"), g.cash), (None, 800.0));
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_places_and_mines_with_a_refund() { place_and_mine("first-person"); }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_rhai_places_and_mines_with_a_refund() { place_and_mine("first-person-rhai"); }
 
 fn refuses_what_it_cannot_do(name: &str) {
@@ -159,10 +161,12 @@ fn refuses_what_it_cannot_do(name: &str) {
     assert_eq!((props_named(&g, name, 'b'), g.cash, rec(&g, name, 0).active), (0, 1000.0, false));
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_refuses_what_it_cannot_do() { refuses_what_it_cannot_do("first-person"); }
 
 /// Malformed, old and repeated messages change nothing; a flood of walking is capped by the budget.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_refuses_bad_messages_and_caps_a_flood() {
     let name = "first-person";
     let mut g = playing(name, 0);
@@ -192,6 +196,7 @@ fn first_person_refuses_bad_messages_and_caps_a_flood() {
 
 /// The block on the track: bloons pop on its spikes (not lead), it cracks as they are used, then breaks.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_ground_block_pops_bloons_cracks_then_breaks() {
     let name = "first-person";
     let mut g = playing(name, 3);
@@ -332,12 +337,16 @@ fn bodies_are_each_machines_own(name: &str) {
     assert!((seen[0].2[0] as f64 - r0.x).abs() < 1e-3, "{seen:?} {r0:?}");
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_bodies_are_each_machines_own() { bodies_are_each_machines_own("first-person"); }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_rhai_bodies_are_each_machines_own() { bodies_are_each_machines_own("first-person-rhai"); }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_coop_players_are_separate_and_peers_agree() { coop_players_are_separate("first-person"); }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_rhai_coop_players_are_separate_and_peers_agree() { coop_players_are_separate("first-person-rhai"); }
 
 // ---- the presentation module ------------------------------------------------------------------------
@@ -438,12 +447,15 @@ fn presentation_predicts_and_never_changes_the_game(name: &str) {
     assert!((r.x + 24.0).hypot(r.z + 90.0) > 15.0, "it walked: {r:?}");
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_presentation_predicts_and_never_changes_the_game() { presentation_predicts_and_never_changes_the_game("first-person"); }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_rhai_presentation_predicts_and_never_changes_the_game() { presentation_predicts_and_never_changes_the_game("first-person-rhai"); }
 
 /// The crosshair's line says what it is on: the spikes left and the refund on a ground block.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_hud_names_the_block_in_the_crosshair() {
     let mut rig = Rig::new("first-person");
     for _ in 0..10 { rig.frame(0, [0.0, -40.0], 3); }
@@ -509,12 +521,15 @@ fn presentation_effects_and_props(name: &str, outline: bool) {
     assert!(run(&mut rig, 30).is_empty());
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_presentation_effects_and_props_are_this_machine_only() { presentation_effects_and_props("first-person", true); }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_rhai_presentation_effects_are_this_machine_only() { presentation_effects_and_props("first-person-rhai", false); }
 
 /// Peak fuel one frame of the presentation module uses, by what the player looks at (it must stay under `FRAME_FUEL`).
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn first_person_fuel_per_frame_stays_in_budget() {
     for (label, look, keys) in [("ground -40", [0.0f32, -40.0], 0u128), ("start pitch -12", [0.0, -12.0], 0), ("horizon", [0.0, 0.0], 0), ("sky", [0.0, 40.0], 0),
         ("walking, -12", [10.0, -12.0], K_W), ("walking sprint, horizon", [10.0, 0.0], K_W | K_CTRL)] {

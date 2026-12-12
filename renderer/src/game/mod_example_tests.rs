@@ -49,12 +49,14 @@ fn input(frame: u32) -> crate::mod_present::Input {
 /// presentation module reads it and writes its texel of the `glow` data texture, the uniform and the
 /// bloon's look slot, while the co-op checksum stays what a game without the presentation module has.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn status_glow_presentation_lights_poisoned_bloons_and_changes_nothing_else() {
     let (sim, present) = (built("status-glow", "status_glow_sim"), built("status-glow", "status_glow_present"));
     status_glow_lights_poisoned_bloons("status-glow", || script("status-glow:glow", sim.clone(), Some(present.clone()), 60));
 }
 /// The Rhai twin (`tools/mod_examples/status-glow-rhai`): the same, a Rhai sim script and a Rhai presentation module.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn status_glow_rhai_presentation_lights_poisoned_bloons_and_changes_nothing_else() {
     status_glow_lights_poisoned_bloons("status-glow-rhai", || rhai_script("status-glow-rhai:glow",
         include_str!("../../../tools/mod_examples/status-glow-rhai/sim.rhai"), include_str!("../../../tools/mod_examples/status-glow-rhai/present.rhai"), 60));
@@ -98,12 +100,14 @@ fn status_glow_lights_poisoned_bloons(example: &str, def: impl Fn() -> Definitio
 /// `tools/mod_examples/leak-insurance`: the sim module `publish`es the banked points, and the
 /// presentation module puts them on screen as text; running it changes no checksum.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn leak_insurance_presentation_shows_the_published_points_and_changes_nothing_else() {
     let (sim, present) = (built("leak-insurance", "leak_insurance"), built("leak-insurance", "leak_insurance_present"));
     leak_insurance_shows_points("leak-insurance", || script("leak-insurance:insurance", sim.clone(), Some(present.clone()), 1));
 }
 /// The Rhai twin (`tools/mod_examples/leak-insurance-rhai`): the same, a Rhai sim script and a Rhai presentation module.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn leak_insurance_rhai_presentation_shows_the_published_points_and_changes_nothing_else() {
     leak_insurance_shows_points("leak-insurance-rhai", || rhai_script("leak-insurance-rhai:insurance",
         include_str!("../../../tools/mod_examples/leak-insurance-rhai/sim.rhai"), include_str!("../../../tools/mod_examples/leak-insurance-rhai/present.rhai"), 1));
@@ -142,6 +146,7 @@ fn leak_insurance_shows_points(example: &str, def: impl Fn() -> Definition) {
 /// A Rhai sim script with a Rhai presentation module: the sim `publish`es and `to_present`s, the
 /// presentation module shows both, and the co-op checksum is what a game without the module has.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn a_rhai_sim_script_feeds_a_rhai_presentation_module_and_changes_nothing_else() {
     const SIM: &str = r#"
         fn on_tick(ctx) {

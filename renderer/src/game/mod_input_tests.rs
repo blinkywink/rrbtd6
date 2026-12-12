@@ -88,11 +88,14 @@ fn reaches_hooks(script: Definition) {
     assert_eq!((keys[0]["key"].as_str(), keys[0]["action"].as_str(), keys[1]["action"].as_str(), keys[0]["player"].as_u64()), (Some("B"), Some("down"), Some("up"), Some(0)));
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_input_rhai_reaches_hooks_at_the_step_boundary() { reaches_hooks(rhai("m:s", RHAI)); }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_input_wasm_reaches_hooks_at_the_step_boundary() { reaches_hooks(wasm("m:w", &wat())); }
 
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_input_claims_route_by_load_order_and_moves_need_mouse_move() {
     let script = |id: &str| rhai(id, "fn on_key(ctx) { [] } fn on_mouse(ctx) { [] }");
     let mut g = game_with(&[("a", json!({"claim_keys": ["B"], "claim_mouse": ["right"]})), ("b", json!({"claim_keys": ["B"], "mouse_move": true}))],
@@ -112,6 +115,7 @@ fn mod_input_claims_route_by_load_order_and_moves_need_mouse_move() {
 
 /// Every field is on every event: a Rhai script reading a key field on a move keeps running.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_input_every_field_on_every_event_rhai() {
     let mut g = game_with(&[("m", json!({"mouse_move": true}))], vec![rhai("m:s", "fn on_mouse(ctx) { if ctx.event.shift || ctx.event.key == \"B\" || ctx.event.wheel_y != 0.0 { return []; } [#{op: \"cash\", amount: 1}] }")]);
     let cash = g.cash;
@@ -119,6 +123,7 @@ fn mod_input_every_field_on_every_event_rhai() {
     assert_eq!(g.cash, cash + 2.0);
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_input_no_listener_costs_nothing_and_changes_nothing() {
     let mut g = game_with(&[("m", json!({"claim_keys": ["B"]}))], vec![rhai("m:s", "fn on_tick(ctx) { [] }")]);
     g.mod_input(0, &[InputEvent::Key { code: B, action: 0, mods: 0 }], 0, None, &[]);
@@ -128,6 +133,7 @@ fn mod_input_no_listener_costs_nothing_and_changes_nothing() {
 /// Two co-op peers given the same frames (one carrying a ModInput) reach the same digest, and
 /// the batch acted for its player at the frame's start.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_input_coop_peers_agree() {
     let make = || {
         let mut g = game_with(&[("m", json!({"claim_keys": ["B"], "mouse_move": true}))], vec![rhai("m:s", RHAI)]);
@@ -159,6 +165,7 @@ fn mod_input_coop_peers_agree() {
 /// through JSON (base64) and `Replica::apply`, reach `on_message` in action order with the right
 /// player on both peers, and the peers' digests agree (the script folds the bytes into its state).
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_messages_coop_peers_agree_in_order() {
     let wat = r#"(module
         (import "rtd6" "message" (func $message (param i32 i32) (result i32)))
@@ -239,11 +246,13 @@ fn spike_drop(script: Option<Definition>) {
     assert_eq!(spikes_at(&g, a), 2);
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_input_spike_drop_example_rhai() {
     let source = include_str!("../../../tools/mod_examples/spike-drop/drop.rhai");
     spike_drop(Some(rhai("spike-drop:drop", source)));
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_input_spike_drop_example_wasm() { spike_drop(None); }
 
 /// The mod-camera look (`mod_camera`): a batch's look reaches `on_key` (the event's player's,
@@ -251,6 +260,7 @@ fn mod_input_spike_drop_example_wasm() { spike_drop(None); }
 /// co-op peers given the same frames agree, and the look is in the digest; a `camera` command
 /// lands in the (unhashed) store; without a look `on_tick`'s event stays empty.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_camera_look_reaches_hooks_and_peers_agree() {
     const LOOK: &str = r#"
 fn on_tick(ctx) { if type_of(ctx.event) == "map" { this.yaw = ctx.event.look_yaw; this.p1 = ctx.event.looks[1][1]; } else { this.empty = true; } [] }
@@ -360,11 +370,13 @@ fn orbit_camera(script: Option<Definition>) {
     assert!(cam(&g, 0).is_none() && g.mod_runtime.camera.locks[0].is_none(), "back to the stock camera");
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_camera_orbit_example_rhai() {
     let source = include_str!("../../../tools/mod_examples/orbit-camera/orbit.rhai");
     orbit_camera(Some(rhai("orbit-camera:orbit", source)));
 }
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn mod_camera_orbit_example_wasm() { orbit_camera(None); }
 
 /// SPIKE presentation layer (`crate::mod_present`, `tools/mod_examples/predict-walk`: build it
@@ -376,6 +388,7 @@ fn mod_camera_orbit_example_wasm() { orbit_camera(None); }
 /// key is held, and ends exactly where the sim does. Running it every frame leaves the game's
 /// digest exactly as a twin game's that never runs it (the twin gets the same batches).
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn presentation_module_predicts_and_never_snaps() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/predict-walk/target/wasm32-unknown-unknown/release/");
     let (Ok(sim), Ok(present)) = (std::fs::read(format!("{dir}predict_walk_sim.wasm")), std::fs::read(format!("{dir}predict_walk_present.wasm"))) else {
@@ -386,6 +399,7 @@ fn presentation_module_predicts_and_never_snaps() {
 }
 /// The Rhai twin (`tools/mod_examples/predict-walk-rhai`, no build needed): the same walk, a Rhai sim script and a Rhai presentation module.
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn predict_walk_rhai_presentation_module_predicts_and_never_snaps() { predict_walk_never_snaps(predict_walk_rhai_def); }
 fn predict_walk_rhai_def() -> Definition {
     super::mod_example_tests::rhai_script("pw:walk", include_str!("../../../tools/mod_examples/predict-walk-rhai/sim.rhai"),
@@ -449,6 +463,7 @@ fn predict_walk_speed() -> f64 { 60.0 }
 /// The sim treats messages as untrusted: malformed, old and repeated ones change nothing, and the
 /// time budget caps a flood (`on_message`, predict-walk).
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn predict_walk_refuses_bad_messages() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/predict-walk/target/wasm32-unknown-unknown/release/");
     let Ok(sim) = std::fs::read(format!("{dir}predict_walk_sim.wasm")) else { panic!("predict-walk is not built: sh tools/mod_examples/build_all.sh predict-walk") };
@@ -473,6 +488,7 @@ fn predict_walk_refuses_bad_messages() {
 /// The Rhai twin's sim script treats messages as untrusted too (its messages are 4 bytes of seq, then
 /// 17-byte segments: dt f64, yaw f64, held).
 #[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "requires locally extracted game data")]
 fn predict_walk_rhai_refuses_bad_messages() {
     let mut def = predict_walk_rhai_def();
     def.present = Default::default();
