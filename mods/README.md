@@ -70,7 +70,7 @@ Operations run in written order; enabled manifests compile in sorted ID order.
   Dynamic UI bindings can replace a load-time edit. No arbitrary UI code executes.
 - `upgrade_rules`: `{op,max_paths?,above_tier?,max_above?,max_total?,power_pro?,towers?}` changes
   which upgrade combinations towers may buy. See Upgrade rules and crosspaths below.
-- `generate_tiers`: `{op,towers?,max_total?,path_priority?,merge?}` builds the upgrade states a
+- `generate_tiers`: `{op,towers?,max_total?,path_priority?,merge?,fixes?}` builds the upgrade states a
   game doesn't have (such as `553`) by merging the states it does. See below.
 
 Inspect your local `local_extracted/game/game.json` and `ui/prefabs` for supported fields.
@@ -113,15 +113,54 @@ other's numbers are added on top.
   - `scale: ["rate"]` and `scale_containing: ["pierce","range"]`: these are scaled by the right
     state's change instead of added. An exact `scale` name wins over everything; then `keep`
     and `keep_containing`; then `scale_containing`. Names are matched in lower case.
-  - `list_keys: ["model_name","name","id"]`: lists of objects are matched item by item by the
-    first of these fields they have; items only the right state has are added.
+  - `list_keys: ["model_name","name","id","tag"]`: two objects are the same part when the first of
+    these fields either has is equal in both. In a list, each of left's parts merges with the
+    first same part of right's, and right's parts that match none of left's are added. Two parts
+    that aren't the same keep left's, except: an emission with more shots wins (a line beats any
+    count), and two projectiles with different `pid`s merge their fields but not their lists'
+    parts. Abilities are the same by `name`, attacks also need the same line emission and
+    rotation, parts with a `kind` (effects, emissions) need the same kind, and any two
+    projectiles in a list are the same.
+  - `bitwise_and: ["immune","cant_hit"]`: bloon property sets; the new state pops what either pops.
+  - `prefer_true: ["camo","detect_camo","ignore_blockers","shared_range"]`: on if either is on.
+    Other flags and strings take right's value only when left still has the ancestor's.
+  - `shared_abilities: ["Super Monkey Beacon","Monkey Boost Pro"]`: abilities whose names both
+    start with one of these are the same ability.
   - `left_state_fields: ["portrait","tsm_theme","set"]`: copied whole from the left state.
-  - `new_attacks_reach_range: true`: attacks the merge adds get the merged tower's range.
+  - `new_attacks_reach_range: true`: with the merged range above the right state's, every attack
+    (abilities' too) gets at least the merged range.
+  - `attacks_reach_tower_range: true`: the state's own attacks get at least its range.
+- `fixes`: changes made to the new states once every state is made (as the BTD6 mod runs its
+  post-merge fixes when the made towers load, so states are merged from unfixed parents), as
+  `{towers?, when?, below?, actions}`. `when: [0,4,0]` applies it only to states with at least
+  those tiers and `below: [6,3,6]` only to those under them (a middle path below 3). A fixed state
+  the game can't read stays unfixed. Each action names `do` and paths like
+  `/attacks/0/weapons/0/projectile`: `*` is every part of a list, a number one part, `**` the value
+  and every object inside it, `[name=Bomb Blitz]` the parts (after `**`, the objects) with that
+  value (`a|b` either; a list field matches when any part does), `[retarget]` those with that
+  field, `[name~=Third]` those whose field contains the text, `[=Moabs]` list parts equal to it,
+  and `&` joins tests (`[prevent=true&tags=Moabs]`). "Another state" below is a tier template such
+  as `"{0}00"` (this state's top path tier, the rest 0) or `"000"`, read before any fix:
+  - `{"do":"set","path","value"}` sets a value (adding a missing last field, except under `**`).
+  - `{"do":"set_from","path","from","from_tier"?,"times"?,"divide"?,"add"?,"mult"?}` sets it to the
+    number at `from` (in another state with `from_tier`), times and divided by numbers in other
+    states (`{"tier","path"}`), x mult + add; whole-number fields stay whole.
+  - `{"do":"copy","from","to","from_tier"?,"unless_same_in"?,"keep"?,"remove"?}` replaces each
+    value at `to` with the first at `from` (in another state with `from_tier`; not when the
+    `unless_same_in` state has the same value there), minus its `remove` fields, keeping the
+    replaced value's `keep` fields.
+  - `{"do":"keep_first","path","where","equals"}`: where a list has more than one part whose
+    `where` value is `equals`, they are taken out and the first is put back at the end.
+  - `{"do":"remove","path"}` takes out what the last part picks (a field, list parts).
+  - `{"do":"set_max","path"}` sets every number at the path to the largest of them.
+  - `{"do":"scale","path","by"}` multiplies every number at the path.
+  - `{"do":"gather","from":[...],"to"}` sets each value at `to` to a list of the first value at
+    each `from` path.
 
-A generated state looks like the existing state it is closest to (the one the priority puts it
-next to), recorded per tower in `tower_tiers[...].look_like`. States the game can't read after
-merging are left out, so the rules simply don't offer them. Upgrade prices and paragons are
-unchanged.
+A generated state looks like the existing state its left parents come from (the BTD6 mod's merge
+starts from a copy of the left parent, model and all), recorded per tower in
+`tower_tiers[...].look_like`. States the game can't read after merging are left out, so the
+rules simply don't offer them. Upgrade prices and paragons are unchanged.
 
 [`mods/ultimate-crosspathing`](ultimate-crosspathing/mod.json) is the full example: it lets every
 path reach tier 5 at once (up to 5-5-5), with a Max Tiers setting. To install it, copy that folder

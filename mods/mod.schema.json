@@ -770,7 +770,8 @@
                       "minLength": 1,
                       "maxLength": 64,
                       "pattern": "^\\S+$"
-                    }
+                    },
+                    "description": "Two objects are the same part when the first of these fields either has is equal."
                   },
                   "left_state_fields": {
                     "type": "array",
@@ -783,7 +784,363 @@
                     }
                   },
                   "new_attacks_reach_range": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "With the merged range above the right state's, every attack (abilities' too) gets at least the merged range."
+                  },
+                  "bitwise_and": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    },
+                    "description": "Bloon property sets: the new state pops what either parent pops."
+                  },
+                  "prefer_true": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    },
+                    "description": "Flags that are on when either parent's is."
+                  },
+                  "shared_abilities": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "description": "Abilities whose names both start with one of these are the same ability."
+                  },
+                  "attacks_reach_tower_range": {
+                    "type": "boolean",
+                    "description": "The state's own attacks get at least its range."
+                  }
+                }
+              },
+              "fixes": {
+                "type": "array",
+                "maxItems": 256,
+                "description": "Changes made to the new states once all are made, in order (the BTD6 mod's post-merge fixes).",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "actions"
+                  ],
+                  "properties": {
+                    "towers": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 512,
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The towers it is for; every tower filled in when not given."
+                    },
+                    "when": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 5
+                      },
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "description": "The least tier of each path a state needs for the fix."
+                    },
+                    "actions": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path",
+                              "value"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "set"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "value": {}
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path",
+                              "from"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "set_from"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "from": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "add": {
+                                "type": "number"
+                              },
+                              "mult": {
+                                "type": "number"
+                              },
+                              "from_tier": {
+                                "type": "string",
+                                "maxLength": 16,
+                                "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                              },
+                              "times": {
+                                "type": "array",
+                                "maxItems": 8,
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "tier",
+                                    "path"
+                                  ],
+                                  "properties": {
+                                    "tier": {
+                                      "type": "string",
+                                      "maxLength": 16,
+                                      "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                                    },
+                                    "path": {
+                                      "type": "string",
+                                      "pattern": "^/",
+                                      "maxLength": 256
+                                    }
+                                  }
+                                }
+                              },
+                              "divide": {
+                                "type": "array",
+                                "maxItems": 8,
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "tier",
+                                    "path"
+                                  ],
+                                  "properties": {
+                                    "tier": {
+                                      "type": "string",
+                                      "maxLength": 16,
+                                      "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                                    },
+                                    "path": {
+                                      "type": "string",
+                                      "pattern": "^/",
+                                      "maxLength": 256
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "from",
+                              "to"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "copy"
+                              },
+                              "from": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "to": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "keep": {
+                                "type": "array",
+                                "maxItems": 32,
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "remove": {
+                                "type": "array",
+                                "maxItems": 32,
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "from_tier": {
+                                "type": "string",
+                                "maxLength": 16,
+                                "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                              },
+                              "unless_same_in": {
+                                "type": "string",
+                                "maxLength": 16,
+                                "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path",
+                              "where",
+                              "equals"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "keep_first"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "where": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "equals": {}
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "remove"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "set_max"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path",
+                              "by"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "scale"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "by": {
+                                "type": "number"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "from",
+                              "to"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "gather"
+                              },
+                              "from": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 16,
+                                "items": {
+                                  "type": "string",
+                                  "pattern": "^/",
+                                  "maxLength": 256
+                                }
+                              },
+                              "to": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "description": "Paths are /-separated fields in a tier state; * is every part of a list, a number one part, ** the value and every object inside it, [field=a|b] the parts (or objects) with either value, [field] those with the field, [field~=text] those whose field has the text, [=value] list parts that are the value; & joins tests."
+                    },
+                    "below": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 6
+                      },
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "description": "Each path's tier must be below this ([6, 3, 6]: a middle path below tier 3); no limit when not given."
+                    }
                   }
                 }
               }

@@ -571,3 +571,28 @@ claimed from the single final capture (concurrent asset work affects timings).
 - [ ] Beast Handler still stops at two paths; Powers Pro towers stop at 9 upgrades.
 - [ ] Switch the mod off and restart: the usual 5-2-0 limit is back.
 - [ ] Co-op: the host enables it in the room; a guest is asked to allow it, then both can buy 5-5-5 and see the same states.
+
+## Ultimate Crosspathing faithful merge (Claude, 2026-12-12)
+- [ ] Spike Factory 5-5-5: Spike Storm (and Carpet of Spikes) throws Super Mines all along the track, and they explode like the tower's own mines.
+- [ ] Spike Factory 1-5-0 and 3-4-0: the storm throws that tower's own spikes (hot spikes at 3-4-0), not plain ones.
+- [ ] Dartling Gunner 4-x-5 or 5-x-4: only one beam attack fires (no doubled beam), and 4-x-x beams are thin.
+- [ ] Super Monkey 4-x-x with other paths (Sun Temple 4-2-5): the temple doesn't turn toward targets.
+- [ ] Monkey Buccaneer x-x-2+ crosspaths (e.g. 5-5-2): every attack, the planes too, hits camo.
+- [ ] Monkey Sub 2-5-5: every attack uses shared range (hits bloons another tower sees).
+- [ ] Banana Farm 5-3-2 and 3-5-2 (Monkey Bank with Banana Salvage): the bank pays its money out by itself, as a 0-3-2 does.
+- [ ] Sniper Monkey x-x-4+ crosspath: Supply Drop drops once per use. Bomb Shooter x-x-5 crosspath: Bomb Blitz fires once.
+- [ ] Ice Monkey 5-5-5: the slow zone reaches just past the tower's range circle.
+- [ ] A few 5-5-5s with two-path abilities (Super Monkey, Alchemist, Engineer): both abilities show and work.
+- [ ] Banana Farm 5-5-5, 5-3-0 and 5-0-3 (Monkey Bank or Marketplace with another path): no bananas to pick up; the cash goes straight in (to the bank where there is one). GUESS: the fix clears the banana's pickup and arrive-at-spot parts.
+- [ ] Glue Gunner 5-5-5 and 5-0-3 (MOAB Glue with another path): its glue sticks to MOABs and every glue effect lasts as long as its longest one. GUESS: RustTD6's data mixes the MOAB filter in with other tag filters, so check that 5-x-3 still hits what a 0-0-3 does and nothing it shouldn't.
+- [ ] Bomb Shooter 5-3-x and 3-3-x (MOAB Mauler with Cluster Bombs): the cluster explosions do the Mauler's extra MOAB and Ceramic damage.
+- [ ] Monkey Buccaneer 3-3-x (Destroyer with Cannon Ship): the cannons fire at a fifth of the 0-3-0's interval. GUESS: the real mod picks the attack's 5th and 6th weapons by place; check they are the cannons and not the darts.
+- [ ] Monkey Buccaneer 4-x-x (Aircraft Carrier): the ship doesn't turn to aim. 4-4-x: the Monkey Pirates hook ability still works without turning. Not done: the carrier's emission angles and plane sub-tower filters (need the game data).
+- [ ] Darts or boomerangs that seek (retarget on contact) merged with a path-following projectile: they fly straight and seek, rather than following the path shape. GUESS on how RustTD6 moves them after.
+- [ ] Mermonkey 5-x-4 and x-5-4 (Symphonic Resonance with another path): the upgrade menu shows the trance target picker, as a 0-0-4 does.
+- [ ] Bloonscrapper 4-0-5 and 5-x-x with middle below 3: MOABs block, and shredding time matches that top path tier's vanilla tower.
+- [ ] Bloonscrapper 0-3-3 to 5-5-5 (middle 3+ with another path 3+): it holds bloons like the other path, with capacity scaled by its bottom path. GUESS: the real mod also turns the scrap abilities into an IMF-style cash payout and preloads scrap projectiles; that part is not done. Bloonscrapper 2-5-2: it collects scrap like a 0-5-0.
+- [ ] Super Monkey Beacon (Powers Pro) crosspaths: the beacon attack lasts 2.05 s with Storm Tremors and 3.05 s with Reverberation, 0 otherwise, and its follow-up and third strikes wait 2 and 3 s first. GUESS: Reverberation taken to be the top path's tier 3 (Storm Tremors is its tier 2).
+- [ ] Monkey Boost Pro crosspaths: with Resistance the boost recharges in 60 s, and it lasts 15 s, 20 s with High Reps, 30 s with No Quit.
+- [ ] Tech Bot Prime crosspaths: NEUR0.MAP activates linked towers in its radius; with Drone Ambush Network the bot has no own attack and no separate Ambush Tech ability.
+- [ ] Look of new states: a 5-5-5 looks like the vanilla state its higher-priority parent line comes from (as in the BTD6 mod), not simply the nearest lower state.
