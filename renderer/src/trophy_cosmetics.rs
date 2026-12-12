@@ -446,7 +446,7 @@ impl ProjectileSkins {
 /// ApplyCosmeticsToGameModel), so here the effect names in game.json's tower_tiers[tower] that both
 /// sides of a swap name (an exported effect each). None when no enabled skin swaps an effect (the
 /// 70 MB game.json isn't touched then).
-pub fn retarget_tower_effects(root: &Path, json: &str) -> Option<String> {
+pub fn tower_effects(root: &Path) -> Option<impl FnOnce(&str) -> Option<String> + '_> {
     let parsed = cached_changes(root);
     let effect = |n: &str| crate::packed::exists(&root.join("effects").join(n).join("effect.json"));
     let mut per_tower: Vec<(String, HashMap<String, String>)> = Vec::new();
@@ -462,50 +462,51 @@ pub fn retarget_tower_effects(root: &Path, json: &str) -> Option<String> {
     }
     // Power skins: the placed items' displays and pile sprites (game.json power_projectiles).
     let powers = power_skins(root);
-    let powers: Vec<(&String, &PowerSkin)> = powers.iter().filter(|(_, s)| !s.swaps.is_empty() || s.piles.is_some()).collect();
     // Tower sounds: audio swaps of the changes each tower keeps, in any slot (Snowflakes' placing
     // sounds for every monkey), the clips in audio/. Needs the towers' sets, so only looked at when
     // an enabled change swaps a sound.
     let sounds = parsed.0.iter().any(|c| c["type"] == "TowerAssetChange" && c["change"]["audioSwaps"].as_array().is_some_and(|a| !a.is_empty()));
-    if per_tower.is_empty() && powers.is_empty() && !sounds {
+    if per_tower.is_empty() && powers.values().all(|s| s.swaps.is_empty() && s.piles.is_none()) && !sounds {
         return None;
     }
-    let mut v: Value = serde_json::from_str(json).ok()?;
-    if sounds {
-        let audio = |n: &str| root.join("audio").join(format!("{n}.ogg")).is_file();
-        let sets: Vec<(String, u32)> = v["shop"].as_array().into_iter().chain(v["heroes"].as_array()).flatten()
-            .filter_map(|e| Some((e["id"].as_str()?.to_owned(), e["set"].as_u64()? as u32))).collect();
-        for (id, set) in &sets {
-            let found = slot_audio(&parsed.0, &parsed.1, id, *set, audio);
-            if found.is_empty() {
-                continue;
-            }
-            match per_tower.iter_mut().find(|(t, _)| t == id) {
-                Some((_, swaps)) => swaps.extend(found),
-                None => per_tower.push((id.clone(), found)),
-            }
-        }
-    }
-    for (id, swaps) in &per_tower {
-        if let Some(tiers) = v.get_mut("tower_tiers").and_then(|t| t.get_mut(id.as_str())) {
-            rename(tiers, swaps);
-        }
-    }
-    for (id, skin) in powers {
-        // (The Power tower's portrait, for one that places a tower.)
-        if let Some(t) = v.get_mut("power_towers").and_then(|t| t.get_mut(id.as_str())) {
-            rename(t, &skin.swaps);
-        }
-        if let Some(p) = v.get_mut("power_projectiles").and_then(|t| t.get_mut(id.as_str())) {
-            rename(p, &skin.swaps);
-            if let (Some(piles), Some(list)) = (&skin.piles, p.get_mut("pierce_sprites")) {
-                if list.as_array().is_some_and(|l| l.len() == piles.len()) {
-                    *list = Value::from(piles.clone());
+    Some(move |json: &str| {
+        let mut v: Value = serde_json::from_str(json).ok()?;
+        if sounds {
+            let audio = |n: &str| root.join("audio").join(format!("{n}.ogg")).is_file();
+            let sets: Vec<(String, u32)> = v["shop"].as_array().into_iter().chain(v["heroes"].as_array()).flatten()
+                .filter_map(|e| Some((e["id"].as_str()?.to_owned(), e["set"].as_u64()? as u32))).collect();
+            for (id, set) in &sets {
+                let found = slot_audio(&parsed.0, &parsed.1, id, *set, audio);
+                if found.is_empty() {
+                    continue;
+                }
+                match per_tower.iter_mut().find(|(t, _)| t == id) {
+                    Some((_, swaps)) => swaps.extend(found),
+                    None => per_tower.push((id.clone(), found)),
                 }
             }
         }
-    }
-    serde_json::to_string(&v).ok()
+        for (id, swaps) in &per_tower {
+            if let Some(tiers) = v.get_mut("tower_tiers").and_then(|t| t.get_mut(id.as_str())) {
+                rename(tiers, swaps);
+            }
+        }
+        for (id, skin) in powers.iter().filter(|(_, s)| !s.swaps.is_empty() || s.piles.is_some()) {
+            // (The Power tower's portrait, for one that places a tower.)
+            if let Some(t) = v.get_mut("power_towers").and_then(|t| t.get_mut(id.as_str())) {
+                rename(t, &skin.swaps);
+            }
+            if let Some(p) = v.get_mut("power_projectiles").and_then(|t| t.get_mut(id.as_str())) {
+                rename(p, &skin.swaps);
+                if let (Some(piles), Some(list)) = (&skin.piles, p.get_mut("pierce_sprites")) {
+                    if list.as_array().is_some_and(|l| l.len() == piles.len()) {
+                        *list = Value::from(piles.clone());
+                    }
+                }
+            }
+        }
+        serde_json::to_string(&v).ok()
+    })
 }
 
 pub(crate) fn rename(v: &mut Value, swaps: &HashMap<String, String>) {

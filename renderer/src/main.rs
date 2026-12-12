@@ -451,14 +451,29 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
     let mk = (local_mods && mode != "CHIMPS" && !owned.is_empty()).then(|| knowledge_json(root, &owned)).flatten();
     let base = json;
     let json: &str = mk.as_deref().map(|s| s.as_str()).unwrap_or(json);
-    let compiled=match modding::game_json(root,json,own_mods){Ok(v)=>v,Err(error)=>{eprintln!("Content mods not applied: {error}");None}};
-    // Enabled Trophy Store projectile skins' explosions (the skinned towers' effect names).
-    let skinned = trophy_cosmetics::retarget_tower_effects(root, compiled.as_deref().unwrap_or(json));
-    // The first that loads: a Monkey Knowledge build from an older version (or a mod's output)
-    // that no longer matches the data format falls back to the plain game data (was a panic).
-    let mut d = [skinned.as_deref(), compiled.as_deref(), Some(json), Some(base)].into_iter().flatten()
-        .find_map(|j| with_hero(j, hero).map_err(|e| eprintln!("game data doesn't load ({e}); trying the plain data")).ok())
-        .expect("The game data (local_extracted/game/game.json) doesn't load. Start RustTD6 through rrbtd6-launcher.exe to extract it again.");
+    let effects = trophy_cosmetics::tower_effects(root);
+    let models = modding::local_models(root, json, own_mods, effects.is_some()).unwrap_or_else(|error| {
+        eprintln!("Content mods not applied: {error}");
+        None
+    });
+    let mut d = match models {
+        Some(modding::prebuilt::Models::Ready(data)) => *data,
+        other => {
+            let compiled = match &other {
+                Some(modding::prebuilt::Models::Json(text)) => Some(text.as_str()),
+                _ => None,
+            };
+            let skinned = effects.and_then(|apply| apply(compiled.unwrap_or(json)));
+            [skinned.as_deref(), compiled, Some(json), Some(base)].into_iter().flatten()
+                .find_map(|j| serde_json::from_str(j).map_err(|e| eprintln!("game data doesn't load ({e}); trying the plain data")).ok())
+                .expect("The game data (local_extracted/game/game.json) doesn't load. Start RustTD6 through rrbtd6-launcher.exe to extract it again.")
+        }
+    };
+    if let Some(h) = hero.and_then(|h| d.heroes.iter().find(|x| x.id == h)).cloned() {
+        if let Some(slot) = d.shop.iter_mut().find(|s| s.hero) {
+            *slot = h;
+        }
+    }
     // Enabled Trophy Store bloon skins (cosmetic: the models drawn, nothing simulated).
     trophy_cosmetics::apply_bloon_skins(root, &mut d);
     trophy_cosmetics::apply_pop_sounds(root, &mut d);
@@ -492,17 +507,6 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
         Err(e) => eprintln!("map {map}: no map.json ({e}); using game.json's map"),
     }
     d
-}
-
-/// The game data with `hero` in the shop's hero slot (the default hero if unknown).
-fn with_hero(json: &str, hero: Option<&str>) -> Result<data::GameData, serde_json::Error> {
-    let mut d: data::GameData = serde_json::from_str(json)?;
-    if let Some(h) = hero.and_then(|h| d.heroes.iter().find(|x| x.id == h)).cloned() {
-        if let Some(slot) = d.shop.iter_mut().find(|s| s.hero) {
-            *slot = h;
-        }
-    }
-    Ok(d)
 }
 
 fn win_size() -> (i32, i32) {

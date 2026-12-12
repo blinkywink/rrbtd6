@@ -269,7 +269,13 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         }
     }
     // Deserialize before returning so field types and required values cannot poison a game.
-    let data:crate::data::GameData=serde_json::from_value(game.clone()).map_err(|e|format!("Invalid game content: {e}"))?;
+    let data = crate::data::GameData::deserialize(&game).map_err(|e|format!("Invalid game content: {e}"))?;
+    validate_data(&data)?;
+    drop(data);
+    serde_json::to_string(&game).map_err(|e|e.to_string())
+}
+
+pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> {
     if data.bloons.len()>4096||data.towers.len()>512||data.modes.len()>256||data.round_sets.len()>256{return Err("Content exceeds the current definition limits".into());}
     for (id,bloon) in &data.bloons {
         if bloon.max_health<1||!bloon.speed.is_finite()||bloon.speed<0.0||!bloon.radius.is_finite()||bloon.radius<0.0
@@ -281,7 +287,7 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         for child in &d.bloons[id].children{visit(child,d,visiting,done)?;}
         visiting.remove(id);done.insert(id);Ok(())
     }
-    let mut done=HashSet::new();for id in data.bloons.keys(){visit(id,&data,&mut HashSet::new(),&mut done)?;}
+    let mut done=HashSet::new();for id in data.bloons.keys(){visit(id,data,&mut HashSet::new(),&mut done)?;}
     for (id,tower) in &data.towers {
         if !tower.cost.is_finite()||tower.cost<0.0||!tower.range.is_finite()||tower.range<0.0||!tower.radius.is_finite()||tower.radius<0.0
             ||tower.model.as_ref().is_some_and(|m|!identifier(m)&&crate::mod_assets::segments(m).is_none()){return Err(format!("Invalid tower {id}"));}
@@ -299,7 +305,7 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
     for tiers in data.tower_tiers.values(){for tier in tiers.tiers.values(){for attack in &tier.attacks{for weapon in &attack.weapons{
         if !weapon.rate.is_finite()||weapon.rate<0.0{return Err("Weapon rate cannot be negative".into());}
     }}}}
-    serde_json::to_string(&game).map_err(|e|e.to_string())
+    Ok(())
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashSet,BTreeMap}, path::{Path, PathBuf}};
 
+#[path="mod_prebuilt.rs"]
+pub mod prebuilt;
 #[path="mod_content.rs"]
 pub mod content;
 #[path="mod_rules.rs"]
@@ -391,7 +393,7 @@ impl Catalog {
 
 /// Compile at the game-loading boundary, never in a simulation/render frame.
 /// Explicit manifest IDs define stable ordering, independent of folder enumeration.
-pub fn game_json(root:&Path,json:&str,local:bool)->Result<Option<String>,String>{
+pub fn local_models(root:&Path,json:&str,local:bool,needs_json:bool)->Result<Option<prebuilt::Models>,String>{
     if !local{return Ok(None);}
     let ids=enabled(root);if ids.is_empty(){return Ok(None);}
     let catalog=Catalog::scan(&directory(root));
@@ -406,7 +408,7 @@ pub fn game_json(root:&Path,json:&str,local:bool)->Result<Option<String>,String>
     let overrides=overrides(root);
     let filled:Vec<Option<Manifest>>=mods.iter().map(|m|m.uses_settings().then(||m.with_settings(&m.resolved(&overrides)?.values)).transpose()).collect::<Result<_,_>>()?;
     let mods:Vec<&Manifest>=mods.iter().zip(&filled).map(|(m,f)|f.as_ref().unwrap_or(m)).collect();
-    content::compile(json,&mods).map(Some)
+    prebuilt::load(root,json,&mods,needs_json).map(Some)
 }
 
 pub fn custom_mode_buttons(root:&Path,node:&mut crate::uitree::Node)->Vec<String>{

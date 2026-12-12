@@ -315,7 +315,7 @@ impl Generate {
             }
             None => all.into_iter().filter(|(_, tt)| !is_hero(tt) && has_paths(tt)).map(|(k, _)| k.clone()).collect(),
         };
-        let reads = |v: &Value| serde_json::from_value::<crate::data::Tier>(v.clone()).is_ok();
+        let reads = |v: &Value| crate::data::Tier::deserialize(v).is_ok();
         let mut made = 0;
         for id in ids {
             let priority = self.path_priority.get(&id).or_else(|| self.path_priority.get("default")).copied().unwrap_or(DEFAULT_PRIORITY);
@@ -464,20 +464,22 @@ pub fn fill_tower(tt: &mut Value, priority: [u8; 3], max_total: u8, rules: &Merg
         tiers.extend(new);
     }
     if !fixes.is_empty() && !made.is_empty() {
-        let before = tiers.clone();
+        // Cross-tier reads must see the unfixed parents until every fix has run.
+        let mut fixed = Vec::with_capacity(made.len());
         for k in &made {
             let t = triple(k).unwrap();
-            let ctx = FixCtx { tiers: t, states: &before, rules: &rules };
-            let mut s = before[k].clone();
+            let ctx = FixCtx { tiers: t, states: tiers, rules: &rules };
+            let mut s = tiers[k].clone();
             for fix in fixes.iter().filter(|f| (0..3).all(|p| t[p] >= f.when[p] && t[p] < f.below[p])) {
                 for action in &fix.actions {
                     action.apply(&mut s, &ctx);
                 }
             }
             if reads(&s) {
-                tiers.insert(k.clone(), s);
+                fixed.push((k.clone(), s));
             }
         }
+        tiers.extend(fixed);
     }
     if !made.is_empty() {
         if !tt.get("look_like").is_some_and(Value::is_object) {

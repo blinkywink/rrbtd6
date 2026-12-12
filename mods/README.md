@@ -70,6 +70,12 @@ Operations run in written order; enabled manifests compile in sorted ID order.
   Dynamic UI bindings can replace a load-time edit. No arbitrary UI code executes.
 - `upgrade_rules`: `{op,max_paths?,above_tier?,max_above?,max_total?,power_pro?,towers?}` changes
   which upgrade combinations towers may buy. See Upgrade rules and crosspaths below.
+- Local games with only tier generation and upgrade rule edits prepare the models once
+  and save them under `local_extracted/cache/mod-tiers`. The compressed files stay local.
+  Game data (including Monkey Knowledge), resolved edits in load order and compiler
+  changes select a new file. A missing or damaged file rebuilds automatically.
+  Matches in the same session reuse immutable tier models unless cosmetic swaps need
+  the full JSON. Other content edits and room packages use the regular compiler.
 - `generate_tiers`: `{op,towers?,max_total?,path_priority?,merge?,fixes?}` builds the upgrade states a
   game doesn't have (such as `553`) by merging the states it does. See below.
 

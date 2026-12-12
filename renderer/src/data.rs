@@ -25,7 +25,7 @@ pub struct OverlayDef {
     pub assets: HashMap<String, String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct GameData {
     /// A co-op Custom match's rules (game/challenge.rs; set by the loader, not exported).
     #[serde(skip)]
@@ -132,7 +132,7 @@ pub struct ShopItem {
     pub modded: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Start {
     pub cash: f64,
     pub lives: f64,
@@ -464,7 +464,7 @@ pub struct FreeplayGroup {
     pub score: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct MapData {
     pub path: Vec<[f32; 2]>,
     /// The BaseArea's AreaType (from the SimRecorder map dump; land when absent).
@@ -677,7 +677,7 @@ pub struct AreaBuff {
     pub priority: i32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Terrain {
     pub min: [f32; 2],
     pub max: [f32; 2],
