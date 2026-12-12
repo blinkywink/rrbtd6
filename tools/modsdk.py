@@ -5,10 +5,15 @@ The author script receives Mod in its globals and must leave an instance named m
 Python author scripts run only on explicit build. Optional embedded Rhai event scripts run in the client.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
 import runpy
+
+# A mod is LESS than this in all: manifest plus resources (coop/src/mods.rs MAX_MOD_BYTES).
+MAX_MOD_BYTES = 10 * 1024 * 1024
+MOD_TOO_BIG = "A mod is at most 10 MiB in all: manifest plus resources"
 
 
 class Projectile:
@@ -55,13 +60,16 @@ class Tower:
             self.weapon(tier=tier, eject=[-muzzle[0], muzzle[2], muzzle[1]], animation_offset=release)
         return self
 
-    def upgrade(self, path, tier, *, name=None, description=None, icon=None, cost=None, stats=None, weapon=None, projectile=None, model=None):
-        """Edit an upgrade and all later/crosspath states. Paths 0–2, tiers 1–5.
+    def upgrade(self, path, tier, *, name=None, description=None, icon=None, cost=None, xp=None, stats=None, weapon=None, projectile=None, model=None):
+        """Edit an upgrade and all later/crosspath states. Paths 0–2, tiers 1–5; on a hero, path 0 and
+        tier = the level (1: every level, up to its last), priced by `xp` instead of `cost`.
         Values are absolute replacements; later calls override earlier calls.
         """
-        if not isinstance(path, int) or not 0 <= path < 3 or not isinstance(tier, int) or not 1 <= tier <= 5:
-            raise ValueError("The current engine supports paths 0–2, tiers 1–5; extra paths are not implemented yet")
+        if not isinstance(path, int) or not 0 <= path < 3 or not isinstance(tier, int) or not 1 <= tier <= (99 if path == 0 else 5):
+            raise ValueError("Paths 0–2, tiers 1–5 (a hero's levels: path 0, tier = level); extra paths are not implemented yet")
         edit=dict(op="upgrade_patch", tower=self.id, path=path, tier=tier)
+        if xp is not None:
+            edit["xp"] = xp
         if name is not None:
             edit["name"] = name
         if icon is not None:
@@ -80,6 +88,44 @@ class Tower:
             socket=json.loads((self.mod.directory/"assets"/model/"meta.json").read_text(encoding="utf-8")).get("mod_socket",{})
             edit["muzzle"]=socket.get("muzzle",[0,8,5]);edit["release"]=socket.get("release",.15)
         self.mod.manifest["content"].append(edit)
+        return self
+
+    def crosspath(self, *, paths=None, high=None, above=None, states=None):
+        """This tower's crosspath rule: at most `paths` paths used, `high` of them above tier `above`
+        (left out: the current; at first the game's 2 / 1 / 2). Combinations the rule newly allows
+        get states copied from `states` ({"550": "500"}) or their nearest one. Call it before the
+        upgrade / ability edits that should reach those states."""
+        edit = dict(op="crosspath", tower=self.id)
+        for key, value in (("paths", paths), ("high", high), ("above", above), ("states", states)):
+            if value is not None:
+                edit[key] = value
+        self.mod.manifest["content"].append(edit)
+        return self
+
+    def hero_level(self, level, **fields):
+        """Edit hero level `level` and every later one (name=, xp=, stats=, weapon=, projectile=, ...)."""
+        return self.upgrade(0, level, **fields)
+
+    def xp_scale(self, scale):
+        """A hero's xp curve speed: xp it gains x `scale` (the game's own HeroModel.xpScale)."""
+        self.mod.set(f"/tower_tiers/{self.id}/hero/xp_scale", float(scale))
+        return self
+
+    def edit_ability(self, name, *, tier=0, path=0, copy_from=None, **fields):
+        """Add or change ability `name` in every state from (`path`, `tier`) on (a hero: tier = level;
+        0: every state). An existing one changes only where it is; a new one copies `copy_from` (a JSON
+        pointer to an ability) or starts with just a name. `custom_tag=` makes `on_ability` fire."""
+        edit = dict(op="ability", tower=self.id, path=path, tier=tier, name=name)
+        if copy_from is not None:
+            edit["from"] = copy_from
+        if fields:
+            edit["patch"] = fields
+        self.mod.manifest["content"].append(edit)
+        return self
+
+    def remove_ability(self, name, *, tier=0, path=0):
+        """Remove ability `name` from every state from (`path`, `tier`) on."""
+        self.mod.manifest["content"].append(dict(op="ability", tower=self.id, path=path, tier=tier, name=name, remove=True))
         return self
 
     def ability(self, *, tiers, name, cooldown=30.0, custom_tag=None, icon=None, upgrade=None, between_rounds=False, ready=False):
@@ -111,14 +157,23 @@ class Tower:
         return self
 
 
+# mods/README.md, "Input" (renderer/src/mod_input.rs KEYS / RESERVED_KEYS).
+INPUT_KEYS = (set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") | {f"F{n}" for n in range(1, 13)} | {f"Num{n}" for n in range(10)}
+              | {"Space", "Enter", "Tab", "Backspace", "Escape", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Up", "Down",
+                 "Left", "Right", "Minus", "Equal", "Comma", "Period", "Slash", "Semicolon", "Apostrophe", "LeftBracket", "RightBracket",
+                 "Backslash", "Grave", "NumEnter", "LeftShift", "RightShift", "LeftCtrl", "RightCtrl", "LeftAlt", "RightAlt", "LeftMeta", "RightMeta"})
+RESERVED_KEYS = {"Escape", "Enter", "NumEnter", "F1", "F2", "F3", "F4", "F5", "F6", "F11",
+                 "LeftShift", "RightShift", "LeftCtrl", "RightCtrl", "LeftAlt", "RightAlt", "LeftMeta", "RightMeta"}
+
+
 class Mod:
     author_directory = Path(".")
-    def __init__(self, identifier, name, version="1.0.0", description=""):
+    def __init__(self, identifier, name, version="1.0.0", description="", api_version=1):
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", identifier):
             raise ValueError("Use a lowercase mod ID, starting with a letter or digit")
         self.id = identifier
         self.directory = self.author_directory
-        self.manifest = dict(api_version=1, id=identifier, name=name, version=version,
+        self.manifest = dict(api_version=api_version, id=identifier, name=name, version=version,
                              description=description, content=[])
 
     def model(self, asset):
@@ -135,6 +190,86 @@ class Mod:
         if not (self.directory / "assets" / rel).is_file():
             raise ValueError(f"Missing assets/{rel}")
         return f"mod:{self.id}/{rel}"
+
+    def icon_file(self, rel, source=None):
+        """An icon for statuses' visuals and scripts' show() (api_version 2): a PNG at
+        assets/<folder>/<file>.png, at most 256 x 256 and 256 KiB. `source` copies it there."""
+        if self.manifest["api_version"] < 2: raise ValueError("Icons need api_version=2")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,60}\.png", rel): raise ValueError("An icon is <folder>/<file>.png")
+        if self.directory.name != self.id: raise ValueError("Put mods with icons in a folder matching the mod ID")
+        path = self.directory / "assets" / rel
+        if source is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(Path(source).read_bytes())
+        if not path.is_file(): raise ValueError(f"Missing assets/{rel}")
+        data = path.read_bytes()
+        if len(data) > 256 * 1024 or data[:8] != b"\x89PNG\r\n\x1a\n" or max(int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")) > 256:
+            raise ValueError(f"assets/{rel} must be a PNG up to 256 x 256 and 256 KiB")
+        icons = self.manifest.setdefault("icons", [])
+        if rel not in icons:
+            if len(icons) >= 32: raise ValueError("A mod lists at most 32 icons")
+            icons.append(rel)
+        return rel
+
+    SHADER_TARGETS = ("sprites", "particles", "map", "post", "models")
+
+    def shader_hook(self, target, fragment, *, about=None):
+        """A GLSL fragment hook for one of the game world's shader targets (api_version 2; the game's
+        renderer/src/mod_shaders.rs). `fragment` is <folder>/<file>.glsl under this mod's assets/,
+        defining `vec4 rtd6_fragment(vec4 stock)`. At most 16 KiB per hook, 64 KiB in all. Mods
+        supply fragment hooks only (vertex hooks were removed). The game checks the GLSL itself when
+        a match loads; a hook it refuses draws the stock shader and the Mods screen says why.
+        Targets: sprites, particles, map, post, models."""
+        if self.manifest["api_version"] < 2: raise ValueError("Shaders need api_version=2")
+        if target not in self.SHADER_TARGETS: raise ValueError(f"A shader target is one of {', '.join(self.SHADER_TARGETS)}")
+        if self.directory.name != self.id: raise ValueError("Put mods with shaders in a folder matching the mod ID")
+        shaders = self.manifest.setdefault("shaders", {"targets": {}})
+        if target in shaders["targets"]: raise ValueError(f"{target} already has a hook")
+        rel = fragment
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\.glsl", rel) or rel.split("/")[1].startswith("."):
+            raise ValueError("A shader file is <folder>/<file>.glsl")
+        path = self.directory / "assets" / rel
+        if not path.is_file(): raise ValueError(f"Missing assets/{rel}")
+        data = path.read_bytes()
+        if len(data) > 16 * 1024: raise ValueError(f"assets/{rel} is over 16 KiB")
+        if b"\0" in data: raise ValueError(f"assets/{rel} contains a NUL byte")
+        data.decode("utf-8")
+        hooks = {"fragment": rel}
+        shaders["targets"][target] = hooks
+        files = {r for h in shaders["targets"].values() for r in h.values()}
+        if sum((self.directory / "assets" / r).stat().st_size for r in files) > 64 * 1024:
+            raise ValueError("A mod's shader files are at most 64 KiB in all")
+        if about is not None:
+            if len(about) > 200 or any(ord(c) < 32 for c in about): raise ValueError("about is at most 200 characters, one line")
+            shaders["about"] = about
+        return self
+
+    def shader_data(self, name, width, height=1, filter=None):
+        """A data texture the mod's shader hooks read (`<name>_at`, `<name>_slot`, `<name>_uv`) and
+        its script's presentation module fills (`wasm_script(..., present=)`; the sim module and Rhai
+        scripts have no shader calls, so a texture never lags co-op's batches): RGBA8, each side
+        1-1024, at most 4 per mod and 4096 texels in all. `filter`: "nearest" (default) or "linear"."""
+        shaders = self.manifest.get("shaders")
+        if shaders is None: raise ValueError("Add a shader_hook first")
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", name): raise ValueError("A data name is a-z first, then a-z 0-9 _, at most 24")
+        if not (1 <= width <= 1024 and 1 <= height <= 1024): raise ValueError("Each side is 1 to 1024")
+        if filter not in (None, "nearest", "linear"): raise ValueError('filter is "nearest" or "linear"')
+        data = shaders.setdefault("data", [])
+        if len(data) >= 4 or any(d["name"] == name for d in data): raise ValueError("At most 4 data textures, each named once")
+        if sum(d["size"][0] * (d["size"][1] if len(d["size"]) > 1 else 1) for d in data) + width * height > 4096:
+            raise ValueError("At most 4096 texels (16 KiB) in all")
+        data.append(dict(name=name, size=[width, height], **({"filter": filter} if filter else {})))
+        return self
+
+    def shader_uniform(self, name):
+        """A vec4 uniform the hooks read by `name` and the presentation module sets (`shader_uniform`); at most 8."""
+        shaders = self.manifest.get("shaders")
+        if shaders is None: raise ValueError("Add a shader_hook first")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,23}", name) or name.lower().startswith("rtd6"): raise ValueError("A uniform name is a letter first, then letters, digits and _")
+        uniforms = shaders.setdefault("uniforms", [])
+        if len(uniforms) >= 8 or name in uniforms: raise ValueError("At most 8 uniforms, each named once")
+        uniforms.append(name)
+        return self
 
     def text(self, entries):
         """Add or override localization text keys (tower names, upgrade titles and '<Name> Description')."""
@@ -166,13 +301,132 @@ class Mod:
         """Get an editable handle without cloning a tower."""
         return Tower(self,identifier)
 
-    def script(self, name, source=None, *, file=None, tick_interval=60):
-        """Embed Rhai event code; the client compiles it once when a match loads."""
+    def _present(self, name, present):
+        """A script's presentation module (a .wasm exporting on_frame, or a .rhai file defining it), copied into
+        assets/scripts/; returns the manifest's `present` entry."""
+        if self.manifest["api_version"] < 2: raise ValueError("A presentation module needs api_version=2")
+        pdata=(self.directory/present).read_bytes()
+        if str(present).endswith(".rhai"):
+            try: text=pdata.decode("utf-8")
+            except UnicodeDecodeError: raise ValueError("A Rhai presentation module is UTF-8 text of at most 32 KiB that defines fn on_frame(dt)") from None
+            if len(pdata)>32*1024 or not re.search(r"\bfn\s+on_frame\s*\(",text) or pdata[:4]==b"\0asm":
+                raise ValueError("A Rhai presentation module is UTF-8 text of at most 32 KiB that defines fn on_frame(dt)")
+            pmodule=f"assets/scripts/{name}.present.rhai"
+        else:
+            if pdata[:4]!=b"\0asm" or len(pdata)>1<<20:raise ValueError("Not a Wasm presentation module of at most 1 MiB")
+            pmodule=f"assets/scripts/{name}.present.wasm"
+        (self.directory/pmodule).parent.mkdir(parents=True,exist_ok=True)
+        (self.directory/pmodule).write_bytes(pdata)
+        return dict(module=pmodule,digest=hashlib.sha256(pdata).hexdigest())
+
+    def script(self, name, source=None, *, file=None, tick_interval=60, present=None):
+        """Embed Rhai event code; the client compiles it once when a match loads. present: an optional
+        presentation module (api_version 2), as in `wasm_script`: its `publish(blob)` and `to_present(blob)`
+        feed it, and a Rhai script may have a Rhai one."""
         if (source is None)==(file is None):raise ValueError("Supply source or file")
         if file is not None:source=(self.directory/file).read_text(encoding="utf-8")
         if not isinstance(source,str) or len(source.encode("utf-8"))>32768:raise ValueError("Script exceeds 32 KiB")
         if not isinstance(tick_interval,int) or not 1<=tick_interval<=3600:raise ValueError("tick_interval must be 1–3600 simulation ticks")
-        self.manifest["content"].append(dict(op="script",id=name,source=source,tick_interval=tick_interval))
+        edit=dict(op="script",id=name,source=source,tick_interval=tick_interval)
+        if present is not None: edit["present"]=self._present(name,present)
+        self.manifest["content"].append(edit)
+        return self
+
+    def wasm_script(self, name, *, file, tick_interval=60, present=None):
+        """Add a module built for wasm32 (tools/modsdk-rs; api_version 2). It is copied into this mod's
+        assets/scripts/, which co-op sends to other players with the rest of assets/.
+        present: an optional presentation module run on each player's machine every rendered frame:
+        a separate wasm32 build that exports on_frame (a .wasm file), or Rhai source defining
+        on_frame(dt) (a .rhai file, at most 32 KiB; about 8-10x slower than Wasm, 5,000 operations a
+        frame, `this` keeps its state)."""
+        if self.manifest["api_version"] < 2: raise ValueError("Wasm scripts need api_version=2")
+        data=(self.directory/file).read_bytes()
+        if data[:4]!=b"\0asm" or len(data)>1<<20:raise ValueError("Not a Wasm module of at most 1 MiB")
+        if not isinstance(tick_interval,int) or not 1<=tick_interval<=3600:raise ValueError("tick_interval must be 1–3600 simulation ticks")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,59}",name):raise ValueError("A script name is letters, digits, - and _")
+        module=f"assets/scripts/{name}.wasm"
+        (self.directory/module).parent.mkdir(parents=True,exist_ok=True);(self.directory/module).write_bytes(data)
+        edit=dict(op="script",id=name,module=module,digest=hashlib.sha256(data).hexdigest(),tick_interval=tick_interval)
+        if present is not None: edit["present"]=self._present(name,present)
+        self.manifest["content"].append(edit)
+        return self
+
+    STATUS_IMMUNITY = ("lead", "black", "white", "purple", "frozen", "camo", "fortified", "regrow", "moab")
+
+    def status(self, status_id, *, on, duration, max_stacks=1, reapply="refresh", tick=0, tick_damage_per_stack=0,
+               inherit=False, immune=(), modify=None, per_stack=False, visual=None):
+        """Declare an engine-tracked status (api_version 2; mods/README.md, "Statuses"). Scripts
+        apply it with apply(ref, id, ...); the game counts it down, ticks it and ends it."""
+        if self.manifest["api_version"] < 2: raise ValueError("Statuses need api_version=2")
+        if not re.fullmatch(r"[a-z0-9_-]{1,32}", status_id): raise ValueError("A status ID is 1-32 lowercase letters, digits, - and _")
+        if on not in ("bloon", "tower"): raise ValueError("on is 'bloon' or 'tower'")
+        if not 0 < duration <= 3600: raise ValueError("duration is above 0 and at most 3600 seconds")
+        if reapply not in ("refresh", "add_refresh", "longest", "ignore"): raise ValueError("reapply is refresh, add_refresh, longest or ignore")
+        if not 1 <= max_stacks <= 1000: raise ValueError("max_stacks is 1-1000")
+        if tick and not 1 / 60 <= tick <= 3600: raise ValueError("tick is 0 or 1/60 to 3600 seconds")
+        if tick_damage_per_stack and (not tick or on != "bloon"): raise ValueError("tick_damage_per_stack needs a tick, on bloons")
+        if any(i not in self.STATUS_IMMUNITY for i in immune): raise ValueError(f"immune names are {', '.join(self.STATUS_IMMUNITY)}")
+        allowed = ("speed", "damage_taken_add", "damage_taken_mult") if on == "bloon" else ("range", "rate", "damage", "pierce")
+        if any(k not in allowed for k in (modify or {})): raise ValueError(f"{on} statuses modify {', '.join(allowed)}")
+        if on == "tower" and (inherit or immune): raise ValueError("inherit and immune are for bloon statuses")
+        statuses = self.manifest.setdefault("statuses", [])
+        if any(s["id"] == status_id for s in statuses): raise ValueError(f"Status {status_id} is declared twice")
+        if len(statuses) >= 32: raise ValueError("A mod declares at most 32 statuses")
+        entry = dict(id=status_id, on=on, duration=duration, reapply=reapply)
+        if max_stacks != 1: entry["max_stacks"] = max_stacks
+        if tick: entry["tick"] = tick
+        if tick_damage_per_stack: entry["tick_damage_per_stack"] = tick_damage_per_stack
+        if inherit: entry["inherit"] = True
+        if immune: entry["immune"] = list(immune)
+        if modify: entry["modify"] = dict(modify)
+        if per_stack: entry["per_stack"] = True
+        if visual:
+            if any(k not in ("tint", "icon", "bar", "color", "effect") for k in visual): raise ValueError("visual has tint, icon, bar, color, effect")
+            if any(k in visual and not re.fullmatch(r"#[0-9a-fA-F]{6}", visual[k]) for k in ("tint", "color")): raise ValueError("Colours are #rrggbb")
+            if visual.get("bar", "stacks") not in ("stacks", "time"): raise ValueError("bar is 'stacks' or 'time'")
+            if visual.get("effect", "ring") not in ("ring", "sparkle"): raise ValueError("effect is 'ring' or 'sparkle'")
+            if "icon" in visual and visual["icon"] not in self.manifest.get("icons", []): self.icon_file(visual["icon"])
+            entry["visual"] = dict(visual)
+        statuses.append(entry)
+        return self
+
+    def spawn_template(self, name, from_, **overrides):
+        """Declare a projectile template scripts spawn with spawn_projectile (api_version 2;
+        mods/README.md, "Projectiles"). `from_` is a Power's projectile (RoadSpikes, GlueTrap,
+        MoabMine, CamoTrap, CashDrop) or a JSON pointer to one in the game data; `overrides` are
+        merged into it (each field must exist on it). To hide its art, also pass
+        display="#empty": a stationary projectile with no display is drawn as a burst disc, e.g.
+        spawn_template("spikes", "RoadSpikes", pierce_sprites=[], display="#empty")."""
+        if self.manifest["api_version"] < 2: raise ValueError("Projectile templates need api_version=2")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name): raise ValueError("A template name is 1-64 letters, digits, _ - .")
+        if not (from_.startswith(("/tower_tiers/", "/heroes/", "/power_projectiles/")) or re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", from_)):
+            raise ValueError("from_ is a Power's name (RoadSpikes) or a JSON pointer into tower_tiers, heroes or power_projectiles")
+        templates = self.manifest.setdefault("projectiles", [])
+        if any(t["name"] == name for t in templates): raise ValueError(f"Projectile template {name} is declared twice")
+        if len(templates) >= 64: raise ValueError("A mod declares at most 64 projectile templates")
+        entry = dict(name=name, **{"from": from_})
+        if overrides: entry["projectile"] = dict(overrides)
+        templates.append(entry)
+        return self
+
+    def input(self, *, claim_keys=(), claim_mouse=(), mouse_move=False):
+        """Key and mouse events (api_version 2; mods/README.md, "Input"): scripts export on_key /
+        on_mouse. `claim_keys` (names such as "B", "Space", "Num5") and `claim_mouse` ("right",
+        "middle") are left alone by the game during a match (mouse: over the map) and their events
+        go to this mod only; `mouse_move` also delivers moves to on_mouse."""
+        if self.manifest["api_version"] < 2: raise ValueError("input needs api_version=2")
+        keys, mouse = list(claim_keys), list(claim_mouse)
+        for k in keys:
+            if k not in INPUT_KEYS: raise ValueError(f"Unknown key {k!r}")
+            if k in RESERVED_KEYS: raise ValueError(f"{k} is the game's own key; it can't be claimed")
+        for b in mouse:
+            if b not in ("right", "middle"): raise ValueError(f"claim_mouse takes right or middle, not {b!r}")
+        if len(keys) > 16 or len(set(keys)) != len(keys) or len(set(mouse)) != len(mouse): raise ValueError("At most 16 keys, each once")
+        entry = {}
+        if keys: entry["claim_keys"] = keys
+        if mouse: entry["claim_mouse"] = mouse
+        if mouse_move: entry["mouse_move"] = True
+        self.manifest["input"] = entry
         return self
 
     def tower(self, name, base="DartMonkey", **patch):
@@ -203,15 +457,55 @@ class Mod:
         self.manifest["content"].append(edit)
         return self
 
+    def map(self, id, name, difficulty, model, data):
+        """Register a playable map (the `map` content op). `id` is your part of its ID (the op's id is
+        '<mod id>-<id>'), `model` a baked model folder under assets/ (it needs a meta.json and a
+        preview.png) or a 'mod:<mod id>/<folder>' key, `data` the map geometry (path, paths, areas, terrain)."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", id): raise ValueError("A map ID uses letters, digits, underscores and hyphens")
+        key = model if model.startswith("mod:") else self.model(model)
+        folder = self.directory / "assets" / key.split("/", 1)[1]
+        if not (folder / "preview.png").is_file(): raise ValueError(f"A map model needs assets/{folder.name}/preview.png (also the terrain picture)")
+        self.manifest["content"].append(dict(op="map", id=f"{self.id}-{id}", definition=dict(name=name, difficulty=difficulty, model=key, data=data)))
+        return self
+
+    def check_size(self, manifest_bytes, out, shipped):
+        """A mod is under MAX_MOD_BYTES in all: the manifest plus every file under the output
+        folder's assets/ (what the game and co-op read) and the modules and icons about to be
+        copied there, plus the icon and gallery pictures the manifest names."""
+        sizes = {}
+        assets = out / "assets"
+        if assets.is_dir():
+            for f in assets.rglob("*"):
+                if f.is_file() and not f.is_symlink():
+                    sizes[f.relative_to(out).as_posix()] = f.stat().st_size
+        for rel in shipped:
+            sizes[rel] = (self.directory / rel).stat().st_size
+        for rel in [self.manifest.get("icon", "icon.png"), *self.manifest.get("gallery", [])]:
+            if not rel.startswith("assets/") and (out / rel).is_file():
+                sizes[rel] = (out / rel).stat().st_size
+        if manifest_bytes + sum(sizes.values()) >= MAX_MOD_BYTES:
+            raise ValueError(MOD_TOO_BIG)
+
     def write(self, path):
-        if len(self.manifest["content"]) > 256:
-            raise ValueError("At most 256 content edits per mod")
+        # The game's limits (renderer/src/modding.rs, coop/src/mods.rs): MAX_CONTENT_EDITS, MAX_MANIFEST,
+        # MAX_MOD_BYTES.
+        if len(self.manifest["content"]) > 100_000:
+            raise ValueError("At most 100,000 content edits per mod")
         data = json.dumps(self.manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-        if len(data.encode("utf-8")) > 64 * 1024:
-            raise ValueError("Manifest exceeds 64 KiB")
+        if len(data.encode("utf-8")) > 4 * 1024 * 1024:
+            raise ValueError("Manifest exceeds 4 MiB")
         path = Path(path)
+        # Modules, icons and shader files travel with the manifest.
+        modules = [edit.get("module") for edit in self.manifest["content"]] + [edit.get("present", {}).get("module") for edit in self.manifest["content"]]
+        shaders = [f"assets/{r}" for h in self.manifest.get("shaders", {}).get("targets", {}).values() for r in h.values()]
+        shipped = [m for m in modules + [f"assets/{icon}" for icon in self.manifest.get("icons", [])] + sorted(set(shaders)) if m]
+        self.check_size(len(data.encode("utf-8")), path.parent, shipped)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
+        for module in shipped:
+            if module and (path.parent / module).resolve() != (self.directory / module).resolve():
+                (path.parent / module).parent.mkdir(parents=True, exist_ok=True)
+                (path.parent / module).write_bytes((self.directory / module).read_bytes())
         return path
 
 

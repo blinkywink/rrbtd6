@@ -3,7 +3,7 @@ use crate::{game::Game,hud::{Hud,Action},uitree::{Node,Ctx,R,draw_tree,block_inp
 use macroquad::prelude::*;
 use std::path::Path;
 pub struct ModUi {
-    revision:Option<(u64,u64)>,
+    revision:Option<(u64,u64,u8)>,
     widgets:Vec<(String,Node,std::collections::BTreeMap<String,String>,bool,Vec<String>)>,
     popup:Option<Node>,open:bool,
 }
@@ -16,30 +16,36 @@ impl ModUi {
         });
         Self{revision:None,widgets:Vec::new(),popup,open:false}
     }
-    pub fn sync(&mut self,g:&Game,selected:Option<usize>){
-        if self.revision!=Some((g.mod_runtime.session,g.mod_runtime.revision)){
-            self.revision=Some((g.mod_runtime.session,g.mod_runtime.revision));
+    /// `slot`: the local co-op slot (0 in single player): widgets, the popup and picks with a
+    /// `player` show only to theirs (presentation; the widget list is the same everywhere).
+    pub fn sync(&mut self,g:&Game,selected:Option<usize>,slot:u8){
+        if self.revision!=Some((g.mod_runtime.session,g.mod_runtime.revision,slot)){
+            self.revision=Some((g.mod_runtime.session,g.mod_runtime.revision,slot));
             self.widgets=g.mod_runtime.widgets.iter().map(|w|(w.owner.clone(),Node::from_json(&w.widget.tree),w.widget.actions.clone(),w.widget.modal,w.widget.tower_types.clone())).collect();
-            self.open=g.mod_runtime.popup.is_some();
-            if let (Some(n),Some((title,body)))=(&mut self.popup,&g.mod_runtime.popup){
+            let popup=g.mod_runtime.popup_for(slot);
+            self.open=popup.is_some();
+            if let (Some(n),Some((title,body)))=(&mut self.popup,popup){
                 n.set_text("AnimatedObject/Layout/Banner/Title",title);
                 n.set_text("AnimatedObject/Layout/Body",body);
             }
         }
         let sel_def=selected.and_then(|t|g.towers.get(t)).map(|tw|g.tower_defs[tw.def].0.as_str());
         let expected:Vec<bool>=g.mod_runtime.widgets.iter().map(|w|w.widget.active_default()).collect();
-        for ((_,node,_,_,tower_types),def_active) in self.widgets.iter_mut().zip(expected){
-            if !tower_types.is_empty(){
+        let shown:Vec<bool>=g.mod_runtime.widgets.iter().map(|w|w.widget.shown_to(slot)).collect();
+        for (((_,node,_,_,tower_types),def_active),shown) in self.widgets.iter_mut().zip(expected).zip(shown){
+            // (Another player's: never drawn, never modal here.)
+            if !shown{node.active=false;}
+            else if !tower_types.is_empty(){
                 node.active=def_active&&sel_def.is_some_and(|d|tower_types.iter().any(|k|k==d));
             }
         }
     }
-    pub fn modal(&self)->bool{self.open||self.widgets.iter().any(|(_,n,_,m,_)|*m&&n.active)}
+    pub fn modal(&self)->bool{self.open||crate::shader_guard::dialog_open()||self.widgets.iter().any(|(_,n,_,m,_)|*m&&n.active)}
     pub fn blocks(&self,p:Vec2)->bool{self.modal()||self.widgets.iter().any(|(_,n,_,_,_)|n.active&&n.screen.contains(p))}
 }
 impl Hud {
     pub(crate) fn draw_mod_ui(&mut self,g:&Game,selected:Option<usize>,full:R,canvas_h:f32,s:f32,out:&mut Vec<Action>){
-        self.mod_ui.sync(g,selected);
+        self.mod_ui.sync(g,selected,g.mod_view_slot());
         block_input(false);
         let sel_id=selected.and_then(|t|g.towers.get(t)).map(|tw|tw.id);
         let mut ctx=Ctx{sprites:&mut self.sprites,fonts:&self.fonts,scale:s,canvas_h,clip:None};

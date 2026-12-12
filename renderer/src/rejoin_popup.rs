@@ -62,9 +62,18 @@ impl RejoinPopup {
             n.set_text(&format!("{LAYOUT}/Body"), body);
             n.set_text(&format!("{LAYOUT}/Buttons/ConfirmButton/ConfirmText"), confirm);
             n.set_text(&format!("{LAYOUT}/Buttons/CancelButton/CancelText"), cancel);
+            n.set_active(&format!("{LAYOUT}/Buttons/CancelButton"), true);
         }
         self.decided = true;
         self.opened_at = Some(get_time());
+    }
+
+    /// Opens it with one button (`ok`; Enter or Escape answer it too).
+    pub fn ask_ok(&mut self, title: &str, body: &str, ok: &str) {
+        self.ask(title, body, ok, "");
+        if let Some(n) = self.node.as_mut() {
+            n.set_active(&format!("{LAYOUT}/Buttons/CancelButton"), false);
+        }
     }
 
     pub fn is_open(&self) -> bool {

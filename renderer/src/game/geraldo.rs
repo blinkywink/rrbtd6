@@ -355,7 +355,7 @@ impl Game {
                     let tiers = self.towers[g].tiers;
                     let saved = self.emit_rot;
                     self.emit_rot = Some(rot);
-                    self.emit(p, dir, &single, &proj, None, tiers, gid);
+                    self.emit(&Origin::Tower, p, dir, &single, &proj, None, tiers, gid);
                     self.emit_rot = saved;
                     true
                 }

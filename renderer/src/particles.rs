@@ -1832,7 +1832,9 @@ impl Instance {
 
 // ---------------------------------------------------------------- drawing
 
-const PART_VS: &str = r#"#version 100
+/// The particle programs with their mod-shader markers (`mod_shaders`, the `particles` target);
+/// drawn stock as `stock_vs()` etc., the text without the marker lines.
+pub(crate) const PART_VS: &str = r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
@@ -1840,51 +1842,72 @@ varying lowp vec2 uv;
 varying lowp vec4 color;
 uniform mat4 Model;
 uniform mat4 Projection;
+// @rtd6-hook decl
 void main() {
     gl_Position = Projection * Model * vec4(position, 1);
     color = color0 / 255.0;
     uv = texcoord;
+    // @rtd6-hook vertex_out
 }"#;
 
-const PART_FS: &str = r#"#version 100
+pub(crate) const PART_FS: &str = r#"#version 100
 precision mediump float;
 varying lowp vec4 color;
 varying lowp vec2 uv;
 uniform sampler2D Texture;
+// @rtd6-hook decl
 void main() {
     gl_FragColor = texture2D(Texture, uv) * color;
+    // @rtd6-hook fragment_color gl_FragColor
 }"#;
 
 /// URP Particles/Unlit additive colour mode: albedo (texture x tint) plus the particle colour.
-const PART_ADD_FS: &str = r#"#version 100
+pub(crate) const PART_ADD_FS: &str = r#"#version 100
 precision mediump float;
 varying lowp vec4 color;
 varying lowp vec2 uv;
 uniform sampler2D Texture;
 uniform lowp vec4 Tint;
+// @rtd6-hook decl
 void main() {
     lowp vec4 t = texture2D(Texture, uv) * Tint;
     gl_FragColor = vec4(min(t.rgb + color.rgb, vec3(1.0)), t.a * color.a);
+    // @rtd6-hook fragment_color gl_FragColor
 }"#;
 
-fn material(blend: Blend, add_color: bool) -> Material {
+fn stock(src: &'static str, stage: crate::mod_shaders::Stage, cell: &'static std::sync::OnceLock<String>) -> &'static str {
+    cell.get_or_init(|| crate::mod_shaders::stock(src, stage))
+}
+pub(crate) fn stock_vs() -> &'static str { static S: std::sync::OnceLock<String> = std::sync::OnceLock::new(); stock(PART_VS, crate::mod_shaders::Stage::Vertex, &S) }
+pub(crate) fn stock_fs() -> &'static str { static S: std::sync::OnceLock<String> = std::sync::OnceLock::new(); stock(PART_FS, crate::mod_shaders::Stage::Fragment, &S) }
+pub(crate) fn stock_add_fs() -> &'static str { static S: std::sync::OnceLock<String> = std::sync::OnceLock::new(); stock(PART_ADD_FS, crate::mod_shaders::Stage::Fragment, &S) }
+
+fn blend_index(blend: Blend) -> u8 { match blend { Blend::Alpha => 0, Blend::Add => 1, Blend::Premul => 2 } }
+
+/// A particle material's pipeline for `blend` (0 alpha, 1 add, 2 premultiplied); `mesh`: a mesh
+/// part's (alpha, depth written). Shared with mod overrides (`mod_shaders`).
+pub(crate) fn material_params(blend: u8, mesh: bool) -> MaterialParams {
     let (src, dst) = match blend {
-        Blend::Alpha => (BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha)),
-        Blend::Add => (BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::One),
-        Blend::Premul => (BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha)),
+        1 => (BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::One),
+        2 => (BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha)),
+        _ => (BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha)),
     };
-    load_material(
-        ShaderSource::Glsl { vertex: PART_VS, fragment: if add_color { PART_ADD_FS } else { PART_FS } },
-        MaterialParams {
-            pipeline_params: PipelineParams {
-                depth_test: Comparison::LessOrEqual,
-                depth_write: false,
-                color_blend: Some(BlendState::new(Equation::Add, src, dst)),
-                ..Default::default()
-            },
-            uniforms: vec![UniformDesc::new("Tint", UniformType::Float4)],
+    MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_test: Comparison::LessOrEqual,
+            depth_write: mesh,
+            color_blend: Some(BlendState::new(Equation::Add, src, dst)),
             ..Default::default()
         },
+        uniforms: vec![UniformDesc::new("Tint", UniformType::Float4)],
+        ..Default::default()
+    }
+}
+
+fn material(blend: Blend, add_color: bool) -> Material {
+    load_material(
+        ShaderSource::Glsl { vertex: stock_vs(), fragment: if add_color { stock_add_fs() } else { stock_fs() } },
+        material_params(blend_index(blend), false),
     )
     .expect("particle shader")
 }
@@ -2198,7 +2221,8 @@ impl Particles {
                             v(place(sp.node, vec3(x0, y1, 0.0)), u0, vt),
                         ]);
                         self.idx.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
-                        let m = self.mats.entry((Blend::Alpha, false)).or_insert_with(|| material(Blend::Alpha, false));
+                        let ov = crate::mod_shaders::particle_override(0, false, false);
+                        let m = match &ov { Some(m) => m, None => self.mats.entry((Blend::Alpha, false)).or_insert_with(|| material(Blend::Alpha, false)) };
                         gl_use_material(m);
                         let mesh = Mesh { vertices: std::mem::take(&mut self.verts), indices: std::mem::take(&mut self.idx), texture: Some(tex) };
                         draw_mesh(&mesh);
@@ -2213,22 +2237,11 @@ impl Particles {
                         }
                         let col = mp.tint.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
                         let pts: Vec<Vec3> = mp.verts.iter().map(|(q, _)| place(mp.node, *q)).collect();
-                        let mat = self.mesh_mat.get_or_insert_with(|| {
-                            load_material(
-                                ShaderSource::Glsl { vertex: PART_VS, fragment: PART_FS },
-                                MaterialParams {
-                                    pipeline_params: PipelineParams {
-                                        depth_test: Comparison::LessOrEqual,
-                                        depth_write: true,
-                                        color_blend: Some(BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha), BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
-                                        ..Default::default()
-                                    },
-                                    uniforms: vec![UniformDesc::new("Tint", UniformType::Float4)],
-                                    ..Default::default()
-                                },
-                            )
+                        let ov = crate::mod_shaders::particle_override(0, false, true);
+                        let mat = match &ov { Some(m) => m, None => self.mesh_mat.get_or_insert_with(|| {
+                            load_material(ShaderSource::Glsl { vertex: stock_vs(), fragment: stock_fs() }, material_params(0, true))
                             .expect("mesh part shader")
-                        });
+                        }) };
                         gl_use_material(mat);
                         // In chunks under the batcher's cap (it drops what is past it).
                         for tris in mp.idx.chunks(4800 - 4800 % 3) {
@@ -2496,7 +2509,8 @@ impl Particles {
             verts.clear();
             return;
         }
-        let m = mats.entry((blend, false)).or_insert_with(|| material(blend, false));
+        let ov = crate::mod_shaders::particle_override(blend_index(blend), false, false);
+        let m = match &ov { Some(m) => m, None => mats.entry((blend, false)).or_insert_with(|| material(blend, false)) };
         gl_use_material(m);
         let mesh = Mesh { vertices: std::mem::take(verts), indices: std::mem::take(idx), texture: Some(tex.clone()) };
         draw_mesh(&mesh);
@@ -2521,8 +2535,10 @@ impl Particles {
             idx.clear();
             return;
         }
-        let m = mats.entry((sd.blend, sd.add_color)).or_insert_with(|| material(sd.blend, sd.add_color));
-        if sd.add_color {
+        let ov = crate::mod_shaders::particle_override(blend_index(sd.blend), sd.add_color, false);
+        let m = match &ov { Some(m) => m, None => mats.entry((sd.blend, sd.add_color)).or_insert_with(|| material(sd.blend, sd.add_color)) };
+        // (A mod's hook reads it as rtd6_tint in every variant.)
+        if sd.add_color || ov.is_some() {
             m.set_uniform("Tint", Vec4::from_array(sd.tint));
         }
         gl_use_material(m);

@@ -20,6 +20,7 @@ __pycache__/
 # Installed local mods are user content; keep only the shipped API docs and example.
 /mods/*
 !/mods/README.md
+!/mods/FIELDS.md
 !/mods/mod.schema.json
 !/mods/trusted.json
 !/mods/practice-start/

@@ -1,0 +1,248 @@
+# Generated from renderer/src/mod_schema.rs; ids are permanent (see its header).
+bloon 10 bloon.id r
+bloon 11 bloon.layer r
+bloon 12 bloon.hp rw
+bloon 13 bloon.x rw
+bloon 14 bloon.y rw
+bloon 15 bloon.distance rw
+bloon 16 bloon.path rw
+bloon 17 bloon.is_moab r
+bloon 101 bloon.hold rw
+bloon 102 bloon.camo rw
+bloon 103 bloon.fortified r
+bloon 104 bloon.regrow r
+bloon 105 bloon.ref r
+bloon 106 bloon.properties r
+bloon 107 bloon.lead r
+bloon 108 bloon.black r
+bloon 109 bloon.white r
+bloon 110 bloon.zebra r
+bloon 111 bloon.purple r
+bloon 112 bloon.frozen r
+tower 120 tower.id r
+tower 121 tower.x r
+tower 122 tower.y r
+tower 123 tower.target rw
+tower 124 tower.point.x rw
+tower 125 tower.point.y rw
+tower 126 tower.tier.top r
+tower 127 tower.tier.middle r
+tower 128 tower.tier.bottom r
+tower 129 tower.pops r
+tower 130 tower.hero.xp r
+tower 131 tower.hero.next_xp r
+tower 132 tower.hero.max_level r
+tower 133 tower.hero.xp_scale r
+tower 134 tower.hero.xp_rate rw
+tower 136 tower.crosspath.paths rw
+tower 137 tower.crosspath.high rw
+tower 138 tower.crosspath.above rw
+tower 135 tower.abilities r
+tower 191 tower.player r
+projectile 140 projectile.id r
+projectile 141 projectile.owner r
+projectile 142 projectile.x r
+projectile 143 projectile.y r
+projectile 144 projectile.velocity.x rw
+projectile 145 projectile.velocity.y rw
+projectile 146 projectile.damage rw
+projectile 147 projectile.pierce rw
+projectile 148 projectile.remaining rw
+match 0 cash r
+match 1 lives r
+match 2 round r
+match 3 tick r
+match 4 popped r
+match 5 tower_count r
+match 6 bloon_count r
+match 7 sandbox r
+event 20 event.damage r
+event 21 event.owner r
+event 22 event.x r
+event 23 event.y r
+event 24 event.direction r
+event 25 event.count r
+event 26 event.speed r
+event 27 event.pierce r
+event 100 event.ref r
+source 160 source.cause r
+source 161 source.attacker r
+source 162 source.tower r
+source 163 source.projectile r
+source 164 source.tier.top r
+source 165 source.tier.middle r
+source 166 source.tier.bottom r
+source 167 source.paragon r
+event 170 event.status_only r
+event 171 event.lives r
+event 172 event.reason r
+event 173 event.player r
+event 174 event.action r
+event 175 event.code r
+event 176 event.mods r
+event 177 event.button r
+event 178 event.screen_x r
+event 179 event.screen_y r
+event 180 event.over_map r
+event 181 event.wheel_x r
+event 182 event.wheel_y r
+event 183 event.dropped r
+event 184 event.look_yaw r
+event 185 event.look_pitch r
+event 186 event.dx r
+event 187 event.dy r
+source 188 source.player r
+event 189 event.path r
+match 190 player r
+event 192 event.stacks r
+event 193 event.paragon r
+event 194 event.cost r
+event 195 event.round r
+event 196 event.id r
+event 197 event.layer r
+event 210 event.looks.0.yaw r
+event 211 event.looks.0.pitch r
+event 212 event.looks.1.yaw r
+event 213 event.looks.1.pitch r
+event 214 event.looks.2.yaw r
+event 215 event.looks.2.pitch r
+event 216 event.looks.3.yaw r
+event 217 event.looks.3.pitch r
+text 200 event.bloon r
+text 201 event.tower r
+text 202 event.key r
+text 203 event.name r
+text 204 event.reason_name r
+text 205 event.status r
+text 206 event.ability r
+text 207 event.tag r
+decide 0 cancel r
+decide 1 unsubscribe r
+decide 2 damage r
+decide 3 count r
+decide 4 speed r
+decide 5 pierce r
+decide 6 direction r
+decide 7 lives r
+decide 8 skip r
+decide 9 target r
+helper 1 players() -> mask
+helper 2 cash_of(slot:u8) -> cash
+helper 3 track_count() -> count
+helper 4 track_info(path:usize) -> length,spawn_dist,leak_dist
+helper 5 point_at(path:usize,distance:f32) -> x,y,heading
+helper 6 closest_point(x:f32,y:f32) -> path,distance,x,y,heading,dist_to_track
+helper 7 ability(tower:u64,index:usize) -> cooldown_left,cooldown,ready,uses
+helper 8 hero_level_xp(tower:u64,level:u8) -> xp
+helper 9 next_upgrade(tower:u64,path:usize) -> cost
+spec 1 query
+spec 1.1 query.kind String
+spec 1.2 query.circle Option<[f64;3]>
+spec 1.3 query.path Option<[f64;3]>
+spec 1.4 query.has Option<u64>
+spec 1.5 query.lacks Option<u64>
+spec 1.6 query.name Option<String>
+spec 1.7 query.tag Option<String>
+spec 1.8 query.status Option<String>
+spec 1.9 query.exclude Option<i64>
+spec 1.10 query.limit Option<u64>
+spec 2 look
+spec 2.1 look.tint Option<String>
+spec 2.2 look.color Option<String>
+spec 2.3 look.icon Option<String>
+spec 2.4 look.bar Option<f64>
+spec 2.5 look.effect Option<String>
+spec 2.6 look.seconds Option<f64>
+spec 2.7 look.slot Option<u64>
+command 1 listen
+command 1.1 listen.event String
+command 1.2 listen.enabled bool
+command 2 inspect
+command 2.1 inspect.query Query
+command 3 entity_patch
+command 3.1 entity_patch.patch Patch
+command 4 damage_bloon
+command 4.1 damage_bloon.id u64
+command 4.2 damage_bloon.layer Option<u64>
+command 4.3 damage_bloon.amount i32
+command 4.4 damage_bloon.tower Option<u64>
+command 5 transform_bloon
+command 5.1 transform_bloon.id u64
+command 5.2 transform_bloon.layer Option<u64>
+command 5.3 transform_bloon.bloon String
+command 6 prop
+command 6.1 prop.id String
+command 6.2 prop.asset String
+command 6.3 prop.pos [f32;3]
+command 6.4 prop.rot f32
+command 6.5 prop.scale f32
+command 6.6 prop.anim String
+command 6.7 prop.visible bool
+command 7 remove_prop
+command 7.1 remove_prop.id String
+command 8 pick_map
+command 8.1 pick_map.tag String
+command 8.2 pick_map.prompt String
+command 8.3 pick_map.player Option<u8>
+command 9 cancel_pick
+command 9.1 cancel_pick.player Option<u8>
+command 10 spawn_effect
+command 10.1 spawn_effect.pos [f32;2]
+command 10.2 spawn_effect.fx String
+command 10.3 spawn_effect.scale f32
+command 11 cash
+command 11.1 cash.amount f64
+command 11.2 cash.player Option<u8>
+command 12 lives
+command 12.1 lives.value f64
+command 13 spawn
+command 13.1 spawn.name String
+command 13.2 spawn.count u32
+command 13.3 spawn.spacing f32
+command 13.4 spawn.path Option<u8>
+command 13.5 spawn.camo bool
+command 13.6 spawn.regrow bool
+command 13.7 spawn.fortified bool
+command 14 place_tower
+command 14.1 place_tower.tower String
+command 14.2 place_tower.pos [f32;2]
+command 14.3 place_tower.player Option<u8>
+command 15 end_match
+command 15.1 end_match.winner Option<u8>
+command 15.2 end_match.winners Option<Vec<u8>>
+command 15.3 end_match.losers Option<Vec<u8>>
+command 16 clear_bloons
+command 17 reset_cooldowns
+command 18 ui
+command 18.1 ui.widget Widget
+command 19 remove_ui
+command 19.1 remove_ui.id String
+command 20 popup
+command 20.1 popup.title String
+command 20.2 popup.body String
+command 20.3 popup.player Option<u8>
+command 21 camera
+command 21.1 camera.eye [f32;3]
+command 21.2 camera.yaw Option<f32>
+command 21.3 camera.pitch Option<f32>
+command 21.4 camera.fov f32
+command 21.5 camera.near f32
+command 21.6 camera.far f32
+command 21.7 camera.player Option<u8>
+command 21.8 camera.blend_ticks u32
+command 21.9 camera.mode Mode
+command 21.10 camera.sensitivity f32
+command 21.11 camera.pitch_min f32
+command 21.12 camera.pitch_max f32
+command 22 camera_reset
+command 22.1 camera_reset.player Option<u8>
+command 23 pointer_lock
+command 23.1 pointer_lock.on bool
+command 23.2 pointer_lock.player Option<u8>
+command 24 hero_xp
+command 24.1 hero_xp.tower u64
+command 24.2 hero_xp.amount f32
+command 25 upgrade_tower
+command 25.1 upgrade_tower.tower u64
+command 25.2 upgrade_tower.path u8
+command 25.3 upgrade_tower.player Option<u8>

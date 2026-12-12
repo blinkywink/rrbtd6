@@ -7,7 +7,7 @@
 //! are {url, size, sha256}. Downloads are https only, from GitHub's hosts.
 //!
 //! Install / update: the zip must have the listed size and SHA-256, hold only files under
-//! `<folder>/` (no absolute paths, no `..`, at most MAX_FILES files and MAX_UNPACKED bytes), and
+//! `<folder>/` (no absolute paths, no `..`, at most MAX_FILES files, and under MAX_UNPACKED = 10 MiB in all), and
 //! its mod.json must be the listed id and version and pass Manifest::parse as a local mod does.
 //! It is unpacked into a dot folder beside the mods (Catalog::scan skips those), then swapped in
 //! for the installed copy in one rename; settings live in settings.json, keyed by the mod's id,
@@ -20,10 +20,14 @@ use std::sync::mpsc;
 
 pub const INDEX_URL: &str = "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/index.json";
 const MAX_INDEX: u64 = 1024 * 1024;
-const MAX_ZIP: u64 = 32 * 1024 * 1024;
+use rrbtd6_coop::mods::{MAX_MOD_BYTES, MOD_TOO_BIG};
+/// The zip file itself: a mod is under MAX_MOD_BYTES unpacked, manifest included, and a zip of
+/// incompressible files is that plus its headers (at most MAX_FILES entries of well under 256 bytes each).
+const MAX_ZIP: u64 = MAX_MOD_BYTES + 128 * 1024;
 const MAX_ART: u64 = 4 * 1024 * 1024;
 const MAX_FILES: usize = 512;
-const MAX_UNPACKED: u64 = 64 * 1024 * 1024;
+/// Unpacked, mod.json and every other file together: less than this (the same limit as a local mod).
+const MAX_UNPACKED: u64 = MAX_MOD_BYTES;
 /// Hosts a catalogue download may come from (release downloads redirect to GitHub's object store;
 /// https_get only follows https).
 const HOSTS: [&str; 3] = ["https://github.com/", "https://raw.githubusercontent.com/", "https://objects.githubusercontent.com/"];
@@ -87,7 +91,7 @@ pub fn parse_index(bytes: &[u8]) -> Result<Index, String> {
         return Err(format!("This client reads catalogue version 1, not {}", index.index_version));
     }
     index.mods.retain(|m| {
-        id_ok(&m.id) && id_ok(&m.folder) && m.api_version == crate::modding::API_VERSION
+        id_ok(&m.id) && id_ok(&m.folder) && (1..=crate::modding::API_VERSION).contains(&m.api_version)
             && !m.name.trim().is_empty() && m.name.len() <= 80 && !m.version.is_empty() && m.version.len() <= 32
             && m.description.len() <= 1024 && m.author.len() <= 64 && m.tags.len() <= 16 && m.tags.iter().all(|t| t.len() <= 32)
             && url_ok(&m.download) && hex64(&m.sha256) && m.size > 0 && m.size <= MAX_ZIP
@@ -137,14 +141,15 @@ pub fn install_bytes(mods_dir: &Path, entry: &CatalogMod, bytes: &[u8]) -> Resul
             return Err(format!("The mod's zip has a file outside its folder: {}", f.name()));
         }
         total = total.saturating_add(f.size());
-        if total > MAX_UNPACKED {
-            return Err("The mod's zip unpacks too big".into());
+        if total >= MAX_UNPACKED {
+            return Err(MOD_TOO_BIG.into());
         }
     }
     std::fs::create_dir_all(mods_dir).map_err(|e| e.to_string())?;
     let stage = mods_dir.join(format!(".installing-{}-{}", entry.id, std::process::id()));
     let _ = std::fs::remove_dir_all(&stage);
     let result = (|| -> Result<(), String> {
+        let mut written = 0u64;
         for i in 0..zip.len() {
             let mut f = zip.by_index(i).map_err(|_| "The mod's zip can't be read".to_owned())?;
             let rest = &f.name()[entry.folder.len() + 1..];
@@ -158,6 +163,11 @@ pub fn install_bytes(mods_dir: &Path, entry: &CatalogMod, bytes: &[u8]) -> Resul
             }
             let mut buf = Vec::with_capacity(f.size().min(MAX_UNPACKED) as usize);
             std::io::copy(&mut (&mut f).take(MAX_UNPACKED), &mut buf).map_err(|_| "The mod's zip can't be unpacked".to_owned())?;
+            // (The sizes the zip declares can lie; what is written counts.)
+            written += buf.len() as u64;
+            if written >= MAX_UNPACKED {
+                return Err(MOD_TOO_BIG.into());
+            }
             std::fs::write(&out, buf).map_err(|e| e.to_string())?;
         }
         let manifest = std::fs::read(stage.join("mod.json")).map_err(|_| "The mod has no mod.json".to_owned())?;
@@ -331,13 +341,27 @@ mod tests {
     fn index_parses_and_bad_entries_are_left_out() {
         let good = r#"{"id":"a","name":"A","version":"1.0.0","api_version":1,"folder":"a","download":"https://github.com/o/r/releases/download/t/a.zip","size":10,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0","icon":{"url":"https://raw.githubusercontent.com/o/r/main/i.png","size":5,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0"}}"#;
         let elsewhere = good.replace("\"id\":\"a\"", "\"id\":\"b\"").replace("https://github.com/", "https://evil.example/");
-        let api2 = good.replace("\"id\":\"a\"", "\"id\":\"c\"").replace("\"api_version\":1", "\"api_version\":2");
-        let text = format!(r#"{{"index_version":1,"mods":[{good},{elsewhere},{api2}]}}"#);
+        let api2 = good.replace("\"id\":\"a\"", "\"id\":\"c\"").replace("\"api_version\":1", "\"api_version\":3");
+        let two = good.replace("\"id\":\"a\"", "\"id\":\"d\"").replace("\"api_version\":1", "\"api_version\":2");
+        let text = format!(r#"{{"index_version":1,"mods":[{good},{elsewhere},{api2},{two}]}}"#);
         let index = parse_index(text.as_bytes()).unwrap();
-        assert_eq!(index.mods.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(index.mods.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a", "d"]);
         assert!(index.mods[0].icon.is_some());
         assert!(parse_index(br#"{"index_version":2,"mods":[]}"#).is_err());
         assert!(parse_index(b"not json").is_err());
+    }
+
+    #[test]
+    fn a_zip_unpacking_to_10_mib_or_more_is_refused() {
+        let mods = temp("size");
+        let mf = manifest("1.0.0");
+        let room = MAX_UNPACKED as usize - 1 - mf.len();
+        let ok = zip_of(&[("demo/mod.json", mf.as_bytes()), ("demo/assets/a/a.bin", &vec![7u8; room])]);
+        assert!(ok.len() as u64 <= MAX_ZIP);
+        assert_eq!(install_bytes(&mods, &entry(&ok, "1.0.0"), &ok).unwrap(), "1.0.0");
+        let big = zip_of(&[("demo/mod.json", mf.as_bytes()), ("demo/assets/a/a.bin", &vec![7u8; room + 1])]);
+        assert_eq!(install_bytes(&mods, &entry(&big, "1.0.0"), &big).unwrap_err(), MOD_TOO_BIG);
+        let _ = std::fs::remove_dir_all(&mods);
     }
 
     #[test]

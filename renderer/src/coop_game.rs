@@ -109,9 +109,22 @@ impl Replica{
     /// per-player tier limits count towers by owner, so they follow).
     fn leave(&mut self,g:&mut Game,slot:u8)->bool{
         if !self.slots.contains(&slot)||self.slots.len()<2{return false;}
+        // Mod API (versus, `docs/dev/research/mod-versus.md` sec. 8 item 2): `before_player_left`
+        // returning `cancel` keeps the redistribution from running: the leaver's towers stay
+        // theirs (nobody can sell or upgrade them), their cash and debt go with them, their
+        // placement areas stay closed and their Geraldo stock stays theirs.
+        let keep=g.mod_runtime.listens("before_player_left")&&{
+            let players:Vec<u8>=g.mod_players().into_iter().filter(|&p|p!=slot).collect();
+            g.mod_intercept("before_player_left",crate::mod_runtime::Payload::json(serde_json::json!({"player":slot,"players":players}))).cancel
+        };
         self.slots.retain(|&s|s!=slot);
         // (One who left no longer holds up freeplay.)
         self.freeplay_if_all(g);
+        if keep{
+            if let Some(w)=&mut g.coop_wallets{w.drop_player(slot);}
+            self.pointers[slot as usize]=None;self.requests[slot as usize]=None;
+            return true;
+        }
         let mut remaining=self.slots.clone();remaining.sort_unstable();
         let (mut at,mut up)=(0usize,true);
         let mut deal=||{let to=remaining[at];
@@ -166,11 +179,13 @@ impl Replica{
     fn freeplay_if_all(&mut self,g:&mut Game){
         if g.won&&!g.freeplay&&self.slots.iter().all(|&s|self.freeplay_confirmed[s as usize]){g.start_freeplay();self.freeplay_confirmed=[false;MAX_PLAYERS];}
     }
-    /// Towers made by the player's action (from index `before` on) are theirs.
+    /// Towers made by the player's action (from index `before` on) are theirs, except one a mod
+    /// placed for a player meanwhile (`place_tower` with `player`: already in the wallets' owners).
     fn claim(&mut self,g:&mut Game,before:usize,slot:u8){
         for tower in &g.towers[before.min(g.towers.len())..]{
-            self.owners.insert(tower.id,slot);
-            if tower.sub.is_none(){if let Some(w)=&mut g.coop_wallets{w.owners.insert(tower.id,slot);}}
+            let to=g.coop_wallets.as_ref().and_then(|w|w.owners.get(&tower.id).copied()).unwrap_or(slot);
+            self.owners.insert(tower.id,to);
+            if tower.sub.is_none(){if let Some(w)=&mut g.coop_wallets{w.owners.insert(tower.id,to);}}
         }
     }
     fn action(&mut self,g:&mut Game,slot:u8,action:&Action)->bool{
@@ -236,7 +251,17 @@ impl Replica{
                 if !g.use_item(i,at.unwrap_or([0.0,0.0])){return false;}
                 self.claim(g,before,slot);true
             },
-            Action::Leave=>self.leave(g,slot),
+            // (Mod API: `on_player_left` with the player and who is left, after the
+            // redistribution; the actor is gone, so `ctx.player` is -1.)
+            Action::Leave=>{
+                if !self.leave(g,slot){return false;}
+                if g.mod_runtime.listens("on_player_left"){
+                    g.coop_restore_cash();
+                    let players=g.mod_players();
+                    g.mod_event_player("on_player_left",None,slot as f64,||serde_json::json!({"player":slot,"players":players}));
+                }
+                true
+            },
             Action::Emote{id}=>{if id.is_empty()||id.len()>64{return false;}self.emotes.push((slot,id.clone()));true},
             Action::MonkeyName{key,name}=>{self.monkey_names.push((slot,key.clone(),name.clone()));true},
             // (Its Leave follows in the frame.)
@@ -251,20 +276,26 @@ impl Replica{
                 self.restart(g,(**start).clone());true
             },
             // The script's operations act for the player who pressed it (their wallet).
-            // Only an event one of that mod's widgets binds to a button (its widget actions): a
-            // player can't call any other function of the mod's script.
+            // Only an event one of that mod's widgets shown to them binds to a button (its widget
+            // actions): a player can't call any other function of the mod's script.
             Action::ModEvent{owner,event}=>{
-                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&w.widget.actions.values().any(|e|e==event)){return false;}
+                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&w.widget.shown_to(slot)&&w.widget.actions.values().any(|e|e==event)){return false;}
                 g.mod_event(event,Some(owner));true
             },
             Action::ModTowerEvent{owner,event,tower}=>{
-                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&!w.widget.tower_types.is_empty()&&w.widget.actions.values().any(|e|e==event)){return false;}
+                if !g.mod_runtime.widgets.iter().any(|w|w.owner==*owner&&w.widget.shown_to(slot)&&!w.widget.tower_types.is_empty()&&w.widget.actions.values().any(|e|e==event)){return false;}
                 if !self.owns(slot,*tower){return false;}
-                g.mod_event_payload(event,Some(owner),serde_json::json!({"tower":*tower}));true
+                g.mod_event_player(event,Some(owner),slot as f64,||serde_json::json!({"tower":*tower,"player":slot}));true
             },
             Action::ModPick{owner,tag,at}=>{
-                if !g.mod_runtime.active(){return false;}
+                // (A pick the mod asked of another player only is refused.)
+                if !g.mod_runtime.active()||!g.mod_runtime.pick_allowed(owner,tag,slot){return false;}
                 g.mod_map_pick(owner,tag,*at);true
+            },
+            // Mods' key and mouse events, for this player (`mod_input`).
+            Action::ModInput{events,dropped,look,messages}=>{
+                if !g.mod_runtime.active(){return false;}
+                g.mod_input(slot,events,*dropped,*look,messages);true
             },
             Action::Power{id,at}=>{
                 let Some(behaviors)=self.powers.get(id).cloned()else{return false;};

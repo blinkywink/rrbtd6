@@ -48,6 +48,19 @@ class ModSdkTests(unittest.TestCase):
         self.assertIn("BombShooter",mod.manifest["content"][-1]["projectile_from"])
         self.assertEqual(mod.manifest["content"][-1]["projectile"]["damage"],10)
         with self.assertRaises(ValueError):tower.upgrade(3,1)
+        with self.assertRaises(ValueError):tower.upgrade(1,6)
+        tower.crosspath(high=2,states={"550":"500"})
+        self.assertEqual(mod.manifest["content"][-1],{"op":"crosspath","tower":tower.id,"high":2,"states":{"550":"500"}})
+        hero=mod.tower("quincy2",base="Quincy")
+        hero.hero_level(10,xp=4000,stats={"range":60}).xp_scale(1.5)
+        hero.edit_ability("Rapid Shot",cooldown=30.0).remove_ability("Storm of Arrows",tier=15)
+        hero.edit_ability("Volley",tier=12,copy_from="/tower_tiers/Quincy/tiers/1000/abilities/1",custom_tag="volley")
+        edits=mod.manifest["content"][-5:]
+        self.assertEqual((edits[0]["op"],edits[0]["path"],edits[0]["tier"],edits[0]["xp"]),("upgrade_patch",0,10,4000))
+        self.assertEqual(edits[1]["path"],"/tower_tiers/"+hero.id+"/hero/xp_scale")
+        self.assertEqual((edits[2]["op"],edits[2]["tier"],edits[2]["patch"]),("ability",0,{"cooldown":30.0}))
+        self.assertEqual((edits[3]["name"],edits[3]["remove"],edits[3]["tier"]),("Storm of Arrows",True,15))
+        self.assertEqual((edits[4]["from"],edits[4]["patch"]),("/tower_tiers/Quincy/tiers/1000/abilities/1",{"custom_tag":"volley"}))
 
     def test_existing_towers_shop_and_embedded_scripts(self):
         mod=sdk.Mod("test","Test")
@@ -72,6 +85,67 @@ class ModSdkTests(unittest.TestCase):
             self.assertEqual((ROOT/"tools/mod_examples/entity-lab/entities.rhai").read_bytes(),
                              (ROOT/"website/public/mods/entities.rhai").read_bytes())
 
+    def test_a_mod_is_under_10_mib_in_all(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "big"
+            (folder / "assets/scripts").mkdir(parents=True)
+            sdk.Mod.author_directory = folder
+            mod = sdk.Mod("big", "Big")
+            out = folder / "mod.json"
+            size = len((json.dumps(mod.manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode())
+            (folder / "build").mkdir()
+            (folder / "build/junk.bin").write_bytes(bytes(sdk.MAX_MOD_BYTES))  # not shipped: not counted
+            blob = folder / "assets/scripts/a.wasm"
+            blob.write_bytes(bytes(sdk.MAX_MOD_BYTES - 1 - size))  # just under
+            mod.write(out)
+            blob.write_bytes(bytes(sdk.MAX_MOD_BYTES - size))  # reaches the limit
+            with self.assertRaisesRegex(ValueError, "at most 10 MiB in all"):
+                mod.write(out)
+
+    def test_wasm_script_with_a_presentation_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "walk"
+            folder.mkdir()
+            (folder / "sim.wasm").write_bytes(b"\0asm\1\0\0\0")
+            (folder / "present.wasm").write_bytes(b"\0asm\1\0\0\0")
+            sdk.Mod.author_directory = folder
+            mod = sdk.Mod("walk", "Walk", api_version=2)
+            mod.wasm_script("walk", file="sim.wasm", present="present.wasm")
+            edit = mod.manifest["content"][0]
+            self.assertEqual(edit["module"], "assets/scripts/walk.wasm")
+            self.assertEqual(edit["present"]["module"], "assets/scripts/walk.present.wasm")
+            self.assertEqual(len(edit["present"]["digest"]), 64)
+            self.assertTrue((folder / "assets/scripts/walk.present.wasm").is_file())
+            with self.assertRaisesRegex(ValueError, "Not a Wasm presentation module"):
+                (folder / "bad.wasm").write_bytes(b"nope")
+                sdk.Mod("walk", "Walk", api_version=2).wasm_script("w", file="sim.wasm", present="bad.wasm")
+            with self.assertRaisesRegex(ValueError, "api_version=2"):
+                sdk.Mod("walk", "Walk").wasm_script("w", file="sim.wasm", present="present.wasm")
+            # Rhai source works too (a .rhai file defining on_frame).
+            (folder / "p.rhai").write_text("fn on_frame(dt) { overlay_text(8, 8, \"hi\", 0xffffff, 16); }")
+            mod = sdk.Mod("walk", "Walk", api_version=2)
+            mod.wasm_script("walk", file="sim.wasm", present="p.rhai")
+            self.assertEqual(mod.manifest["content"][0]["present"]["module"], "assets/scripts/walk.present.rhai")
+            self.assertTrue((folder / "assets/scripts/walk.present.rhai").is_file())
+            (folder / "q.rhai").write_text("fn other() { }")
+            with self.assertRaisesRegex(ValueError, "Rhai presentation module"):
+                sdk.Mod("walk", "Walk", api_version=2).wasm_script("w", file="sim.wasm", present="q.rhai")
+
+    def test_rhai_script_with_a_presentation_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "walk"
+            folder.mkdir()
+            (folder / "p.rhai").write_text("fn on_frame(dt) { overlay_text(8, 8, \"hi\", 0xffffff, 16); }")
+            sdk.Mod.author_directory = folder
+            mod = sdk.Mod("walk", "Walk", api_version=2)
+            mod.script("walk", "fn on_tick(ctx) { publish(blob()); [] }", present="p.rhai")
+            edit = mod.manifest["content"][0]
+            self.assertEqual((edit["op"], edit["present"]["module"]), ("script", "assets/scripts/walk.present.rhai"))
+            self.assertNotIn("module", edit)
+            self.assertTrue((folder / "assets/scripts/walk.present.rhai").is_file())
+            with self.assertRaisesRegex(ValueError, "api_version=2"):
+                sdk.Mod("walk", "Walk").script("w", "fn on_tick(ctx) { [] }", present="p.rhai")
+
     def test_authoring_errors_do_not_overwrite_existing_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "mod.json"
@@ -83,6 +157,110 @@ class ModSdkTests(unittest.TestCase):
             self.assertEqual(destination.read_text(), "original")
             with self.assertRaises(ValueError):
                 sdk.Mod("../escape", "Bad")
+
+    def test_sprite_tint_example_ships_its_shader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "sprite-tint" / "mod.json"
+            subprocess.run([sys.executable, "-X", "utf8", "-I", str(ROOT / "tools/modsdk.py"), "build",
+                            str(ROOT / "tools/mod_examples/sprite-tint/mod.py"), "--out", str(destination)], check=True,
+                           stdout=subprocess.DEVNULL)
+            manifest = json.loads(destination.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["api_version"], 2)
+            self.assertEqual(manifest["shaders"]["targets"], {"sprites": {"fragment": "shaders/tint.glsl"}})
+            self.assertEqual((destination.parent / "assets/shaders/tint.glsl").read_bytes(),
+                             (ROOT / "tools/mod_examples/sprite-tint/assets/shaders/tint.glsl").read_bytes())
+
+    def test_shader_hook_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "glow"
+            (folder / "assets/shaders").mkdir(parents=True)
+            (folder / "assets/shaders/a.glsl").write_text("vec4 rtd6_fragment(vec4 stock) { return stock; }\n")
+            sdk.Mod.author_directory = folder
+            try:
+                with self.assertRaisesRegex(ValueError, "api_version=2"):
+                    sdk.Mod("glow", "Glow").shader_hook("sprites", "shaders/a.glsl")
+                mod = sdk.Mod("glow", "Glow", api_version=2)
+                with self.assertRaisesRegex(ValueError, "target"):
+                    mod.shader_hook("hud", "shaders/a.glsl")
+                with self.assertRaises(TypeError):  # vertex hooks were removed
+                    mod.shader_hook("sprites", "shaders/a.glsl", vertex="shaders/a.glsl")
+                with self.assertRaisesRegex(ValueError, "Missing"):
+                    mod.shader_hook("map", "shaders/b.glsl")
+                (folder / "assets/shaders/big.glsl").write_bytes(b"x" * (16 * 1024 + 1))
+                with self.assertRaisesRegex(ValueError, "16 KiB"):
+                    mod.shader_hook("map", "shaders/big.glsl")
+                mod.shader_hook("sprites", "shaders/a.glsl")
+                with self.assertRaisesRegex(ValueError, "already"):
+                    mod.shader_hook("sprites", "shaders/a.glsl")
+                self.assertEqual(mod.manifest["shaders"], {"targets": {"sprites": {"fragment": "shaders/a.glsl"}}})
+            finally:
+                sdk.Mod.author_directory = Path(".")
+
+    def test_status_glow_example_declares_data_and_uniforms(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "status-glow" / "mod.json"
+            subprocess.run([sys.executable, "-X", "utf8", "-I", str(ROOT / "tools/modsdk.py"), "build",
+                            str(ROOT / "tools/mod_examples/status-glow/mod.py"), "--out", str(destination)], check=True,
+                           stdout=subprocess.DEVNULL)
+            m = json.loads(destination.read_text(encoding="utf-8"))
+            self.assertEqual(m["shaders"]["data"], [{"name": "glow", "size": [256, 1]}])
+            self.assertEqual(m["shaders"]["uniforms"], ["Glow"])
+            self.assertTrue((destination.parent / "assets/shaders/glow.glsl").is_file())
+
+    def test_input_claims(self):
+        mod = sdk.Mod("keys", "Keys", api_version=2)
+        mod.input(claim_keys=["B", "Num5"], claim_mouse=["right"], mouse_move=True)
+        self.assertEqual(mod.manifest["input"], {"claim_keys": ["B", "Num5"], "claim_mouse": ["right"], "mouse_move": True})
+        mod.input()
+        self.assertEqual(mod.manifest["input"], {})
+        for kwargs, error in [(dict(claim_keys=["Escape"]), "can't be claimed"), (dict(claim_keys=["b"]), "Unknown key"),
+                              (dict(claim_mouse=["left"]), "right or middle"), (dict(claim_keys=["B", "B"]), "each once")]:
+            with self.assertRaisesRegex(ValueError, error):
+                mod.input(**kwargs)
+        with self.assertRaisesRegex(ValueError, "api_version=2"):
+            sdk.Mod("old", "Old").input(claim_keys=["B"])
+
+    def test_shader_data_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "glow"
+            (folder / "assets/shaders").mkdir(parents=True)
+            (folder / "assets/shaders/a.glsl").write_text("vec4 rtd6_fragment(vec4 stock) { return stock; }\n")
+            sdk.Mod.author_directory = folder
+            try:
+                mod = sdk.Mod("glow", "Glow", api_version=2)
+                with self.assertRaisesRegex(ValueError, "shader_hook first"):
+                    mod.shader_data("a", 4)
+                mod.shader_hook("sprites", "shaders/a.glsl")
+                mod.shader_data("a", 64, 32).shader_data("b", 64, 32)
+                with self.assertRaisesRegex(ValueError, "4096 texels"):
+                    mod.shader_data("c", 1)
+                with self.assertRaisesRegex(ValueError, "1 to 1024"):
+                    mod.shader_data("d", 2048)
+                for k in range(8):
+                    mod.shader_uniform(f"U{k}")
+                with self.assertRaisesRegex(ValueError, "At most 8"):
+                    mod.shader_uniform("U8")
+            finally:
+                sdk.Mod.author_directory = Path(".")
+
+    def test_map_helper_emits_the_map_op_and_needs_the_baked_model_and_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "arenas"
+            (folder / "assets/pit").mkdir(parents=True)
+            (folder / "assets/pit/meta.json").write_text("{}", encoding="utf-8")
+            sdk.Mod.author_directory = folder
+            try:
+                mod = sdk.Mod("arenas", "Arenas")
+                with self.assertRaisesRegex(ValueError, "preview.png"):
+                    mod.map("pit", "Pit", 1, "pit", {"path": []})
+                (folder / "assets/pit/preview.png").write_bytes(b"x")
+                mod.map("pit", "Pit", 1, "pit", {"path": []})
+                self.assertEqual(mod.manifest["content"][-1], {"op": "map", "id": "arenas-pit", "definition": {
+                    "name": "Pit", "difficulty": 1, "model": "mod:arenas/pit", "data": {"path": []}}})
+                with self.assertRaisesRegex(ValueError, "letters"):
+                    mod.map("bad id", "Pit", 1, "pit", {})
+            finally:
+                sdk.Mod.author_directory = Path(".")
 
 
 if __name__ == "__main__":

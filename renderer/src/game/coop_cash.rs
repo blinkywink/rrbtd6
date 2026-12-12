@@ -37,6 +37,125 @@ impl Game{
             if let Some(s)=w.owners.get(&parent){return Some(*s);}
         }None
     }
+    /// Mod API (`ctx.player`): the player whose action is running, -1 for the step's own work in
+    /// co-op, always 0 in single player. From replicated state only (never `coop_view`).
+    pub(crate) fn mod_player(&self)->i64{
+        match &self.coop_wallets{None=>0,Some(w)=>w.actor.map_or(-1,i64::from)}
+    }
+    /// Mod API: the player owning tower `id` (its creator's for a sub-tower); while it is being
+    /// placed (not yet claimed), the acting player; else -1. Always 0 in single player.
+    pub(crate) fn mod_tower_player(&self,id:u64)->i64{
+        if self.coop_wallets.is_none(){return 0;}
+        self.cash_owner(id).map_or_else(||self.mod_player(),i64::from)
+    }
+    /// Mod API: a player action's player: the actor, else tower `tower`'s owner, else -1.
+    pub(crate) fn mod_actor_player(&self,tower:Option<u64>)->i64{
+        match (self.mod_player(),tower){(-1,Some(id))=>self.mod_tower_player(id),(p,_)=>p}
+    }
+    /// Mod API (`players()`): the filled slots, `[0]` in single player.
+    pub(crate) fn mod_players(&self)->Vec<u8>{
+        self.coop_wallets.as_ref().map_or_else(||vec![0],|w|w.players.clone())
+    }
+    /// Mod API `cash` command (versus, `docs/dev/research/mod-versus.md` sec. 4.3): `amount` to
+    /// `player`'s wallet; without one to the acting player's (as before), and outside an action in
+    /// co-op split evenly among the players (it used to be lost: the step makes `g.cash` the
+    /// wallets' total and never writes it back). Each wallet clamped to 0..1e12; no cash
+    /// multiplier, no debt repayment. A player not in the match: nothing.
+    pub(crate) fn mod_cash(&mut self,amount:f64,player:Option<u8>){
+        let add=|c:&mut f64,v:f64|*c=(*c+v).clamp(0.0,1e12);
+        let Some(w)=&self.coop_wallets else{
+            if player.is_none_or(|p|p==0){add(&mut self.cash,amount);}
+            return;
+        };
+        match (player,w.actor){
+            (None,Some(_))=>add(&mut self.cash,amount),
+            (Some(p),Some(a)) if p==a=>add(&mut self.cash,amount),
+            _=>{
+                if player.is_some_and(|p|!w.players.contains(&p)){return;}
+                self.coop_save_actor();
+                if let Some(w)=&mut self.coop_wallets{
+                    let to=player.map_or_else(||w.players.clone(),|p|vec![p]);
+                    let share=amount/to.len() as f64;
+                    for p in to{add(&mut w.balances[p as usize],share);}
+                }
+                self.coop_restore_cash();
+            },
+        }
+    }
+    /// Mod API `place_tower` with `player` (versus, sec. 4.3): bought and placed as that player
+    /// would (their cash, free towers, discounts and placement area; refused if they can't), and
+    /// theirs (`Wallets::owners`, which the replica's claim and step take up). Inside another
+    /// player's action that player is set aside and back after. Single player: only 0. Without
+    /// `player`: as before (the acting player's).
+    pub(crate) fn mod_place_tower(&mut self,def:usize,pos:[f32;2],player:Option<u8>)->bool{
+        let Some(p)=player else{return self.place(def,pos)};
+        let Some(w)=&self.coop_wallets else{return p==0&&self.place(def,pos)};
+        if !w.players.contains(&p){return false;}
+        let prev=w.actor;
+        if prev==Some(p){return self.mod_place_owned(def,pos,p);}
+        // (Outside an action the step's own free towers / discounts are kept as they were.)
+        let saved=prev.is_none().then(||(std::mem::take(&mut self.free_towers),std::mem::take(&mut self.sim_discounts)));
+        if prev.is_some(){self.coop_end_actor();}
+        self.coop_actor(p);
+        let placed=self.mod_place_owned(def,pos,p);
+        self.coop_end_actor();
+        match (prev,saved){(Some(a),_)=>self.coop_actor(a),(None,Some((f,d)))=>{self.free_towers=f;self.sim_discounts=d;},_=>{}}
+        placed
+    }
+    /// Mod API `upgrade_tower`: buys tower `id`'s next upgrade on `path` as the player would (their
+    /// cash and discounts; refused if they can't, the upgrade isn't allowed, or with `player` the
+    /// tower isn't theirs). Without `player`: the acting player's, as a bought upgrade is. Some((what
+    /// it cost, the player)) when bought.
+    pub(crate) fn mod_upgrade_tower(&mut self,id:u64,path:u8,player:Option<u8>)->Option<(f64,i64)>{
+        let t=self.towers.iter().position(|t|t.id==id&&t.sub.is_none())?;
+        if path>2{return None;}
+        let path=path as usize;
+        let cost=self.next_upgrade(t,path)?.1;
+        let Some(p)=player else{
+            let by=self.mod_actor_player(Some(id));
+            return self.upgrade(t,path).then_some((cost,by));
+        };
+        if self.mod_tower_player(id)!=p as i64{return None;}
+        let Some(w)=&self.coop_wallets else{return (p==0&&self.upgrade(t,path)).then_some((cost,0))};
+        if !w.players.contains(&p){return None;}
+        let prev=w.actor;
+        if prev==Some(p){return self.upgrade(t,path).then_some((cost,p as i64));}
+        let saved=prev.is_none().then(||(std::mem::take(&mut self.free_towers),std::mem::take(&mut self.sim_discounts)));
+        if prev.is_some(){self.coop_end_actor();}
+        self.coop_actor(p);
+        let done=self.upgrade(t,path);
+        self.coop_end_actor();
+        match (prev,saved){(Some(a),_)=>self.coop_actor(a),(None,Some((f,d)))=>{self.free_towers=f;self.sim_discounts=d;},_=>{}}
+        done.then_some((cost,p as i64))
+    }
+    fn mod_place_owned(&mut self,def:usize,pos:[f32;2],p:u8)->bool{
+        let before=self.towers.len();
+        if !self.place(def,pos){return false;}
+        let made:Vec<u64>=self.towers[before..].iter().filter(|t|t.sub.is_none()).map(|t|t.id).collect();
+        if let Some(w)=&mut self.coop_wallets{for id in made{w.owners.insert(id,p);}}
+        true
+    }
+    /// Mod API `end_match`: the first one ends the match; later ones are ignored. `winners`
+    /// (slots) win and every other player in the match loses; `losers` lose and the others win;
+    /// neither: everyone loses. Slots not in the match are left out.
+    pub(crate) fn mod_end_match(&mut self,winners:Option<&[u8]>,losers:Option<&[u8]>){
+        if self.match_result.is_some(){return;}
+        let bits=|s:&[u8]|s.iter().fold(0u8,|m,&p|m|1u8.checked_shl(p as u32).unwrap_or(0));
+        let all=bits(&self.mod_players());
+        let won=match (winners,losers){(Some(w),_)=>bits(w)&all,(None,Some(l))=>all&!bits(l),(None,None)=>0};
+        self.match_result=Some(won);
+    }
+    /// Presentation: whether co-op slot `slot` won a mod-ended match (None: not ended by a mod).
+    pub(crate) fn mod_won(&self,slot:u8)->Option<bool>{self.match_result.map(|m|m>>slot.min(7)&1==1)}
+    /// Mod API (`cash_of`): player `slot`'s cash; None for a slot not in the match.
+    pub(crate) fn mod_cash_of(&self,slot:u8)->Option<f64>{
+        match &self.coop_wallets{
+            None=>(slot==0).then_some(self.cash),
+            Some(w)=>w.players.contains(&slot).then(||if w.actor==Some(slot){self.cash}else{w.balances[slot as usize]}),
+        }
+    }
+    /// Presentation only (never the simulation): the local co-op slot, 0 in single player.
+    pub(crate) fn mod_view_slot(&self)->u8{self.coop_view.unwrap_or(0)}
     /// Whether tower `id` is the shown player's (always in single player).
     pub(crate) fn is_mine(&self,id:u64)->bool{
         match (&self.coop_wallets,self.coop_view){(Some(_),Some(v))=>self.cash_owner(id)==Some(v),_=>true}
@@ -113,12 +232,12 @@ impl Game{
         g.start_round();
         for _ in 0..600{g.step();if !g.projectiles.is_empty(){break;}}
         let index=g.projectiles.iter().position(|p|p.owner==id&&p.spec.cash.is_some()).expect("farm emits a cash projectile");
-        let mut pr=g.projectiles.swap_remove(index);pr.moving=0.0;let at=pr.pos;let value=pr.value;assert!(value>0.0);
+        let mut pr=g.projectiles.swap_remove(index,End::Removed);pr.moving=0.0;let at=pr.pos;let value=pr.value;assert!(value>0.0);
         g.towers[t].bank=123.9;
         let before=g.coop_wallets.as_ref().unwrap().balances;g.coop_actor(1);g.collect_bank(t);g.coop_end_actor();
         let after=g.coop_wallets.as_ref().unwrap().balances;assert_eq!(after[0],before[0]);assert_eq!(after[1],before[1]+123.9f32 as f64);
         // The source can disappear before its last banana is collected.
-        g.towers.clear();g.projectiles.clear();g.projectiles.push(pr);
+        g.towers.clear();g.projectiles.clear(End::Removed);g.projectiles.push(pr);
         let before=g.coop_wallets.as_ref().unwrap().balances;g.coop_actor(0);g.collect_cash(at);g.coop_end_actor();
         let after=g.coop_wallets.as_ref().unwrap().balances;assert_eq!(after[0],before[0]);assert_eq!(after[1],before[1]+value);
     }
