@@ -109,6 +109,76 @@ def parts(objects, obj, key="behaviors"):
     return [objects[i] for i in (objects[obj[key]] or []) if i]
 
 
+def check_air(objects, attacks, targets, tiers, k, totals, diff):
+    """Replay the weapon selection and rates in FixBloonscrapperAirUnit."""
+
+    def lookup(key, name):
+        return next(
+            (a["weapons"][0] for a in tiers[key]["attacks"] if a["model_name"] == name),
+            None,
+        )
+
+    for target in targets:
+        air = target["model_name"]
+        ground = air.replace("AttackAirUnitModel", "AttackModel").replace(
+            "AttackAirUnit_", "Attack_"
+        )
+        original = next((a for a in attacks if a["_name"] == ground), None)
+        if original is None:
+            # Retained air attacks without a matching ground attack keep the byte table weapon.
+            original = next(a for a in attacks if a["_name"] == air)
+        w = parts(objects, original, "weapons")[0]
+        actual = target["weapons"][0]
+        template = lookup("00" + k[2], air)
+        if template is None or original["type"] == "AttackAirUnitModel":
+            # Conversion copies the ground weapon, replacing only emission and firing rules.
+            rate = w["rate"]
+            anim = w["animation"]
+            offset = w["animationOffset"]
+            point = [w["eject" + axis] for axis in "XYZ"]
+            display = objects[w["projectile"]]["display"]
+        else:
+            rate = template["rate"]
+            anim = template["anim_state"]
+            offset = template["animation_offset"]
+            point = template["eject"]
+            display = template["projectile"]["display"]
+            for path in range(2):
+                level = int(k[path])
+                if level == 0:
+                    continue
+
+                def key(t, bottom="0"):
+                    return (str(t) + "0" if path == 0 else "0" + str(t)) + bottom
+
+                cross = lookup(key(min(2, level), k[2]), air)
+                if cross:
+                    rate *= cross["rate"] / template["rate"]
+                if w["_name"] != "WeaponModel_" + template["name"]:
+                    continue
+                for i in range(2, level):
+                    ancestor = lookup(key(i), ground)
+                    if ancestor:
+                        right = lookup(key(level), ground)
+                        if right:
+                            rate *= right["rate"] / ancestor["rate"]
+                        break
+        totals["intervals"] += 1
+        totals["projectiles"] += 1
+        if abs(actual["rate"] - rate) > 0.0001:
+            diff["air_rate"] += 1
+        if (
+            actual["anim_state"] != anim
+            or abs(actual["animation_offset"] - offset) > 0.0001
+        ):
+            diff["air_animation"] += 1
+        if any(abs(a - b) > 0.0001 for a, b in zip(actual["eject"], point)):
+            diff["air_eject"] += 1
+        shot = actual["projectile"]["display"]
+        if display != shot and not (shot == "#empty" and display in EMPTY):
+            diff["air_shot"] += 1
+
+
 def compare(u, root, cache):
     # Header contains the model cache digest. Use a trusted local pack with only UCC enabled.
     data = json.loads(z.open(cache, "rb").read()[32:])
@@ -221,8 +291,11 @@ def compare(u, root, cache):
                             air.append(converted)
                 if air != [a["model_name"] for a in state["attacks"]]:
                     diff["air"] += 1
-                # Air weapon internals are rebuilt from multiple vanilla templates.
-                totals["air_layout_only"] += 1
+                else:
+                    check_air(
+                        o, attacks, state["attacks"], table["tiers"], k, totals, diff
+                    )
+                totals["air_states"] += 1
                 continue
             if n == "TechBotPrime" and int(k[2]) >= 1:
                 attacks = attacks[1:]
@@ -273,6 +346,31 @@ def compare(u, root, cache):
                     diff["weapons"] += 1
                 for w, y in zip(weapons, h["weapons"]):
                     slot += 1
+                    if (
+                        y["anim_state"] != w["animation"]
+                        or abs(y["animation_offset"] - w["animationOffset"]) > 0.00001
+                    ):
+                        diff["animation"] += 1
+                    if any(
+                        abs(y["eject"][i] - w["eject" + axis]) > 0.0001
+                        for i, axis in enumerate("XYZ")
+                    ):
+                        diff["eject"] += 1
+                    if w["animateOnMainAttack"] and h.get("independent_display"):
+                        diff["main_display_override"] += 1
+                    if n == "MonkeyBuccaneer" and int(k[0]) >= 4:
+                        rotations = [
+                            b["offsetRotation"]
+                            for b in parts(o, o[w["emission"]])
+                            if "RotationOff" in b["type"]
+                        ]
+                        if rotations:
+                            totals["carrier_offsets"] += 1
+                            if (
+                                y["aim_offset"] != rotations[0]
+                                or y["emission"].get("arc_off") is not None
+                            ):
+                                diff["carrier_rotation"] += 1
                     rate = w["rate"]
                     # FixCannonShips indexes the flattened weapon list.
                     if (
@@ -284,9 +382,37 @@ def compare(u, root, cache):
                     totals["intervals"] += 1
                     if abs(rate - y["rate"]) > 0.0001:
                         diff["rates"] += 1
+                    for behavior in parts(o, w):
+                        if behavior["type"] == "AlternateAnimationModel" and y[
+                            "alt_anim"
+                        ] != [behavior["states"], behavior["originState"]]:
+                            diff["alternate_animation"] += 1
+                        if behavior["type"] == "CycleAnimationModel" and y[
+                            "cycle_anim"
+                        ] != dict(
+                            min=behavior["minAnimationState"],
+                            max=behavior["maxAnimationState"],
+                            mode=behavior["loopMode"],
+                            random=behavior["randomize"],
+                        ):
+                            diff["cycle_animation"] += 1
                     if not w["projectile"]:
                         continue
-                    p = o[w["projectile"]]["display"]
+                    projectile = o[w["projectile"]]
+                    shot = y["projectile"]
+                    if abs(projectile["pierce"] - shot["pierce"]) > 0.001:
+                        diff["pierce"] += 1
+                    damage = next(
+                        (
+                            b["damage"]
+                            for b in parts(o, projectile)
+                            if b["type"] == "DamageModel"
+                        ),
+                        None,
+                    )
+                    if damage is not None and abs(damage - shot["damage"]) > 0.001:
+                        diff["damage"] += 1
+                    p = projectile["display"]
                     q = y["projectile"]["display"]
                     totals["projectiles"] += 1
                     if p != q and not (q == "#empty" and p in EMPTY):
@@ -301,7 +427,8 @@ def compare(u, root, cache):
             "checked",
             "layouts",
             "abilities_checked",
-            "air_layout_only",
+            "air_states",
+            "carrier_offsets",
             "intervals",
             "projectiles",
         }

@@ -102,6 +102,9 @@ fn collect_displays(table: &mut Value) {
             for (index, part) in parts.iter_mut().enumerate() {
                 if let Some(source) = part.as_object_mut().and_then(|m| m.remove(DISPLAY)) {
                     let dest = if field == "abilities" { -1 } else { index as i32 };
+                    if generated && field == "attacks" {
+                        part["independent_display"] = Value::Bool(true);
+                    }
                     refs.push(serde_json::json!([source[0], source[1], dest]));
                 }
             }
@@ -117,6 +120,9 @@ fn collect_displays(table: &mut Value) {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Fix {
+    /// Skip this group of changes when the resolved number is nonzero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_zero: Option<Num>,
     /// The towers it is for (by ID); every tower filled in when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub towers: Option<Vec<String>>,
@@ -370,6 +376,12 @@ impl Generate {
     pub fn apply(&self, game: &mut Value) -> Result<usize, String> {
         self.validate()?;
         let max_total = self.max_total.as_ref().map(Num::value).transpose()?.map_or(MAX_TOTAL, |v| v as u8);
+        let mut active = Vec::new();
+        for fix in &self.fixes {
+            if fix.if_zero.as_ref().map(Num::value).transpose()?.unwrap_or_default() == 0.0 {
+                active.push(fix);
+            }
+        }
         let mut all: BTreeMap<_, _> = game.get("tower_tiers").and_then(Value::as_object)
             .ok_or("Game data has no tower tiers")?.iter().collect();
         // Power tower definitions live separately until Game::new. Include their
@@ -400,7 +412,7 @@ impl Generate {
         let mut made = 0;
         for id in ids {
             let priority = self.path_priority.get(&id).or_else(|| self.path_priority.get("default")).copied().unwrap_or(DEFAULT_PRIORITY);
-            let fixes: Vec<&Fix> = self.fixes.iter().filter(|f| f.towers.as_ref().is_none_or(|t| t.contains(&id))).collect();
+            let fixes: Vec<&Fix> = active.iter().copied().filter(|f| f.towers.as_ref().is_none_or(|t| t.contains(&id))).collect();
             let table = if game["tower_tiers"].get(&id).is_some() {
                 &mut game["tower_tiers"][&id]
             } else {
@@ -1705,6 +1717,18 @@ pub(crate) mod tests {
             include_bytes!("../../mods/ultimate-crosspathing/mod.json")
         ).unwrap()["content"][0].take();
         edit.as_object_mut().unwrap().remove("op");
+        let mut scrap_edit = edit.clone();
+        super::super::rules::fill_settings(&mut scrap_edit, &BTreeMap::from([("scrap_mode".into(), 1.0)])).unwrap();
+        let mut scrap_spec: Generate = serde_json::from_value(scrap_edit).unwrap();
+        scrap_spec.towers = Some(vec!["Bloonscrapper".into()]);
+        let mut scrap_game = json!({"tower_tiers": {"Bloonscrapper": game["tower_tiers"]["Bloonscrapper"]}});
+        scrap_spec.apply(&mut scrap_game).unwrap();
+        let states = &scrap_game["tower_tiers"]["Bloonscrapper"]["tiers"];
+        for k in ["555", "033", "330"] {
+            assert_eq!(states[k]["scrapper"]["scrap_mode"], true);
+            assert!(states[k]["abilities"][0]["loan"].is_null());
+        }
+        super::super::rules::fill_settings(&mut edit, &BTreeMap::from([("scrap_mode".into(), 0.0)])).unwrap();
         let spec: Generate = serde_json::from_value(edit).unwrap();
         let count = spec.apply(&mut game).unwrap();
         assert!(count >= 4374, "only generated {count} states");

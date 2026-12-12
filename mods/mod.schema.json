@@ -862,6 +862,10 @@
                       },
                       "description": "The towers it is for; every tower filled in when not given."
                     },
+                    "if_zero": {
+                      "description": "Apply this fix only if this number or resolved setting is zero.",
+                      "oneOf": [{"type": "number"}, {"$ref": "#/$defs/settingRef"}]
+                    },
                     "when": {
                       "type": "array",
                       "items": {

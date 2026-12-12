@@ -149,8 +149,9 @@ other's numbers are added on top.
 - Generation includes tier tables under `power_towers`. A bank with `auto` and `collect_on_full` enabled collects on deposits and production as well as at round end.
 - `fixes`: changes made to the new states once every state is made (as the BTD6 mod runs its
   post-merge fixes when the made towers load, so states are merged from unfixed parents), as
-  `{towers?, when?, below?, actions}`. `when: [0,4,0]` applies it only to states with at least
-  those tiers and `below: [6,3,6]` only to those under them (a middle path below 3). A fixed state
+  `{towers?, when?, below?, if_zero?, actions}`. `when: [0,4,0]` applies it only to states with at least
+  those tiers and `below: [6,3,6]` only to those under them (a middle path below 3). An optional numeric
+  `if_zero` (including a resolved setting) runs the fix only at zero. A fixed state
   the game can't read stays unfixed. Each action names `do` and paths like
   `/attacks/0/weapons/0/projectile`: `*` is every part of a list, a number one part, `**` the value
   and every object inside it, `[name=Bomb Blitz]` the parts (after `**`, the objects) with that

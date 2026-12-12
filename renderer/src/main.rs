@@ -3636,19 +3636,26 @@ const VINE_END_FRAMES: i32 = 23;
                             // The weapon's animation state picks the clip here as on the body
                             // (Weapon.SetAnimation sets it on the attack's display: Rocket Storm's
                             // gun cycles RocketSwivelAttack01-04; by name it only ever played 01).
-                            let clip = if t.anim_state >= 1 && !m.state_in_range(t.anim_state) {
+                            let independent = game.tier_of(t).and_then(|tr| tr.attacks.get(*ai))
+                                .is_some_and(|attack| attack.independent_display);
+                            let (state, elapsed) = if independent {
+                                t.display_animations.playback(t.tiers, *ai, game.sim_elapsed)
+                            } else {
+                                (t.anim_state, t.attack_t)
+                            };
+                            let clip = if state >= 1 && !m.state_in_range(state) {
                                 None
                             } else {
-                                (t.anim_state >= 1).then(|| m.state_clip(t.anim_state)).flatten().or_else(|| m.attack_clip_n(throws))
+                                (state >= 1).then(|| m.state_clip(state)).flatten().or_else(|| m.attack_clip_n(throws))
                             };
                             let (b, o) = match clip {
                                 _ if shown(m).is_some() => {
                                     let (c, at) = shown(m).unwrap();
                                     m.meshes(c, at, p, aim_yaw, outline_scale, blink, sel_outline)
                                 }
-                                Some(a) if t.attack_t < m.clip_duration(a) => m.meshes(a, t.attack_t, p, aim_yaw, outline_scale, blink, sel_outline),
+                                Some(a) if elapsed < m.clip_duration(a) => m.meshes(a, elapsed, p, aim_yaw, outline_scale, blink, sel_outline),
                                 _ => {
-                                    let (c, at) = m.idle_pose(attacked, t.idle_t, &mut (usize::MAX, 0.0));
+                                    let (c, at) = m.idle_pose(elapsed < f32::MAX, t.idle_t, &mut (usize::MAX, 0.0));
                                     m.meshes(c, at, p, aim_yaw, outline_scale, blink, sel_outline)
                                 }
                             };

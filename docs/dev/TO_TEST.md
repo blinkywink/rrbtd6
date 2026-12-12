@@ -582,10 +582,9 @@ Knowledge can change the numbers. The script reads the upstream binary tables an
 accounts for applicable runtime fixes. It exits nonzero on differences.
 
 - [x] The offline audit matched 4,374 bodies, portraits, tower ranges and attack
-  layouts, 2,463 ability names and cooldowns, and 10,147 firing intervals and
-  projectile display references. Attack ranges and attachment slots matched in
-  the detailed comparison. For 93 air Bloonscrapper states only the layout is
-  checked within attacks. The audit does not compare every nested effect or ability.
+  layouts, 2,463 ability names and cooldowns, and 10,320 weapon intervals, animation
+  states, eject offsets and projectile displays. The comparison includes 93 air
+  Bloonscrapper states and 432 carrier rotations. The audit does not compare every nested effect or ability.
 - [x] Purchased 5-5-5 and inspected the Super Monkey's two arms and ability buttons,
   Dartling beam and guns, and Mermonkey tentacles. With 350,000 cash the autotest
   stops before the Paragon purchase for Spike Factory, Buccaneer and Engineer.
@@ -621,6 +620,6 @@ accounts for applicable runtime fixes. It exits nonzero on differences.
   4 and 5 across all attacks on carriers.
 - [ ] Trace seeking Boomerang 5-0-3 in flight after removing FollowPath.
 - [ ] Check 4-0-5 shredding, 0-3-3 and 5-5-5 held bloons, 2-5-2 scrap collection
-  and the preloaded projectile's impact. The 5-5-5 cash ability paid 1,500 in simulation.
+  and the preloaded projectile's impact. Repeat 5-5-5 in a new game with Scrap Mode 1. The 5-5-5 cash ability paid 1,500 in simulation.
 - [ ] Time Beacon follow-up and third strikes at 2 and 3 seconds and Boost durations
   at 15, 20 and 30 seconds. Check Tech Bot radius links and drone behavior.

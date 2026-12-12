@@ -1348,6 +1348,9 @@ pub struct Necro {
 
 #[derive(Deserialize, Clone)]
 pub struct Attack {
+    /// A generated attack with its own display receives its own animation events.
+    #[serde(default)]
+    pub independent_display: bool,
     /// RotateToTargetModel.useMainAttackRotation: paused with the main attack (P-ROTMAIN).
     #[serde(default)]
     pub rot_main: bool,

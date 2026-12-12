@@ -2,11 +2,19 @@
   "api_version": 1,
   "id": "ultimate-crosspathing",
   "name": "Ultimate Crosspathing",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Towers can take upgrades on all three paths, up to 5-5-5. Upgrades keep their prices, and each crosspath combines its paths as doombubbles' BTD6 mod does: attacks, abilities and projectiles merge part by part, each new upgrade looks like the tower its main path comes from, and the mod's fixes apply (a 5-5-5 Spike Factory's Spike Storm throws Super Mines, MOAB Glue glues everything, Marketplace cash comes straight in, and more). Powers Pro towers can take all nine upgrades, and the Beast Handler keeps to two paths. Takes effect from the next new or restarted game.",
   "author": "RustTD6 (after doombubbles)",
   "accent": "purple",
   "settings": {
+    "scrap_mode": {
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "default": 0,
+      "label": "Bloonscrapper Scrap Mode",
+      "description": "With middle tier 3+ and another path at tier 3+, choose 0 to hold Bloons or 1 to collect scrap. Applies to new games."
+    },
     "max_tiers": {
       "min": 7,
       "max": 15,
@@ -199,7 +207,10 @@
           "is_power_pro"
         ],
         "keep_containing": [
-          "anim",
+          "anim_state",
+          "cycle_anim",
+          "preempt_anim",
+          "end_anim",
           "offset",
           "eject",
           "rate"
@@ -240,6 +251,22 @@
         "attacks_reach_tower_range": true
       },
       "fixes": [
+        {
+          "towers": ["DartlingGunner"],
+          "when": [3, 3, 0],
+          "below": [4, 4, 2],
+          "actions": [
+            {"do": "set", "path": "/attacks/*/weapons/*/projectile/[damage=1]/damage", "value": 2.0}
+          ]
+        },
+        {
+          "towers": ["DartlingGunner"],
+          "when": [3, 4, 0],
+          "below": [4, 5, 5],
+          "actions": [
+            {"do": "set", "path": "/attacks/*/weapons/*/projectile/[damage=1]/damage", "value": 2.0}
+          ]
+        },
         {
           "towers": ["SuperMonkeyBeacon"],
           "when": [2, 1, 2],
@@ -665,11 +692,6 @@
             3,
             0
           ],
-          "below": [
-            3,
-            6,
-            3
-          ],
           "actions": [
             {
               "do": "set",
@@ -745,6 +767,7 @@
           "towers": [
             "Bloonscrapper"
           ],
+          "if_zero": {"$setting": "scrap_mode"},
           "when": [
             3,
             3,
@@ -910,6 +933,7 @@
           "towers": [
             "Bloonscrapper"
           ],
+          "if_zero": {"$setting": "scrap_mode"},
           "when": [
             0,
             3,

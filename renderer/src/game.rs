@@ -136,6 +136,7 @@ macro_rules! env_flag {
 }
 use std::collections::HashMap;
 
+mod attack_display;
 mod geraldo;
 mod bosses;
 pub use bosses::BossGame;
@@ -2520,6 +2521,7 @@ pub struct Tower {
     /// model's animationStates; 0 none) and the Simulation.time it was set (display only).
     pub anim_state: i32,
     pub anim_frame: u64,
+    pub display_animations: attack_display::DisplayAnimations,
     /// ChurchillBaseRotation (Apex Plasma Master): Tower.Rotation, the turret's angle on it (set
     /// by RotateToTarget.ApplyRotation: aim - Tower.Rotation; the turret turns with the base), and
     /// (pausedRotation, elapsedPaused, rotateToTarget, rotationTargetAngle).
@@ -12990,6 +12992,7 @@ impl Game {
             base_state: (false, 0, false, 0.0),
             offset_aim: None,
             offset_aim_until: 0,
+            display_animations: Default::default(),
             aims: Vec::new(),
             attack_t: f32::MAX,
             idle_t: 0.0,
@@ -17077,6 +17080,7 @@ impl Game {
             base_state: (false, 0, false, 0.0),
             offset_aim: None,
             offset_aim_until: 0,
+            display_animations: Default::default(),
             aims: Vec::new(),
             attack_t: f32::MAX,
             idle_t: 0.0,
@@ -28705,7 +28709,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     }
                     if let Some(n) = cycled {
                         let now = self.sim_elapsed;
-                        if n >= 1 && (tw.anim_frame != now || tw.anim_state < 1 || tw.anim_state <= n) {
+                        if attack.independent_display {
+                            tw.display_animations.set(tw.tiers, ai, now, n);
+                        } else if n >= 1 && (tw.anim_frame != now || tw.anim_state < 1 || tw.anim_state <= n) {
                             tw.anim_state = n;
                             tw.anim_frame = now;
                         }
@@ -28787,7 +28793,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             tw.aim = (p[1] - pos[1]).datan2(p[0] - pos[0]) - extra_rot;
                             tw.set_attack_aim(ai, tw.aim, p, pos, middle, attack.turn_body);
                         }
-                        tw.attack_t = 0.0;
+                        if !attack.independent_display { tw.attack_t = 0.0; }
                         tw.idle_t = 0.0;
                         // AnimateOnBeastHandler.SetUpAttack (@0xdab0f0): the pet's attack sets its
                         // handler's animation state, cycling animationStateMinParent..MaxParent.
@@ -28820,7 +28826,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         let now = self.sim_elapsed;
                         let tw = &mut self.towers[t];
                         let mut set = |tw: &mut Tower, n: i32| {
-                            if n >= 1 && (tw.anim_frame != now || tw.anim_state < 1 || tw.anim_state <= n) {
+                            if attack.independent_display {
+                                tw.display_animations.set(tw.tiers, ai, now, n);
+                            } else if n >= 1 && (tw.anim_frame != now || tw.anim_state < 1 || tw.anim_state <= n) {
                                 tw.anim_state = n;
                                 tw.anim_frame = now;
                             }
@@ -29302,7 +29310,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             if !ambient {
                                 tw.aim = face;
                                 tw.set_attack_aim(ai, face, target, pos, middle, attack.turn_body);
-                                if tw.attack_t > lead + 1.5 / FPS {
+                                if !attack.independent_display && tw.attack_t > lead + 1.5 / FPS {
                                     tw.attack_t = 0.0;
                                 }
                                 tw.idle_t = 0.0;
