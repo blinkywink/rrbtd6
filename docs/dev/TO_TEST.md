@@ -633,7 +633,8 @@ accounts for applicable runtime fixes. It exits nonzero on differences.
 - [ ] Versus Lanes finished (`claude/versus-lanes-polish`): run `cargo test --bin btd6-game -- versus_lanes`
   with game data (the real-data match tests' driver changed). In a private co-op room on Twin Lanes: the
   how-to popup shows once per player; the left panel's text fits (lives, income, next wave and countdown,
-  nine send buttons, locked ones dimmed until their wave); "Top lane" is the upper one on screen; the
+  twelve send buttons in three columns and the wide lives button, locked ones dimmed until their wave;
+  the last line shows "Incoming", the no-leak bonus and bought lives; "You win!" / "You lose" at the end); "Top lane" is the upper one on screen; the
   redrawn ground (chevrons, gates, bushes) looks right in 2D and 3D; the match ends for both players.
   Play a few matches for balance (prices, incomes and waves are untested guesses).
 - [ ] Mods browser and HUD after the merge (`mod_browser.rs`, `hud.rs`, `frontend.rs`, `menus.rs`).

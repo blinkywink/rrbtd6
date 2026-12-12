@@ -864,7 +864,7 @@ fn stand_in_leaking(leak: f32) -> crate::data::GameData {
     for (i, name) in chain.iter().enumerate() {
         let children: Vec<&str> = if i == 0 { vec![] } else { vec![chain[i - 1]] };
         let def = serde_json::json!({"speed": 25.0, "maxHealth": 1, "radius": 4.0, "leakDamage": (i + 1) as f32 * leak, "children": children});
-        for suffix in ["", "Camo", "Regrow"] { bloons.insert(format!("{name}{suffix}"), def.clone()); }
+        for suffix in ["", "Camo", "Regrow", "Fortified"] { bloons.insert(format!("{name}{suffix}"), def.clone()); }
     }
     let map: serde_json::Value = serde_json::from_str(include_str!("../../../tools/mod_examples/versus-lanes/map/twin-lanes.json")).unwrap();
     let d = serde_json::json!({"start": {"cash": 650.0, "lives": 150.0}, "bloons": bloons,
@@ -997,6 +997,58 @@ fn versus_lanes_late_waves_on_stand_in_data() {
         assert!(g.bloons.iter().any(|b| b.kind == g.by_name["Moab"] && b.path == 0), "player 1's MOAB is on player 0's lane");
         assert!(g.match_result.is_none());
         (waves, wallets(&g))
+    };
+    assert_eq!(play(lanes_rhai()), play(lanes_wasm()));
+}
+
+/// The extras: a wave with no leak pays a bonus, a camo send arrives as camo bloons and warns
+/// the player it is coming for, lives can be bought (dearer each time), and the panel keeps the
+/// result when the match is over. Both twins the same.
+#[test]
+fn versus_lanes_extras_on_stand_in_data() {
+    let play = |script: Definition| {
+        let event = |name: &str| Action::ModEvent { owner: script.id.clone(), event: name.into() };
+        let mut log: Vec<String> = Vec::new();
+        // Harmless bloons: nobody leaks, so every wave pays its bonus.
+        let (mut g, mut r) = two_players(stand_in_leaking(0.0), vec![script.clone()]);
+        let mut f = Frames::new();
+        for _ in 0..400 { r.apply(&mut g, &f.of(vec![])).unwrap(); }
+        assert!(panel_text(&g, 0).contains("No leaks last wave: +$30"), "{}", panel_text(&g, 0));
+        assert_eq!(wallets(&g)[..2], [2390.0, 2390.0], "six incomes of $60 and the $30 bonus");
+        for _ in 0..400 { r.apply(&mut g, &f.of(vec![])).unwrap(); }
+        // Four waves gone: the camo send is open. Player 0 sends it at player 1's lane.
+        let before = wallets(&g);
+        assert_eq!(r.apply(&mut g, &f.of(vec![(0, event("send_camo_green")), (0, event("send_fort_moab"))])).unwrap(), vec![true, true]);
+        for _ in 0..3 { r.apply(&mut g, &f.of(vec![])).unwrap(); }
+        assert_eq!(wallets(&g)[0], before[0] - 130.0, "the camo send is paid for, the locked fortified MOAB isn't sent");
+        assert!(g.bloons.iter().any(|b| b.kind == g.by_name["GreenCamo"] && b.path == 1), "camo bloons on player 1's lane");
+        assert!(!g.bloons.iter().any(|b| b.kind == g.by_name["GreenCamo"] && b.path == 0));
+        assert!(panel_text(&g, 1).contains("Incoming: 6 Camo Green"), "{}", panel_text(&g, 1));
+        assert!(panel_text(&g, 0).contains("Sent 6   Leaked 0") && panel_text(&g, 0).contains("Fort. MOAB after wave 14"), "{}", panel_text(&g, 0));
+        // Player 1 buys lives twice: $400, then $600.
+        let before = wallets(&g);
+        r.apply(&mut g, &f.of(vec![(1, event("buy_lives"))])).unwrap();
+        r.apply(&mut g, &f.of(vec![(1, event("buy_lives"))])).unwrap();
+        r.apply(&mut g, &f.of(vec![])).unwrap();
+        let panel = panel_text(&g, 1);
+        assert_eq!(wallets(&g)[1], before[1] - 1000.0);
+        assert!(panel.contains("Lives 120   Foe 100") && panel.contains("+10 lives $800") && panel.contains(" | +10 lives"), "{panel}");
+        assert!(panel_text(&g, 0).contains("Lives 100   Foe 120") && panel_text(&g, 0).contains("+10 lives $400"));
+        log.push(panel_text(&g, 0));
+        log.push(panel);
+        // Real leaks: the player who bought lives outlasts the other, and the panels say so.
+        let (mut g, mut r) = two_players(stand_in(), vec![script.clone()]);
+        let mut f = Frames::new();
+        for _ in 0..20 { r.apply(&mut g, &f.of(vec![])).unwrap(); }
+        assert_eq!(r.apply(&mut g, &f.of(vec![(0, event("buy_lives"))])).unwrap(), vec![true]);
+        for _ in 0..6000 { if g.match_result.is_some() { break; } r.apply(&mut g, &f.of(vec![])).unwrap(); }
+        assert!(g.match_result.is_some(), "the match ended");
+        let (won, lost) = (panel_text(&g, 0), panel_text(&g, 1));
+        assert!(won.contains("You win!") && lost.contains("You lose") && lost.contains("Lives 0"), "{won}\n{lost}");
+        assert!(!won.contains("Wave ") && won.contains("Leaked"), "{won}");
+        log.push(won);
+        log.push(lost);
+        log
     };
     assert_eq!(play(lanes_rhai()), play(lanes_wasm()));
 }

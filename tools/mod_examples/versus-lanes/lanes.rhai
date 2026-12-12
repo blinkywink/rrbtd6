@@ -4,12 +4,17 @@
 // - Native rounds never start (before_round_start cancels them): a wave goes down every lane
 //   every 20 seconds, harder each time (wave_of), with a regrow and a camo wave on the way.
 // - Each player gets income every 6 seconds; sending bloons to the other lanes costs cash and
-//   raises it. Cheap sends pay back best, dear ones hurt most; the bigger ones unlock as the
-//   waves go by (sends). The send panel is each player's own (widget `player`): their lane,
-//   lives, income, the next wave and its countdown, and the sends.
+//   raises it. Cheap sends pay back best, dear ones hurt most; the bigger ones (camo, regrow
+//   and fortified ones among them) unlock as the waves go by (sends). The send panel is each
+//   player's own (widget `player`): their lane, lives, income, what they sent and leaked, the
+//   next wave and its countdown, the sends, and a line for what just happened (bloons coming
+//   their way, a bonus, a refused placement).
+// - A wave with no leak pays a bonus when the next one starts. Lives can be bought back, ten at
+//   a time, dearer each time.
 // - Lives are the mod's: a leak costs that lane's player, not the shared lives (before_leak
 //   cancels it). At 0 the match ends (end_match); if everyone falls in the same second the one
-//   with the most lives left wins. A player leaving hands the others the win.
+//   with the most lives left wins. A player leaving hands the others the win. The panel stays
+//   up with the result.
 // - Towers shoot only at their own lane (before_fire skip) and go only on their own side
 //   (before_place; the panel says so when a placement is refused).
 
@@ -18,33 +23,44 @@ fn start_lives() { 100 }
 fn start_income() { 60 }
 fn income_every() { 6 }   // on_tick calls (tick_interval 60: one a second)
 fn wave_every() { 20 }
-fn warn_for() { 4 }       // how long the panel says why a placement was refused (seconds)
+fn warn_for() { 4 }       // how long the panel's last line keeps what just happened (seconds)
+// Buying lives: how many, the first price, and how much dearer each purchase is.
+fn lives_pack() { 10 }
+fn lives_cost() { 400 }
+fn lives_cost_step() { 200 }
+// A wave with no leak pays this when the next one starts (`wave`: how many have gone).
+fn clean_bonus(wave) { min(20 + 10 * wave, 300) }
 
-// What a player can send: [bloon (the button's node), the panel's name for it, count, cost,
-// income gained, waves that must have gone first, the button's event].
+// What a player can send: [bloon, the panel's name for it, count, cost, income gained, waves
+// that must have gone first, the button's event, the button's node, camo, regrow, fortified].
 fn sends() {
-    [["Red", "Red", 8, 25, 1, 0, "send_red"], ["Blue", "Blue", 6, 40, 2, 0, "send_blue"],
-     ["Green", "Green", 6, 60, 3, 1, "send_green"], ["Yellow", "Yellow", 6, 100, 5, 2, "send_yellow"],
-     ["Pink", "Pink", 6, 150, 7, 3, "send_pink"], ["Lead", "Lead", 4, 220, 8, 5, "send_lead"],
-     ["Rainbow", "Rainbow", 5, 450, 12, 7, "send_rainbow"], ["Ceramic", "Ceramic", 4, 900, 15, 9, "send_ceramic"],
-     ["Moab", "MOAB", 1, 1500, 0, 11, "send_moab"]]
+    [["Red", "Red", 8, 25, 1, 0, "send_red", "Red", false, false, false], ["Blue", "Blue", 6, 40, 2, 0, "send_blue", "Blue", false, false, false],
+     ["Green", "Green", 6, 60, 3, 1, "send_green", "Green", false, false, false], ["Yellow", "Yellow", 6, 100, 5, 2, "send_yellow", "Yellow", false, false, false],
+     ["Pink", "Pink", 6, 150, 7, 3, "send_pink", "Pink", false, false, false],
+     ["Green", "Camo Green", 6, 130, 4, 4, "send_camo_green", "CamoGreen", true, false, false],
+     ["Lead", "Lead", 4, 220, 8, 5, "send_lead", "Lead", false, false, false],
+     ["Yellow", "Regrow Yellow", 8, 240, 7, 6, "send_regrow_yellow", "RegrowYellow", false, true, false],
+     ["Rainbow", "Rainbow", 5, 450, 12, 7, "send_rainbow", "Rainbow", false, false, false],
+     ["Ceramic", "Ceramic", 4, 900, 15, 9, "send_ceramic", "Ceramic", false, false, false],
+     ["Moab", "MOAB", 1, 1500, 0, 11, "send_moab", "Moab", false, false, false],
+     ["Moab", "Fort. MOAB", 1, 2800, 0, 14, "send_fort_moab", "FortMoab", false, false, true]]
 }
-// Wave `k` (from 0): [bloon, the panel's name for it, count, camo, regrow]. Past the list:
-// Ceramics and MOABs in turn, more each time.
+// Wave `k` (from 0): [bloon, the panel's name for it, count, camo, regrow, fortified]. Past the
+// list: Ceramics and MOABs in turn, more each time, fortified from the fifth pair on.
 fn wave_of(k) {
     let list = [["Red", 12], ["Blue", 12], ["Green", 14], ["Yellow", 12], ["Pink", 14], ["Black", 10], ["White", 10], ["Zebra", 10],
                 ["Lead", 8], ["Rainbow", 10], ["Ceramic", 8], ["Moab", 1]];
-    if k < list.len() { return [list[k][0], if list[k][0] == "Moab" { "MOAB" } else { list[k][0] }, list[k][1], false, false]; }
-    if k == 12 { return ["Rainbow", "Rainbow", 16, false, true]; }
-    if k == 13 { return ["Pink", "Pink", 10, true, false]; }
-    if k == 14 { return ["Ceramic", "Ceramic", 14, false, false]; }
-    if k == 15 { return ["Moab", "MOAB", 2, false, false]; }
+    if k < list.len() { return [list[k][0], if list[k][0] == "Moab" { "MOAB" } else { list[k][0] }, list[k][1], false, false, false]; }
+    if k == 12 { return ["Rainbow", "Rainbow", 16, false, true, false]; }
+    if k == 13 { return ["Pink", "Pink", 10, true, false, false]; }
+    if k == 14 { return ["Ceramic", "Ceramic", 14, false, false, false]; }
+    if k == 15 { return ["Moab", "MOAB", 2, false, false, false]; }
     let n = k - 16;
-    if n % 2 == 0 { return ["Ceramic", "Ceramic", min(16 + 2 * n, 120), false, false]; }
-    ["Moab", "MOAB", min(3 + n / 2, 30), false, false]
+    if n % 2 == 0 { return ["Ceramic", "Ceramic", min(16 + 2 * n, 120), false, false, n >= 8]; }
+    ["Moab", "MOAB", min(3 + n / 2, 30), false, false, n >= 8]
 }
 
-// The panel (900 x 860) is anchored to the screen's left edge (`ax` 0) and centred, between the
+// The panel (1360 x 860) is anchored to the screen's left edge (`ax` 0) and centred, between the
 // two lanes on Twin Lanes; what is in it is anchored to its centre (0.5).
 fn rect(x, y, w, h, ax) {
     #{anchor_min: [ax, 0.5], anchor_max: [ax, 0.5], pos: [x, y], size: [w, h], pivot: [0.5, 0.5], scale: [1.0, 1.0], rot_z: 0.0}
@@ -53,15 +69,18 @@ fn label(name, text, y, w, size) {
     #{name: name, active: true, rect: rect(0.0, y, w, 80.0, 0.5),
       comps: [#{type: "TextMeshProUGUI", enabled: true, m_text: text, m_fontSize: size, color: [1.0, 1.0, 1.0, 1.0]}], children: []}
 }
-// A send's button: what it sends and costs, or the wave that unlocks it.
-fn button(s, open, x, y, w) {
-    let caption = if !open { `${s[1]} after wave ${s[5]}` } else if s[4] > 0 { `${s[2]} ${s[1]} $${s[3]} +$${s[4]}` } else { `${s[2]} ${s[1]} $${s[3]}` };
+// A button: its node, caption, and whether it can be pressed (dimmed when not).
+fn button(node, caption, open, x, y, w) {
     let tint = if open { [1.0, 1.0, 1.0, 1.0] } else { [0.55, 0.55, 0.55, 0.9] };
-    let b = #{name: s[0], active: true, rect: rect(x, y, w, 100.0, 0.5),
+    let b = #{name: node, active: true, rect: rect(x, y, w, 100.0, 0.5),
       comps: [#{type: "Image", enabled: true, sprite: "GreenBtnLong", m_Type: 1, color: tint}, #{type: "Button", enabled: open}],
       children: []};
-    b.children.push(label("Caption", caption, 0.0, w - 20.0, 40.0));
+    b.children.push(label("Caption", caption, 0.0, w - 20.0, 36.0));
     b
+}
+// A send's caption: what it sends and costs, or the wave that unlocks it.
+fn caption(s, open) {
+    if !open { `${s[1]} after wave ${s[5]}` } else if s[4] > 0 { `${s[2]} ${s[1]} $${s[3]} +$${s[4]}` } else { `${s[2]} ${s[1]} $${s[3]}` }
 }
 fn lane_name(lane) { if lane == 0 { "Top lane" } else if lane == 1 { "Bottom lane" } else { `Lane ${lane + 1}` } }
 
@@ -69,29 +88,37 @@ fn key(p) { `${p}` }
 // The lane (track) of player `p`: the players in slot order take tracks 0, 1, ...
 fn track_of(p) { if this.lane.contains(key(p)) { this.lane[key(p)] } else { -1 } }
 fn shown(lives) { if lives < 0 { 0 } else { lives } }
+fn price_of_lives(p) { lives_cost() + lives_cost_step() * this.bought[key(p)] }
 fn panel(p) {
     let top = `${lane_name(this.track_of(p))}   Lives ${shown(this.lives[key(p)])}   Foe`;
     for q in this.players { if q != p { top += ` ${shown(this.lives[key(q)])}`; } }
     let next = wave_of(this.wave);
-    let kind = (if next[3] { "Camo " } else { "" }) + (if next[4] { "Regrow " } else { "" }) + next[1];
-    let kids = [label("Lives", top, 370.0, 860.0, 46.0),
-        label("Income", `Income $${this.income[key(p)]} every ${income_every()} s`, 300.0, 860.0, 42.0),
-        label("Wave", `Wave ${this.wave + 1} in ${wave_every() - this.ticks % wave_every()} s: ${next[2]} ${kind}`, 230.0, 860.0, 42.0)];
+    let kind = (if next[3] { "Camo " } else { "" }) + (if next[4] { "Regrow " } else { "" }) + (if next[5] { "Fortified " } else { "" }) + next[1];
+    let wave = if this.over { if this.winners.contains(p) { "You win!" } else if this.winners.len() == 0 { "A draw" } else { "You lose" } }
+        else { `Wave ${this.wave + 1} in ${wave_every() - this.ticks % wave_every()} s: ${next[2]} ${kind}` };
+    let kids = [label("Lives", top, 370.0, 1320.0, 46.0),
+        label("Income", `Income $${this.income[key(p)]} every ${income_every()} s   Sent ${this.sent[key(p)]}   Leaked ${this.leaked[key(p)]}`, 300.0, 1320.0, 42.0),
+        label("Wave", wave, 230.0, 1320.0, 42.0)];
     let actions = #{};
     let i = 0;
     for s in sends() {
         let open = this.wave >= s[5];
-        if i < 8 { kids.push(button(s, open, if i % 2 == 0 { -215.0 } else { 215.0 }, 130.0 - 110.0 * (i / 2).to_float(), 410.0)); }
-        else { kids.push(button(s, open, 0.0, -310.0, 840.0)); }
-        actions[s[0]] = s[6];
+        kids.push(button(s[7], caption(s, open), open && !this.over, -440.0 + 440.0 * (i % 3).to_float(), 130.0 - 110.0 * (i / 3).to_float(), 430.0));
+        actions[s[7]] = s[6];
         i += 1;
     }
-    let note = if this.warn[key(p)] > 0 { "Build on your own side of the map" } else { "Sending bloons raises your income" };
-    kids.push(label("Note", note, -390.0, 860.0, 36.0));
+    kids.push(button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -310.0, 1310.0));
+    actions["BuyLives"] = "buy_lives";
+    let note = if this.warn[key(p)] > 0 { this.note[key(p)] } else { "Sending bloons raises your income" };
+    kids.push(label("Note", note, -390.0, 1320.0, 36.0));
     #{op: "ui", widget: #{id: `send${p}`, player: p,
-        tree: #{name: "Send", active: true, rect: rect(480.0, 0.0, 900.0, 860.0, 0.0),
+        tree: #{name: "Send", active: true, rect: rect(700.0, 0.0, 1360.0, 860.0, 0.0),
             comps: [#{type: "Image", enabled: true, sprite: "MainBGPanelBlue", m_Type: 1, color: [1.0, 1.0, 1.0, 1.0]}], children: kids},
         actions: actions}}
+}
+// What the panel's last line says for a few seconds.
+fn tell(p, text) {
+    if this.warn.contains(key(p)) { this.note[key(p)] = text; this.warn[key(p)] = warn_for(); }
 }
 fn panels() {
     let out = [];
@@ -105,12 +132,23 @@ fn on_match_start(ctx) {
     this.lives = #{};
     this.income = #{};
     this.warn = #{};
+    this.note = #{};
+    this.sent = #{};
+    this.leaked = #{};
+    this.bought = #{};
+    this.clean = #{};
+    this.winners = [];
     let i = 0;
     for p in this.players {
         this.lane[key(p)] = i % track_count();
         this.lives[key(p)] = start_lives();
         this.income[key(p)] = start_income();
         this.warn[key(p)] = 0;
+        this.note[key(p)] = "";
+        this.sent[key(p)] = 0;
+        this.leaked[key(p)] = 0;
+        this.bought[key(p)] = 0;
+        this.clean[key(p)] = true;
         i += 1;
     }
     this.ticks = 0;
@@ -123,7 +161,7 @@ fn on_match_start(ctx) {
             `You defend the ${lane_name(this.track_of(p))}. Build on your side of the map: your monkeys only pop bloons in your own lane.` + "\n\n"
             + `A wave comes down every lane every ${wave_every()} seconds, and you get income every ${income_every()} seconds. The panel on the left `
             + "sends bloons to the other lane, which costs cash and raises your income. Bigger bloons unlock as the waves go by.\n\n"
-            + `You have ${start_lives()} lives. The first player to run out loses.`});
+            + `A wave you stop without a leak pays a bonus. You have ${start_lives()} lives and can buy more. The first player to run out loses.`});
     }
     out
 }
@@ -131,7 +169,7 @@ fn on_match_start(ctx) {
 // Native rounds never start: the waves are this mod's.
 fn before_round_start(ctx) { #{cancel: true} }
 
-fn launch(w, spacing, path) { #{op: "spawn", name: w[0], count: w[2], spacing: spacing, path: path, camo: w[3], regrow: w[4]} }
+fn launch(w, spacing, path) { #{op: "spawn", name: w[0], count: w[2], spacing: spacing, path: path, camo: w[3], regrow: w[4], fortified: w[5]} }
 fn on_tick(ctx) {
     if this.over { return []; }
     let out = [];
@@ -139,14 +177,22 @@ fn on_tick(ctx) {
     if this.ticks % income_every() == 0 {
         for p in this.players { out.push(#{op: "cash", amount: this.income[key(p)], player: p}); }
     }
+    for p in this.players { if this.warn[key(p)] > 0 { this.warn[key(p)] -= 1; } }
     if this.ticks % wave_every() == 0 {
+        // The wave before went by without a leak: a bonus.
+        if this.wave > 0 {
+            for p in this.players {
+                if this.clean[key(p)] {
+                    let bonus = clean_bonus(this.wave);
+                    out.push(#{op: "cash", amount: bonus, player: p});
+                    this.tell(p, `No leaks last wave: +$${bonus}`);
+                }
+            }
+        }
         let w = wave_of(this.wave);
         this.wave += 1;
-        for p in this.players { out.push(launch(w, 0.4, this.track_of(p))); }
+        for p in this.players { this.clean[key(p)] = true; out.push(launch(w, 0.4, this.track_of(p))); }
     }
-    for p in this.players { if this.warn[key(p)] > 0 { this.warn[key(p)] -= 1; } }
-    // (The countdown, the lives and the unlocked sends: the panels follow every second.)
-    out += this.panels();
     // Lives at 0 (before_leak can't send commands): those players lose. Everyone at once: the
     // most lives left wins (a tie: no one does).
     let losers = [];
@@ -163,8 +209,11 @@ fn on_tick(ctx) {
             if below.len() > 0 { losers = below; }
         }
         this.over = true;
-        out.push(#{op: "end_match", losers: losers});
+        for p in this.players { if !losers.contains(p) { this.winners.push(p); } }
     }
+    // (The countdown, the lives, the unlocked sends, the result: the panels follow every second.)
+    out += this.panels();
+    if this.over { out.push(#{op: "end_match", winners: this.winners}); }
     out
 }
 
@@ -173,11 +222,29 @@ fn send(ctx, i) {
     let s = sends()[i];
     if this.over || this.wave < s[5] || cash_of(p) < s[3] { return []; }
     this.income[key(p)] += s[4];
+    this.sent[key(p)] += s[2];
     let out = [#{op: "cash", amount: -s[3], player: p}];
     for q in this.players {
-        if q != p { out.push(launch([s[0], s[1], s[2], false, false], 0.25, this.track_of(q))); }
+        if q != p {
+            out.push(launch([s[0], s[1], s[2], s[8], s[9], s[10]], 0.25, this.track_of(q)));
+            this.tell(q, `Incoming: ${s[2]} ${s[1]}`);
+            out.push(this.panel(q));
+        }
     }
     out.push(this.panel(p));
+    out
+}
+// Ten lives back, dearer each time.
+fn buy_lives(ctx) {
+    let p = ctx.player;
+    if this.over || !this.lives.contains(key(p)) { return []; }
+    let cost = this.price_of_lives(p);
+    if this.lives[key(p)] <= 0 || cash_of(p) < cost { return []; }
+    this.lives[key(p)] += lives_pack();
+    this.bought[key(p)] += 1;
+    this.tell(p, `+${lives_pack()} lives`);
+    let out = [#{op: "cash", amount: -cost, player: p}];
+    out += this.panels();
     out
 }
 fn send_red(ctx) { this.send(ctx, 0) }
@@ -185,15 +252,23 @@ fn send_blue(ctx) { this.send(ctx, 1) }
 fn send_green(ctx) { this.send(ctx, 2) }
 fn send_yellow(ctx) { this.send(ctx, 3) }
 fn send_pink(ctx) { this.send(ctx, 4) }
-fn send_lead(ctx) { this.send(ctx, 5) }
-fn send_rainbow(ctx) { this.send(ctx, 6) }
-fn send_ceramic(ctx) { this.send(ctx, 7) }
-fn send_moab(ctx) { this.send(ctx, 8) }
+fn send_camo_green(ctx) { this.send(ctx, 5) }
+fn send_lead(ctx) { this.send(ctx, 6) }
+fn send_regrow_yellow(ctx) { this.send(ctx, 7) }
+fn send_rainbow(ctx) { this.send(ctx, 8) }
+fn send_ceramic(ctx) { this.send(ctx, 9) }
+fn send_moab(ctx) { this.send(ctx, 10) }
+fn send_fort_moab(ctx) { this.send(ctx, 11) }
 
 // A leak costs the lane's player.
 fn before_leak(ctx) {
     for p in this.players {
-        if this.track_of(p) == ctx.event.path { this.lives[key(p)] -= ctx.event.lives.to_int(); }
+        if this.track_of(p) == ctx.event.path {
+            let lost = ctx.event.lives.to_int();
+            this.lives[key(p)] -= lost;
+            this.leaked[key(p)] += lost;
+            if lost > 0 { this.clean[key(p)] = false; }
+        }
     }
     #{cancel: true}
 }
@@ -208,7 +283,7 @@ fn before_fire(ctx) {
 fn before_place(ctx) {
     let at = closest_point(ctx.event.position[0], ctx.event.position[1]);
     if at.path == this.track_of(ctx.event.player) { return #{}; }
-    if this.warn.contains(key(ctx.event.player)) { this.warn[key(ctx.event.player)] = warn_for(); }
+    this.tell(ctx.event.player, "Build on your own side of the map");
     #{cancel: true}
 }
 
@@ -217,5 +292,8 @@ fn on_player_left(ctx) {
     this.players = ctx.event.players;
     if this.over { return []; }
     this.over = true;
-    [#{op: "end_match", winners: ctx.event.players}]
+    this.winners = ctx.event.players;
+    let out = this.panels();
+    out.push(#{op: "end_match", winners: this.winners});
+    out
 }

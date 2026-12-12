@@ -13,10 +13,11 @@ one does). Round buttons are off: the mod runs the match itself.
 
 - **Waves.** Every 20 seconds the same wave goes down both lanes, and the panel names the next one and
   counts down to it. There are 16 set waves (one camo, one regrow), then Ceramic and MOAB waves that
-  keep growing.
+  keep growing and turn fortified.
 - **Income.** Every 6 seconds each player is paid their income, which starts at $60.
 - **Sends.** A button sends bloons down the other player's lane for a price and raises the sender's
-  income for the rest of the match (the MOAB send raises nothing). Sends unlock as waves pass:
+  income for the rest of the match (the MOAB sends raise nothing). The other player's panel says what
+  is coming. Sends unlock as waves pass:
 
   | Send | Price | Income | From |
   |---|---|---|---|
@@ -25,12 +26,20 @@ one does). Round buttons are off: the mod runs the match itself.
   | 6 Green | $60 | +$3 | wave 1 |
   | 6 Yellow | $100 | +$5 | wave 2 |
   | 6 Pink | $150 | +$7 | wave 3 |
+  | 6 Camo Green | $130 | +$4 | wave 4 |
   | 4 Lead | $220 | +$8 | wave 5 |
+  | 8 Regrow Yellow | $240 | +$7 | wave 6 |
   | 5 Rainbow | $450 | +$12 | wave 7 |
   | 4 Ceramic | $900 | +$15 | wave 9 |
   | 1 MOAB | $1500 | none | wave 11 |
+  | 1 Fortified MOAB | $2800 | none | wave 14 |
 
+- **No-leak bonus.** A wave you stop without losing a life pays a bonus when the next one starts
+  ($20 plus $10 per wave gone, at most $300).
+- **Buying lives.** Ten lives for $400, then $600, $800 and so on.
 - **Sides.** A tower can only go on its owner's side of the map, and only fires at its owner's lane.
+- **The panel.** Lives for both players, income, bloons sent and lives leaked, the next wave, the
+  buttons, and a line for what just happened. When the match ends it stays up with the result.
 
 The numbers are first guesses: nobody has played a real match with them yet.
 
@@ -63,6 +72,6 @@ list (under Beginner), then start with a second player. For a quick local room:
 
 Verified by host tests only. `cargo test --bin btd6-game -- stand_in` plays whole matches with both
 versions of the script on made-up bloons (no game data needed: the rules, the panel's lines, locked
-sends, late waves, a tie); `-- twin_lanes` and `-- mod_versus_lanes` do the same on the real game data
+sends, late waves, a tie, the bonus, bought lives, the result on the panel); `-- twin_lanes` and `-- mod_versus_lanes` do the same on the real game data
 (the map is in the catalogue, its placement, a whole match). Nobody has seen the match or the map in a
 window yet: the panel's layout, the popup and the ground picture are unchecked by eye.
