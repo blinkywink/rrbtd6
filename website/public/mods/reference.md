@@ -285,7 +285,7 @@ This is a growing authoring API, not unrestricted access to every game system.
 Extra upgrade paths (fourth paths and beyond) are not supported: the current engine
 and upgrade UI store exactly three paths. Existing menu text/visibility can be
 patched. Script-created interactive in-match UI is supported; arbitrary new frontend screens remain pending.
-There is no map importer or editor; the `map` content operation registers a playable map from a hand-written definition and a baked model, with no SDK helper (documented on the website's Content operations page; not verified end to end). Additional native simulation behaviors also
+There is no map importer or editor; the `map` content operation registers a playable map from a hand-written definition and a baked model (Python SDK: `mod.map(id, name, difficulty, model, data)`; documented on the website's Content operations page; worked example: the Twin Lanes map of `tools/mod_examples/versus-lanes`, whose `map/make_map.py` writes the geometry and the baked ground quad + `preview.png`; host tests play a match on it, nobody has seen it rendered). Additional native simulation behaviors also
 need engine hooks; changing data does not invent an unsupported behavior.
 
 The intended direction is a general mod platform: arbitrary upgrade graphs, complete
@@ -678,7 +678,11 @@ the co-op checksum and draws no random numbers.
 
 Wasm: prefer the presentation module's `frame::show` / `hide` / `float_text` (local, no lockstep
 delay); Rhai scripts and a status's `visual` stay as they are. `spawn_effect`, `prop` and `remove_prop`
-are cosmetic sim commands with no presentation counterpart.
+are sim commands (in lockstep, in the game's state); the presentation module has its own for this machine only:
+`frame::spawn_effect(pos, fx, scale)`, `frame::prop(id, asset, pos)` (then `.rot`, `.scale`, `.anim`, `.visible`,
+`.send()`) and `frame::remove_prop(id)`, in Rhai `spawn_effect(x, z, fx, scale)`, `prop(id, asset, x, y, z, rot,
+scale, anim, visible)` and `remove_prop(id)`. A presentation module's props are its own (no collision with the
+sim's, gone when it stops), count with the sim's toward the 256 cap, and the effects never touch `place_fx`.
 
 `show` replaces this mod's look on a bloon, tower or projectile; `bar` is a fill of 0-1,
 `seconds` 0 (or none) lasts until `hide` or the entity is gone. `float_text` (at most 48
@@ -805,8 +809,7 @@ player can have their own). A Wasm script with a presentation module should set 
 (`frame::camera`, `eye`, `camera_reset`, `pointer_lock`: local to the machine, no lockstep, and
 while set it replaces the sim camera for that player; see "Presentation layer"). The commands
 below, Rhai `#{op: ...}` or Wasm `command` (SDK `rtd6_mod::camera`), run once per step in lockstep:
-use them for a camera shared by every player (`player` left out), and in Rhai sim scripts (a
-presentation module needs a Wasm sim module):
+use them for a camera shared by every player (`player` left out):
 
 ```rhai
 [#{op: "camera", eye: [0, 60, -150], yaw: 0, pitch: -30, fov: 70, blend_ticks: 30}]
@@ -957,7 +960,7 @@ vec4 rtd6_fragment(vec4 stock) {
   most 8 vec4s, zero at start): read by name (`Glow.rgb`). Unpack helpers `rtd6_byte`,
   `rtd6_u16(vec2)`, `rtd6_unorm16(vec2)`, `rtd6_s8`, `rtd6_hsv(vec3)`.
 - **Writing them: only the script's presentation module does** (`rtd6_present`; see "Presentation
-  layer" below; Wasm or Rhai source). The sim module and Rhai sim scripts have no shader calls: a
+  layer" below; Wasm or Rhai source). Neither the sim module nor a Rhai sim script has shader calls: a
   texture written from a sim hook arrives a lockstep batch late in co-op, which showed as lag.
   Presentation only, never in the checksum or saves; zeroed on every match load. A Rhai
   presentation module has `shader_texel(name, i, r, g, b, a)`, `shader_texels(name, first, blob)`
@@ -1063,7 +1066,7 @@ in co-op). Shader hooks (`shaders.targets`), `shader_data` / `shader_uniform` de
 cannot fill it.
 
 Examples: `tools/mod_examples/first-person/` (Minecraft style: the sim owns blocks and bodies, the
-presentation module the eye, hotbar text and the glass shader's view; `first-person-rhai` has a Rhai
+presentation module the eye, hotbar text, the glass shader's view, a frame on the block in sight (`prop`) and place / break effects (`spawn_effect`), both this machine only; `first-person-rhai` has a Rhai
 presentation module), `tools/mod_examples/status-glow/` (shader data from a presentation module),
 `tools/mod_examples/leak-insurance/` (screen text), and `tools/mod_examples/predict-walk/` (a sim module, a presentation module and a shared crate
 for the movement both must agree on). Design notes: `docs/dev/research/mod-presentation-layer.md`.
@@ -1175,8 +1178,8 @@ winners as bits). Hit hooks can't send commands: note a loss in `before_leak` an
 quitting on purpose comes there as well, since another player takes the match over and frames the old
 host's leave (within about ten seconds).
 
-**Example.** `tools/mod_examples/versus-lanes` (Rust `src/lib.rs`, Rhai twin `lanes.rhai`; play it on
-Infernal in a private co-op room): native rounds held with `before_round_start` and the mod's own waves
+**Example.** `tools/mod_examples/versus-lanes` (Rust `src/lib.rs`, Rhai twin `lanes.rhai`; play it on its
+own map, Twin Lanes, in a private co-op room): native rounds held with `before_round_start` and the mod's own waves
 sent down both lanes every 20 s, income every 6 s, a send panel per player (`player`), 100 lives each
 (`before_leak` cancelled), towers only on your side (`before_place` with `closest_point`) and shooting only
 at your lane (`before_fire` skip), `end_match` at 0 lives or when a player leaves. Wasm helpers it uses:

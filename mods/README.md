@@ -809,8 +809,7 @@ player can have their own). A Wasm script with a presentation module should set 
 (`frame::camera`, `eye`, `camera_reset`, `pointer_lock`: local to the machine, no lockstep, and
 while set it replaces the sim camera for that player; see "Presentation layer"). The commands
 below, Rhai `#{op: ...}` or Wasm `command` (SDK `rtd6_mod::camera`), run once per step in lockstep:
-use them for a camera shared by every player (`player` left out), and in Rhai sim scripts (a
-presentation module needs a Wasm sim module):
+use them for a camera shared by every player (`player` left out):
 
 ```rhai
 [#{op: "camera", eye: [0, 60, -150], yaw: 0, pitch: -30, fov: 70, blend_ticks: 30}]
@@ -961,7 +960,7 @@ vec4 rtd6_fragment(vec4 stock) {
   most 8 vec4s, zero at start): read by name (`Glow.rgb`). Unpack helpers `rtd6_byte`,
   `rtd6_u16(vec2)`, `rtd6_unorm16(vec2)`, `rtd6_s8`, `rtd6_hsv(vec3)`.
 - **Writing them: only the script's presentation module does** (`rtd6_present`; see "Presentation
-  layer" below; Wasm or Rhai source). The sim module and Rhai sim scripts have no shader calls: a
+  layer" below; Wasm or Rhai source). Neither the sim module nor a Rhai sim script has shader calls: a
   texture written from a sim hook arrives a lockstep batch late in co-op, which showed as lag.
   Presentation only, never in the checksum or saves; zeroed on every match load. A Rhai
   presentation module has `shader_texel(name, i, r, g, b, a)`, `shader_texels(name, first, blob)`

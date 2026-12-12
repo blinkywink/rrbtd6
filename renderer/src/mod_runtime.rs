@@ -444,6 +444,10 @@ pub(crate) fn entity_reads(e:&mut Engine){
         with_api(|a|a.show_json(x,&spec) as i64)
     });
     e.register_fn("hide",|x:i64|->RhaiResult<i64>{with_api(|a|a.hide(x) as i64)});
+    // The presentation layer, sim to presentation: a blob the presentation module reads (`published()`) and
+    // messages it receives after the step (`recv()`); a script without a presentation module just drops them.
+    e.register_fn("publish",|b:rhai::Blob|->RhaiResult<i64>{with_api(|a|a.publish(&b) as i64)});
+    e.register_fn("to_present",|b:rhai::Blob|->RhaiResult<i64>{with_api(|a|a.to_present(&b) as i64)});
     e.register_fn("float_text",|x:i64,text:&str,color:&str|->RhaiResult<i64>{
         with_api(|a|crate::mod_visual::color(color).map_or(r::INVALID,|c|a.float_text(x,text,c)) as i64)
     });
@@ -563,9 +567,9 @@ impl Definition {
             return Err(format!("Script {}: a module is assets/<folder>/<name>.wasm with its digest, and no source",self.id));
         }
         let p=&self.present;
-        if !p.is_none()&&(self.module.is_empty()||!(p.module.ends_with(".wasm")||p.module.ends_with(".rhai"))||!rrbtd6_coop::mods::asset_path_ok(&p.module)||p.module==self.module
+        if !p.is_none()&&(!(p.module.ends_with(".wasm")||p.module.ends_with(".rhai"))||!rrbtd6_coop::mods::asset_path_ok(&p.module)||p.module==self.module
             ||p.digest.len()!=64||!p.digest.bytes().all(|b|b.is_ascii_hexdigit())){
-            return Err(format!("Script {}: a presentation module is another assets/<folder>/<name>.wasm (or .rhai) with its digest, beside a module",self.id));
+            return Err(format!("Script {}: a presentation module is another assets/<folder>/<name>.wasm (or .rhai) with its digest",self.id));
         }
         Ok(())
     }
@@ -582,9 +586,9 @@ pub fn load_modules(mods:&std::path::Path,scripts:&mut [Definition]){
         std::fs::metadata(&path).ok().filter(|m|m.len()<=max as u64)
             .and_then(|_|std::fs::read(&path).ok()).filter(|b|sha256(b).eq_ignore_ascii_case(digest))
     };
-    for d in scripts.iter_mut().filter(|d|!d.module.is_empty()){
+    for d in scripts.iter_mut().filter(|d|!d.module.is_empty()||!d.present.is_none()){
         let owner=d.id.split(':').next().unwrap_or("").to_owned();
-        match read(&owner,&d.module,&d.digest,crate::mod_wasm::MAX_BYTES){Some(b)=>d.bytes=std::sync::Arc::new(b),None=>eprintln!("Mod script {}: {} is missing or changed",d.id,d.module)}
+        if !d.module.is_empty(){match read(&owner,&d.module,&d.digest,crate::mod_wasm::MAX_BYTES){Some(b)=>d.bytes=std::sync::Arc::new(b),None=>eprintln!("Mod script {}: {} is missing or changed",d.id,d.module)}}
         // (A missing presentation module leaves the script without one; the sim is unaffected.)
         if !d.present.is_none(){
             match read(&owner,&d.present.module,&d.present.digest,crate::mod_present::MAX_BYTES){
@@ -788,6 +792,7 @@ impl Runtime {
             let body=if d.module.is_empty()&&d.bytes.is_empty(){
                 e.compile(&d.source).map_err(|e|e.to_string()).map(|ast|{
                     let events:BTreeSet<String>=ast.iter_functions().filter(|f|f.params.len()==1).map(|f|f.name.to_owned()).collect();
+                    if d.api>=2&&!d.present.bytes.is_empty(){frame_modules.push((d.id.clone(),d.present.bytes.clone()));}
                     (Body::Rhai{ast,state:rhai::Map::new().into()},events)
                 })
             }else{
@@ -969,6 +974,16 @@ impl Runtime {
                         let _guard=GameScopeGuard::enter(g,&call);
                         e.call_fn_with_options::<Array>(options,&mut Scope::new(),ast,event,(ctx,))
                     }.map_err(|e|e.to_string()).and_then(|a|rhai_commands(&a.into()));
+                    // (Sim to presentation, as a Wasm module's `publish` / `to_present` below.)
+                    let (published,to_present)={let mut c=call.borrow_mut();(c.published.take(),std::mem::take(&mut c.to_present))};
+                    if let Some(b)=published{
+                        let tick=g.sim_elapsed+!matches!(event,"on_key"|"on_mouse") as u64;
+                        self.published.insert(script.id.clone(),Published{bytes:b.into(),tick});
+                    }
+                    if !to_present.is_empty()&&self.frame_modules.iter().any(|f|f.0==script.id){
+                        self.to_present.extend(to_present.into_iter().map(|m|(script.id.clone(),m)));
+                        while self.to_present.len()>TO_PRESENT_KEPT{self.to_present.pop_front();}
+                    }
                     result.and_then(|c|{state_size(state)?;Ok(c)})
                 },
                 Body::Wasm(module)=>{

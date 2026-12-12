@@ -120,10 +120,14 @@ pub struct Call {
     pub spawns: Vec<crate::mod_spawn::Spawn>,
     /// Bytes `shader_write` copied in this call (`mod_shaders::CALL_BYTES`).
     pub shader_bytes: usize,
+    /// The presentation layer: what a Rhai sim script `publish`ed (the latest wins) and the messages it
+    /// `to_present`ed this call (a Wasm sim module keeps these in its own `Host`, `mod_wasm`).
+    pub published: Option<Vec<u8>>,
+    pub to_present: Vec<Vec<u8>>,
 }
 impl Call {
     pub fn new(owner: Arc<str>, api: u32) -> Self {
-        Self { owner, api, pending: Vec::new(), writes: Vec::new(), cost: 0, ops: None, rhai_units: 0, due: u64::MAX, status_due: u64::MAX, ended: Vec::new(), visuals: Vec::new(), spawn: None, spawns: Vec::new(), shader_bytes: 0 }
+        Self { owner, api, pending: Vec::new(), writes: Vec::new(), cost: 0, ops: None, rhai_units: 0, due: u64::MAX, status_due: u64::MAX, ended: Vec::new(), visuals: Vec::new(), spawn: None, spawns: Vec::new(), shader_bytes: 0, published: None, to_present: Vec::new() }
     }
     fn charge(&mut self, units: u64) {
         self.cost += units;
@@ -177,6 +181,25 @@ pub struct Api<'a> { pub g: &'a Game, pub call: &'a RefCell<Call> }
 impl Api<'_> {
     pub fn api(&self) -> u32 { self.call.borrow().api }
     /// Host work done since the last call of this, in Wasm fuel.
+    /// `publish(bytes)` from a Rhai sim script: what its presentation module reads (`mod_wasm::PUBLISH_BYTES`
+    /// at most; the latest of a call wins). 0 done, 2 too long. Charged by size, as in Wasm.
+    pub fn publish(&self, bytes: &[u8]) -> u32 {
+        if bytes.len() > crate::mod_wasm::PUBLISH_BYTES { return INVALID; }
+        let mut call = self.call.borrow_mut();
+        call.charge(bytes.len() as u64 / 8 + 1);
+        call.published = Some(bytes.to_vec());
+        0
+    }
+    /// `to_present(bytes)` from a Rhai sim script: a message for its presentation module, after the step
+    /// (`PRESENT_MESSAGE_BYTES` each, `PRESENT_MESSAGES_PER_CALL` a call). 0 done, 2 too long, 3 full.
+    pub fn to_present(&self, bytes: &[u8]) -> u32 {
+        if bytes.len() > crate::mod_wasm::PRESENT_MESSAGE_BYTES { return INVALID; }
+        let mut call = self.call.borrow_mut();
+        if call.to_present.len() >= crate::mod_wasm::PRESENT_MESSAGES_PER_CALL { return 3; }
+        call.charge(bytes.len() as u64 / 8 + 1);
+        call.to_present.push(bytes.to_vec());
+        0
+    }
     pub fn take_fuel(&self) -> u64 { std::mem::take(&mut self.call.borrow_mut().cost) * UNIT_FUEL }
     pub fn get(&self, r: i64, field: u32) -> Option<f64> {
         let (kind, id) = split(r)?;

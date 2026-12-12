@@ -482,6 +482,7 @@ pub fn room_json(json:&str,packages:&[rrbtd6_coop::ModPackage])->Result<Option<S
     }
     for manifest in &manifests {for edit in &manifest.content {
         if let content::Edit::Script{module,present,..}=edit{
+            if !present.is_none()&&manifest.api_version<2{return Err(format!("{}: a presentation module needs api_version 2",manifest.name));}
             for module in [module,&present.module]{
                 if !module.is_empty()&&!packages.iter().any(|p|p.id==manifest.id&&p.assets.iter().any(|f|f.path==*module)){
                     return Err(format!("{}: {module} isn't in the room's mod files",manifest.name));

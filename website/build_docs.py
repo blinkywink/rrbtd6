@@ -892,8 +892,7 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.model(name)</code>", "Reference to a baked model in your assets"],
     ["<code>mod.asset_png(rel)</code>", "Reference (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>) to a PNG under <code>assets/</code>, such as <code>icons/portal.png</code>; an error if it is missing"],
     ["<code>mod.text({key: text, …})</code>", "Adds or overrides text keys (tower names, upgrade titles, <code>&lt;Name&gt; Description</code>): a <a href='/docs/content/#text'><code>text</code> operation</a>"],
-    ["@rhai <code>mod.script(name, file=…, tick_interval=…)</code>", "Embeds a Rhai event script"],
-    ["@rhai <code>mod.wasm_script(name, file=…, present=\"present.rhai\")</code>", "A Wasm sim module with a <a href='/docs/presentation/#rhai'>Rhai presentation module</a> (a <code>.rhai</code> file with <code>on_frame(dt)</code>, run on each player's machine every frame; API 2)"],
+    ["@rhai <code>mod.script(name, file=…, tick_interval=…, present=None)</code>", "<code>present=</code> adds a <a href='/docs/presentation/#rhai'>presentation module</a> (a <code>.rhai</code> file with <code>on_frame(dt)</code>, run on each player's machine every frame; API 2). The script feeds it with <code>publish(blob)</code> and <code>to_present(blob)</code>"],
     ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=60, present=None)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a> (API 2). <code>present=</code> is its <a href='/docs/presentation/'>presentation module</a>: a second <code>.wasm</code> build with <code>on_frame</code>, or Rhai source (<code>.rhai</code>, at most 32 KiB) defining <code>on_frame(dt)</code>"],
     ["<code>mod.shader_hook(target, fragment, about=None)</code>", "A <a href='/docs/shaders/'>GLSL fragment hook</a> for <code>sprites</code>, <code>particles</code>, <code>map</code>, <code>post</code> or <code>models</code> (API 2)"],
     ["<code>mod.shader_data(name, width, height=1, filter=None)</code>", "Declares a <a href='/docs/shaders/#data'>data texture</a> the hooks read and the script's presentation module fills; needs a <code>shader_hook</code> first (API 2)"],
@@ -1149,8 +1148,9 @@ page("scripts", "Scripting", "Event scripts",
 build script, and it compiles once when a match loads. Scripts can also be <a href="/docs/wasm/">written in Rust</a>.</p>
 {code('mod.script("mechanics", file="mechanics.rhai", tick_interval=60)', "python")}
 <p>Screen text, a camera, looks and shader data are written by a per-machine <a href="/docs/presentation/">presentation
-module</a>, which can be a Rhai file too (<code>mod.wasm_script("name", file=…, present="present.rhai")</code>, API 2). It
-belongs to a Wasm script; a Rhai event script cannot have one.</p>
+module</a>, which can be a Rhai file too: <code>mod.script("name", file="mechanics.rhai", present="present.rhai")</code> (API 2).
+Your script sends it numbers with <code>publish(blob)</code> (the latest one wins) and <code>to_present(blob)</code> (messages, after the step),
+and it sends yours back as <code>on_message</code> events. A Wasm script can have one too.</p>
 [[/]]
 [[wasm]]
 <p>A script can be a compiled WebAssembly module, written in Rust and added from your build script with
@@ -1648,7 +1648,7 @@ page("visuals", "Scripting", "Visuals",
 <code>frame::show</code>, <code>hide</code> and <code>float_text</code> run on this machine each frame, with no lockstep delay (and a shader's
 <code>slot</code> stays in step with the data the same module writes). The sim calls below still work. <strong>Rhai</strong> sim scripts, and a status's
 <code>visual</code> above, stay as they are: they have no presentation module.</p>
-<p data-doc-lang="rhai">A Rhai sim script shows looks with these calls. (A Wasm script can do it from its presentation module instead,
+<p data-doc-lang="rhai">A Rhai sim script shows looks with these calls. (Its <a href="/docs/presentation/">presentation module</a> can do it instead,
 with no lockstep delay.)</p>
 {table(["Rhai", "Rust (<code>visual::</code>)"], cols=("rhai", "wasm"), rows=[
     ["<code>show(r, #{tint, icon, bar, color, effect, seconds})</code>", "<code>Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)</code>"],
@@ -2050,12 +2050,11 @@ moved each step or snapped. In look mode the game turns the view with the mouse 
 your script as input; a pointer lock hides and grabs the mouse for first-person controls. The camera is never part of
 the game state, so each co-op player can have their own. Two things set it:</p>
 <ul>
-  <li><strong>The presentation module</strong> (Wasm sim + <a href="/docs/presentation/">presentation module</a>): <code>frame::camera</code>, <code>eye</code>,
+  <li><strong>The presentation module</strong> (<a href="/docs/presentation/">presentation module</a>, with a Rhai or Wasm sim): <code>frame::camera</code>, <code>eye</code>,
   <code>camera_reset</code> and <code>pointer_lock</code> set <em>this machine's</em> camera every rendered frame. No lockstep, no blend, no
   co-op delay. While it is set it replaces the sim camera for that player. <strong>Prefer it</strong> for a camera one player drives.</li>
   <li><strong>The sim module or a Rhai script</strong>: the <code>camera</code> command below, once per step, in lockstep. Use it for a camera
-  shared by every player (a cutscene: <code>player</code> left out), and in Rhai, whose sim scripts can't have a presentation module
-  (it needs a Wasm sim module). The mouse look it uses comes back as <code>look_yaw</code> / <code>look_pitch</code> input, for a script that
+  shared by every player (a cutscene: <code>player</code> left out). The mouse look it uses comes back as <code>look_yaw</code> / <code>look_pitch</code> input, for a script that
   must stay in step in co-op.</li>
 </ul>
 
@@ -2136,10 +2135,11 @@ page("presentation", "Scripting", "Presentation layer",
 player's own machine, every rendered frame, outside the co-op lockstep. Use it for what must not wait for the
 players' input to reconcile: a first-person camera, shader data, screen text, looks on entities. It never changes the
 game: it is not in the checksum, a rejoin snapshot or a save.</p>
-{note("API 2 only, and the <em>sim</em> module must be Rust + Wasm. The presentation module itself may be Rust or <a href=\"#rhai\">Rhai source</a>: a Rhai event script cannot have one, but a Wasm script can have a Rhai presentation module, and then needs no second Rust build.", "note")}
-<p data-doc-lang="rhai">You are reading the Rhai variant of the docs: a Rhai <em>presentation module</em> is a <code>.rhai</code> file with <code>on_frame(dt)</code>
-(<a href="#rhai">the Rhai section</a> has the example and every call). Its sim module is the Wasm script it belongs to
-(<a href="/docs/wasm/">WebAssembly mods</a>); your Rhai event scripts keep using the sim's own calls.</p>
+{note("API 2 only. The script it belongs to (its <em>sim</em> module) may be Rhai or Rust + Wasm, and the presentation module itself may be Rust or <a href=\"#rhai\">Rhai source</a>: any pairing works, and a Rhai presentation module needs no second Rust build.", "note")}
+<p data-doc-lang="rhai">For a Rhai script: a <em>presentation module</em> is a <code>.rhai</code> file with <code>on_frame(dt)</code>, attached with
+<code>mod.script(name, file=…, present="present.rhai")</code> (<a href="#rhai">the Rhai section</a> has the example and every call). The script
+hands it data with <code>publish(blob)</code> and <code>to_present(blob)</code>, and it answers with <code>send(blob)</code>, which arrives in the script's
+<code>on_message(ctx)</code> as <code>ctx.event.data</code>.</p>
 
 <h2 id="module">The module</h2>
 {code(PRESENT_PY, "python")}
@@ -2223,8 +2223,8 @@ the effect's ground position is used: an effect at a height is not available.</p
 <p>There is no direct call. Both directions wait for a step, and in co-op for the players' input to reconcile.</p>
 {table(["Direction", "Call", "Arrives"], [
     ["Presentation to sim", "<code>frame::send(bytes)</code>: at most 256 bytes, 16 per batch (<code>FULL</code> past that, counted as dropped)", "With this player's next input batch: every player's sim module gets it in <code>on_message</code> (<a href='/docs/scripts/#hooks'>the hook</a>), in order, at the same step (<code>present::message(&amp;mut buf)</code>, the sender <code>input::player()</code>). Untrusted bytes: check everything"],
-    ["Sim to presentation", "<code>present::publish(bytes)</code>: the latest buffer, at most 16 KiB", "Read with <code>frame::published</code> on a frame after the step"],
-    ["Sim to presentation", "<code>present::to_present(bytes)</code>: a queue, 1 KiB each, 16 per hook call, the last 256 kept", "Read with <code>frame::recv</code> on a frame after the step that made it, never inside it"],
+    ["Sim to presentation", "<code>present::publish(bytes)</code> (Rhai sim: <code>publish(blob)</code>): the latest buffer, at most 16 KiB", "Read with <code>frame::published</code> on a frame after the step"],
+    ["Sim to presentation", "<code>present::to_present(bytes)</code> (Rhai sim: <code>to_present(blob)</code>): a queue, 1 KiB each, 16 per hook call, the last 256 kept", "Read with <code>frame::recv</code> on a frame after the step that made it, never inside it"],
 ])}
 {code(PRESENT_SIM_RS, "rust")}
 
@@ -2418,8 +2418,8 @@ and the other gets a message. Other co-op players may see something different (t
     ["<code>uniforms</code>", "At most 8 vec4s, zero at start", "By name: <code>Glow.rgb</code>"],
 ])}
 <p>Unpack helpers: <code>rtd6_byte</code>, <code>rtd6_u16(vec2)</code>, <code>rtd6_unorm16(vec2)</code>, <code>rtd6_s8</code>, <code>rtd6_hsv(vec3)</code>.</p>
-<p><strong>Only the script's <a href="/docs/presentation/">presentation module</a> writes them</strong> (API 2; Wasm or Rhai source). The sim module
-and a Rhai sim script have no shader calls: a texture written from a sim hook would arrive a lockstep batch late in co-op. In the presentation module:</p>
+<p><strong>Only the script's <a href="/docs/presentation/">presentation module</a> writes them</strong> (API 2; Wasm or Rhai source). Neither the sim module
+nor a Rhai sim script has shader calls: a texture written from a sim hook would arrive a lockstep batch late in co-op. In the presentation module:</p>
 {table(["Rust (<code>shader::</code>)", "Rhai presentation module", "Does"], [
     ["<code>Data::texel(i, [r, g, b, a])</code>", "<code>shader_texel(name, i, r, g, b, a)</code>", "Writes one texel to the staging copy"],
     ["<code>Data::bytes_mut()</code>", "<code>shader_texels(name, first, blob)</code> (RGBA bytes from texel <code>first</code>)", "Writes bytes (all marked)"],
@@ -2456,7 +2456,8 @@ data is written) reads the poisoned bloons every frame and fills the data textur
 {code(GLOW_SIM, "rust")}
 {code(GLOW_PRESENT, "rust")}
 </div>
-<p data-doc-lang="rhai">A script with a presentation module has a Wasm sim module, so this example is Rust + Wasm only.</p>
+<p data-doc-lang="rhai">This example is written in Rust (see the Rust + Wasm variant of these docs). The same pairing works with a Rhai sim script: it poisons,
+and a Rhai presentation module fills the data with <code>shader_texel</code> and <code>shader_uniform</code>.</p>
 
 <h2 id="slow">Too slow: the stall dialog</h2>
 <p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
@@ -2539,7 +2540,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>mod.mode(name, base=\"Medium\", **fields)</code>", "Adds a custom mode"],
     ["<code>mod.all_modes(**fields)</code>", "Changes every mode"],
     ["<code>mod.projectile(name, base_tower=, base_tier=, **fields)</code>", "A projectile template to give towers"],
-    ["<code>mod.script(name, source | file=, tick_interval=60)</code>", "Embeds an event script"],
+    ["<code>mod.script(name, source | file=, tick_interval=60, present=None)</code>", "Embeds an event script; <code>present=</code> (API 2) is its <a href='/docs/presentation/'>presentation module</a>"],
     ["@wasm <code>mod.wasm_script(name, file=, tick_interval=60, present=None)</code>", "Adds a <a href='/docs/wasm/'>Wasm script</a>; <code>present=</code> is its <a href='/docs/presentation/'>presentation module</a> (<code>.wasm</code>, or <code>.rhai</code> source)"],
     ["<code>mod.status(id, on=, duration=, …)</code>, <code>mod.icon_file(rel)</code>", "<a href='/docs/statuses/'>Statuses</a> and icons"],
     ["<code>mod.spawn_template(name, from_, **overrides)</code>", "A <a href='/docs/projectiles/'>projectile template</a> scripts spawn"],

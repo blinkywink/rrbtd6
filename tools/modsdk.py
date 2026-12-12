@@ -301,13 +301,35 @@ class Mod:
         """Get an editable handle without cloning a tower."""
         return Tower(self,identifier)
 
-    def script(self, name, source=None, *, file=None, tick_interval=60):
-        """Embed Rhai event code; the client compiles it once when a match loads."""
+    def _present(self, name, present):
+        """A script's presentation module (a .wasm exporting on_frame, or a .rhai file defining it), copied into
+        assets/scripts/; returns the manifest's `present` entry."""
+        if self.manifest["api_version"] < 2: raise ValueError("A presentation module needs api_version=2")
+        pdata=(self.directory/present).read_bytes()
+        if str(present).endswith(".rhai"):
+            try: text=pdata.decode("utf-8")
+            except UnicodeDecodeError: raise ValueError("A Rhai presentation module is UTF-8 text of at most 32 KiB that defines fn on_frame(dt)") from None
+            if len(pdata)>32*1024 or not re.search(r"\bfn\s+on_frame\s*\(",text) or pdata[:4]==b"\0asm":
+                raise ValueError("A Rhai presentation module is UTF-8 text of at most 32 KiB that defines fn on_frame(dt)")
+            pmodule=f"assets/scripts/{name}.present.rhai"
+        else:
+            if pdata[:4]!=b"\0asm" or len(pdata)>1<<20:raise ValueError("Not a Wasm presentation module of at most 1 MiB")
+            pmodule=f"assets/scripts/{name}.present.wasm"
+        (self.directory/pmodule).parent.mkdir(parents=True,exist_ok=True)
+        (self.directory/pmodule).write_bytes(pdata)
+        return dict(module=pmodule,digest=hashlib.sha256(pdata).hexdigest())
+
+    def script(self, name, source=None, *, file=None, tick_interval=60, present=None):
+        """Embed Rhai event code; the client compiles it once when a match loads. present: an optional
+        presentation module (api_version 2), as in `wasm_script`: its `publish(blob)` and `to_present(blob)`
+        feed it, and a Rhai script may have a Rhai one."""
         if (source is None)==(file is None):raise ValueError("Supply source or file")
         if file is not None:source=(self.directory/file).read_text(encoding="utf-8")
         if not isinstance(source,str) or len(source.encode("utf-8"))>32768:raise ValueError("Script exceeds 32 KiB")
         if not isinstance(tick_interval,int) or not 1<=tick_interval<=3600:raise ValueError("tick_interval must be 1–3600 simulation ticks")
-        self.manifest["content"].append(dict(op="script",id=name,source=source,tick_interval=tick_interval))
+        edit=dict(op="script",id=name,source=source,tick_interval=tick_interval)
+        if present is not None: edit["present"]=self._present(name,present)
+        self.manifest["content"].append(edit)
         return self
 
     def wasm_script(self, name, *, file, tick_interval=60, present=None):
@@ -325,20 +347,7 @@ class Mod:
         module=f"assets/scripts/{name}.wasm"
         (self.directory/module).parent.mkdir(parents=True,exist_ok=True);(self.directory/module).write_bytes(data)
         edit=dict(op="script",id=name,module=module,digest=hashlib.sha256(data).hexdigest(),tick_interval=tick_interval)
-        if present is not None:
-            if self.manifest["api_version"] < 2: raise ValueError("A presentation module needs api_version=2")
-            pdata=(self.directory/present).read_bytes()
-            if str(present).endswith(".rhai"):
-                try: text=pdata.decode("utf-8")
-                except UnicodeDecodeError: raise ValueError("A Rhai presentation module is UTF-8 text of at most 32 KiB that defines fn on_frame(dt)") from None
-                if len(pdata)>32*1024 or not re.search(r"\bfn\s+on_frame\s*\(",text) or pdata[:4]==b"\0asm":
-                    raise ValueError("A Rhai presentation module is UTF-8 text of at most 32 KiB that defines fn on_frame(dt)")
-                pmodule=f"assets/scripts/{name}.present.rhai"
-            else:
-                if pdata[:4]!=b"\0asm" or len(pdata)>1<<20:raise ValueError("Not a Wasm presentation module of at most 1 MiB")
-                pmodule=f"assets/scripts/{name}.present.wasm"
-            (self.directory/pmodule).write_bytes(pdata)
-            edit["present"]=dict(module=pmodule,digest=hashlib.sha256(pdata).hexdigest())
+        if present is not None: edit["present"]=self._present(name,present)
         self.manifest["content"].append(edit)
         return self
 

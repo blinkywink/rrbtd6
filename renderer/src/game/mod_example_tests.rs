@@ -115,3 +115,66 @@ fn leak_insurance_presentation_shows_the_published_points_and_changes_nothing_el
     assert!(lines.iter().any(|l| l.starts_with("Leak insurance: ") && l.ends_with(" pops to the next)")), "{lines:?}");
     assert!(lines.iter().any(|l| !l.starts_with("Leak insurance: 0 points")), "points were banked and shown: {lines:?}");
 }
+
+/// A Rhai sim script with a Rhai presentation module: the sim `publish`es and `to_present`s, the
+/// presentation module shows both, and the co-op checksum is what a game without the module has.
+#[test]
+fn a_rhai_sim_script_feeds_a_rhai_presentation_module_and_changes_nothing_else() {
+    const SIM: &str = r#"
+        fn on_tick(ctx) {
+            let b = blob();
+            b.push(ctx.tick % 200);
+            publish(b);
+            let m = blob();
+            m.push(7);
+            to_present(m);
+            []
+        }
+    "#;
+    const PRESENT: &str = r#"
+        fn on_frame(dt) {
+            let p = published();
+            if p != () { overlay_text(8.0, 8.0, "published " + p.len(), 0xffffff, 16.0); }
+            let m = recv();
+            if m != () {
+                if this.got == () { this.got = 0; }
+                this.got += m[0];
+                overlay_text(8.0, 40.0, "got " + this.got, 0xffffff, 16.0);
+            }
+        }
+    "#;
+    let run = |with_present: bool| {
+        let mut g = game();
+        g.freeplay_seed = 1;
+        let present = Present { module: "assets/scripts/rhai.present.rhai".into(), digest: String::new(), bytes: Arc::new(PRESENT.as_bytes().to_vec()) };
+        g.mod_runtime = Runtime::new(vec![Definition { present, api: 2, id: "rhai-sim:s".into(), source: SIM.into(), tick_interval: 1, module: String::new(), digest: String::new(), bytes: Default::default() }]);
+        assert_eq!(g.mod_runtime.frame_modules.len(), 1);
+        let mut layer = crate::mod_present::Layer::default();
+        layer.sync(&g.mod_runtime);
+        let (mut digest, mut lines) = (blake3::Hasher::new(), Vec::<String>::new());
+        for s in 0..120u32 {
+            g.step();
+            if s % 10 == 0 { digest.update(&g.coop_digest()); }
+            if with_present {
+                layer.pull(&mut g.mod_runtime);
+                for t in layer.frame(&g, &input(s)).texts { if lines.last() != Some(&t.text) { lines.push(t.text); } }
+            }
+        }
+        (digest.finalize(), lines)
+    };
+    let (with, lines) = run(true);
+    let (without, none) = run(false);
+    assert_eq!(with, without, "the presentation module changed the game");
+    assert!(none.is_empty());
+    assert!(lines.iter().any(|l| l == "published 1"), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("got ") && l != "got 0"), "{lines:?}");
+}
+
+/// A Rhai sim script may have a presentation module (it used to need a Wasm sim module).
+#[test]
+fn a_rhai_sim_script_may_have_a_presentation_module() {
+    let def = |present: &str| Definition { present: Present { module: present.into(), digest: "0".repeat(64), bytes: Default::default() }, api: 2, id: "m:x".into(), source: "fn on_tick(ctx) { [] }".into(), tick_interval: 1, module: String::new(), digest: String::new(), bytes: Default::default() };
+    assert!(def("assets/scripts/x.present.rhai").validate().is_ok());
+    assert!(def("assets/scripts/x.present.wasm").validate().is_ok());
+    assert!(def("x.txt").validate().is_err());
+}
