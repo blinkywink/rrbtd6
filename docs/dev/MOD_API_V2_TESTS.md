@@ -7,6 +7,9 @@ sh tools/mod_api_tests.sh          # builds every example, then the 4 parts belo
 sh tools/mod_api_tests.sh --quick  # only the host tests that need no extracted data and no builds
 ```
 
+On Windows without `sh`: `powershell -ExecutionPolicy Bypass -File tools\mod_api_tests.ps1` (`-Quick` for
+the quick run) and `tools\mod_examples\build_all.ps1`; they run the same steps.
+
 It needs a Rust toolchain with the `wasm32-unknown-unknown` target (`RTD6_WASM_TOOLCHAIN=<dir with
 rustup/ and cargo/>` points `tools/mod_examples/build_all.sh` at another one) and, for the full run, the
 game data extracted into `local_extracted/` (the tests that play real games compile a mod into

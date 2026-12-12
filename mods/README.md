@@ -604,6 +604,8 @@ Every example under `tools/mod_examples` builds with `sh tools/mod_examples/buil
 (it needs a toolchain with the `wasm32-unknown-unknown` target, `RTD6_WASM_TOOLCHAIN=<dir with rustup/
 and cargo/>` if yours is elsewhere), and `sh tools/mod_api_tests.sh` runs the whole mod API test suite
 on them (`docs/dev/MOD_API_V2_TESTS.md`).
+In a Windows shell use the PowerShell twins: `powershell -ExecutionPolicy Bypass -File
+tools\mod_examples\build_all.ps1 [example ...]` and `tools\mod_api_tests.ps1 [-Quick]`.
 
 A mod with a Wasm module must live in a folder named after its ID. Floats are deterministic (every
 NaN is the canonical one), so co-op players compute the same bits. Modules that change tables
