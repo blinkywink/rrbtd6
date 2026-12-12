@@ -59,7 +59,7 @@ pub fn setup(game:&mut Game,round:usize,degree:u32){
 
 #[cfg(test)]mod tests{
     use super::*;
-    #[test]fn presets_have_exact_round_degree_and_paragon_counts(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn presets_have_exact_round_degree_and_paragon_counts(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let json=std::fs::read_to_string(root.join("local_extracted/game/game.json")).unwrap();
         for (round,count) in [(98,1),(140,2),(200,4)]{

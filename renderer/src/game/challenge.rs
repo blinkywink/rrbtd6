@@ -228,6 +228,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn bloon_modifiers_follow_apply_dc() {
         let base = Game::new(data());
         let mut d = data();
@@ -244,6 +245,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn start_rules_and_variants() {
         let mut d = data();
         d.challenge = Some(Challenge { cash: 1234, lives: 500, max_lives: 300, start_round: 20, end_round: 50, all_camo: true, no_continues: true, disable_selling: true, ..Default::default() });
@@ -258,6 +260,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn challenge_round_sets_pick_the_round_set() {
         let mut d = data();
         let alt: Vec<Vec<crate::data::Group>> = d.rounds.iter().take(3).cloned().collect();
@@ -275,6 +278,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn towers_counts_tiers_paragons_and_least_cash() {
         let mut d = data();
         d.challenge = Some(Challenge {

@@ -1922,6 +1922,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn selling_takes_the_cash_and_the_areas_and_fires_events() {
         let tree = RemoveableDef { id: 1, name: "Tree".into(), cost: 500, active: true, destroy_area: true, areas: vec![10], hide: vec![3] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Area { ids: vec![11], create: false }] };
@@ -1940,6 +1941,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn a_play_music_action_switches_the_map_music_when_its_event_fires() {
         // Skull Peak: selling the volcano's removeable erupts it, and its PlayMusicUnityAction
         // switches the music (SwitchNewMusicTrack).
@@ -1953,6 +1955,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn after_round_fires_at_the_end_of_that_round_index() {
         let hidden = RemoveableDef { id: 1, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 39, nth: 0, primes: false, missed: false }], actions: vec![Action::Removeable { id: 1, active: true }] };
@@ -1968,6 +1971,7 @@ mod tests {
     /// triggerOnceIfRoundMissed: a game started past the round fires it at the start (Erosion:
     /// round 40 starts with the round-18 land gone; the game refused a tower there).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn missed_after_round_fires_once_at_a_later_start() {
         let mk = |missed| EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 18, nth: 0, primes: false, missed }], actions: vec![Action::Area { ids: vec![10], create: false }] };
         for missed in [false, true] {
@@ -2036,6 +2040,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn start_round_and_lives_triggers_fire_at_their_moment() {
         let hidden = |id| RemoveableDef { id, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
         let event = |id, trigger, target| EventDef { id, once: true, all: false, active: true, triggers: vec![trigger], actions: vec![Action::Removeable { id: target, active: true }] };
@@ -2061,6 +2066,7 @@ mod tests {
     /// SetAreaActiveAction: an area turned off leaves the walks and comes back at its place in the
     /// map's order; GetAreaDiscount sums the Price buffs of the area at the point.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn area_active_and_price_buffs() {
         let mut water = area(11, 0.1);
         water.buffs = vec![
@@ -2084,6 +2090,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn regen_sale_cost_area_and_event() {
         // Polyphemus's eye lid: 0 + 500 at rounds 16, 26, 36 (<= GetCurrentRound + 1 = 40).
         let lid = RegenDef { id: 1, name: "Lid".into(), active: true, area: 10, inactive_on_removed: true, cost: Some(RegenCost { base: 0.0, inc: 500.0, first: 16, between: 10 }) };
@@ -2102,6 +2109,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn workshop_gizmo_cost_and_duration() {
         use super::super::map_gizmos::{GizmoBehavior, GizmoDef};
         let motor = GizmoDef { id: 1, name: "ReverseMotor".into(), area: 0, behaviors: vec![GizmoBehavior::ReverseMotor { duration: 0.5, first: 0, round_cost: 50, tier: 10, per_use: 50, speed: 1.0 }] };
@@ -2128,6 +2136,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn click_cooldown_and_cooldown_event_restart() {
         // Dark Dungeons' fire trap: a 60 s click cooldown; Scrapyard's crusher: a cooldown event
         // turned on by the click counts its 60 s from then (SimTimeElapsedTrigger.Init).

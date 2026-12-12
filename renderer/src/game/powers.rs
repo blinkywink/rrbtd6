@@ -1464,6 +1464,7 @@ mod tests {
     use crate::game::tests_support::{game, place_near};
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn room_powers_rule() {
         let mut g = game();
         assert!(g.power_allowed("SuperMonkeyStorm") && g.power_allowed("BananaFarmer"));
@@ -1477,6 +1478,7 @@ mod tests {
     /// Super Monkey Storm pops every bloon on the map (4000 damage, distributed to children);
     /// Monkey Boost halves every tower's rate for 900 frames, towers placed later not included.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn storm_and_boost() {
         let mut g = game();
         g.sandbox = true;
@@ -1510,6 +1512,7 @@ mod tests {
 
     /// Cash Drop puts its 2500-cash crate where it's used.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn cash_drop_crate() {
         let mut g = game();
         let drop = serde_json::json!([{"type": "CashDropModel"}]);
@@ -1524,6 +1527,7 @@ mod tests {
 
     /// Road Spikes go only on the track: a pile of 20 at the spot, refused off it.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn road_spikes_on_track() {
         let mut g = game();
         let spikes = serde_json::json!([{"type": "RoadSpikesModel"}]);
@@ -1550,6 +1554,7 @@ mod tests {
 
     /// Dart Time: bloons at 0.3 speed and towers' rate x 1 / 0.7 for 600 frames, new bloons too.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn dart_time() {
         let mut g = game();
         g.sandbox = true;
@@ -1574,6 +1579,7 @@ mod tests {
 
     /// Cave Monkey places its tower free; Banana Farmer and the Pro Powers are usable.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn cave_monkey_tower() {
         let mut g = game();
         assert!(g.power_usable("CaveMonkey", &serde_json::json!([])));
@@ -1596,6 +1602,7 @@ mod tests {
     /// Spooky Creature (IgnoreAllMutatorsTower, areaTypes land + unplaceable): placed free, and no buff
     /// (a Monkey Boost, here) reaches it while it reaches a Dart Monkey.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn spooky_creature_ignores_mutators() {
         let mut g = game();
         assert!(g.power_usable("SpookyCreature", &serde_json::json!([])));
@@ -1620,6 +1627,7 @@ mod tests {
     /// Battle Cat: its Transform ability once a round (startOffCooldown), then
     /// ExpireTowerAfterAbility takes it 4 round ends later (rounds 4, timeFrames out of reach).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn battle_cat_expires_after_its_ability() {
         let mut g = game();
         let Some(&def) = g.power_tower_defs.get("BattleCat") else {
@@ -1708,6 +1716,7 @@ mod tests {
     /// Map.CreateArea inserts at index 0; the AA lines shift down one per area made), and the deck
     /// outlines (AA lines) put a deck point (x, y) at the Lake's position + (x, y) in game coordinates.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn portable_lake_pro_area_order_recorded() {
         let mut g = game();
         let Some(&def) = g.power_tower_defs.get("PortableLakePro") else { return };
@@ -1739,6 +1748,7 @@ mod tests {
     /// Recording power_lakepro_refuse_tw (checked placements, CanPlaceTowerAt through
     /// InputManager.CreateTowerAt): each spot in order, the accepted ones then placed.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn portable_lake_pro_refusals_recorded() {
         let mut g = game();
         let Some(&lake) = g.power_tower_defs.get("PortableLakePro") else { return };
@@ -1780,6 +1790,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn portable_lake_pro_supports() {
         let mut g = game();
         let Some(l) = lake_pro(&mut g, 1, 1) else { return };
@@ -1814,6 +1825,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn portable_lake_pro_highdive_and_knock() {
         let mut g = game();
         let Some(l) = lake_pro(&mut g, 0, 2) else { return };
@@ -1849,6 +1861,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn portable_lake_pro_hovercraft() {
         let mut g = game();
         let Some(l) = lake_pro(&mut g, 0, 3) else { return };
@@ -1889,6 +1902,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn tech_bot_prime_link_mutators() {
         let Some((mut g, tb, d)) = tech_prime(2, 2) else { return };
         assert_eq!(g.tech_cd_scale(d), 0.25, "TechLinkCooldownScale 1.25");
@@ -1912,6 +1926,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn tech_bot_prime_manual_and_zone() {
         let Some((mut g, tb, d)) = tech_prime(1, 3) else { return };
         assert!(g.tech_set_manual(tb, true));
@@ -1924,6 +1939,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn tech_bot_links_an_ability() {
         let mut g = game();
         let Some(&def) = g.power_tower_defs.get("TechBot") else {
@@ -1968,6 +1984,7 @@ mod tests {
     /// each of its attacks gives shield (+40 the first time, then +10); it goes after 30 s of
     /// round time.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sword_of_power_skin_shield_and_expiry() {
         let mut g = game();
         let Some(&def) = g.power_tower_defs.get("SwordOfPower") else {
@@ -2010,6 +2027,7 @@ mod tests {
     /// ability's cooldown carries as a fraction into the renamed ability of the next tier; 0-3-0
     /// gives a free Super Monkey every 10 round ends.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn super_monkey_beacon_upgrades() {
         let mut g = game();
         let Some(&def) = g.power_tower_defs.get("SuperMonkeyBeacon") else {
@@ -2051,6 +2069,7 @@ mod tests {
     /// Monkey Boost Pro 3-0-0: its ability's zones give a tower in its range the rate, camo, Mizaru's
     /// immunity replacement, attacks through walls and no spread (SpreadMutator x 0).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn monkey_boost_pro_zones() {
         let mut g = game();
         let Some(&def) = g.power_tower_defs.get("MonkeyBoostPro") else {
@@ -2118,6 +2137,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn banana_farmer_pro_banker() {
         let Some((mut g, t, f)) = banana_pro(2, 3) else { return };
         assert!(g.tier(t).unwrap().banker.as_ref().unwrap().financier);
@@ -2135,6 +2155,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn banana_farmer_pro_regrow() {
         let Some((mut g, t, f)) = banana_pro(1, 2) else { return };
         assert_eq!(g.regrow_per(f), 0, "not linked");
@@ -2151,6 +2172,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn banana_farmer_pro_camo_and_peel() {
         let Some((mut g, t, f)) = banana_pro(1, 1) else { return };
         assert_eq!(g.tier(t).unwrap().collect_zone_more.len(), 1);
@@ -2163,6 +2185,7 @@ mod tests {
 
     /// Skeletor: Tsar Bomba has no button and goes off by itself (ActivateAbilityAfterInterval).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn skeletor_uses_its_hidden_ability() {
         let mut g = game();
         let Some(&def) = g.power_tower_defs.get("Skeletor") else {
@@ -2184,6 +2207,7 @@ mod tests {
     /// Energising Totem: its x0.75 rate support reaches towers in its range for 5 round ends, then
     /// none until recharged.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn energising_totem_rounds() {
         let mut g = game();
         let Some(&def) = g.power_tower_defs.get("EnergisingTotem") else {
@@ -2213,6 +2237,7 @@ mod tests {
 
     /// Thrive: pop cash x 1.25 for the rest of this round and the next; two Thrives don't stack.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn thrive_two_rounds() {
         let mut g = game();
         let thrive = serde_json::json!([{"type": "ThriveModel", "cashScale": 1.25,

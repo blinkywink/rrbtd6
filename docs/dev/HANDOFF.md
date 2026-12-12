@@ -245,6 +245,10 @@ real game. Verify as CLAUDE.md says; if a chunk turns out bigger than one run, s
       sharedCollidedWith plans from open-issues.md (one per run, oldest first), each verified against a baseline.
 - [ ] [research] Run `cargo test -j 2 -p btd6-game` and `sh tools/check.sh`; fix real failures that are not the 2 known
       Mac-only ones; add unit tests for sim rules that have none (one tower family per run).
+      2026-12-11 (cloud, no game data): the 141 btd6-game tests that read local_extracted/game/game.json are
+      `cfg_attr(not(rrbtd6_game_data), ignore)` (renderer/build.rs sets the cfg when the file exists), so a data-less
+      checkout runs 336 pass / 0 fail. Python: test_community_indexer fails because tools/assets/index_community_mods.py
+      isn't committed; test_dxbc_disasm needs the Windows corpus.
 - [x] [mods] DONE 2026-12-02 (41 realmods: 33 pass check(), 8 refused, all TowerFamily; singleton-op refusals now one line per type; tools/assets/mod_refusals.py; details in research/mods-import.md) Importer robustness: feed every mod in research/realmods through the validator, list each refusal by
       reason in research/mods-import.md, and fix the importer-side ones with tests (skip refusals that need new sim code).
 - [x] [mods] DONE 2026-12-02 (plain_reason/plain_reasons in mod_browser.rs: tower-family wording, dedupe, cap 8; mod_browser tests pass; TowerFamily + real-import chunks above stay blocked, see mods-import.md): In-game mod browser / mods catalogue (docs/dev/research/mods-import.md): find gaps in what the importer

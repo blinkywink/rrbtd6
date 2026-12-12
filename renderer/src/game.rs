@@ -39062,7 +39062,7 @@ impl Game {
 pub(crate) mod tests_support {
     pub use super::*;
 
-    #[test]fn render_preparation_is_read_only_and_covers_round_descendants(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn render_preparation_is_read_only_and_covers_round_descendants(){
         let mut g=game();g.round=139;g.start_round();
         let before=g.coop_digest();let models=g.upcoming_bloon_models();
         assert_eq!(before,g.coop_digest());assert!(!models.is_empty());
@@ -39186,6 +39186,7 @@ mod tests {
     /// each, Empowered Heroes (HeroXpInjection: the owners it raised a hero for) on each player's
     /// first hero, ComeOnEverybody's buff by the owner's own Primary towers.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn coop_game_level_knowledge_is_per_player() {
         use crate::coop_game::Replica;
         use rrbtd6_coop::{Action, Frame, Input};
@@ -39244,6 +39245,7 @@ mod tests {
     /// Master Double Cross (TierFiveCountModModel: + maxCountAdditive on DartMonkey path 3 tier
     /// 5): two Crossbow Masters, not a third; without it, one.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn master_double_cross_allows_a_second_crossbow_master() {
         for (extra, allowed) in [(None, 1), (Some(1u32), 2)] {
             let mut g = game();
@@ -39595,6 +39597,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn rectangle_footprint_blocks_its_corners() {
         // Map.OverlapsOtherEntity: a Banana Farm's 30 x 30 RectangleFootprintModel is an AABB; a Dart
         // Monkey (radius 6) 19 out on both axes touches its corner (5.66 away) though the circles
@@ -39626,6 +39629,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sun_temple_sacrifices() {
         let mut g = game();
         let sm = g.tower_defs.iter().position(|(n, _)| n == "SuperMonkey").unwrap();
@@ -39666,6 +39670,7 @@ mod tests {
     /// Sun Temple keeps only its towerGroupCount (3) richest sets: four sets each past every cost,
     /// the cheapest (Support) earns nothing.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sun_temple_keeps_three_richest_sets() {
         let mut g = game();
         let sm = g.tower_defs.iter().position(|(n, _)| n == "SuperMonkey").unwrap();
@@ -39701,6 +39706,7 @@ mod tests {
 
     /// Every class sacrificed to both temples, then a round played (planes, avatar, blasts).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn true_sun_god_runs() {
         let mut g = game();
         let sm = g.tower_defs.iter().position(|(n, _)| n == "SuperMonkey").unwrap();
@@ -39741,6 +39747,7 @@ mod tests {
     /// Past the round set, freeplay rounds come from the game's groups: the same seed gives the
     /// same rounds, later rounds get bigger, and a round plays.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sandbox_round_selection_reaches_generated_rounds_and_reverts_scaling(){
         let mut g=game();g.sandbox=true;
         assert!(!g.freeplay_groups.is_empty());
@@ -39762,6 +39769,7 @@ mod tests {
         let _=game().freeplay_round(999999);
     }
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sandbox_reset_clears_pops_and_damage_without_changing_game_resources(){
         let mut g=game();g.sandbox=true;
         let dart=g.tower_defs.iter().position(|(id,_)|id=="DartMonkey").unwrap();
@@ -39774,6 +39782,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn freeplay_rounds_generate() {
         let mut g = game();
         g.freeplay_seed = 12345;
@@ -39797,6 +39806,7 @@ mod tests {
     /// ProgressiveDifficultyManager: nothing before round 81, MOAB health +2% a round from 81,
     /// +5% from 101; speed +2% a round from 81 plus its one-off jumps.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn late_round_scaling() {
         assert_eq!(progressive_health(80), 1.0);
         assert!((progressive_health(81) - 1.02).abs() < 1e-5);
@@ -39818,6 +39828,7 @@ mod tests {
     /// changes and drops to 65 / 75 once the Rainbow after it in GameModel.bloons loses its
     /// second Zebra; a destroyed Ceramic still counts and pays its original 95 layers.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn super_ceramics() {
         let mut g = game();
         let k = |g: &Game, n: &str| g.by_name[n];
@@ -39844,6 +39855,7 @@ mod tests {
 
     /// Apopalypse: rounds come from the freeplay groups and follow one another without a break.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn apopalypse_rounds_run_on() {
         let mut g = game();
         g.apopalypse = true;
@@ -39858,6 +39870,7 @@ mod tests {
 
     /// Regrow: a popped Rainbow Regrow's children grow back a layer every 3 s, up to Rainbow.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn regrow_grows_back_to_its_ceiling() {
         let mut g = game();
         let rainbow = g.by_name["RainbowRegrow"];
@@ -39883,6 +39896,7 @@ mod tests {
 
     /// Total Transformation: nearby low-tier monkeys become the monster for 20 s, then go back.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn total_transformation_morphs_nearby_towers() {
         let mut g = game();
         let alch = g.tower_defs.iter().position(|(n, _)| n == "Alchemist").unwrap();
@@ -41299,6 +41313,7 @@ mod tests {
     /// A Dart Monkey throws every 57 frames (0.95 s) and its dart leaves 6 frames
     /// (animationOffset 0.1 s) after the throw starts.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn dart_monkey_throw_timing() {
         let mut g = game();
         g.cash = 1e7;
@@ -41330,6 +41345,7 @@ mod tests {
     /// CritMultiplier: Sharp Shooter (0-0-4) crits on every 10th shot, counted from the
     /// upgrade; Robo Monkey's arms crit every 15-20 shots each.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn crits_follow_crit_multiplier() {
         let mut g = game();
         g.cash = 1e7;
@@ -41358,6 +41374,7 @@ mod tests {
 
     /// Comanche Defense (Heli x-x-4): a bloon far along the track calls in the mini Comanches.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn comanche_defence_calls_in_minis() {
         let mut g = game();
         g.cash = 1e7;
@@ -41381,6 +41398,7 @@ mod tests {
     /// Necromancer (Wizard x-x-4): pops in range fill its graveyard, which it spends on undead
     /// bloons walking back up the track.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn necromancer_graveyard() {
         let mut g = game();
         g.cash = 1e7;
@@ -41448,6 +41466,7 @@ mod tests {
     /// Geraldo's shop: a Shooty Turret is placed from stock, pickles slow a Dart Monkey down,
     /// and a sold-out item refills at its round.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn geraldo_shop_items() {
         let mut g = game();
         let ger = g.tower_defs.iter().position(|(n, _)| n == "Geraldo").expect("Geraldo");
@@ -41513,6 +41532,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn fan_club_converts_nearby_darts() {
         let mut g = game();
         let dart = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
@@ -41542,6 +41562,7 @@ mod beast_tests {
     use super::tests_support::*;
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn birds_grab_and_pop() {
         let mut g = game();
         let bh = g.tower_defs.iter().position(|(n, _)| n == "BeastHandler").unwrap();
@@ -41557,6 +41578,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn skywarden_stance_and_rage() {
         let mut g = game();
         let sw = g.tower_defs.iter().position(|(n, _)| n == "Skywarden").unwrap();
@@ -41579,6 +41601,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn summon_phoenix_pops() {
         let run = |use_it: bool| {
             let mut g = game();
@@ -41605,6 +41628,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn overclock_boosts_picked_tower() {
         let mut g = game();
         let eng = g.tower_defs.iter().position(|(n, _)| n == "EngineerMonkey").unwrap();
@@ -41632,6 +41656,7 @@ mod beast_tests {
     /// one FullName and none of its buffs is stackable, so two Villages still show one icon each
     /// with no count.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn village_buff_icons_dont_stack() {
         let mut g = game();
         let v = g.tower_defs.iter().position(|(n, _)| n == "MonkeyVillage").unwrap();
@@ -41658,6 +41683,7 @@ mod beast_tests {
     /// (stackLimit 3) per stackName group, tierCap 3, not the village's own upgrades; their icons
     /// (AddDiscountZoneBuffs), Commerce counted per zone.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn village_discount_zones() {
         let mut g = game();
         g.cash = 1e7;
@@ -41698,6 +41724,7 @@ mod beast_tests {
     /// BuffIconPerTowerInRange: a 0-4-0 Druid's icon counts the Banana Farms in its range
     /// (BuffIcon.Show: "x" + availableBuffCount).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn druid_banana_farm_icon() {
         let mut g = game();
         g.cash = 1e7;
@@ -41725,6 +41752,7 @@ mod beast_tests {
     /// VagrantWeaponBehavior.GetBuffs: a 0-0-1 Desperado alone shows BuffIconWanderer x5
     /// (Math.Round(0.45 / 0.09) - 0 towers); with five towers in its range, inactive with no count.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn vagrant_buff_icon() {
         let mut g = game();
         g.cash = 1e7;
@@ -41751,6 +41779,7 @@ mod beast_tests {
     /// BuffIndicatorUi.Awake / UpdatePlacedTowerBuffs: the icons over a tower sit in
     /// GameModel.buffIndicatorModels' order (one fixed slot per FullName), not the mutators'.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn buff_icons_in_model_order() {
         let mut g = game();
         g.cash = 1e7;
@@ -41779,6 +41808,7 @@ mod beast_tests {
     /// MonkeyopolisUpgradeCost / Monkeyopolis: 0-0-5 needs a Banana Farm in range, costs
     /// costPerFarm per farm, and absorbs them for crate cash.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn monkey_city_free_darts_accumulate() {
         // MonkeyCity.OnRoundPassed / TowerInventory.AddFreeTowers: one free Dart Monkey per
         // round end, kept until used; TowerManager.GetTowerCost spends one and charges 0.
@@ -41807,6 +41837,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn wall_street_pulls_bananas_in_and_collects_them() {
         // CollectCashZone.Process: a banana within the 0-0-5's range is moved a quarter of the way
         // to the tower each frame (in flight too: its ArriveAtTarget stops), and collected once
@@ -41856,6 +41887,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn monkeyopolis_needs_and_absorbs_farms() {
         let mut g = game();
         g.cash = 1e7;
@@ -41893,6 +41925,7 @@ mod beast_tests {
 
     /// A Beast Handler's pet keeps its spot when the handler upgrades (owner report: it jumped).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn beast_pet_stays_on_upgrade() {
         let mut g = game();
         g.cash = 1e7;
@@ -41917,6 +41950,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn beast_pet_move() {
         let mut g = game();
         g.cash = 1e7;
@@ -41954,6 +41988,7 @@ mod beast_tests {
     /// goes, the other's takes power 6 (its maxPower: r = 1, rate - 0.3439, pierce + 12, damage
     /// + 2), and selling the target gives the beast back.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn beast_merge() {
         let mut g = game();
         g.cash = 1e7;
@@ -41995,6 +42030,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn supply_drop_gives_cash() {
         let mut g = game();
         let sn = g.tower_defs.iter().position(|(n, _)| n == "SniperMonkey").unwrap();
@@ -42021,6 +42057,7 @@ mod beast_tests {
     /// A range-locked point (Spike Factory, lockToInsideTowerRange) is refused outside the
     /// attack's range; a Mortar's goes anywhere.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn point_lock_range() {
         let mut g = game();
         let sf = g.tower_defs.iter().position(|(n, _)| n == "SpikeFactory").unwrap();
@@ -42039,6 +42076,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn darkshift_moves_tower() {
         let mut g = game();
         let sm = g.tower_defs.iter().position(|(n, _)| n == "SuperMonkey").unwrap();
@@ -42076,6 +42114,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn marked_to_pop_fires_after_marking() {
         // MarkedToPop: activated with no marking target, the execution starts at once (recordings
         // desperado_050 / 052 / 250) and the ability is over within its 60 frames.
@@ -42109,6 +42148,7 @@ mod beast_tests {
 
     /// Every hero places, levels up and pops bloons (prints a per-hero report).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn heroes_pop() {
         let mut bad = Vec::new();
         let names: Vec<String> = game().heroes.iter().map(|h| h.id.clone()).collect();
@@ -42146,6 +42186,7 @@ mod beast_tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn water_towers_on_logs() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
         let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
@@ -42316,6 +42357,7 @@ mod beast_tests {
     /// Submerge (Sub 5-0-0, Energizer): the pulse attack replaces the darts and pops bloons,
     /// and ability cooldowns of towers in range run faster.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sub_submerges() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
         let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
@@ -42345,6 +42387,7 @@ mod beast_tests {
 
     /// P-TRANCE: Mermonkey 0-0-3 sends bloons circling it; P-WATERRANGE: more range on water.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn mermonkey_trance_and_water_range() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
         let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
@@ -42377,6 +42420,7 @@ mod beast_tests {
     /// Tower.get_SaleValue: (int)Math.Ceiling of the f32 sale value (a $215 Dart sells for 151,
     /// 0.7f x 215 = 150.5f), and TowerModel.sellbackModifierAdd (Banana Farm x-x-2+: +0.1).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sale_value_ceiling_and_sellback() {
         let mut g = tests_support::game();
         g.cash = 1e9;
@@ -42408,6 +42452,7 @@ mod beast_tests {
     /// GiveCashOnPop.PreDegrade: Lead to Gold's flat 50 on the bloon's pop, Rubber to Gold's
     /// nonRegrowLayers x income x 1, nothing once the tower that put it on is gone.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn give_cash_on_pop_pays_in_pre_degrade() {
         let mut g = tests_support::game();
         g.cash = 1e9;
@@ -42451,6 +42496,7 @@ mod beast_tests {
     /// 1 Merchantman x 10 + 1 Favored Trades x 20; Favored Trades raises the sell value of
     /// towers in range.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn buccaneer_trade() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
         let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
@@ -42501,6 +42547,7 @@ mod beast_tests {
     /// Tower.UpdateBuffs' CashbackZone loop: every Favored Trades ship in range, the ship
     /// itself included, adds a BuffIconBuccaneerxx4 query; stackable to maxStackSize 3.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn favored_trades_buff_icon() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
         let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
@@ -42537,6 +42584,7 @@ mod beast_tests {
     /// P-FIGHTER: Aircraft Carrier keeps at most 3 planes (SubTowerFilterModel); they pop and
     /// leave when the ship is sold.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn carrier_planes() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
         let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
@@ -42580,6 +42628,7 @@ mod beast_tests {
     /// P-TAKEDOWN: MOAB Takedown destroys the strongest MOAB whole for double pop cash; ZOMG
     /// Takedown spends 3 of its 6 hooks on a ZOMG.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn takedown_hooks() {
         let (mut g, c) = logs_game();
         let def = g.tower_defs.iter().position(|(x, _)| x == "MonkeyBuccaneer").unwrap();
@@ -42628,6 +42677,7 @@ mod beast_tests {
     /// First Strike Capability: the strike lands on the strongest bloon after its 0.6 s flight
     /// (CreateProjectileOnExpireModel, target-only 10000 damage) and takes a ZOMG out.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn first_strike() {
         let (mut g, c) = logs_game();
         let def = g.tower_defs.iter().position(|(x, _)| x == "MonkeySub").unwrap();
@@ -42652,6 +42702,7 @@ mod beast_tests {
     /// P-PREEMPT: Pre-emptive Strike destroys round 40's MOAB within a second of it entering the
     /// map (it launches on OnBloonEnterTrack, so frames spent off-map before that don't count).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn preemptive_strike() {
         let (mut g, c) = logs_game();
         let def = g.tower_defs.iter().position(|(x, _)| x == "MonkeySub").unwrap();
@@ -42677,6 +42728,7 @@ mod beast_tests {
     /// Point inputs' helper messages: Darkshift's helperMessageLocsKey by tier, Mega Mine's
     /// "MortarMessage"; and "{INPUT_TYPE}" reads "Click" in the PC texts.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn point_ability_helpers() {
         let mut g = game();
         g.cash = 1e9;
@@ -42699,6 +42751,7 @@ mod beast_tests {
     /// P-SUBCOMMANDER: Sub Commander doubles damage and adds 4 pierce for Subs in range,
     /// itself included; other towers don't get it.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sub_commander() {
         let (mut g, _) = logs_game();
         let sub = g.tower_defs.iter().position(|(x, _)| x == "MonkeySub").unwrap();
@@ -42731,6 +42784,7 @@ mod beast_tests {
     /// TowerManager.GetTowerCost (@0x180c2a420) has no GetFreeUpgrade: Primary Mentoring's free
     /// upgrades don't make placing a tower free.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn free_upgrades_not_free_placement() {
         let mut g = game();
         g.cash = 1e9;
@@ -42759,6 +42813,7 @@ mod beast_tests {
     /// MonkeySubParagonSupport.CanShowInactiveBuffIcon: a Sub in the Navarch's range shows its
     /// icon inactive until the support buffs it.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sub_paragon_inactive_icon() {
         let (mut g, _) = logs_game();
         let sub = g.tower_defs.iter().position(|(x, _)| x == "MonkeySub").unwrap();
@@ -42806,6 +42861,7 @@ mod beast_tests {
     /// Every ability of every tower tier activates mid-round and the sim keeps running (a
     /// smoke test so new content can't crash an ability path unnoticed).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn every_ability_runs() {
         let (mut g, pond) = logs_game();
         let mut count = 0;
@@ -42863,6 +42919,7 @@ mod beast_tests {
     /// P-DECK: a Dart Monkey goes on the Carrier Flagship's deck (not a Banana Farm), stands at
     /// deck height and goes when the ship is sold.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn flagship_deck() {
         let (mut g, c) = logs_game();
         let def = g.tower_defs.iter().position(|(x, _)| x == "MonkeyBuccaneer").unwrap();
@@ -42887,6 +42944,7 @@ mod beast_tests {
     /// AddMakeshiftAreaModel: a tower goes on the deck when its areaTypes list the area's type
     /// (Map.IsPlaceableInAreaType), and the Pontoon / Lake don't stack (filterOutSpecificTowers).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn pontoon_and_lake_decks() {
         let (mut g, c) = logs_game();
         if !g.power_tower_defs.contains_key("Pontoon") {
@@ -42924,6 +42982,7 @@ mod beast_tests {
     /// P-BARRAGE: MOAB Barrage puts its damage-over-time on the strongest MOAB-class bloon; P-BIOHACK:
     /// Biohack boosts the nearest towers' damage.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sandbox_zero_lives_stops_attacks_without_defeat_and_can_resume(){
         let mut g=game();g.sandbox=true;g.cash=1e9;
         let dart=g.tower_defs.iter().position(|(id,_)|id=="DartMonkey").unwrap();
@@ -42938,6 +42997,7 @@ mod beast_tests {
         g.sandbox=false;g.lives=0.0;g.step();assert!(g.game_over);
     }
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn hero_barrage_and_biohack() {
         let mut g = game();
         g.cash = 1e9;
@@ -42976,6 +43036,7 @@ mod beast_tests {
 
     /// Mega Mine: placed ahead of a ZOMG, it blows up when the ZOMG reaches it (4000 damage).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn mega_mine() {
         let (mut g, c) = logs_game();
         let def = g.tower_defs.iter().position(|(x, _)| x == "AdmiralBrickell").unwrap();
@@ -43002,6 +43063,7 @@ mod beast_tests {
     /// the others, gives degree 1 with nothing extra invested, and higher degrees speed up and
     /// strengthen it as the game's PowerDegreeMutator does.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn paragon_degree_and_upgrade() {
         let mut g = game();
         g.cash = 1e9;
@@ -43049,6 +43111,7 @@ mod beast_tests {
     /// totem on the map adds its 2000 uncapped to the next Paragon and goes with the sacrifice;
     /// alone with three tier 5s (no pops, no other power) one makes degree 2.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn paragon_power_totem() {
         let mut g = game();
         g.cash = 1e9;
@@ -43076,6 +43139,7 @@ mod beast_tests {
     /// Difficulty prices match the game's: a $200 Dart Monkey is $170 on Easy, $215 on Hard and
     /// $240 on Impoppable (x / 5 rounded half to even, x5); ties round to the even multiple.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn difficulty_costs_and_modes() {
         let mults = [0.85f32, 1.0, 1.08, 1.2];
         let darts: Vec<f64> = mults.iter().map(|&m| game_cost(200.0, m, 0.0)).collect();
@@ -43112,6 +43176,7 @@ mod beast_tests {
     /// Sword Charge runs back along the track from its end at its speed and pops what it meets;
     /// Leaping Sword's impact lands on the lead bloon after its delay.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sauda_abilities() {
         let mut g = game();
         g.cash = 1e9;
@@ -43189,6 +43254,7 @@ mod beast_tests {
     /// Splitter routing on Balance: round bloons spawn on the two start paths (not the boss
     /// path), split round-robin into the middle paths at each start's end, and leak at the ends.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn balance_splitters() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
         let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
@@ -43304,6 +43370,7 @@ mod beast_tests {
     /// Every exported map loads into a game and its round bloons can run (none silently falls
     /// back to another map).
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn every_map_loads() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
         let json = std::fs::read_to_string(p).unwrap();
@@ -43327,6 +43394,7 @@ mod beast_tests {
     /// P-BROADSIDE: the Buccaneer's back-side gun fires only with its main gun, not at its own
     /// 0.05 s rate.
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn buccaneer_broadside() {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
         let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();

@@ -49,11 +49,11 @@ impl Game{
 
 #[cfg(test)]mod tests{
     use super::*;
-    #[test]fn continue_prices_follow_the_round(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn continue_prices_follow_the_round(){
         let mut g=tests_support::game();
         for (r,c) in [(1,100),(21,100),(22,200),(41,200),(42,300),(62,400),(81,400),(82,500),(140,500)]{g.round=r-1;assert_eq!(g.continue_cost(),c,"round {r}");}
     }
-    #[test]fn continue_refills_lives_and_replays_the_round(){
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn continue_refills_lives_and_replays_the_round(){
         let mut g=tests_support::game();g.round=40;g.round_active=true;g.lives=0.0;g.game_over=true;g.cash=10.0;
         g.continue_after_defeat();
         assert!(!g.game_over&&!g.round_active&&g.block_auto);

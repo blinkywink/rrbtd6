@@ -212,6 +212,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn room_art_is_listed_fetched_and_saved_into_room_folders_only() {
         let host = fresh("host");
         let folder = crate::modding::directory(&host).join("example");
@@ -253,6 +254,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn room_pictures_travel_hash_checked_within_the_mods_page_limits() {
         let host = fresh("pics-host");
         let folder = crate::modding::directory(&host).join("example");
