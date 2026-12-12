@@ -6,12 +6,26 @@ use std::collections::HashSet;
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 pub enum Edit {
-    Script {id:String,source:String,#[serde(default="crate::mod_runtime::interval")] tick_interval:u32},
+    Script {id:String,#[serde(default)] source:String,#[serde(default)] module:String,#[serde(default)] digest:String,#[serde(default="crate::mod_runtime::interval")] tick_interval:u32,
+        #[serde(default,skip_serializing_if="crate::mod_runtime::Present::is_none")] present:crate::mod_runtime::Present},
     Shop {tower:String,#[serde(default)] before:Option<String>,#[serde(default)] after:Option<String>,#[serde(default)] index:Option<usize>,#[serde(default)] visible:Option<bool>,#[serde(default)] category:Option<u32>},
     /// Clone a complete tower including tiers; model/portrait references stay shared.
     Tower {id:String,base:String,#[serde(default)] patch:Value},
     TowerModel {tower:String,asset:String,muzzle:[f32;3],release:f32},
-    UpgradePatch {tower:String,path:usize,tier:u8,#[serde(default)] name:Option<String>,#[serde(default)] icon:Option<String>,#[serde(default)] cost:Option<f64>,#[serde(default)] stats:Value,#[serde(default)] weapon:Value,#[serde(default)] projectile:Value,#[serde(default)] projectile_from:Option<String>,#[serde(default)] model:Option<String>,#[serde(default)] muzzle:Option<[f32;3]>,#[serde(default)] release:Option<f32>},
+    /// An upgrade and every state that includes it. On a hero: path 0, `tier` is the level (1: every
+    /// level), its state keys are `<level>00`, and `xp` (not `cost`) prices the level.
+    UpgradePatch {tower:String,path:usize,tier:u8,#[serde(default)] name:Option<String>,#[serde(default)] icon:Option<String>,#[serde(default)] cost:Option<f64>,#[serde(default)] xp:Option<f64>,#[serde(default)] stats:Value,#[serde(default)] weapon:Value,#[serde(default)] projectile:Value,#[serde(default)] projectile_from:Option<String>,#[serde(default)] model:Option<String>,#[serde(default)] muzzle:Option<[f32;3]>,#[serde(default)] release:Option<f32>},
+    /// Adds, changes or removes ability `name` in every state that includes upgrade (`path`, `tier`):
+    /// tier 0 is every state; on a hero `tier` is the level. A new one copies `from` (a JSON pointer to
+    /// an ability) or starts empty; `patch` sets its fields (`custom_tag` scripts it: `on_ability`).
+    Ability {tower:String,#[serde(default)] path:usize,tier:u8,name:String,#[serde(default)] from:Option<String>,#[serde(default)] patch:Value,#[serde(default)] remove:bool},
+    /// A tower's crosspath rule: at most `paths` paths used, `high` of them above tier `above` (each
+    /// left out keeps the current, at first the game's 2 / 1 / 2). Every combination the rule allows
+    /// that has no state gets one: `states` (new key -> the existing key it copies), else a copy of
+    /// its nearest one (its highest path, the next capped at tier 2). Copies keep only their source's
+    /// effects; `upgrade_patch` / `ability` edits after this one reach them by their digits.
+    Crosspath {tower:String,#[serde(default)] paths:Option<u8>,#[serde(default)] high:Option<u8>,#[serde(default)] above:Option<u8>,
+        #[serde(default)] states:std::collections::BTreeMap<String,String>},
     Text {entries:std::collections::BTreeMap<String,String>},
     Map {id:String,definition:crate::mod_maps::Definition},
     Bloon {id:String,base:String,#[serde(default)] patch:Value},
@@ -36,6 +50,14 @@ pub enum Edit {
 pub(crate) fn identifier(id:&str)->bool {
     !id.is_empty()&&id.len()<=96&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
 }
+/// Whether tier state `key` includes upgrade (`path`, `tier`): a hero's `<level>00` at or above the
+/// level; a tower's three-digit key with `path` at or above the tier.
+fn includes(hero:bool,key:&str,path:usize,tier:u8)->bool{
+    let reached=if hero {key.strip_suffix("00").and_then(|l|l.parse::<u8>().ok())}
+        else if key.len()==3&&key.bytes().all(|b|(b'0'..=b'5').contains(&b)) {Some(key.as_bytes()[path]-b'0')}
+        else {None};
+    reached.is_some_and(|r|r>=tier)
+}
 fn merge(target:&mut Value,patch:&Value)->Result<(),String>{
     let Some(fields)=patch.as_object() else {if patch.is_null(){return Ok(());}return Err("patch must be an object".into());};
     for (key,value) in fields {
@@ -47,7 +69,7 @@ fn merge(target:&mut Value,patch:&Value)->Result<(),String>{
 impl Edit {
     pub fn validate(&self)->Result<(),String>{
         match self {
-            Self::Script{id,source,tick_interval}=>crate::mod_runtime::Definition{id:id.clone(),source:source.clone(),tick_interval:*tick_interval}.validate()?,
+            Self::Script{id,source,module,digest,tick_interval,present}=>crate::mod_runtime::Definition{present:present.clone(),id:id.clone(),source:source.clone(),module:module.clone(),digest:digest.clone(),bytes:Default::default(),tick_interval:*tick_interval,api:1}.validate()?,
             Self::Shop{tower,before,after,index,category,..}=>{
                 if !identifier(tower)||before.iter().chain(after).any(|v|!identifier(v))
                     ||usize::from(before.is_some())+usize::from(after.is_some())+usize::from(index.is_some())>1
@@ -56,17 +78,32 @@ impl Edit {
                 }
             },
             Self::Map{id,definition}=>{if !identifier(id){return Err("Invalid custom map ID".into());}definition.validate()?;},
-            Self::UpgradePatch{tower,path,tier,name,icon,cost,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
+            Self::UpgradePatch{tower,path,tier,name,icon,cost,xp,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
                 if let Some(from)=projectile_from{Self::Set{path:from.clone(),value:Value::Null}.validate()?;}
-                if !identifier(tower)||*path>=3||!(1..=5).contains(tier){return Err("Upgrade edits currently support paths 0–2 and tiers 1–5".into());}
+                // (Tiers above 5 are hero levels; `apply` refuses them on other towers.)
+                if !identifier(tower)||*path>=3||!(1..=99).contains(tier){return Err("Upgrade edits support paths 0–2 and tiers 1–5 (hero levels: 1–99)".into());}
                 if name.as_ref().is_some_and(|n|n.trim().is_empty()||n.len()>96||n.chars().any(char::is_control))
                     ||icon.as_ref().is_some_and(|i|!crate::mod_assets::sprite_key_ok(i)&&!identifier(i)){
                     return Err("Invalid upgrade name or icon".into());
                 }
-                if cost.is_some_and(|c|!c.is_finite()||c<0.0)||[stats,weapon,projectile].iter().any(|p|!p.is_null()&&!p.is_object())
+                if cost.is_some_and(|c|!c.is_finite()||c<0.0)||xp.is_some_and(|x|!x.is_finite()||x<=0.0)||[stats,weapon,projectile].iter().any(|p|!p.is_null()&&!p.is_object())
                     ||model.as_ref().is_some_and(|s|crate::mod_assets::segments(s).is_none())
                     ||muzzle.is_some_and(|m|m.iter().any(|v|!v.is_finite()))||release.is_some_and(|v|!v.is_finite()||!(0.0..=5.0).contains(&v)){
                     return Err("Invalid upgrade fields, model or socket".into());
+                }
+            },
+            Self::Ability{tower,path,tier,name,from,patch,..}=>{
+                if !identifier(tower)||*path>=3||*tier>99||name.trim().is_empty()||name.len()>96||name.chars().any(char::is_control){
+                    return Err("An ability edit needs a tower, path 0–2, tier 0–99 and a name".into());
+                }
+                if let Some(from)=from{Self::Set{path:from.clone(),value:Value::Null}.validate()?;}
+                if !patch.is_null()&&!patch.is_object(){return Err("Ability patch must be an object".into());}
+            },
+            Self::Crosspath{tower,paths,high,above,states}=>{
+                let key=|k:&str|k.len()==3&&k.bytes().all(|b|(b'0'..=b'5').contains(&b));
+                if !identifier(tower)||paths.is_some_and(|v|!(1..=3).contains(&v))||high.is_some_and(|v|v>3)||above.is_some_and(|v|v>5)
+                    ||states.len()>216||states.iter().any(|(n,f)|!key(n)||!key(f)){
+                    return Err("A crosspath edit needs a tower, paths 1–3, high 0–3, above 0–5 and three-digit state keys".into());
                 }
             },
             Self::Text{entries}=>{
@@ -112,9 +149,83 @@ impl Edit {
                 game["upgrade_rules"]=serde_json::to_value(spec.resolve()?).map_err(|e|e.to_string())?;
             },
             Self::GenerateTiers(spec)=>{spec.apply(game)?;},
-            Self::Script{id,source,tick_interval}=>{
+            Self::Crosspath{tower,paths,high,above,states}=>{
+                let tt=game["tower_tiers"].get_mut(tower).ok_or("Unknown crosspath tower")?;
+                if tt["hero"].is_object(){return Err("A hero has one path".into());}
+                let was=tt.get("crosspath").and_then(|c|serde_json::from_value::<crate::data::Crosspath>(c.clone()).ok()).unwrap_or(crate::data::Crosspath::GAME);
+                let rule=crate::data::Crosspath{paths:paths.unwrap_or(was.paths),high:high.unwrap_or(was.high),above:above.unwrap_or(was.above)};
+                tt["crosspath"]=json!({"paths":rule.paths,"high":rule.high,"above":rule.above});
+                let tiers=tt["tiers"].as_object_mut().ok_or("Tower has no tier states")?;
+                let mut made:Vec<(String,String)>=Vec::new();
+                for (new,from) in states{
+                    if tiers.contains_key(new){return Err(format!("State {new} already exists"));}
+                    let state=tiers.get(from).ok_or_else(||format!("Unknown source state {from}"))?.clone();
+                    tiers.insert(new.clone(),state);made.push((new.clone(),from.clone()));
+                }
+                for t in (0..216u8).map(|n|[n/36,n/6%6,n%6]){
+                    let new=format!("{}{}{}",t[0],t[1],t[2]);
+                    if !rule.allows(t)||tiers.contains_key(&new){continue;}
+                    let mut order=[0usize,1,2];order.sort_by_key(|&i|(std::cmp::Reverse(t[i]),i));
+                    let mut src=[0u8;3];src[order[0]]=t[order[0]];src[order[1]]=t[order[1]].min(2);
+                    let from=format!("{}{}{}",src[0],src[1],src[2]);
+                    if let Some(state)=tiers.get(&from).cloned(){tiers.insert(new.clone(),state);made.push((new,from));}
+                }
+                for (new,from) in made{
+                    let model=tt.get("model_from").and_then(|m|m.get(&from)).and_then(Value::as_str).unwrap_or(&from).to_owned();
+                    tt["model_from"][&new]=json!(model);
+                    if let Some(v)=tt.get("visuals").and_then(|v|v.get(&from)).cloned(){tt["visuals"][&new]=v;}
+                }
+            },
+            Self::Ability{tower,path,tier,name,from,patch,remove}=>{
+                // The fields an ability has: any extracted ability's, and the mod ones. (`Ability` keeps
+                // fields it doesn't know, so a misspelt one is refused here.)
+                let mut known:HashSet<String>=["custom_tag","icon"].map(String::from).into();
+                for t in game["tower_tiers"].as_object().into_iter().flat_map(|o|o.values()){
+                    for state in t["tiers"].as_object().into_iter().flat_map(|o|o.values()){
+                        for a in state["abilities"].as_array().into_iter().flatten(){known.extend(a.as_object().into_iter().flat_map(|o|o.keys().cloned()));}
+                    }
+                }
+                if let Some(bad)=patch.as_object().into_iter().flat_map(|o|o.keys()).find(|k|!known.contains(*k)){return Err(format!("Unknown ability field {bad}"));}
+                let template=match from {
+                    Some(from)=>{let t=game.pointer(from).filter(|t|t.get("name").is_some()).ok_or("Unknown ability template")?.clone();t},
+                    None=>json!({"name":name,"cooldown":30.0}),
+                };
+                let definitions=game["tower_tiers"].get_mut(tower).ok_or("Unknown ability tower")?;
+                let hero=definitions["hero"].is_object();
+                if !hero&&*tier>5{return Err("Tiers above 5 are hero levels".into());}
+                // An edit (no `from`) of an ability some of these states have changes only those; a new
+                // one (or `from`) goes into every state that lacks it.
+                let add=from.is_some()||!definitions["tiers"].as_object().into_iter().flatten()
+                    .any(|(k,st)|includes(hero,k,*path,*tier)&&st["abilities"].as_array().is_some_and(|l|l.iter().any(|a|a["name"]==*name)));
+                let mut touched=0;
+                for (key,state) in definitions["tiers"].as_object_mut().ok_or("Tower has no tier states")?{
+                    if !includes(hero,key,*path,*tier){continue;}
+                    if state.get("abilities").is_none(){state["abilities"]=json!([]);}
+                    let list=state["abilities"].as_array_mut().ok_or("Tier state abilities must be a list")?;
+                    let at=list.iter().position(|a|a["name"]==*name);
+                    let ability=match (at,*remove) {
+                        (Some(i),true)=>{list.remove(i);touched+=1;continue;},
+                        (None,true)=>continue,
+                        (None,false) if !add=>continue,
+                        (Some(i),false)=>&mut list[i],
+                        (None,false)=>{let mut a=template.clone();a["name"]=json!(name);list.push(a);list.last_mut().unwrap()},
+                    };
+                    for (k,v) in patch.as_object().into_iter().flatten(){
+                        match ability.get_mut(k) {
+                            Some(slot) if v.is_object()&&slot.is_object()=>merge(slot,v)?,
+                            _=>{ability[k]=v.clone();},
+                        }
+                    }
+                    serde_json::from_value::<crate::data::Ability>(ability.clone()).map_err(|e|format!("Ability {name}: {e}"))?;
+                    touched+=1;
+                }
+                if touched==0{return Err(if *remove{format!("No state has ability {name}")}else{"No tier state includes that upgrade".into()});}
+            },
+            Self::Script{id,source,module,digest,tick_interval,present}=>{
                 if game.get("mod_scripts").is_none(){game["mod_scripts"]=json!([]);}
-                game["mod_scripts"].as_array_mut().ok_or("Invalid scripts list")?.push(json!({"id":id,"source":source,"tick_interval":tick_interval}));
+                let mut script=json!({"id":id,"source":source,"module":module,"digest":digest,"tick_interval":tick_interval});
+                if !present.is_none(){script["present"]=json!({"module":present.module,"digest":present.digest});}
+                game["mod_scripts"].as_array_mut().ok_or("Invalid scripts list")?.push(script);
             },
             Self::Shop{tower,before,after,index,visible,category}=>{
                 let list=game["shop"].as_array_mut().ok_or("Missing shop")?;
@@ -133,17 +244,35 @@ impl Edit {
                 if !game["mod_maps"][id].is_null(){return Err(format!("Duplicate map ID {id}"));}
                 game["mod_maps"][id]=serde_json::to_value(definition).map_err(|e|e.to_string())?;
             },
-            Self::UpgradePatch{tower,path,tier,name,icon,cost,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
+            Self::UpgradePatch{tower,path,tier,name,icon,cost,xp,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
                 let copied=projectile_from.as_ref().map(|from|game.pointer(from).cloned().ok_or("Unknown projectile template")).transpose()?;
                 let definitions=game["tower_tiers"].get_mut(tower).ok_or("Unknown upgrade tower")?;
-                let upgrade=definitions["upgrades"].as_array_mut().ok_or("Tower has no upgrades")?.iter_mut()
-                    .find(|u|u["path"].as_u64()==Some(*path as u64)&&u["tier"].as_u64()==Some((*tier-1) as u64)).ok_or("Upgrade does not exist")?;
-                if let Some(name)=name{upgrade["name"]=json!(name);}
-                if let Some(icon)=icon{upgrade["icon"]=json!(icon);}
-                if let Some(cost)=cost{upgrade["cost"]=json!(cost);}
+                let hero=definitions["hero"].is_object();
+                if hero {
+                    if *path!=0{return Err("A hero's levels are path 0".into());}
+                    if cost.is_some(){return Err("A hero level's price comes from its xp; set xp".into());}
+                    if *tier==1&&(name.is_some()||icon.is_some()||xp.is_some()){return Err("Level 1 has no name, icon or xp; it changes stats only".into());}
+                    let level=definitions["hero"]["levels"].as_array_mut().ok_or("Hero has no levels")?.iter_mut()
+                        .find(|l|l["level"].as_u64()==Some(*tier as u64));
+                    match level {
+                        Some(level)=>{if let Some(name)=name{level["name"]=json!(name);}if let Some(xp)=xp{level["xp"]=json!(xp);}},
+                        None if *tier>1=>return Err("Hero level does not exist".into()),
+                        None=>{},
+                    }
+                } else if *tier>5||xp.is_some() {
+                    return Err("Tiers above 5 and xp are for hero levels".into());
+                }
+                // (A hero's level 1 is its placed state: no upgrade entry.)
+                if !hero||*tier>1 {
+                    let upgrade=definitions["upgrades"].as_array_mut().ok_or("Tower has no upgrades")?.iter_mut()
+                        .find(|u|u["path"].as_u64()==Some(*path as u64)&&u["tier"].as_u64()==Some((*tier-1) as u64)).ok_or("Upgrade does not exist")?;
+                    if let Some(name)=name{upgrade["name"]=json!(name);}
+                    if let Some(icon)=icon{upgrade["icon"]=json!(icon);}
+                    if let Some(cost)=cost{upgrade["cost"]=json!(cost);}
+                }
                 let mut visual_keys=Vec::new();
                 for (key,state) in definitions["tiers"].as_object_mut().ok_or("Tower has no tier states")?{
-                    if key.len()!=3||!key.bytes().all(|b|(b'0'..=b'5').contains(&b))||key.as_bytes()[*path]-b'0'<*tier{continue;}
+                    if !includes(hero,key,*path,*tier){continue;}
                     if let Some(obj)=state.as_object_mut(){for k in ["mod_point","mod_targets"]{if !obj.contains_key(k)&&stats.get(k).is_some(){obj.insert(k.to_owned(),Value::Null);}}}
                     merge(state,stats)?;
                     if !weapon.is_null()||!projectile.is_null()||copied.is_some()||muzzle.is_some()||release.is_some(){
@@ -258,8 +387,47 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
                 if !writes.insert(key){return Err("Duplicate script ID".into());}
                 let last=game["mod_scripts"].as_array_mut().unwrap().last_mut().unwrap();
                 last["id"]=json!(format!("{}:{id}",manifest.id));
+                if manifest.api_version>1{last["api"]=json!(manifest.api_version);}
             }
         }
+    }
+    // (Mod API 2: each mod's statuses, with its id; their order is the statuses' keys.)
+    for manifest in mods.iter().filter(|m|!m.statuses.is_empty()) {
+        if game.get("mod_statuses").is_none(){game["mod_statuses"]=json!([]);}
+        let list=game["mod_statuses"].as_array_mut().ok_or("Invalid statuses list")?;
+        for d in &manifest.statuses {
+            let mut d=d.clone();d.owner=manifest.id.clone();
+            list.push(serde_json::to_value(d).map_err(|e|e.to_string())?);
+        }
+    }
+    // (Mod API 2: each mod's input claims, in load order: the first claim of a key wins.)
+    for manifest in mods.iter() {
+        let Some(input)=&manifest.input else{continue};
+        if game.get("mod_input").is_none(){game["mod_input"]=json!([]);}
+        game["mod_input"].as_array_mut().ok_or("Invalid input list")?.push(json!({"owner":manifest.id,"input":input}));
+    }
+    // (Mod API 2: each mod's projectile templates, `<mod id>:<name>`, resolved against the game
+    // as the mods' edits left it.)
+    let mut templates=serde_json::Map::new();
+    for manifest in mods.iter().filter(|m|!m.projectiles.is_empty()) {
+        for t in &manifest.projectiles {
+            let proj=crate::mod_spawn::resolve(&game,t,merge).map_err(|e|format!("{}: {e}",manifest.name))?;
+            templates.insert(format!("{}:{}",manifest.id,t.name),proj);
+        }
+    }
+    if !templates.is_empty(){game["mod_projectiles"]=Value::Object(templates);}
+    // (Mod API 2: the icons statuses and scripts may draw, by key.)
+    for manifest in mods.iter().filter(|m|!m.icons.is_empty()) {
+        if game.get("mod_icons").is_none(){game["mod_icons"]=json!([]);}
+        let list=game["mod_icons"].as_array_mut().ok_or("Invalid icons list")?;
+        list.extend(manifest.icons.iter().map(|i|json!(format!("mod:{}/{i}",manifest.id))));
+    }
+    // (Mod API 2: shader hooks, in load order; presentation only, the renderer reads them.)
+    for manifest in mods {
+        let Some(sh)=&manifest.shaders else{continue};
+        if game.get("mod_shaders").is_none(){game["mod_shaders"]=json!([]);}
+        let decl=crate::mod_shaders::Decl::of(&manifest.id,&manifest.name,sh);
+        game["mod_shaders"].as_array_mut().ok_or("Invalid shaders list")?.push(serde_json::to_value(decl).map_err(|e|e.to_string())?);
     }
     for list in ["shop","heroes"]{
         if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game[list].as_array_mut()){
@@ -347,7 +515,7 @@ mod tests{
         let state=json!({"range":32,"attacks":[{"weapons":[{"rate":1,"eject":[0,0,0],"animation_offset":0,"projectile":{"damage":1,"display":"original","pierce_sprites":["old-stage"]}}]}]});
         let mut game=json!({"tower_tiers":{"robot":{"upgrades":[{"path":0,"tier":0,"cost":100}],"tiers":{}}}});
         for key in ["000","100","200","102","010"]{game["tower_tiers"]["robot"]["tiers"][key]=state.clone();}
-        Edit::UpgradePatch{tower:"robot".into(),path:0,tier:1,name:None,icon:None,cost:Some(150.),stats:json!({"range":40}),weapon:json!({"rate":0.5}),projectile:json!({"damage":5,"display":"mod:example/bolt"}),projectile_from:None,model:Some("mod:example/robot2".into()),muzzle:Some([4.,8.,6.]),release:Some(0.15)}.apply(&mut game).unwrap();
+        Edit::UpgradePatch{tower:"robot".into(),path:0,tier:1,name:None,icon:None,cost:Some(150.),xp:None,stats:json!({"range":40}),weapon:json!({"rate":0.5}),projectile:json!({"damage":5,"display":"mod:example/bolt"}),projectile_from:None,model:Some("mod:example/robot2".into()),muzzle:Some([4.,8.,6.]),release:Some(0.15)}.apply(&mut game).unwrap();
         assert_eq!(game["tower_tiers"]["robot"]["upgrades"][0]["cost"],150.);
         for key in ["100","200","102"]{
             let tier=&game["tower_tiers"]["robot"]["tiers"][key];
@@ -409,6 +577,177 @@ mod tests{
         assert_eq!(game["heroes"][2]["id"],"hkf_Quincy");assert_eq!(game["heroes"][2]["cost"],100);assert_eq!(game["heroes"][2]["hero"],true);
         assert_eq!(game["heroes"][3]["id"],"hkf_Gwen");assert_eq!(game["towers"]["hkf_Gwen"]["model"],"Gwendolin");
         assert!(game["tower_tiers"]["hkf_Quincy"]["hero"].is_object());
+    }
+    #[test]
+    fn hero_level_edits_reach_every_later_level(){
+        let state=json!({"range":50,"attacks":[{"weapons":[{"rate":1,"projectile":{"damage":1}}]}]});
+        let mut game=json!({"tower_tiers":{"Hero":{"hero":{"xp_scale":1,"cost_per_xp":1,"levels":[]},"upgrades":[],"tiers":{}}}});
+        for level in 1..=12u8{
+            game["tower_tiers"]["Hero"]["tiers"][format!("{level}00")]=state.clone();
+            if level>1{
+                game["tower_tiers"]["Hero"]["hero"]["levels"].as_array_mut().unwrap().push(json!({"level":level,"name":format!("L{level}"),"xp":100*level as u32}));
+                game["tower_tiers"]["Hero"]["upgrades"].as_array_mut().unwrap().push(json!({"name":format!("L{level}"),"cost":0,"path":0,"tier":level-1}));
+            }
+        }
+        let edit=|tier,name:Option<&str>,cost,xp,stats|Edit::UpgradePatch{tower:"Hero".into(),path:0,tier,name:name.map(Into::into),icon:None,cost,xp,
+            stats,weapon:Value::Null,projectile:json!({"damage":3}),projectile_from:None,model:None,muzzle:None,release:None};
+        // Level 3 and on: three- and four-digit state keys alike (`1000`..`1200` were skipped before).
+        edit(3,Some("Sharper"),None,Some(777.),json!({"range":60})).apply(&mut game).unwrap();
+        let tiers=&game["tower_tiers"]["Hero"]["tiers"];
+        for level in 1..=12u8{
+            let (want_range,want_damage)=if level>=3{(60,3)}else{(50,1)};
+            assert_eq!(tiers[format!("{level}00")]["range"],want_range,"level {level}");
+            assert_eq!(tiers[format!("{level}00")]["attacks"][0]["weapons"][0]["projectile"]["damage"],want_damage,"level {level}");
+        }
+        let h=&game["tower_tiers"]["Hero"];
+        assert_eq!((h["hero"]["levels"][1]["name"].as_str(),h["hero"]["levels"][1]["xp"].as_f64()),(Some("Sharper"),Some(777.)));
+        assert_eq!(h["upgrades"][1]["name"],"Sharper");
+        // Level 1 is every level; a level past the hero's last, a price, or another path is refused.
+        edit(1,None,None,None,json!({"range":70})).apply(&mut game).unwrap();
+        assert!((1..=12u8).all(|l|game["tower_tiers"]["Hero"]["tiers"][format!("{l}00")]["range"]==70));
+        assert!(edit(13,None,None,Some(5.),Value::Null).apply(&mut game).is_err());
+        assert!(edit(4,None,Some(10.),None,Value::Null).apply(&mut game).is_err());
+        assert!(edit(1,Some("x"),None,None,Value::Null).apply(&mut game).is_err());
+        let mut other=edit(4,None,None,None,Value::Null);if let Edit::UpgradePatch{path,..}=&mut other{*path=1;}
+        assert!(other.apply(&mut game).is_err());
+        // Other towers keep tiers 1-5 and no xp.
+        let mut tower=json!({"tower_tiers":{"T":{"upgrades":[{"path":0,"tier":0,"cost":1}],"tiers":{"100":{"range":1}}}}});
+        let t=|tier,xp|Edit::UpgradePatch{tower:"T".into(),path:0,tier,name:None,icon:None,cost:None,xp,stats:Value::Null,weapon:Value::Null,projectile:Value::Null,projectile_from:None,model:None,muzzle:None,release:None};
+        assert!(t(6,None).apply(&mut tower).is_err()&&t(1,Some(5.)).apply(&mut tower).is_err()&&t(1,None).apply(&mut tower).is_ok());
+    }
+    #[test]
+    fn ability_edits_add_change_and_remove_by_name(){
+        let rapid=json!({"name":"Rapid","cooldown":45.0,"turbo":{"lifespan":12.0,"mult":0.25,"extra_damage":0}});
+        let mut game=json!({"tower_tiers":{"Hero":{"hero":{"xp_scale":1,"cost_per_xp":1,"levels":[]},"tiers":{}},
+            "T":{"tiers":{"000":{"abilities":[]},"010":{"abilities":[]},"020":{"abilities":[]},"100":{"abilities":[]}}}}});
+        for level in 1..=12u8{
+            game["tower_tiers"]["Hero"]["tiers"][format!("{level}00")]=json!({"abilities":if level>=3{vec![rapid.clone()]}else{vec![]}});
+        }
+        let ab=|tower:&str,path,tier,name:&str,from:Option<&str>,patch:Value,remove|Edit::Ability{tower:tower.into(),path,tier,name:name.into(),
+            from:from.map(Into::into),patch,remove};
+        let names=|g:&Value,tower:&str,key:&str|g["tower_tiers"][tower]["tiers"][key]["abilities"].as_array().unwrap().iter()
+            .map(|a|a["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        // Edit: only the states that have it (levels 3+), nested fields merged, an unknown field refused.
+        ab("Hero",0,1,"Rapid",None,json!({"cooldown":30.0,"turbo":{"mult":0.5}}),false).apply(&mut game).unwrap();
+        assert!(names(&game,"Hero","200").is_empty());
+        assert_eq!(game["tower_tiers"]["Hero"]["tiers"]["1200"]["abilities"][0]["turbo"],json!({"lifespan":12.0,"mult":0.5,"extra_damage":0}));
+        assert_eq!(game["tower_tiers"]["Hero"]["tiers"]["300"]["abilities"][0]["cooldown"],30.0);
+        assert!(ab("Hero",0,1,"Rapid",None,json!({"coolddown":1}),false).apply(&mut game).is_err());
+        // Add: a scripted one from level 10, and a copy of Rapid on a tower's middle path from tier 2.
+        ab("Hero",0,10,"Storm",None,json!({"cooldown":60.0,"custom_tag":"storm"}),false).apply(&mut game).unwrap();
+        assert_eq!((names(&game,"Hero","900"),names(&game,"Hero","1000")),(vec!["Rapid".to_owned()],vec!["Rapid".to_owned(),"Storm".to_owned()]));
+        assert_eq!(game["tower_tiers"]["Hero"]["tiers"]["1200"]["abilities"][1]["custom_tag"],"storm");
+        ab("T",1,2,"Burst",Some("/tower_tiers/Hero/tiers/300/abilities/0"),json!({"cooldown":20.0}),false).apply(&mut game).unwrap();
+        assert_eq!((names(&game,"T","010").len(),names(&game,"T","020"),names(&game,"T","100").len()),(0,vec!["Burst".to_owned()],0));
+        assert_eq!(game["tower_tiers"]["T"]["tiers"]["020"]["abilities"][0]["turbo"]["mult"],0.5);
+        // Remove: from level 5 on; nothing to remove is an error; a tower's tier 6 is refused.
+        ab("Hero",0,5,"Rapid",None,Value::Null,true).apply(&mut game).unwrap();
+        assert_eq!((names(&game,"Hero","400"),names(&game,"Hero","500")),(vec!["Rapid".to_owned()],vec![]));
+        assert_eq!(names(&game,"Hero","1000"),vec!["Storm".to_owned()]);
+        assert!(ab("Hero",0,5,"Rapid",None,Value::Null,true).apply(&mut game).is_err());
+        assert!(ab("T",0,6,"X",None,Value::Null,false).apply(&mut game).is_err());
+        assert!(ab("T",0,1,"Bad",None,json!({"cooldown":"soon"}),false).apply(&mut game).is_err(),"must deserialize as an ability");
+    }
+    #[test]
+    fn crosspath_edits_set_the_rule_and_fill_the_new_states(){
+        let mut game=json!({"tower_tiers":{"T":{"tiers":{},"visuals":{"520":"mod:x/five"}},"H":{"hero":{"levels":[]},"tiers":{}}}});
+        // The game's states: two paths, one above tier 2.
+        for t in (0..216u8).map(|n|[n/36,n/6%6,n%6]).filter(|&t|crate::data::Crosspath::GAME.allows(t)){
+            game["tower_tiers"]["T"]["tiers"][format!("{}{}{}",t[0],t[1],t[2])]=json!({"from":format!("{}{}{}",t[0],t[1],t[2])});
+        }
+        assert_eq!(game["tower_tiers"]["T"]["tiers"].as_object().unwrap().len(),64);
+        let cp=|paths,high,above,states:&[(&str,&str)]|Edit::Crosspath{tower:"T".into(),paths,high,above,
+            states:states.iter().map(|(a,b)|(a.to_string(),b.to_string())).collect()};
+        // Two paths both to 5: 5-5-0 and the like, from the nearest state; 5-5-0 by hand from 5-0-0.
+        cp(None,Some(2),None,&[("550","500")]).apply(&mut game).unwrap();
+        let tt=&game["tower_tiers"]["T"];
+        assert_eq!(tt["crosspath"],json!({"paths":2,"high":2,"above":2}));
+        assert_eq!(tt["tiers"].as_object().unwrap().len(),64+9*3,"three path pairs, 3-5 x 3-5 each");
+        assert_eq!((tt["tiers"]["550"]["from"].as_str(),tt["model_from"]["550"].as_str()),(Some("500"),Some("500")));
+        assert_eq!((tt["tiers"]["045"]["from"].as_str(),tt["model_from"]["045"].as_str(),tt["tiers"].get("345")),(Some("025"),Some("025"),None));
+        assert_eq!((tt["tiers"]["530"]["from"].as_str(),tt["visuals"]["530"].as_str()),(Some("520"),Some("mod:x/five")));
+        // All three paths, any tiers: 5-5-5 from 5-2-0; a state that's there is kept.
+        cp(Some(3),Some(3),None,&[]).apply(&mut game).unwrap();
+        let tt=&game["tower_tiers"]["T"];
+        assert_eq!(tt["tiers"].as_object().unwrap().len(),216);
+        assert_eq!((tt["tiers"]["555"]["from"].as_str(),tt["tiers"]["550"]["from"].as_str()),(Some("520"),Some("500")));
+        assert_eq!(tt["crosspath"],json!({"paths":3,"high":3,"above":2}));
+        // Refused: a hero, a state that exists, a bad key or number.
+        assert!(Edit::Crosspath{tower:"H".into(),paths:Some(3),high:None,above:None,states:Default::default()}.apply(&mut game).is_err());
+        assert!(cp(None,None,None,&[("550","500")]).apply(&mut game).is_err());
+        assert!(cp(None,None,None,&[("56","500")]).validate().is_err()&&cp(Some(4),None,None,&[]).validate().is_err()&&cp(None,None,Some(6),&[]).validate().is_err());
+    }
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn hero_levels_compile_into_the_game(){
+        let data=std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json")).unwrap();
+        let manifest=crate::modding::Manifest::parse(br#"{"api_version":1,"id":"herolevels","name":"Hero levels","version":"1.0.0","content":[
+            {"op":"set","path":"/tower_tiers/Quincy/hero/levels/7/xp","value":1234},
+            {"op":"set","path":"/tower_tiers/Quincy/hero/xp_scale","value":2},
+            {"op":"upgrade_patch","tower":"Quincy","path":0,"tier":10,"xp":4321,"stats":{"range":99}}]}"#).unwrap();
+        let game=crate::game::Game::new(serde_json::from_str(&super::compile(&data,&[&manifest]).unwrap()).unwrap());
+        let def=game.tower_defs.iter().position(|(n,_)|n=="Quincy").unwrap();
+        let h=game.hero_def(def).unwrap();
+        assert_eq!(h.xp_scale,2.0);
+        // (A raw `set` reaches hero data; `upgrade_patch` also carries a level's stats to every later one.)
+        let xp=|level|h.levels.iter().find(|l|l.level==level).map(|l|l.xp);
+        assert_eq!((xp(9),xp(10)),(Some(1234.0),Some(4321.0)));
+        let tiers=&game.tower_tiers[def].as_ref().unwrap().tiers;
+        assert_eq!((tiers["1000"].range,tiers["2000"].range),(99.0,99.0));
+        assert_ne!(tiers["900"].range,99.0);
+    }
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn scripts_carry_their_mods_api_version(){
+        let original=std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json")).unwrap();
+        for api in [1,2]{
+            let manifest=super::super::Manifest::parse(&serde_json::to_vec(&json!({"api_version":api,"id":"example","name":"Example","version":"1",
+                "content":[{"op":"script","id":"s","source":"fn on_pop(ctx) { [] }"}]})).unwrap()).unwrap();
+            let game:Value=serde_json::from_str(&compile(&original,&[&manifest]).unwrap()).unwrap();
+            let script:crate::mod_runtime::Definition=serde_json::from_value(game["mod_scripts"][0].clone()).unwrap();
+            assert_eq!(script.api,api);
+        }
+    }
+    /// Mod API 2 statuses go manifest -> game JSON (with their mod's id) -> GameData; api 1 can't
+    /// declare them.
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn statuses_reach_the_game_with_their_mod(){
+        let original=std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json")).unwrap();
+        let manifest=|api:u32,id:&str|super::super::Manifest::parse(&serde_json::to_vec(&json!({"api_version":api,"id":id,"name":"Example","version":"1",
+            "statuses":[{"id":"poison","on":"bloon","duration":5,"tick":1,"tick_damage_per_stack":1,"max_stacks":8,"reapply":"add_refresh"}]})).unwrap());
+        assert!(manifest(1,"a").is_err(),"api 2 only");
+        let (a,b)=(manifest(2,"a").unwrap(),manifest(2,"b").unwrap());
+        let json=compile(&original,&[&a,&b]).unwrap();
+        let data:crate::data::GameData=serde_json::from_str(&json).unwrap();
+        assert_eq!(data.mod_statuses.iter().map(|d|(d.owner.as_str(),d.id.as_str(),d.max_stacks)).collect::<Vec<_>>(),[("a","poison",8),("b","poison",8)]);
+        assert!(serde_json::from_str::<crate::data::GameData>(&compile(&original,&[]).unwrap()).unwrap().mod_statuses.is_empty());
+        // Icons: compiled to keys, and a room must carry each one.
+        let icons=json!({"api_version":2,"id":"c","name":"Example","version":"1","icons":["icons/a.png"],
+            "statuses":[{"id":"p","on":"bloon","duration":1,"visual":{"icon":"icons/a.png","tint":"#00ff00","bar":"time"}}]}).to_string();
+        let manifest=super::super::Manifest::parse(icons.as_bytes()).unwrap();
+        let data:crate::data::GameData=serde_json::from_str(&compile(&original,&[&manifest]).unwrap()).unwrap();
+        assert_eq!(data.mod_icons,["mod:c/icons/a.png"]);
+        let room=|assets:Vec<rrbtd6_coop::AssetFile>|super::super::room_json(&original,&[rrbtd6_coop::ModPackage::with_assets(icons.clone(),assets).unwrap()]);
+        assert!(room(Vec::new()).unwrap_err().contains("isn't in the room"));
+        assert!(room(vec![rrbtd6_coop::AssetFile{path:"assets/icons/a.png".into(),size:1,digest:blake3::hash(b"x").to_hex().to_string()}]).is_ok());
+        assert!(super::super::Manifest::parse(icons.replace("icons/a.png\"]","icons/b.png\"]").as_bytes()).is_err(),"an unlisted icon");
+    }
+    /// Mod shaders go manifest -> game JSON (`mod_shaders`, load order) -> GameData, also for a
+    /// shader-only mod; a room must carry each hook file.
+    #[test]
+    #[ignore="requires locally extracted game data"]
+    fn shaders_reach_the_game_and_the_room_carries_them(){
+        let original=std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json")).unwrap();
+        let text=json!({"api_version":2,"id":"tint","name":"Tint","version":"1","shaders":{"targets":{"sprites":{"fragment":"shaders/t.glsl"}}}}).to_string();
+        let manifest=super::super::Manifest::parse(text.as_bytes()).unwrap();
+        let data:crate::data::GameData=serde_json::from_str(&compile(&original,&[&manifest]).unwrap()).unwrap();
+        assert_eq!(data.mod_shaders.len(),1);
+        assert_eq!((data.mod_shaders[0].owner.as_str(),data.mod_shaders[0].targets["sprites"].fragment.as_str()),("tint","shaders/t.glsl"));
+        assert!(serde_json::from_str::<crate::data::GameData>(&compile(&original,&[]).unwrap()).unwrap().mod_shaders.is_empty());
+        let room=|assets:Vec<rrbtd6_coop::AssetFile>|super::super::room_json(&original,&[rrbtd6_coop::ModPackage::with_assets(text.clone(),assets).unwrap()]);
+        assert!(room(Vec::new()).unwrap_err().contains("assets/shaders/t.glsl isn't in the room"));
+        assert!(room(vec![rrbtd6_coop::AssetFile{path:"assets/shaders/t.glsl".into(),size:1,digest:blake3::hash(b"x").to_hex().to_string()}]).is_ok());
     }
     #[test]
     #[ignore="requires locally extracted game data"]

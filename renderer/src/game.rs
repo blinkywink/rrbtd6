@@ -146,9 +146,39 @@ mod crt_powf;
 use crt_powf::crt_powf;
 mod det_minmax;
 mod mod_api;
+mod mod_event_api;
+mod projectile_list;
+pub(crate) use projectile_list::{End, Projectiles};
+
+/// What `Game::spawn_at` makes: a new bloon (Mod API 2's `on_bloon_spawn`), or a degrade's first
+/// child, which carries on as its parent (its id; `on_bloon_layer`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Birth { New, FirstChild }
+mod mod_status_api;
+use crate::mod_status::SpeedMult as _;
+#[cfg(test)]
+mod mod_entity_tests;
+#[cfg(test)]
+mod mod_event_tests;
+#[cfg(test)]
+mod mod_status_tests;
+#[cfg(test)]
+mod mod_spawn_tests;
+#[cfg(test)]
+mod mod_input_tests;
+#[cfg(test)]
+mod mod_versus_tests;
+#[cfg(test)]
+mod mod_first_person_tests;
+#[cfg(test)]
+mod mod_example_tests;
+#[cfg(test)]
+mod mod_bench;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
+/// A queued sandbox spawn with no track of its own (`Game::sandbox_queue`).
+const ROTATE: u8 = u8::MAX;
 /// `Constants.worldXMin/Max`, `worldZMin/Max` (the wide-screen flag that adds 28 to X is
 /// compiled to `false`).
 const WORLD_X: f32 = 150.0;
@@ -495,6 +525,8 @@ pub struct Bloon {
     pub barrage: Vec<BarrageState>,
     pub mod_hold: Option<[f32; 2]>,
     pub mod_tags: Option<Box<Vec<(String, u64, bool)>>>,
+    /// Each mod's bytes and timers on this bloon (mod API 2); every child gets them.
+    pub mod_data: crate::mod_refs::ModSlots,
 }
 
 /// List<T>.Sort(Comparison<T>) as IL2CPP's mscorlib does it (ArraySortHelper.IntrospectiveSort):
@@ -1128,6 +1160,8 @@ pub struct Effect {
     /// Layers left including this one; children inherit it while this is above 1.
     pub layers: u32,
     pub owner: u64,
+    /// Mod API 2: its source (`Game::mod_events.sources`; 0 without an api 2 script).
+    pub src: u32,
     /// Its damage's (distributeToChildren, overrideDistributeBlocker) (damage over time).
     pub distribute: (bool, bool),
     /// BehaviorMutator.dontRemoveOnBloonDegrade.
@@ -1358,6 +1392,7 @@ struct PopParent {
     parent_ign: (bool, Vec<u64>),
     parent_mod_hold: Option<[f32; 2]>,
     parent_mod_tags: Option<Box<Vec<(String, u64, bool)>>>,
+    parent_mod_data: crate::mod_refs::ModSlots,
     parent_id: u64,
     parent_held: (u64, [f32; 2]),
     parent_squeeze: Option<(u64, u64, [f32; 2])>,
@@ -1542,7 +1577,8 @@ impl Bloon {
             .enumerate()
             .filter(|(k, e)| !self.effects[..*k].iter().any(|x| x.id == e.id))
             .map(|(_, e)| if let EffectKind::Slow { mult, .. } = e.kind { mult } else { 1.0 })
-            .product()
+            .product::<f32>()
+            .dmul_status(&self.mod_data)
     }
 
     /// FreezeModel.Mutator.Mutate (VERIFIED-DISASM @0x1208f10) on a MOAB-class bloon:
@@ -2464,6 +2500,8 @@ pub struct Tower {
     /// towers alone (P-BASESKIPID).
     pub z_area: Option<f32>,
     pub id: u64,
+    /// Each mod's bytes and timers on this tower (mod API 2), kept through upgrades.
+    pub mod_data: crate::mod_refs::ModSlots,
     /// RandomPosition per attack (by model name).
     pub randpos: Vec<(String, RandPosState)>,
     /// Spin's angle per spinning weapon (by name): (name, angle, angle before this frame's step).
@@ -2655,6 +2693,8 @@ pub struct Tower {
     pub ammo: Option<(f32, u32, crate::data::AmmoSwap)>,
     /// Heroes: XP towards the next level (`Hero.xp`, reset by each level-up's cost).
     pub xp: f32,
+    /// A mod's multiplier on the xp this hero gains (`tower.hero.xp_rate`; 1 otherwise).
+    pub mod_xp_rate: f32,
     /// A Paragon: its degree and its tier with the degree's stat changes applied.
     pub paragon: Option<(u32, std::sync::Arc<Tier>)>,
     /// ParagonTower.activeAt (Simulation.time): its attacks stay paused until after it.
@@ -2754,6 +2794,8 @@ pub struct Tower {
     pub items: Vec<(usize, u32)>,
     /// Highest tier any path may reach (Worn Hero's Cape Super Monkeys: 3).
     pub tier_cap: u8,
+    /// A mod's crosspath rule for this tower (`tower.crosspath.*`; none: its definition's).
+    pub mod_crosspath: Option<crate::data::Crosspath>,
     /// A one-off animation the game triggered (the temple opening: Animator state
     /// SunTempleUpgrade / SunTempleUpgradeTier5) and seconds since (display only).
     pub show: Option<(String, f32)>,
@@ -3013,6 +3055,26 @@ pub struct RodZapState {
     pub epos: [f32; 2],
 }
 
+/// What a new projectile comes from. Every emit function takes one, so a new path has to choose
+/// (Mod API 2: a projectile's children copy its mod slots and its source's cause).
+#[derive(Clone)]
+pub(crate) enum Origin {
+    /// No parent projectile: a tower's attack, or anything not listed below.
+    Tower,
+    /// An ability's own attack.
+    Ability,
+    /// A projectile's child: its mod slots, and its source (`Projectile::mod_src`).
+    Child(crate::mod_refs::ModSlots, u32),
+    /// Mod API 2: a script's `spawn_projectile` (`mod_spawn`): cause `mod`, no slots.
+    Mod,
+}
+impl Origin {
+    fn of(parent: &Projectile) -> Self { Origin::Child(parent.mod_data.clone(), parent.mod_src) }
+    fn slots(&self) -> crate::mod_refs::ModSlots {
+        match self { Origin::Child(slots, _) => slots.clone(), _ => None }
+    }
+}
+
 #[derive(Clone)]
 
 pub struct OverTime {
@@ -3035,6 +3097,11 @@ pub struct OverTime {
     /// A weapon's own EmissionOverTime (DanDMonke's alternates): Emit stores the throw's direction
     /// and Target, and each emission goes along them (see `StoredAim`).
     aimed: Option<StoredAim>,
+    /// The projectile whose exhaust made it (with mods loaded; else 0): its projectiles copy its
+    /// mod slots as they are at each volley.
+    mod_parent: u64,
+    /// What each volley is from (a `Child`'s slots are looked up through `mod_parent`).
+    origin: Origin,
 }
 
 /// The throw an EmissionOverTime keeps: (direction, tower rotation, z, Target, its circle offset,
@@ -3440,6 +3507,8 @@ pub struct GameGrid {
     /// Bucket.largestCellSpan of each cell: (int)(largest radius / 10 + 0.5) of what it was
     /// filled with (Bucket.Add, VERIFIED-DISASM @0x25a6f20).
     span: Vec<i32>,
+    /// A write found the grid out of step with the bloon list: no more upkeep until `build`.
+    stale: bool,
 }
 
 const EMPTY: u32 = u32::MAX;
@@ -3464,6 +3533,7 @@ impl GameGrid {
         for c in &mut self.cells {
             c.clear();
         }
+        self.stale = false;
         self.of.clear();
         self.slot.clear();
         self.of.resize(bloons.len(), EMPTY);
@@ -3538,16 +3608,28 @@ impl GameGrid {
         }
     }
 
+    // The grid is upkept only while it still matches the bloon list: bloons made or removed
+    // with `grid_on` off leave it out of step until the next Fill, and the lightning phase
+    // rebuilds only the broad-phase grid before an `instant_pass`, which turns upkeep back on.
+    // So each write below first checks the length (`in_step`). (A removal and an addition
+    // with the grid off leave the length equal, which this can't see.)
+    fn in_step(&mut self, len: usize) -> bool {
+        self.stale |= self.of.len() != len;
+        !self.stale
+    }
+
     /// A bloon appended at storage index `i`: not in any cell until the grid is filled again.
     fn push(&mut self, i: usize) {
-        debug_assert_eq!(self.of.len(), i);
+        if !self.in_step(i) {
+            return;
+        }
         self.of.push(EMPTY);
         self.slot.push(EMPTY);
     }
 
     /// Bloon `i` takes over the (emptied) place `at` of the bloon it degraded from.
     fn take_place(&mut self, i: usize, at: (u32, u32)) {
-        if at.0 == EMPTY {
+        if at.0 == EMPTY || !self.in_step(i + 1) {
             return;
         }
         self.vacate(i);
@@ -3556,8 +3638,11 @@ impl GameGrid {
         self.slot[i] = at.1;
     }
 
-    /// Mirrors `bloons.swap(i, j)`.
-    fn swap(&mut self, i: usize, j: usize) {
+    /// Mirrors `bloons.swap(i, j)` on storage of length `len`.
+    fn swap(&mut self, i: usize, j: usize, len: usize) {
+        if !self.in_step(len) {
+            return;
+        }
         let (ci, ki, cj, kj) = (self.of[i], self.slot[i], self.of[j], self.slot[j]);
         if ci != EMPTY {
             self.cells[ci as usize][ki as usize] = j as u32;
@@ -3571,6 +3656,9 @@ impl GameGrid {
 
     /// Mirrors `bloons.swap_remove(i)` on storage of length `len`.
     fn swap_remove(&mut self, i: usize, len: usize) {
+        if !self.in_step(len) {
+            return;
+        }
         self.vacate(i);
         let last = len - 1;
         if i != last {
@@ -3665,6 +3753,8 @@ pub struct Projectile {
     /// ScaleProjectileOverTime.timePassed (frames) and the model radius it scales.
     pub scale_t: f32,
     pub radius0: f32,
+    /// Each mod's bytes and timers on this projectile (mod API 2); what it emits gets them.
+    pub mod_data: crate::mod_refs::ModSlots,
     /// Unique per projectile (display: its particle effects follow it).
     pub uid: u64,
     /// Its place among everything made (bloons and projectiles share the count): orders two
@@ -3731,6 +3821,8 @@ pub struct Projectile {
     /// the tower its pop cash is staged on; CreateProjectileOnContact.Collide (@0x180ca2a60)
     /// emits its children with it.
     pub emitted_by: u64,
+    /// Mod API 2: its source (`Game::mod_events.sources`; 0 without an api 2 script).
+    pub mod_src: u32,
     /// The emitting weapon's slot on its tower (u32::MAX: not a weapon's own shot).
     pub weapon_slot: u32,
     /// Instant projectiles: the only bloon they can hit. Bouncing glaives: the bloon they home in on.
@@ -4279,6 +4371,9 @@ pub struct Buff {
     pub te_cash: f32,
     /// Its TradeEmpireBuffMutators' indicators: (icon, buff name, maxStackSize, stacks).
     pub te_icons: Vec<(String, String, i32, u32)>,
+    /// Mod API 2: the tower's statuses' multipliers (range, rate, damage, pierce), applied after
+    /// the native buffs (`range_with`, `status_rate`, `projectile`); None without one.
+    pub mod_status: Option<[f32; 4]>,
 }
 
 impl Buff {
@@ -4340,6 +4435,7 @@ impl Default for Buff {
             fan: None,
             te_cash: 0.0,
             te_icons: Vec::new(),
+            mod_status: None,
         }
     }
 }
@@ -4466,8 +4562,21 @@ impl Buff {
             return r;
         }
         let r = r * self.range_x * self.range_m * (1.0 + self.range_mult) + self.range_add + vig;
-        match &self.fan {
+        let r = match &self.fan {
             Some(fc) => r.dmax(fc.range),
+            None => r,
+        };
+        // (Mod API 2: a tower status's range, after the native buffs.)
+        match self.mod_status {
+            Some(m) => r * m[0],
+            None => r,
+        }
+    }
+
+    /// A weapon's buffed rate multiplier with a tower status's (Mod API 2), after the native ones.
+    fn status_rate(&self, r: f32) -> f32 {
+        match self.mod_status {
+            Some(m) => r * m[1],
             None => r,
         }
     }
@@ -4475,7 +4584,7 @@ impl Buff {
     /// The projectile as fired under these buffs (None if unchanged). Damage-type support reaches
     /// sub-projectiles too (explosions); pierce and speed only the shot itself.
     fn projectile(&self, p: &Proj) -> Option<Proj> {
-        if self.pierce_add == 0.0 && self.pierce_all == 0.0 && self.pierce_x == 1.0 && self.sub_paragon.is_none() && self.pierce_pct.is_none() && self.speed_mult == 0.0 && self.speed_add == 0.0 && self.ricochet.is_none() && self.immune.is_none() && !self.acid && self.damage_add == 0.0 && self.damage_mult == 1.0 && self.radius_mult == 1.0 && self.adora_mult == 1.0 && self.tag_mods.is_empty() && self.pid_boosts.is_empty() && self.fan.is_none() && self.cpoep.is_empty() {
+        if self.pierce_add == 0.0 && self.pierce_all == 0.0 && self.pierce_x == 1.0 && self.sub_paragon.is_none() && self.pierce_pct.is_none() && self.speed_mult == 0.0 && self.speed_add == 0.0 && self.ricochet.is_none() && self.immune.is_none() && !self.acid && self.damage_add == 0.0 && self.damage_mult == 1.0 && self.radius_mult == 1.0 && self.adora_mult == 1.0 && self.tag_mods.is_empty() && self.pid_boosts.is_empty() && self.fan.is_none() && self.cpoep.is_empty() && self.mod_status.is_none_or(|m| m[2] == 1.0 && m[3] == 1.0) {
             return None;
         }
         let mut q = p.clone();
@@ -4723,6 +4832,36 @@ impl Buff {
             }
             strip(&mut q, im);
         }
+        // (Mod API 2: a tower status's damage and pierce, after the native buffs: every damaging
+        // projectile and sub-projectile, as Sub Commander's damage reaches them, and every pierce,
+        // as CallToArms'. A bloon effect's damage over time isn't a projectile and is unchanged.)
+        if let Some([_, _, dm, pm]) = self.mod_status {
+            fn status(p: &mut Proj, dm: f32, pm: f32) {
+                if p.damage > 0.0 && dm != 1.0 {
+                    p.damage *= dm;
+                    for m in &mut p.tag_mods {
+                        m.add *= dm;
+                    }
+                    for m in &mut p.type_mods {
+                        m.add *= dm;
+                    }
+                }
+                p.pierce *= pm;
+                for c in &mut p.on_contact {
+                    status(&mut c.projectile, dm, pm);
+                }
+                for e in &mut p.on_exhaust {
+                    status(&mut e.projectile, dm, pm);
+                }
+                if let Some(cs) = p.chill_shrapnel.as_mut() {
+                    status(&mut std::sync::Arc::make_mut(cs).projectile, dm, pm);
+                }
+                for se in &mut p.state_emits {
+                    status(&mut se.projectile, dm, pm);
+                }
+            }
+            status(&mut q, dm, pm);
+        }
         Some(q)
     }
 }
@@ -4932,6 +5071,25 @@ impl<T> std::ops::Deref for CloneMutex<T> {
 #[derive(Clone)]
 pub struct Game {
     pub mod_runtime:crate::mod_runtime::Runtime,
+    /// Mod API 2: the tag of the mod damage being dealt (`before_damage`'s `event.tag`), and
+    /// the mod slots of the projectile whose children are being emitted.
+    pub(crate) mod_damage_tag: Option<String>,
+    /// Mod API 2 stage C (`mod_events`): the hit being dealt, the cause of the attack being
+    /// emitted (an ability's weapons), and the events' state.
+    pub(crate) mod_hit: crate::mod_events::Hit,
+    pub(crate) mod_cause: u8,
+    pub(crate) mod_events: crate::mod_events::Events,
+    /// Mod API 2 stage D: the statuses the mods declare (`mod_status`; a status's key is its index).
+    pub(crate) mod_statuses: Vec<crate::mod_status::Decl>,
+    pub(crate) mod_icons: Vec<String>,
+    /// Mod API 2: who has each key and button claim, and which mods get moves (`mod_input`).
+    pub mod_input_claims: crate::mod_input::Claims,
+    /// The enabled mods' shader hooks (`mod_shaders`): presentation only, never hashed. One Arc
+    /// per loaded match, so the renderer knows when to rebuild its overrides.
+    pub(crate) mod_shaders: std::sync::Arc<Vec<crate::mod_shaders::Decl>>,
+    /// Their data textures' and uniforms' staging copies, written by scripts (`shader_write`...),
+    /// uploaded by the renderer. Presentation only: never hashed or saved; zeroed on every load.
+    pub(crate) mod_shader_data: crate::mod_shaders::Shared,
     pub mod_text: HashMap<String, String>,
     pub defs: Shared<Vec<BloonDef>>,
     /// Each bloon's speed and max health before ProgressiveDifficultyManager's late-round
@@ -5039,6 +5197,14 @@ pub struct Game {
     /// P-FREEZEHITTAGS: the tags a cascaded after-damage freeze reads its FreezeModifierForTags
     /// from (the hit bloon's, for the copies the hit made); None: the bloon's own.
     freeze_tags: Option<Vec<String>>,
+    /// Mod API (versus, `before_fire`'s `skip`): the tower and weapon slot of the tower emission
+    /// being made; each tower's skipped bloons (its targeting passes over them while they live);
+    /// the weapons whose cooldown a skip gives back at the step's end.
+    mod_fire_from: Option<(usize, usize)>,
+    pub(crate) mod_skips: std::collections::BTreeMap<u64, Vec<u64>>,
+    mod_refunds: Vec<(u64, usize)>,
+    /// The bloon a `before_fire` `target` aimed a tower emission at, for the attack to give its shots.
+    mod_retarget: Option<u64>,
     /// The emitting weapon's Target offset from its bloon (a MOAB's collision circle: `aim_off`).
     emit_target_off: [f32; 2],
     /// The throw's Target.Position (clone frame): where a target that died in the throw was.
@@ -5323,9 +5489,9 @@ pub struct Game {
     retire_born: Vec<u64>,
     /// P-EXPIREORDER: lifespan-expiry exhaust spawns from the collision pass, with their projectile's
     /// born stamp, made in towers_phase before the first tower newer than it.
-    expire_queue: Vec<(([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32)), u64)>,
+    expire_queue: Vec<(([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32)), u64)>,
     /// instant_pass's outputs (children, sub-towers, contact spawns, exhaust spawns) for the step.
-    instant_out: (Vec<u64>, Vec<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)>, Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64), Option<u64>, f32, Option<u64>)>, Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32))>),
+    instant_out: (Vec<u64>, Vec<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)>, Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64, Origin), Option<u64>, f32, Option<u64>)>, Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32))>),
     /// Simulation.time.elapsed: frames simulated (the factory flush runs when it is a multiple
     /// of 60).
     pub sim_elapsed: u64,
@@ -5440,6 +5606,8 @@ pub struct Game {
     power_projectiles: Shared<HashMap<String, Proj>>,
     /// game.json "map_projectiles" (map_logic.rs Action::Emit).
     pub(crate) map_projectiles: Shared<HashMap<String, crate::data::MapProj>>,
+    /// Mod API 2: the mods' projectile templates (`mod_spawn`), by `<mod id>:<name>`.
+    pub(crate) mod_projectiles: Shared<HashMap<String, Proj>>,
     /// Power id -> the tower def it places (powers.rs), for the ones the clone simulates.
     power_tower_defs: Shared<HashMap<String, usize>>,
     /// Defs of Power towers with IgnoreAllMutatorsTowerModel (every mutator filtered out of them).
@@ -5498,14 +5666,15 @@ pub struct Game {
     round_scale: f32,
     pub bloons: Vec<Bloon>,
     pub towers: Vec<Tower>,
-    pub projectiles: Vec<Projectile>,
+    pub projectiles: Projectiles,
     /// Round emissions not yet sent: (due frame, bloon type, emission index in the round).
     pending: Vec<(u32, usize, u32)>,
     pub round: usize,
     pub round_active: bool,
     round_frame: u32,
     /// Sandbox spawns waiting: (step they come out on, bloon type), by `steps`.
-    sandbox_queue: Vec<(u64, usize)>,
+    /// (step, bloon, track: `ROTATE` for the spawn tracks' rotation, else a mod's `spawn` path).
+    sandbox_queue: Vec<(u64, usize, u8)>,
     /// Spawner.bloonsOutsideOfTrack: MOAB-class bloons the round sent that aren't on the map yet
     /// (Tower.OnBloonEnterTrack when they are).
     outside_track: Vec<u64>,
@@ -5689,6 +5858,10 @@ pub struct Game {
     pub simulate_after_loss: bool,
     /// The mode's last round was beaten (the Victory screen); `freeplay` then continues.
     pub won: bool,
+    /// Mod API `end_match` (versus, `docs/dev/research/mod-versus.md` sec. 4.7): the match is
+    /// over, a bit per winning co-op slot (0: everyone lost). The game stops (no step, no round
+    /// start, no Continue / Freeplay); each player's end screen is their own win or loss.
+    pub match_result: Option<u8>,
     pub freeplay: bool,
     /// The mode's last round (EndRoundModel); the round set goes on to 140 for freeplay.
     pub end_round: usize,
@@ -5797,7 +5970,7 @@ macro_rules! collide_pass {
     while $p < $s.projectiles.len() {
         $s.proj_cursor = $p;
         if $s.projectiles[$p].boss_gone {
-            $s.projectiles.remove($p);
+            $s.projectiles.remove($p, End::Removed);
             continue;
         }
         // (The instant pass: only this frame's InstantDamageEmission projectiles, made after the
@@ -6289,7 +6462,7 @@ macro_rules! collide_pass {
         let pickup = $s.projectiles[$p].spec.cash.as_ref().is_some_and(|c| c.pickup.is_some());
         if let Some(c) = &$s.projectiles[$p].spec.cash {
             if c.pickup.is_none() {
-                let pr = $s.projectiles.remove($p);
+                let pr = $s.projectiles.remove($p, End::Removed);
                 $s.collect_projectile_cash(&pr);
                 $s.sound(&pr.spec.pickup_sounds, None);
                 $s.cash_pops.push((pr.pos, pr.value));
@@ -6301,7 +6474,7 @@ macro_rules! collide_pass {
                 // powers/power_cashdrop rt 1020: the Cash Drop crate, salvage 1, +2500 at age 900;
                 // mk_up/bananafarm_022_mk rt 1802: a 26 banana, salvage 0.85, +22.1).
                 // RRBTD6_NO_SALVAGE.
-                let pr = $s.projectiles.remove($p);
+                let pr = $s.projectiles.remove($p, End::Expired);
                 let salvage = pr.spec.cash.as_ref().map_or(0.0, |c| c.salvage);
                 if salvage > 0.0 && !env_flag!("RRBTD6_NO_SALVAGE") {
                     $s.collect_salvage(&pr, salvage);
@@ -6547,7 +6720,7 @@ macro_rules! collide_pass {
                             // hero_maps6/map_darkpath_silas_l10_r40 rt 3459: Zebra 3003 depleted keeps it, its
                             // White copy 3732 has it and stays frozen). RRBTD6_NO_IGNLAYERS: one layer.
                             let layers = if env_flag!("RRBTD6_NO_IGNLAYERS") { 1 } else { u32::MAX };
-                            bb.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Unarmor { bits }, id: "IgnoreDmgImmunity".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers, owner: 0, distribute: (true, false), keep: true });
+                            bb.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Unarmor { bits }, id: "IgnoreDmgImmunity".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers, owner: 0, distribute: (true, false), keep: true });
                         } else {
                             bb.ign_checked.push(uid);
                         }
@@ -6974,7 +7147,7 @@ macro_rules! collide_pass {
                 for at in tags {
                     b.effects.retain(|e| !(*e.id == *at.id && matches!(e.kind, EffectKind::Tag { .. })));
                     let f = at.frames as f32;
-                    b.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Tag { tag: at.tag.as_str().into() }, id: at.id.as_str().into(), frames_left: f, total: f, added: now, layers: at.layers.dmax(1), owner: 0, distribute: (true, false), keep: false });
+                    b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Tag { tag: at.tag.as_str().into() }, id: at.id.as_str().into(), frames_left: f, total: f, added: now, layers: at.layers.dmax(1), owner: 0, distribute: (true, false), keep: false });
                 }
             }
             // EmitOnDamage.Collide (VERIFIED-DISASM @0xcbb8c0) asks Bloon.WillDamageBloon rather
@@ -7001,7 +7174,7 @@ macro_rules! collide_pass {
                     // seeker from z 0 under a MOAB.)
                     $s.emit_z = if c.at_shot { $s.projectiles[$p].z } else { hit_z };
                     $s.emit_rot = grot;
-                    $s.emit_as(by, bp, heading, &c.emission, &c.projectile, None, tiers, owner);
+                    $s.emit_as(&Origin::of(&$s.projectiles[$p]), by, bp, heading, &c.emission, &c.projectile, None, tiers, owner);
                     $s.emit_rot = None;
                     $s.emit_z = 0.0;
                     for pr in &mut $s.projectiles[start..] {
@@ -7090,7 +7263,7 @@ macro_rules! collide_pass {
                     } else {
                         grot
                     };
-                    $s.emit_as(by, at, heading, &c.emission, &c.projectile, None, tiers, owner);
+                    $s.emit_as(&Origin::of(&$s.projectiles[$p]), by, at, heading, &c.emission, &c.projectile, None, tiers, owner);
                     $s.emit_rot = None;
                     $s.emit_z = 0.0;
                     // (A sub-projectile keeps its shot's Weapon, Projectile +0x1e0: recording
@@ -7203,7 +7376,7 @@ macro_rules! collide_pass {
                                 let tiers = $s.towers[o].tiers;
                                 let start = $s.projectiles.len();
                                 $s.emit_target = Some(id);
-                                $s.emit_as(by, bp, 0.0, &z.emission, &z.projectile, None, tiers, owner);
+                                $s.emit_as(&Origin::of(&$s.projectiles[$p]), by, bp, 0.0, &z.emission, &z.projectile, None, tiers, owner);
                                 $s.emit_target = None;
                                 for pr in &mut $s.projectiles[start..] {
                                     pr.pos = bp;
@@ -7224,6 +7397,8 @@ macro_rules! collide_pass {
                 }
             }
             if !immune {
+                // (Mod API 2: `on_hit` once per hit, at its first Bloon.Damage.)
+                let mut hit_seen = false;
                 let spec = &$s.projectiles[$p].spec;
                 // (RemoveBloonModifiers.Collide (VERIFIED-DECOMP @0x180cd5820): not on a bloon with a
                 // tag of bloonTagExcludeList or missing one of bloonTagExplicitList; recording
@@ -7272,7 +7447,8 @@ macro_rules! collide_pass {
                     // into two Blacks).
                     if spec.cleanse_lead && $s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Lead") {
                         let hp = $s.bloons[i].hp;
-                        $s.damage(i, hp, &mut $kids);
+                        $s.damage_from(|g| g.mod_proj_hit($p, false), i, hp, &mut $kids);
+                        hit_seen = true;
                     }
                 }
                 // MorphBloon.Collide (VERIFIED-DISASM @0xccec80): not a BAD, a boss or a single-layer
@@ -7303,7 +7479,8 @@ macro_rules! collide_pass {
                         $s.bloons[i].lowest = $s.bloons[i].lowest.dmin(1);
                         $s.block_children = true;
                         $s.no_pop_cash = true;
-                        $s.damage(i, total - 1, &mut $kids);
+                        $s.damage_from(|g| g.mod_proj_hit($p, hit_seen), i, total - 1, &mut $kids);
+                        hit_seen = true;
                         $s.no_pop_cash = false;
                         $s.block_children = false;
                         if let (Some(j), Some(r)) = (bloon_idx(&$s.bloons, &$s.bidx, id0), $s.names.iter().position(|n| *n == to)) {
@@ -7348,7 +7525,7 @@ macro_rules! collide_pass {
                 if $s.boss_armoured($s.bloons[i].id) && $s.projectiles[$p].spec.damage_model {
                     $s.armour_mods = $s.projectiles[$p].spec.tag_mods.clone();
                 }
-                let mut n = $s.damage(i, rd, &mut $kids);
+                let mut n = $s.damage_from(|g| g.mod_proj_hit($p, hit_seen), i, rd, &mut $kids);
                 $s.armour_mods.clear();
                 // ProjectileCreateShieldOnPop.OnBloonDegrade (VERIFIED-DISASM @0x180cd1c80): with
                 // canAddExtraShield (the knowledge Mana Shield), shield + shieldPerPop x the layers
@@ -7377,7 +7554,7 @@ macro_rules! collide_pass {
                         let left = $s.bloons[j].effects[k].frames_left as i32;
                         let d = $s.round_damage(det.dps * (left as f32 / 60.0));
                         let eid = $s.bloons[j].effects[k].id.clone();
-                        n += $s.damage(j, d, &mut $kids);
+                        n += $s.damage_from(|g| g.mod_proj_hit($p, true), j, d, &mut $kids);
                         if let Some(j) = bloon_idx(&$s.bloons, &$s.bidx, id) {
                             if let Some(k) = $s.bloons[j].effects.iter().position(|e| e.id == eid) {
                                 $s.bloons[j].effects.remove(k);
@@ -7426,7 +7603,7 @@ macro_rules! collide_pass {
                         let blayer = bloon_idx(&$s.bloons, &$s.bidx, bid).map(|j| &$s.bloons[j]).map(|b| b.layer);
                         let start = $s.projectiles.len();
                         $s.emit_target = Some(bid);
-                        $s.emit_as(by, at, 0.0, &c.emission, &c.projectile, None, tiers, owner);
+                        $s.emit_as(&Origin::of(&$s.projectiles[$p]), by, at, 0.0, &c.emission, &c.projectile, None, tiers, owner);
                         $s.emit_target = None;
                         for pr in &mut $s.projectiles[start..] {
                             pr.pos = at;
@@ -7509,7 +7686,7 @@ macro_rules! collide_pass {
                                 let mut one = Proj::clone(&$s.projectiles[$p].spec);
                                 one.effects.retain(|x| x.single_first);
                                 let owner = $s.projectiles[$p].owner;
-                                $s.apply_effects(j, &one, owner, dmg, true);
+                                $s.apply_effects_from($p, j, &one, owner, dmg, true);
                             }
                         }
                     }
@@ -7522,7 +7699,7 @@ macro_rules! collide_pass {
                     for kid in std::iter::once(id).chain($kids.iter().copied()).collect::<Vec<_>>() {
                         if let Some(j) = bloon_idx(&$s.bloons, &$s.bidx, kid) {
                             if kid == id {
-                                $s.apply_effects(j, &spec, owner, dmg, true);
+                                $s.apply_effects_from($p, j, &spec, owner, dmg, true);
                             } else {
                                 // (A copy the hit made: AddBehaviorToBloon's pass-1 add isn't
                                 // called on it (no M add on a copy in its pop frame in recording
@@ -7536,7 +7713,7 @@ macro_rules! collide_pass {
                                 // in for; recordings glue_005 / glue_025.)
                                 kid_spec.effects.retain(|e| e.kids.is_none() || e.kind != "dot" || !b.has_effect(&e.id));
                                 $s.freeze_tags = if env_flag!("RRBTD6_NO_FREEZEHITTAGS") { None } else { bloon_idx(&$s.bloons, &$s.bidx, id).map(|h| $s.defs[$s.bloons[h].kind].tags.clone()) };
-                                $s.apply_effects(j, &kid_spec, owner, dmg, true);
+                                $s.apply_effects_from($p, j, &kid_spec, owner, dmg, true);
                                 $s.freeze_tags = None;
                             }
                         }
@@ -7550,7 +7727,8 @@ macro_rules! collide_pass {
                     if let Some(j) = bloon_idx(&$s.bloons, &$s.bidx, id).filter(|&j| $s.bloons[j].hp > 0) {
                         let (spec, owner) = (Proj::clone(&$s.projectiles[$p].spec), $s.projectiles[$p].owner);
                         let kids: Vec<usize> = $kids.iter().filter(|&&k| k != id).filter_map(|&k| bloon_idx(&$s.bloons, &$s.bidx, k)).collect();
-                        $s.silas_rime_hit(j, &spec, owner, &kids);
+                        let origin = Origin::of(&$s.projectiles[$p]);
+                        $s.silas_rime_hit(&origin, j, &spec, owner, &kids);
                     }
                 }
                 let self_tally_dealt = $s.damage_tally - tally0;
@@ -7625,7 +7803,7 @@ macro_rules! collide_pass {
                             }
                         }
                         let b = &mut $s.bloons[j];
-                        b.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Knock { m: [kb.light, kb.heavy, kb.moab] }, id: "Knockback".into(), frames_left: (kb.lifespan * FPS).round(), total: (kb.lifespan * FPS).round(), added: $s.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
+                        b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Knock { m: [kb.light, kb.heavy, kb.moab] }, id: "Knockback".into(), frames_left: (kb.lifespan * FPS).round(), total: (kb.lifespan * FPS).round(), added: $s.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
                         if b.dist != b.prev_dist {
                             let s = speed_frames(b.model_speed(&$s.defs[b.kind], b.frozen_speed(&$s.defs[b.kind], $s.defs[b.kind].speed)));
                             b.dist = (b.prev_dist + s * b.track_mult * $s.map_speed * b.mult).dmax(0.0);
@@ -7640,7 +7818,7 @@ macro_rules! collide_pass {
                     // @0x180c8c570): the blasts of shots already spent in this pass come before
                     // these, recording sky_025 rt 2491, FrozenRemains 2398 .. 2356's blasts 2749 ..
                     // 2847, then the Black's remains 2863 .., the blasts hitting first at 2492.)
-                    let (spent, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut $exhausted).into_iter().partition(|e: &([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32), bool)| e.7);
+                    let (spent, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut $exhausted).into_iter().partition(|e: &([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32), bool)| e.7);
                     $exhausted = rest;
                     if !spent.is_empty() {
                         let start = $s.projectiles.len();
@@ -7748,7 +7926,7 @@ macro_rules! collide_pass {
                     let hp = { let b = &$s.bloons[i]; b.hp as i32 - $s.defs[b.kind].max_health as i32 + $s.total_health_model(b.kind) as i32 };
                     $s.hit_cash = $s.hit_cash_for(owner);
                     $s.hit_tower = Some(owner);
-                    let n = $s.damage(i, hp, &mut $kids);
+                    let n = $s.damage_from(|g| g.mod_proj_hit($p, true), i, hp, &mut $kids);
                     $s.hit_cash = (1.0, 0.0);
                     $s.hit_tower = None;
                     if let Some(tw) = $s.towers.iter_mut().find(|t| t.id == owner) {
@@ -8009,10 +8187,10 @@ macro_rules! collide_pass {
                 }
                 let cz = if c.at_shot { pr.z } else { hit_z };
                 if c.after_retarget {
-                    deferred.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by), skip, cz, Some(id)));
+                    deferred.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by, Origin::of(pr)), skip, cz, Some(id)));
                     continue;
                 }
-                $contacts.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by), skip, cz, Some(id)));
+                $contacts.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by, Origin::of(pr)), skip, cz, Some(id)));
             }
             if !now_after.is_empty() {
                 // (Projectile.EjectRotation: an instant shot's is its tower's rotation as
@@ -8043,7 +8221,7 @@ macro_rules! collide_pass {
                     } else {
                         grot
                     };
-                    $s.emit_as(by, at, heading, &c.emission, &c.projectile, None, tiers, owner);
+                    $s.emit_as(&Origin::of(&$s.projectiles[$p]), by, at, heading, &c.emission, &c.projectile, None, tiers, owner);
                     $s.emit_rot = None;
                     $s.emit_z = 0.0;
                     // (A sub-projectile keeps its shot's Weapon, Projectile +0x1e0: recording
@@ -8155,7 +8333,7 @@ macro_rules! collide_pass {
             // (recording mk_t5/wizardmonkey_050_mk rt 238: Fireball 1874's map Explosion 1968 is made
             // before Fireball 1886's at the Black, 1976). RRBTD6_NO_MAPNOW.
             let map_now_on = !env_flag!("RRBTD6_NO_MAPNOW");
-            let mut map_now: Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64), f32)> = Vec::new();
+            let mut map_now: Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64, Origin), f32)> = Vec::new();
             // (Not CreateProjectileOnExhaustPierce: only its Collide, on bloons, makes anything.)
             for c in pr.spec.on_contact.iter().filter(|c| !c.on_damage && !c.on_pop && c.gap == 0.0) {
                 // (Position + Direction x back x -1, game frame: Vector3Boxed.op_Multiply then
@@ -8193,12 +8371,12 @@ macro_rules! collide_pass {
                     cs[0] = if now <= cs[1] { now } else { cs[1] };
                 }
                 if map_now_on {
-                    map_now.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by), pr.z));
+                    map_now.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by, Origin::of(pr)), pr.z));
                     continue;
                 }
-                $contacts.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by), None, pr.z, None));
+                $contacts.push((at, heading, c, pr.tiers, (pr.owner, pr.emitted_by, Origin::of(pr)), None, pr.z, None));
             }
-            for (at, heading, c, tiers, (owner, by), z) in map_now {
+            for (at, heading, c, tiers, (owner, by, origin), z) in map_now {
                 let start = $s.projectiles.len();
                 $s.emit_by = Some((owner, by));
                 $s.emit_z = z;
@@ -8206,7 +8384,7 @@ macro_rules! collide_pass {
                 if c.rot.is_some() {
                     $s.emit_rot = c.rot;
                 }
-                $s.emit(at, heading, &c.emission, &c.projectile, None, tiers, owner);
+                $s.emit(&origin, at, heading, &c.emission, &c.projectile, None, tiers, owner);
                 $s.emit_by = None;
                 $s.emit_rot = saved;
                 $s.emit_z = 0.0;
@@ -8219,7 +8397,7 @@ macro_rules! collide_pass {
             // RootObject.Destroy: no Expire, so no expire projectiles (recording sub_005: an
             // Airburst dart into a log makes no splits, and no ids go to them).
             // (Destroyed by the CollisionChecker, before any tower acts: P-COLLIDEFREE below.)
-            let gone = $s.projectiles.remove($p);
+            let gone = $s.projectiles.remove($p, End::Removed);
             if !$s.proj_objs_start.is_empty() && !env_flag!("RRBTD6_NO_COLLIDEFREE") {
                 if let Some(o) = $s.proj_obj.get(&gone.uid).copied() {
                     $s.proj_objs_start.remove(&o);
@@ -8299,7 +8477,7 @@ macro_rules! collide_pass {
                 if ex.pass_on_collided && !env_flag!("RRBTD6_NO_EXHAUSTPASS") {
                     ex.inherited = pr.hit.ids();
                 }
-                $exhausted.push((at, pr.vel[1].datan2(pr.vel[0]), ex, pr.tiers, (pr.owner, pr.emitted_by), pr.aim.or(pr.target), (pr.grot, pr.z, pr.dir_rot()), pr.pierce <= 0.0));
+                $exhausted.push((at, pr.vel[1].datan2(pr.vel[0]), ex, pr.tiers, (pr.owner, pr.emitted_by, Origin::of(pr), pr.uid), pr.aim.or(pr.target), (pr.grot, pr.z, pr.dir_rot()), pr.pierce <= 0.0));
             }
         }
         if std::mem::take(&mut $s.projectiles[$p].refresh_due) {
@@ -8319,7 +8497,7 @@ macro_rules! collide_pass {
         // (ignorePierceExhaustion: spent, it stays; recording wizard_040, a Wall of Fire at 0
         // from rt 231 refreshes at 234.)
         if (pr.pierce <= 0.0 && !pr.spec.keep_spent) || (pr.frames_left <= 0.0 && !later) {
-            let pr = $s.projectiles.remove($p);
+            let pr = $s.projectiles.remove($p, End::Spent);
             // VERIFIED-DECOMP P-COLLIDEFREE: the CollisionChecker is first in the process list
             // (Simulation.Simulate @0x180c0c130, ProcessRootObject in list order), so a shot it
             // destroys (out of pierce in Projectile.CollideBloon, destroyProjectileIfImmune on a
@@ -8702,6 +8880,15 @@ impl Game {
         let grid_offs: Vec<i32> = if d.grid_offsets.is_empty() { ordered_neighbor_offsets(40, 33) } else { d.grid_offsets.clone() };
         let mut game=Self {
             mod_runtime:crate::mod_runtime::Runtime::new(std::mem::take(&mut d.mod_scripts)),
+            mod_damage_tag: None,
+            mod_hit: Default::default(),
+            mod_cause: 0,
+            mod_events: Default::default(),
+            mod_statuses: std::mem::take(&mut d.mod_statuses),
+            mod_icons: std::mem::take(&mut d.mod_icons),
+            mod_input_claims: crate::mod_input::Claims::new(d.mod_input.iter().map(|o| (o.owner.as_str(), &o.input))),
+            mod_shader_data: crate::mod_shaders::staging(&d.mod_shaders),
+            mod_shaders: std::sync::Arc::new(std::mem::take(&mut d.mod_shaders)),
             mod_text: std::mem::take(&mut d.mod_text),
             base_defs: defs.iter().map(|d| (d.speed, d.max_health)).collect(),
             defs: defs.into(),
@@ -8780,6 +8967,10 @@ impl Game {
             emit_z: 0.0,
             emit_target: None,
             freeze_tags: None,
+            mod_fire_from: None,
+            mod_skips: Default::default(),
+            mod_refunds: Vec::new(),
+            mod_retarget: None,
             emit_target_off: [0.0; 2],
             emit_aim: None,
             in_instant: false,
@@ -8972,6 +9163,7 @@ impl Game {
             xp_account: 0.0,
             xp_towers: Vec::new(),
             won: false,
+            match_result: None,
             freeplay: false,
             rounds: (d.rounds).into(),
             apopalypse: mode.apopalypse && !d.freeplay.is_empty(),
@@ -8982,6 +9174,7 @@ impl Game {
             geraldo_items: (d.geraldo).into(),
             power_projectiles: (d.power_projectiles).into(),
             map_projectiles: (d.map_projectiles).into(),
+            mod_projectiles: (std::mem::take(&mut d.mod_projectiles)).into(),
             power_tower_defs: (HashMap::new()).into(),
             power_ignore_mutators: (Vec::new()).into(),
             ability_expiries: Vec::new(),
@@ -9015,7 +9208,7 @@ impl Game {
             round_scale: d.round_scale,
             bloons: Vec::with_capacity(4096),
             towers: Vec::new(),
-            projectiles: Vec::with_capacity(1024),
+            projectiles: Projectiles::with_capacity(1024),
             pending: Vec::new(),
             round: mode.start_round.saturating_sub(1),
             round_active: false,
@@ -9257,7 +9450,7 @@ impl Game {
                     at = [at[0] + d[0] * m, at[1] + d[1] * m];
                 }
                 let (tiers, owner) = (self.towers[ta].tiers, self.towers[ta].id);
-                self.emit(at, 0.0, &em, &proj, None, tiers, owner);
+                self.emit(&Origin::Tower, at, 0.0, &em, &proj, None, tiers, owner);
             }
         }
     }
@@ -9276,7 +9469,7 @@ impl Game {
                 return;
             }
         };
-        self.emit([0.0, 0.0], 0.0, &em, &spec, None, [0; 3], 0);
+        self.emit(&Origin::Tower, [0.0, 0.0], 0.0, &em, &spec, None, [0; 3], 0);
     }
 
     /// Path.GetEndDistanceExcludeInvulnerable (VERIFIED-DECOMP @0x180f6eb90): from the last
@@ -9491,6 +9684,10 @@ impl Game {
 
     /// Victory screen's Freeplay: keep playing past the mode's last round.
     pub fn start_freeplay(&mut self) {
+        // (A mod ended the match: no freeplay after it.)
+        if self.match_result.is_some() {
+            return;
+        }
         self.freeplay = true;
         self.won = false;
     }
@@ -9521,8 +9718,21 @@ impl Game {
     }
 
     pub fn start_round(&mut self) {
-        if self.round_active || self.game_over || self.won || self.round >= self.total_rounds() {
+        if self.round_active || self.game_over || self.won || self.match_result.is_some() || self.round >= self.total_rounds() {
             return;
+        }
+        // Mod API (versus, `docs/dev/research/mod-versus.md` sec. 4.5): a script may hold the round
+        // back; auto start then waits for a start by hand (which asks again), so it isn't asked
+        // every step.
+        if self.mod_runtime.intercepts & crate::mod_runtime::ROUND != 0 {
+            use crate::mod_events::ev;
+            let rhai = self.mod_runtime.rhai_listens("before_round_start");
+            let event = crate::mod_runtime::EventData::new().n(ev::PLAYER, self.mod_player() as f64).n(ev::ROUND, self.round as f64)
+                .rhai(rhai, || serde_json::json!({"player": self.mod_player(), "round": self.round}));
+            if self.mod_intercept("before_round_start", crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel {
+                self.block_auto = true;
+                return;
+            }
         }
         self.block_auto = false;
         self.begin_round(self.round);
@@ -9664,6 +9874,15 @@ impl Game {
     /// Sandbox bloon menu: `count` bloons of type `name` (with the camo / regrow / fortified
     /// variant if it exists, else the closest one that does), `spacing` seconds apart.
     pub fn sandbox_spawn(&mut self, name: &str, camo: bool, regrow: bool, fortified: bool, count: u32, spacing: f32) -> bool {
+        self.sandbox_spawn_on(name, camo, regrow, fortified, count, spacing, None)
+    }
+    /// `sandbox_spawn` onto track `path` (a mod's `spawn` with `path`: versus,
+    /// `docs/dev/research/mod-versus.md` sec. 4.4); None takes the spawn tracks in turn.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sandbox_spawn_on(&mut self, name: &str, camo: bool, regrow: bool, fortified: bool, count: u32, spacing: f32, path: Option<u8>) -> bool {
+        if path.is_some_and(|p| p as usize >= self.tracks.len() || p == ROTATE) {
+            return false;
+        }
         // There is no plain DDT: it's always camo, in the sandbox's menu too.
         let camo = camo || name == "Ddt";
         // Variant names: <Base>[Regrow][Fortified][Camo] (CeramicRegrowFortifiedCamo).
@@ -9675,7 +9894,7 @@ impl Game {
         let Some(&k) = tries.iter().find_map(|n| self.by_name.get(n)) else { return false };
         let gap = (spacing.dmax(0.0) * FPS).round() as u64;
         for i in 0..count as u64 {
-            self.sandbox_queue.push((self.steps + i * gap, k));
+            self.sandbox_queue.push((self.steps + i * gap, k, path.unwrap_or(ROTATE)));
         }
         self.sandbox_queue.sort_by_key(|q| std::cmp::Reverse(q.0));
         true
@@ -9867,6 +10086,11 @@ impl Game {
 
     /// Sandbox: every bloon gone (and the round's / sandbox's queued ones).
     pub fn clear_bloons(&mut self) {
+        if self.mod_runtime.notify & crate::mod_events::BLOON_EVENTS != 0 {
+            for i in 0..self.bloons.len() {
+                self.mod_note_removed(i, crate::mod_events::REMOVED);
+            }
+        }
         for e in &mut self.fact {
             e.1 = false;
         }
@@ -9983,7 +10207,7 @@ impl Game {
 
     fn spawn_on(&mut self, kind: usize, dist: f32, path: u8) -> u64 {
         let dist = self.held_at_spawn(kind, path, dist);
-        let id = self.spawn_at(kind, dist, path);
+        let id = self.spawn_at(kind, dist, path, Birth::New);
         let pos = self.bloons.last().map_or([0.0; 2], |b| b.pos);
         if !self.bloons.is_empty() {
             self.spirit_of_the_forest(Some(self.bloons.len() - 1), None);
@@ -10011,19 +10235,31 @@ impl Game {
         self.track_rot.get(path as usize).filter(|v| !v.is_empty()).map(|v| v[((dist / 0.01).dmax(0.0) as usize).dmin(v.len() - 1)])
     }
 
-    /// A bloon at exactly `dist`. Children made by a pop (SpawnChildren) sit where they're spaced,
-    /// even behind the entrance, until their first Bloon.Move (recording dart_400).
-    fn spawn_at(&mut self, kind: usize, dist: f32, path: u8) -> u64 {
-        #[cfg(test)] let _spawn_timer=sim_profile::Timer::new(4);
+    /// A new bloon's id: the only place one is made (`spawn_at`, and a pop's virtual layer in
+    /// `spawn_children`). A `Birth::New` is recorded for Mod API 2's `on_bloon_spawn` (a first
+    /// child takes its parent's id instead; the one made here goes unused).
+    fn bloon_id(&mut self, birth: Birth) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
+        if birth == Birth::New && self.mod_events.born.len() < crate::mod_events::MAX_NOTES {
+            self.mod_events.born.push(id);
+        }
+        id
+    }
+
+    /// A bloon at exactly `dist`. Children made by a pop (SpawnChildren) sit where they're spaced,
+    /// even behind the entrance, until their first Bloon.Move (recording dart_400). The only place
+    /// listed bloons are made: `birth` says whether it is a new bloon (`bloon_id`).
+    fn spawn_at(&mut self, kind: usize, dist: f32, path: u8, birth: Birth) -> u64 {
+        #[cfg(test)] let _spawn_timer=sim_profile::Timer::new(4);
+        let id = self.bloon_id(birth);
         let pos = self.tracks[path as usize].bloon_pos(dist);
         let track_mult = self.tracks[path as usize].speed_mult(dist);
         let grow_t = self.grow_kinds[kind].map_or(0, |g| g.1);
         let grow_ceiling = self.defs[kind].layer_number;
         let obj = self.fact_create();
         self.bidx.get_mut().insert(id, self.bloons.len() as u32);
-        self.bloons.push(Bloon { ice_zone: false, barrage: Vec::new(), mod_hold: None, mod_tags: None, hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_end_hold: false, psi_active: false, scrap: None, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
+        self.bloons.push(Bloon { ice_zone: false, barrage: Vec::new(), mod_hold: None, mod_tags: None, mod_data: None, hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_end_hold: false, psi_active: false, scrap: None, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
         // (Bloon.SetPath calls SetRotation: the model's shared collision offsets take the new
         // bloon's rotation; recording quincy_l19_r80 rt 2893, a BFB's MOABs.)
         if self.defs[kind].rotate_to_follow_path {
@@ -10629,8 +10865,8 @@ impl Game {
         shoves: &[([f32; 2], crate::data::MoabShove)],
         leak_voice: &mut bool,
         subs: &mut Vec<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)>,
-        contacts: &mut Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64), Option<u64>, f32, Option<u64>)>,
-        exhausted: &mut Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32))>,
+        contacts: &mut Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64, Origin), Option<u64>, f32, Option<u64>)>,
+        exhausted: &mut Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32))>,
     ) {
         let now4 = self.sim_elapsed * 4;
         let mut uids: Vec<u64> = self.projectiles.iter().filter(|pr| pr.spec.lightning && pr.uid < bound && pr.born < now4).map(|pr| pr.uid).collect();
@@ -10648,8 +10884,8 @@ impl Game {
         shoves: &[([f32; 2], crate::data::MoabShove)],
         leak_voice: &mut bool,
         subs: &mut Vec<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)>,
-        contacts: &mut Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64), Option<u64>, f32, Option<u64>)>,
-        exhausted: &mut Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32))>,
+        contacts: &mut Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64, Origin), Option<u64>, f32, Option<u64>)>,
+        exhausted: &mut Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32))>,
     ) {
         let now4 = self.sim_elapsed * 4;
         // (No valid Target on its look, the hit due (hitTarget): the shot goes (0x808); recording
@@ -10666,7 +10902,7 @@ impl Game {
                 pr.lt_hit_at = Some(0);
             }
         }
-        self.projectiles.retain(|pr| !(pr.spec.lightning && pr.uid < bound && pr.born < now4 && pr.lt_hit_at.is_none() && pr.lt_ready <= sim_now0 && !pr.target.is_some_and(|id| live.contains(&id))));
+        self.projectiles.retain(End::Removed, |pr| !(pr.spec.lightning && pr.uid < bound && pr.born < now4 && pr.lt_hit_at.is_none() && pr.lt_ready <= sim_now0 && !pr.target.is_some_and(|id| live.contains(&id))));
         // Lightning.Process once delayFrames have passed since its hit: BloonManager.GetTargets
         // from where it is, splitRange, First (or Last with targetLast), what it hasn't hit; the
         // first its new Target, each further one (up to `splits`) a CreateSplit there; none, it
@@ -10913,7 +11149,7 @@ impl Game {
                 splits_made.push(sp);
             }
         }
-        self.projectiles.retain(|pr| !gone.contains(&pr.uid));
+        self.projectiles.retain(End::Spent, |pr| !gone.contains(&pr.uid));
         for mut sp in splits_made {
             self.next_uid += 1;
             sp.uid = self.next_uid;
@@ -12810,7 +13046,8 @@ impl Game {
                 bonus += p;
             }
         }
-        self.towers[t].xp += x * scale * bonus;
+        self.towers[t].xp += x * scale * bonus * self.towers[t].mod_xp_rate;
+        let from_level = self.towers[t].tiers[0];
         let mut leveled = false;
         while let Some(next) = h.levels.iter().find(|l| l.level == self.towers[t].tiers[0] + 1) {
             if self.towers[t].xp < next.xp {
@@ -12834,7 +13071,32 @@ impl Game {
             let s = self.tier_sounds(t);
             self.sound(&s.upgrade, None);
             self.voice(&s.hero_upgrade, VOICE, VOICE_GAP);
+            // Mods: each level gained from xp is an upgrade on path 0 costing nothing, the owner's.
+            // (While commands apply the runtime is out of the game and this notes nothing; `hero_xp`
+            // notes its levels itself.)
+            let player = self.mod_tower_player(self.towers[t].id);
+            for _ in from_level..self.towers[t].tiers[0] {
+                self.mod_note_upgraded(t, 0, 0.0, player);
+            }
         }
+    }
+
+    /// Mods' `on_tower_upgraded` for tower `t`'s upgrade on `path` (`cost`, by `player`).
+    pub(crate) fn mod_note_upgraded(&mut self, t: usize, path: usize, cost: f64, player: i64) {
+        if !self.mod_runtime.listens("on_tower_upgraded") {
+            return;
+        }
+        use crate::mod_events::ev;
+        let rhai = self.mod_runtime.rhai_listens("on_tower_upgraded");
+        let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::PATH, path as f64).n(ev::COST, cost).n(ev::PLAYER, player as f64)
+            .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": path, "cost": cost, "player": player}));
+        self.mod_event_payload("on_tower_upgraded", None, payload);
+    }
+
+    /// Tower `t`'s crosspath rule: a mod's for it, else its definition's, else the game's.
+    pub(crate) fn crosspath(&self, t: usize) -> crate::data::Crosspath {
+        let tw = &self.towers[t];
+        tw.mod_crosspath.or_else(|| self.tower_tiers[tw.def].as_ref().and_then(|tt| tt.crosspath)).unwrap_or(crate::data::Crosspath::GAME)
     }
 
     /// XP still needed for tower `t`'s next level, and that level's xpCost.
@@ -12847,14 +13109,20 @@ impl Game {
     pub fn place(&mut self, def: usize, p: [f32; 2]) -> bool {
         if def>=self.tower_defs.len(){return false;}
         if self.mod_runtime.intercepts & crate::mod_runtime::PLACE!=0 {
-            let event=serde_json::json!({"tower":self.tower_defs[def].0,"position":p,"cost":self.place_cost(def,p)});
-            if self.mod_intercept("before_place",event).cancel{return false;}
+            use crate::mod_events::ev;
+            let (rhai,cost)=(self.mod_runtime.rhai_listens("before_place"),self.place_cost(def,p));
+            let event=crate::mod_runtime::EventData::new().t(ev::TOWER,&self.tower_defs[def].0).n(ev::X,p[0] as f64).n(ev::Y,p[1] as f64)
+                .n(ev::COST,cost as f64).n(ev::PLAYER,self.mod_player() as f64)
+                .rhai(rhai,||serde_json::json!({"tower":self.tower_defs[def].0,"position":p,"cost":cost,"player":self.mod_player()}));
+            if self.mod_intercept("before_place",crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel{return false;}
         }
         let placed_id=self.next_id;
         let placed=self.place_native(def,p);
         if placed&&self.mod_runtime.listens("on_tower_placed"){
             if let Some(i)=self.towers.iter().position(|t|t.id==placed_id){
-                let event=crate::mod_entities::tower(self,i);self.mod_event_payload("on_tower_placed",None,event);}
+                let rhai=self.mod_runtime.rhai_listens("on_tower_placed");
+                let event=crate::mod_events::tower_top(self,i,crate::mod_runtime::EventData::new()).rhai(rhai,||crate::mod_entities::tower(self,i));
+                self.mod_event_payload("on_tower_placed",None,event);}
         }
         placed
     }
@@ -12955,6 +13223,7 @@ impl Game {
         }
         self.towers.push(Tower {
             id,
+            mod_data: None,
             pops: 0,
             damage: 0,
             placed_round: self.round + 1,
@@ -13066,6 +13335,7 @@ impl Game {
             timed_muts: Vec::new(),
             ammo: None,
             xp: 0.0,
+            mod_xp_rate: 1.0,
             deck,
             area_on,
             hover_target: None,
@@ -13074,6 +13344,7 @@ impl Game {
             redeploying: false,
             items: Vec::new(),
             tier_cap: 5,
+            mod_crosspath: None,
             boosts: Vec::new(),
             biohacked: 0.0,
             paragon: None,
@@ -13219,7 +13490,10 @@ impl Game {
         self.towers[t].point = Some(p);
         self.towers[t].point_z = 0.0;
         if self.mod_runtime.listens("on_set_point") {
-            let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "x": p[0], "y": p[1]});
+            use crate::mod_events::ev;
+            let (rhai, player) = (self.mod_runtime.rhai_listens("on_set_point"), self.mod_actor_player(Some(self.towers[t].id)));
+            let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::X, p[0] as f64).n(ev::Y, p[1] as f64).n(ev::PLAYER, player as f64)
+                .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "x": p[0], "y": p[1], "player": player}));
             self.mod_event_payload("on_set_point", None, payload);
         }
         true
@@ -15549,7 +15823,7 @@ impl Game {
                     }
                     b.held = true;
                     if !b.effects.iter().any(|e| *e.id == *"BeastGrab") {
-                        b.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "BeastGrab".into(), frames_left: 2.0, total: 2.0, added: 0, layers: 1, owner: 0, distribute: (true, false), keep: false });
+                        b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "BeastGrab".into(), frames_left: 2.0, total: 2.0, added: 0, layers: 1, owner: 0, distribute: (true, false), keep: false });
                     }
                 }
             }
@@ -15825,7 +16099,7 @@ impl Game {
         if stage > 2 && first && !self.bloons[j].effects.iter().any(|e| *e.id == *"GalvanizedStun") {
             // (mutatorDurations: the first entry whose bloon id the bloon is, else stunDuration;
             // recording sky_040 rt 304-422, a MOAB stopped 2 s, not 3.)
-            self.damage(j, g[2].round() as i32, kids);
+            self.damage_from(|g| g.mod_proj_hit(p, true), j, g[2].round() as i32, kids);
             // (The duration by what the stun's damage left: recording sky_050 rt 288, a MOAB it
             // pops stays a stopped Ceramic 3 s, stunDuration.)
             let base = bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).map_or_else(|| String::new(), |b| self.defs[b.kind].base_id.clone());
@@ -15846,7 +16120,7 @@ impl Game {
                 self.effect_seq += 1;
                 let f = (secs * 60.0).floor();
                 let seq = self.effect_seq;
-                let e = Effect { overlay: Default::default(), seq, kind: EffectKind::Slow { mult: g[3], glue: 0, bonus: 0.0 }, id: "GalvanizedStun".into(), frames_left: f, total: f, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false };
+                let e = Effect { src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: g[3], glue: 0, bonus: 0.0 }, id: "GalvanizedStun".into(), frames_left: f, total: f, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false };
                 // (Stun puts it on with Mutable.AddMutator, no layer count: the children of a
                 // degrade keep it (recording sky_050 rt 346: the stunned Ceramics' Rainbows stay
                 // put).)
@@ -15925,7 +16199,7 @@ impl Game {
             let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
             let start = self.projectiles.len();
             self.emit_z = 20.0;
-            self.emit_as(by, at, (rot - 90.0) * DEG2RAD, &single, &se.projectile, None, tiers, owner);
+            self.emit_as(&Origin::of(&self.projectiles[p]), by, at, (rot - 90.0) * DEG2RAD, &single, &se.projectile, None, tiers, owner);
             self.emit_z = 0.0;
             // (TryEmit puts the bloon in each one's collidedWith, as LightningRodEmit: recording
             // sky_025 rt 1893, the FrozenRemains passes the Blues of the Ceramic it came from.)
@@ -15982,7 +16256,7 @@ impl Game {
             let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
             let start = self.projectiles.len();
             self.emit_target = Some(id);
-            self.emit(bp, 0.0, &single, &zap, None, tiers, tid);
+            self.emit(&Origin::Tower, bp, 0.0, &single, &zap, None, tiers, tid);
             self.emit_target = None;
             for q in &mut self.projectiles[start..] {
                 q.pos = bp;
@@ -16019,7 +16293,7 @@ impl Game {
         let start = self.projectiles.len();
         self.emit_rot = Some(rot);
         self.emit_z = z;
-        self.emit_as(by, bp, (rot - 90.0) * DEG2RAD, &single, rod, None, tiers, owner);
+        self.emit_as(&Origin::of(&self.projectiles[p]), by, bp, (rot - 90.0) * DEG2RAD, &single, rod, None, tiers, owner);
         self.emit_rot = None;
         self.emit_z = 0.0;
         for q in &mut self.projectiles[start..] {
@@ -16097,7 +16371,7 @@ impl Game {
         let start = self.projectiles.len();
         self.emit_rot = Some(rot);
         self.emit_z = z;
-        self.emit(from, (rot - 90.0) * DEG2RAD, &single, pj, None, tiers, owner);
+        self.emit(&Origin::Tower, from, (rot - 90.0) * DEG2RAD, &single, pj, None, tiers, owner);
         self.emit_rot = None;
         self.emit_z = 0.0;
         let len = (dx * dx + dy * dy).sqrt();
@@ -16184,7 +16458,7 @@ impl Game {
                 // centre]) at +-45.)
                 self.emit_dir_rot = Some(rot);
                 self.emit_z = z;
-                self.emit_as(by, from, dir, em, arrow, None, tiers, owner);
+                self.emit_as(&Origin::of(&self.projectiles[p]), by, from, dir, em, arrow, None, tiers, owner);
                 self.emit_rot = None;
                 self.emit_dir_rot = None;
                 self.emit_z = 0.0;
@@ -16222,7 +16496,7 @@ impl Game {
                         let at = bp;
                         let start = self.projectiles.len();
                         self.emit_rot = Some(rot);
-                        self.emit_as(by, at, (rot - 90.0) * DEG2RAD, &single, vp, None, tiers, owner);
+                        self.emit_as(&Origin::of(&self.projectiles[p]), by, at, (rot - 90.0) * DEG2RAD, &single, vp, None, tiers, owner);
                         self.emit_rot = None;
                         for q in &mut self.projectiles[start..] {
                             // (Not on the bloon it came from nor its children: recording sky_520 rt
@@ -16647,7 +16921,7 @@ impl Game {
             let tally0 = self.damage_tally;
             self.hit_cash = self.hit_cash_for(owner);
             self.hit_tower = Some(if env_flag!("RRBTD6_NO_PETSTAGE") { owner } else { stager });
-            let n = self.damage(i, (dmg + extra).round() as i32, &mut kids);
+            let n = self.damage_from(|g| g.mod_tower_hit(stager, owner, crate::mod_events::ATTACK), i, (dmg + extra).round() as i32, &mut kids);
             self.hit_cash = (1.0, 0.0);
             self.hit_tower = None;
             let self_tally_dealt = self.damage_tally - tally0;
@@ -16688,6 +16962,10 @@ impl Game {
         o.last = now;
         o.left -= 1;
         let (emission, proj, crit, tiers, owner) = (o.emission.clone(), o.proj.clone(), o.crit, o.tiers, o.owner);
+        let (parent, mut origin) = (o.mod_parent, o.origin.clone());
+        if let Origin::Child(slots, _) = &mut origin {
+            *slots = if parent == 0 { None } else { self.projectiles.iter().find(|q| q.uid == parent).and_then(|q| q.mod_data.clone()) };
+        }
         // (A weapon's own over-time emission: along the stored throw.)
         if let Some(a) = o.aimed {
             let from = o.from;
@@ -16696,7 +16974,7 @@ impl Game {
             self.emit_target = a.target;
             self.emit_target_off = a.target_off;
             self.emit_aim = Some(a.aim);
-            self.emit(from, a.dir, &emission, &proj, crit, tiers, owner);
+            self.emit(&origin, from, a.dir, &emission, &proj, crit, tiers, owner);
             self.emit_rot = None;
             self.emit_z = 0.0;
             self.emit_target = None;
@@ -16741,7 +17019,7 @@ impl Game {
             self.emit_z = 2.0;
             self.emit_target = None;
             self.emit_aim = aim;
-            self.emit(at, 0.0, &single, &proj, crit, tiers, owner);
+            self.emit(&origin, at, 0.0, &single, &proj, crit, tiers, owner);
             self.emit_z = 0.0;
             self.emit_aim = None;
             let now = self.sim_elapsed;
@@ -16787,7 +17065,7 @@ impl Game {
         self.emit_target = None;
         self.emit_target_off = [0.0; 2];
         self.emit_aim = None;
-        self.emit(from, (r - 90.0) * DEG2RAD, &emission, &proj, crit, tiers, owner);
+        self.emit(&origin, from, (r - 90.0) * DEG2RAD, &emission, &proj, crit, tiers, owner);
         self.emit_rot = None;
         self.emit_z = 0.0;
     }
@@ -17043,6 +17321,7 @@ impl Game {
         }
         self.towers.push(Tower {
             id,
+            mod_data: None,
             pops: 0,
             damage: 0,
             placed_round: self.round + 1,
@@ -17154,6 +17433,7 @@ impl Game {
             timed_muts: Vec::new(),
             ammo: None,
             xp: 0.0,
+            mod_xp_rate: 1.0,
             deck: None,
             area_on: None,
             hover_target: None,
@@ -17162,6 +17442,7 @@ impl Game {
             redeploying: false,
             items: Vec::new(),
             tier_cap: 5,
+            mod_crosspath: None,
             boosts: Vec::new(),
             biohacked: 0.0,
             paragon: None,
@@ -17944,7 +18225,7 @@ impl Game {
                             let st = &mut self.towers[pi].weapons[w];
                             let (u, bid) = (st.gw_attached.take(), st.gw_latch_bloon.take());
                             if let Some(u) = u {
-                                self.projectiles.retain(|q| q.uid != u);
+                                self.projectiles.retain(End::Removed, |q| q.uid != u);
                             }
                             // (The slow comes off after this frame's moves: h300_max rt 301.)
                             self.late_unlatch.extend(bid);
@@ -18223,7 +18504,7 @@ impl Game {
                         // 2813; corvus_l01 / l02 then have no bloon differences). RRBTD6_NO_SPIRITBODYLATE.
                         let n: u32 = if env_flag!("RRBTD6_NO_SPIRITBODYLATE") { 0 } else { 2 };
                         if n == 0 {
-                            self.projectiles.retain(|pr| !(pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0));
+                            self.projectiles.retain(End::Removed, |pr| !(pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0));
                         } else {
                             let ids: Vec<u64> = self.projectiles.iter().filter(|pr| pr.emitted_by == oid && pr.spec.speed == 0.0 && pr.spec.lifespan >= 9999999.0).map(|pr| pr.uid).collect();
                             self.body_late.extend(ids.into_iter().map(|u| (u, n)));
@@ -18452,7 +18733,7 @@ impl Game {
         for od in &spec.on_destroy {
             let start = self.projectiles.len();
             self.emit_rot = Some(rot);
-            self.emit(pos, (rot - 90.0) * DEG2RAD, &od.emission, &od.projectile, None, tiers, if parent != 0 { parent } else { id });
+            self.emit(&Origin::Tower, pos, (rot - 90.0) * DEG2RAD, &od.emission, &od.projectile, None, tiers, if parent != 0 { parent } else { id });
             self.emit_rot = None;
             for pr in &mut self.projectiles[start..] {
                 if od.use_rot {
@@ -18941,7 +19222,7 @@ impl Game {
         }
     }
 
-    fn ability_ready(&self, t: usize, a: &crate::data::Ability) -> bool {
+    pub(crate) fn ability_ready(&self, t: usize, a: &crate::data::Ability) -> bool {
         // (DoorGunner.DisableTower: a carried tower's abilities are paused.)
         !self.towers[t].redeploying
             && self.hover_ability_ok(t, a)
@@ -19289,6 +19570,44 @@ impl Game {
         }
     }
 
+    /// A player's use of ability `name` (the HUD's): `before_ability` first (Mod API, versus);
+    /// `activate_ability` itself also runs for abilities other abilities set off.
+    pub fn player_ability(&mut self, name: &str) -> bool {
+        if self.mod_before_ability(None, name, None, None) { return false; }
+        self.activate_ability(name)
+    }
+    pub fn player_ability_at(&mut self, name: &str, p: [f32; 2]) -> bool {
+        if self.mod_before_ability(None, name, Some(p), None) { return false; }
+        self.activate_ability_at(name, p)
+    }
+    pub fn player_ability_on(&mut self, name: &str, target: usize) -> bool {
+        if !self.ability_target_valid(name, target) || self.mod_before_ability(None, name, None, Some(target)) { return false; }
+        self.activate_ability_on(name, target)
+    }
+    /// `before_ability` (Mod API, versus) for a player's use of ability `name`: on tower `tower`
+    /// (co-op: the one they chose), else the first that has it ready, as the activation takes;
+    /// nothing when none has. True when a script cancelled it. (The game may still refuse the
+    /// activation after, e.g. a point out of reach.)
+    pub(crate) fn mod_before_ability(&mut self, tower: Option<usize>, name: &str, at: Option<[f32; 2]>, target: Option<usize>) -> bool {
+        if self.mod_runtime.intercepts & crate::mod_runtime::ABILITY == 0 { return false; }
+        let ready = |g: &Game, t: usize| g.tier(t).and_then(|tr| tr.abilities.iter().position(|a| a.name == name)).filter(|&k| {
+            let a = &g.tier(t).unwrap().abilities[k];
+            g.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) <= 0.0 && g.ability_ready(t, a)
+        });
+        let found = match tower { Some(t) => (t < self.towers.len()).then(|| ready(self, t).map(|k| (t, k))).flatten(), None => (0..self.towers.len()).find_map(|t| ready(self, t).map(|k| (t, k))) };
+        let Some((t, index)) = found else { return false };
+        use crate::mod_events::ev;
+        let (rhai, player) = (self.mod_runtime.rhai_listens("before_ability"), self.mod_actor_player(Some(self.towers[t].id)));
+        let mut event = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).n(ev::PLAYER, player as f64).t(ev::ABILITY, name);
+        if let Some(p) = at { event = event.n(ev::X, p[0] as f64).n(ev::Y, p[1] as f64); }
+        let event = event.rhai(rhai, || {
+            let mut event = serde_json::json!({"player": player, "tower": crate::mod_entities::tower(self, t), "ability": name, "index": index});
+            if let Some(p) = at { event["x"] = serde_json::json!(p[0]); event["y"] = serde_json::json!(p[1]); }
+            if let Some(o) = target.filter(|&o| o < self.towers.len()) { event["target"] = serde_json::json!(crate::mod_refs::make(crate::mod_refs::TOWER, self.towers[o].id)); }
+            event
+        });
+        self.mod_intercept("before_ability", crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel
+    }
     pub fn activate_ability(&mut self, name: &str) -> bool {
         for t in 0..self.towers.len() {
             if self.ability_on_tower_plain(t, name) {
@@ -19506,7 +19825,7 @@ impl Game {
         let (tiers, owner, p) = (self.towers[t].tiers, self.towers[t].id, self.towers[t].place_loc);
         let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
         let start = self.projectiles.len();
-        self.emit(p, 0.0, &single, &proj, None, tiers, owner);
+        self.emit(&Origin::Tower, p, 0.0, &single, &proj, None, tiers, owner);
         for pr in &mut self.projectiles[start..] {
             pr.pos = p;
             pr.vel = [0.0; 2];
@@ -19530,7 +19849,13 @@ impl Game {
             self.lives -= a.lives_cost;
         }
         self.use_ability_effects(t, a);
-        if let Some(tag) = &a.custom_tag { if self.mod_runtime.listens("on_ability") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "ability": a.name, "tag": tag}); self.mod_event_payload("on_ability", None, payload); } }
+        if let Some(tag) = &a.custom_tag { if self.mod_runtime.listens("on_ability") {
+            use crate::mod_events::ev;
+            let (rhai, player) = (self.mod_runtime.rhai_listens("on_ability"), self.mod_actor_player(Some(self.towers[t].id)));
+            let payload = crate::mod_events::tower_nested(self, t, crate::mod_runtime::EventData::new()).t(ev::ABILITY, &a.name).t(ev::TAG, tag).n(ev::PLAYER, player as f64)
+                .rhai(rhai, || serde_json::json!({"tower": crate::mod_entities::tower(self, t), "ability": a.name, "tag": tag, "player": player}));
+            self.mod_event_payload("on_ability", None, payload);
+        } }
         // (Activate without a point (the recorder's Activate(true)): the last location.)
         if a.place_at.is_some() {
             self.place_activate(t, a);
@@ -19617,7 +19942,7 @@ impl Game {
                 let (tally0, saved) = (self.damage_tally, self.distribute);
                 self.distribute = (true, true);
                 self.hit_tower = Some(owner);
-                let n = self.damage(j, da.damage, &mut Vec::new());
+                let n = self.damage_from(|g| g.mod_tower_hit(owner, owner, crate::mod_events::ABILITY), j, da.damage, &mut Vec::new());
                 self.hit_tower = None;
                 self.distribute = saved;
                 let dealt = self.damage_tally - tally0;
@@ -19915,7 +20240,7 @@ impl Game {
             if c.act_chance > 0.0 && self.synced_double() < (1.0 - c.act_chance) as f64 {
                 continue;
             }
-            self.emit(pos, face, &c.emission, &c.projectile, None, tiers, id);
+            self.emit(&Origin::Tower, pos, face, &c.emission, &c.projectile, None, tiers, id);
         }
         // FrozenCascade.Activate (VERIFIED-DECOMP @0x180e34270): towersToExplode from
         // FindTowersToAffect (<FindTowersToAffect>d__10.MoveNext @0x180e43870: the tower itself,
@@ -20316,7 +20641,7 @@ impl Game {
             let reach = pr.spec.cash.as_ref().and_then(|c| c.pickup).map(|r| r * 0.25);
             if let Some(r) = reach.filter(|_| pr.moving <= 0.0) {
                 if (pr.pos[0] - p[0]).powi(2) + (pr.pos[1] - p[1]).powi(2) <= r * r {
-                    let pr = self.projectiles.remove(i);
+                    let pr = self.projectiles.remove(i, End::Removed);
                     self.regrow_skin(&pr, None);
                     self.collect_projectile_cash(&pr);
                     self.sound(&pr.spec.pickup_sounds, None);
@@ -20361,7 +20686,7 @@ impl Game {
             pr.collect_frames += 1;
             let d = (cp[0] - pr.pos[0]).dhypot(cp[1] - pr.pos[1]);
             if d < 10.0 || pr.collect_frames >= 120 {
-                let pr = self.projectiles.remove(i);
+                let pr = self.projectiles.remove(i, End::Removed);
                 self.regrow_skin(&pr, None);
                 self.collect_projectile_cash(&pr);
                 self.sound(&pr.spec.pickup_sounds, None);
@@ -20428,7 +20753,7 @@ impl Game {
             let off = [cp[0] - pr.pos[0], cp[1] - pr.pos[1]];
             let d = (off[0] * off[0] + off[1] * off[1]).sqrt();
             if d < z.collect {
-                let pr = self.projectiles.remove(i);
+                let pr = self.projectiles.remove(i, End::Removed);
                 self.regrow_skin(&pr, Some(t));
                 self.collect_projectile_cash(&pr);
                 self.towers[t].cash_earned += pr.value as f32 as f64;
@@ -20657,16 +20982,15 @@ impl Game {
         if next[path] > tw.tier_cap || next[path] > self.challenge_max_tier(tw.def, path) {
             return None;
         }
-        // BTD6 crosspath rule: at most two paths used, at most one above tier 2 (or a content
-        // mod's upgrade rules; Powers Pro towers are the ones whose paths stop at tier 3).
-        let used = next.iter().filter(|&&x| x > 0).count();
-        let high = next.iter().filter(|&&x| x > 2).count();
+        // BTD6 crosspath rule: at most two paths used, at most one above tier 2. A content mod's
+        // upgrade rules replace it (Powers Pro towers are the ones whose paths stop at tier 3);
+        // without those, a mod may set its own for the tower or its definition: `crosspath`.
         let rule = match &self.upgrade_rules {
             Some(rules) if tt.hero.is_none() => {
                 let three_tier = tt.upgrades.iter().map(|u| u.tier + 1).max().is_some_and(|t| t <= 3);
                 rules.allows(&self.tower_defs[tw.def].0, next, three_tier)
             }
-            _ => used <= 2 && high <= 1,
+            _ => self.crosspath(t).allows(next),
         };
         if !rule || !tt.tiers.contains_key(&format!("{}{}{}", next[0], next[1], next[2])) {
             return None;
@@ -20931,8 +21255,11 @@ impl Game {
     /// sacrificed (no refund) for its degree.
     pub fn buy_paragon(&mut self, t: usize, extra: f64) -> bool {
         if self.mod_runtime.intercepts & crate::mod_runtime::UPGRADE!=0 {
-            let event=serde_json::json!({"tower":crate::mod_entities::tower(self,t),"extra":extra,"paragon":true});
-            if self.mod_intercept("before_upgrade",event).cancel{return false;}
+            use crate::mod_events::ev;
+            let (rhai,player)=(self.mod_runtime.rhai_listens("before_upgrade"),self.mod_actor_player(Some(self.towers[t].id)));
+            let event=crate::mod_events::tower_nested(self,t,crate::mod_runtime::EventData::new()).n(ev::PARAGON,1.0).n(ev::PLAYER,player as f64)
+                .rhai(rhai,||serde_json::json!({"tower":crate::mod_entities::tower(self,t),"extra":extra,"paragon":true,"player":player}));
+            if self.mod_intercept("before_upgrade",crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel{return false;}
         }
         {
             let def = self.towers[t].def;
@@ -21058,8 +21385,11 @@ impl Game {
 
     fn upgrade_bought(&mut self, t: usize, path: usize, cost: f64) -> bool {
         if self.mod_runtime.intercepts & crate::mod_runtime::UPGRADE!=0 {
-            let event=serde_json::json!({"tower":crate::mod_entities::tower(self,t),"path":path,"cost":cost,"paragon":false});
-            if self.mod_intercept("before_upgrade",event).cancel{return false;}
+            use crate::mod_events::ev;
+            let (rhai,player)=(self.mod_runtime.rhai_listens("before_upgrade"),self.mod_actor_player(Some(self.towers[t].id)));
+            let event=crate::mod_events::tower_nested(self,t,crate::mod_runtime::EventData::new()).n(ev::PATH,path as f64).n(ev::COST,cost).n(ev::PARAGON,0.0).n(ev::PLAYER,player as f64)
+                .rhai(rhai,||serde_json::json!({"tower":crate::mod_entities::tower(self,t),"path":path,"cost":cost,"paragon":false,"player":player}));
+            if self.mod_intercept("before_upgrade",crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel{return false;}
         }
         // Was a Sun Temple (Some(false)) / True Sun God (Some(true)) before.
         let was_temple = self.tier(t).and_then(|x| x.temple.as_ref()).map(|tp| tp.groups.iter().any(|g| g.two));
@@ -21204,7 +21534,8 @@ impl Game {
                 (!matches!(n.as_str(), "UpgradeEffect" | "UpgradeEffectTier5" | "HeroUpgradeEffect" | "HeroUpgradeEffectLv20")).then_some((o.pos, n))
             })
             .collect();
-        if self.mod_runtime.listens("on_tower_upgraded") { let payload = serde_json::json!({"tower": crate::mod_entities::tower(self, t), "path": path, "cost": cost}); self.mod_event_payload("on_tower_upgraded", None, payload); }
+        let player = self.mod_actor_player(Some(self.towers[t].id));
+        self.mod_note_upgraded(t, path, cost, player);
         for (p, n) in pets {
             self.place_fx.push((p, n, 1.0));
         }
@@ -21557,10 +21888,14 @@ impl Game {
     pub fn sell(&mut self, t: usize) {
         if t>=self.towers.len(){return;}
         if self.mod_runtime.intercepts & crate::mod_runtime::SELL!=0 {
-            let event=crate::mod_entities::tower(self,t);
-            if self.mod_intercept("before_sell",event).cancel{return;}
+            let rhai=self.mod_runtime.rhai_listens("before_sell");
+            let event=crate::mod_events::tower_top(self,t,crate::mod_runtime::EventData::new()).rhai(rhai,||crate::mod_entities::tower(self,t));
+            if self.mod_intercept("before_sell",crate::mod_runtime::Payload::Event(std::borrow::Cow::Owned(event))).cancel{return;}
         }
-        let event=self.mod_runtime.listens("on_tower_sold").then(||crate::mod_entities::tower(self,t));
+        let event=self.mod_runtime.listens("on_tower_sold").then(||{
+            let rhai=self.mod_runtime.rhai_listens("on_tower_sold");
+            crate::mod_events::tower_top(self,t,crate::mod_runtime::EventData::new()).rhai(rhai,||crate::mod_entities::tower(self,t))
+        });
         let count=self.towers.len();
         self.sell_native(t);
         if self.towers.len()!=count{if let Some(event)=event{self.mod_event_payload("on_tower_sold",None,event);}}
@@ -22173,7 +22508,18 @@ impl Game {
         out
     }
 
+    /// The supports' buffs, then (Mod API 2) the tower statuses' multipliers.
     fn compute_buffs_raw(&self) -> Vec<Buff> {
+        let mut v = self.compute_buffs_native();
+        for (b, t) in v.iter_mut().zip(&self.towers) {
+            if t.mod_data.is_some() {
+                b.mod_status = crate::mod_status::tower(&t.mod_data);
+            }
+        }
+        v
+    }
+
+    fn compute_buffs_native(&self) -> Vec<Buff> {
         let trade_empire = self.trade_empire_mutators();
         let flagship = (0..self.towers.len()).filter_map(|t| self.tier(t).and_then(|tr| tr.flagship)).reduce(f32::min);
         (0..self.towers.len())
@@ -22777,7 +23123,8 @@ impl Game {
     pub(crate) fn mod_damage_bloon(&mut self,id:u64,layer:Option<u64>,amount:i32){
         if let Some(i)=self.bloons.iter().position(|b|b.id==id&&layer.is_none_or(|l|l==b.layer)){
             let saved=self.distribute;self.distribute=(true,false);
-            self.damage(i,amount,&mut Vec::new());self.distribute=saved;
+            // (A power: an ability without a tower.)
+            self.damage_from(|_|crate::mod_events::Hit::of(0,crate::mod_events::ABILITY),i,amount,&mut Vec::new());self.distribute=saved;
         }
     }
     /// Bloon.Damage. (A bloon in a Gyrfalcon's claws has blockSpawnChildrenCount: of what it pops
@@ -23045,11 +23392,23 @@ impl Game {
 
     fn damage_inner(&mut self, i: usize, mut dmg: i32, out_children: &mut Vec<u64>) -> u64 {
         #[cfg(test)] let _damage_timer=(self.pop_depth==0).then(||sim_profile::Timer::new(0));
-        if self.pop_depth==0&&self.mod_runtime.intercepts & crate::mod_runtime::DAMAGE!=0 {
-            let event=serde_json::json!({"bloon":crate::mod_entities::bloon(self,i),"damage":dmg});
-            let decision=self.mod_intercept("before_damage",event);
-            if decision.cancel{return 0;}
-            if let Some(damage)=decision.damage{dmg=damage.round() as i32;if dmg==0{return 0;}}
+        // (Mod API 2: a status's damage taken modifiers, before scripts see the hit.)
+        let status_only=dmg==0;
+        if self.pop_depth==0&&dmg>0&&self.bloons[i].mod_data.is_some() {
+            if let Some((add,mult))=crate::mod_status::taken(&self.bloons[i].mod_data) {
+                dmg=((dmg as f64+add)*mult).round().clamp(0.0,1e9) as i32;
+            }
+        }
+        if self.pop_depth==0&&(self.mod_runtime.intercepts & crate::mod_runtime::DAMAGE!=0||self.mod_runtime.notify & crate::mod_events::ON_HIT!=0) {
+            // (api 2's `on_hit` after `before_damage`, cancelled or not.)
+            let mut cancel=false;
+            if self.mod_runtime.intercepts & crate::mod_runtime::DAMAGE!=0 {
+                let decision=self.mod_intercept("before_damage",crate::mod_runtime::Payload::Damage{bloon:i,damage:dmg});
+                cancel=decision.cancel;
+                if let Some(damage)=decision.damage.filter(|_|!cancel){dmg=damage.round() as i32;cancel=dmg==0;}
+            }
+            self.mod_on_hit(i,if cancel{0}else{dmg},status_only);
+            if cancel{return 0;}
         }
         // (PsiBloonMutator.Mutate sets BloonModel.isInvulnerable: no damage while held.)
         if self.pop_depth == 0 && self.bloons[i].psi.is_some() {
@@ -23116,6 +23475,7 @@ impl Game {
         let parent_ign = (b.ign_added, b.ign_checked.clone());
         let parent_mod_hold = b.mod_hold;
         let parent_mod_tags: Option<Box<Vec<(String, u64, bool)>>> = b.mod_tags.as_deref().and_then(|v| { let kept: Vec<_> = v.iter().filter(|(_, _, inh)| *inh).cloned().collect(); (!kept.is_empty()).then(|| Box::new(kept)) });
+        let parent_mod_data = b.mod_data.clone();
         let parent_cell_kind = b.cell_kind;
         let parent_cell_dist = b.cell_dist;
         let parent_processed = b.processed;
@@ -23236,7 +23596,7 @@ impl Game {
         // Glued MOAB's tick pops it and the splat is out that frame).
         if (self.phase == 0 && self.grid_on) || self.pop_after_move {
             for (pos, proj, emission, owner, rot, layer, z) in pop_emits {
-                self.emit_pop(pos, &proj, &emission, owner, rot, layer, z);
+                self.emit_pop(&Origin::Tower, pos, &proj, &emission, owner, rot, layer, z);
             }
         } else {
             self.pop_emits.extend(pop_emits);
@@ -23364,7 +23724,7 @@ impl Game {
             let tiers = self.towers.iter().find(|t| t.id == owner).map_or([0; 3], |t| t.tiers);
             let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
             let start = self.projectiles.len();
-            self.emit(pp0, 0.0, &single, &proj, None, tiers, owner);
+            self.emit(&Origin::Tower, pp0, 0.0, &single, &proj, None, tiers, owner);
             // (Its bloon in the blast's collidedWith, as for the timed splash: the children are in
             // its lineage; recording combo7_ninja_paragon rt 331, the explosion off a popped Zomg
             // passes its four Bfbs, pierce unspent.)
@@ -23425,14 +23785,14 @@ impl Game {
             for (pos, proj, emission, owner) in destroy {
                 let tiers = self.towers.iter().find(|t| t.id == owner).map_or([0; 3], |t| t.tiers);
                 self.emit_z = bz;
-                self.emit(pos, 0.0, &emission, &proj, None, tiers, owner);
+                self.emit(&Origin::Tower, pos, 0.0, &emission, &proj, None, tiers, owner);
                 self.emit_z = 0.0;
             }
         }
         // SpawnChildren.CreatedChildren (VERIFIED-DISASM @0x1027440): the first child is the
         // parent itself (it moves on, at its new speed); child k sits k x min(26.7 / count, 8.6)
         // behind (not below 0) and, being new, waits for the next frame to move.
-        let pop_parent = PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_mod_hold, parent_mod_tags, parent_id, parent_held, parent_squeeze, parent_scrap, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow };
+        let pop_parent = PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_mod_hold, parent_mod_tags, parent_mod_data, parent_id, parent_held, parent_squeeze, parent_scrap, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow };
         popped += self.spawn_children(pop_parent, out_children);
         self.pop_depth -= 1;
         if top {
@@ -23561,7 +23921,7 @@ impl Game {
             self.distribute = distribute;
             self.hit_cash = self.hit_cash_for(owner);
             self.hit_tower = Some(owner);
-            let n = self.damage(j, damage.round() as i32, out_children);
+            let n = self.damage_from(|g| g.mod_tower_hit(owner, owner, crate::mod_events::DOT), j, damage.round() as i32, out_children);
             (self.hit_cash, self.hit_tower) = hit_ctx;
             self.distribute = saved;
             let dealt = self.damage_tally - tally0;
@@ -23580,7 +23940,7 @@ impl Game {
     /// the hit has left (`damage`), or popped through without being made (`pop_virtual`).
     #[allow(unused_variables)]
     fn spawn_children(&mut self, p: PopParent, out_children: &mut Vec<u64>) -> u64 {
-        let PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_mod_hold, parent_mod_tags, parent_id, parent_held, parent_squeeze, parent_scrap, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow } = p;
+        let PopParent { kind, n_kids, start_dist, moved, mult, parent_tm, parent_fresh, parent_obj, path, parent_round, parent_lowest, parent_rot, parent_regrown, parent_ign, parent_mod_hold, parent_mod_tags, parent_mod_data, parent_id, parent_held, parent_squeeze, parent_scrap, parent_haunt, lineage, parent_galv, parent_galv_chain, parent_galv_zone, parent_chill, parent_grave, parent_wl, parent_seg, parent_at, pp0, parent_prev, parent_hold, parent_order, parent_born, parent_cseq, parent_wind, parent_wind_new, parent_wind_seg, parent_wind_direct, parent_wind_since, parent_wind_model, parent_wind_seq, parent_height, src_is_copy, parent_place, inherited, parent_tick, parent_unplaced, parent_z, dist, decamo, base, parent_colors, regrow, ceiling, parent_grow, parent_cell, parent_processed, parent_cell_kind, parent_cell_dist, parent_next, i, overflow } = p;
         let mut popped = 0u64;
         let spacing = (26.7f32 / n_kids.dmax(1) as f32).dmin(8.6);
         for n in 0..n_kids {
@@ -23611,8 +23971,7 @@ impl Game {
                 self.ghost_cell = None;
                 // spawn_at: the counters, the factory object, the model's rotation; its index,
                 // path list and grid entries would go again with it.
-                let fresh_id = self.next_id;
-                self.next_id += 1;
+                let fresh_id = self.bloon_id(if first { Birth::FirstChild } else { Birth::New });
                 let tr = &self.tracks[path as usize];
                 let (pos1, prev0) = (tr.bloon_pos(d1), tr.bloon_pos(d0));
                 let tm1 = if first { parent_tm } else { tr.speed_mult(d1) };
@@ -23737,6 +24096,7 @@ impl Game {
                     parent_ign: if first { parent_ign.clone() } else { (false, Vec::new()) },
                     parent_mod_hold: if first { parent_mod_hold } else { None },
                     parent_mod_tags: parent_mod_tags.clone(),
+                    parent_mod_data: parent_mod_data.clone(),
                     parent_id: vid,
                     parent_held: vheld,
                     parent_squeeze,
@@ -23796,7 +24156,7 @@ impl Game {
                 self.spawn_parent_obj = Some(parent_obj);
             }
             self.ghost_cell = None;
-            let mut id = self.spawn_at(c, d1, path);
+            let mut id = self.spawn_at(c, d1, path, if n == 0 { Birth::FirstChild } else { Birth::New });
             let ch_at = self.bloons.len() as u32 - 1;
             if let Some(ch) = self.bloons.last_mut() {
                 ch.spawn_round = parent_round;
@@ -23813,7 +24173,7 @@ impl Game {
                 // (IgnoreDmgImmunity is a behaviour of the bloon object: the first child keeps its
                 // addedMutator and checkedProjectiles; new children start without.)
                 if n == 0 {
-                    (ch.ign_added, ch.ign_checked) = parent_ign.clone(); ch.mod_hold = parent_mod_hold; } if parent_mod_tags.is_some() { ch.mod_tags = parent_mod_tags.clone();
+                    (ch.ign_added, ch.ign_checked) = parent_ign.clone(); ch.mod_hold = parent_mod_hold; } if parent_mod_data.is_some() { ch.mod_data = parent_mod_data.clone(); let bits = crate::mod_refs::bloon_bits_of(ch, &self.defs[ch.kind]); crate::mod_status::inherit(&mut ch.mod_data, bits); } if parent_mod_tags.is_some() { ch.mod_tags = parent_mod_tags.clone();
                 }
                 // The first child is the parent object: projectiles that hit it already, and
                 // throws locked onto it, still know it.
@@ -24182,7 +24542,9 @@ impl Game {
                         // make [Middle, Close, Far], copied to a child as [Close, Far, Middle];
                         // recording druid_050 rt 154, the MOAB's Ceramics tick Close then Far.)
                         let at = mutator_slot(&self.bloons[i].effects);
+                        let src = self.mod_effect_source(owner);
                         self.bloons[i].effects.insert(at, Effect {
+                            src,
                             overlay: Default::default(),
                             seq,
                             kind: EffectKind::Dot { damage: z.damage, interval: z.interval * FPS, tick: -999999999.0, immune: z.immune, mods: mods.clone(), start: None },
@@ -24305,6 +24667,11 @@ impl Game {
                 }
                 _ => to,
             };
+            // (Mod API 2: `on_bloon_layer` for a regrowth, which keeps the bloon's layerId.)
+            if self.mod_runtime.notify & crate::mod_events::BLOON_EVENTS != 0 {
+                self.mod_note_removed(i, crate::mod_events::REMOVED);
+            }
+            let b = &mut self.bloons[i];
             b.kind = to;
             b.hp = self.defs[to].max_health;
             b.grow_fresh = true;
@@ -24579,6 +24946,10 @@ impl Game {
             if let Some(b) = self.buffs.get(t) {
                 b.brew_up.iter().map(|x| x.to_bits()).collect::<Vec<_>>().hash(&mut h);
                 b.range_m.to_bits().hash(&mut h);
+                // (Mod API 2: a tower status's multipliers, only when there is one.)
+                if let Some(ms) = b.mod_status {
+                    ms.map(f32::to_bits).hash(&mut h);
+                }
                 // (An acid brew's mutator is a model change too: recording combo7_lotus rt 861,
                 // the Caltrops' 14 points reshuffled the frame after its last shot.)
                 (b.acid, b.tag_mods.len()).hash(&mut h);
@@ -25071,7 +25442,7 @@ impl Game {
             let at = self.projectiles[p].pos;
             let (tiers, start) = (self.towers[t].tiers, self.projectiles.len());
             self.emit_target = Some(id);
-            self.emit_as(by, at, 0.0, &gw.emission, &follow, None, tiers, owner);
+            self.emit_as(&Origin::of(&self.projectiles[p]), by, at, 0.0, &gw.emission, &follow, None, tiers, owner);
             self.emit_target = None;
             if self.projectiles.len() > start {
                 let uid = self.projectiles[start].uid;
@@ -25124,7 +25495,7 @@ impl Game {
         let secs = gw.post_drag_frames as f32 * (1.0 / 60.0f32) + f;
         let until = (secs / (1.0 / 60.0f32)) as i64 + self.sim_elapsed as i64;
         // thrashingProjectileRateFrames = (int)(Tower.GetTotalRateModifier x the model's).
-        let rate_mod = self.buffs.get(t).map_or(1.0, |bf| bf.brew_up.iter().fold(bf.rate_mult, |m, x| m - m * x)) * self.model_rate_mod(t);
+        let rate_mod = self.buffs.get(t).map_or(1.0, |bf| bf.brew_up.iter().fold(bf.status_rate(bf.rate_mult), |m, x| m - m * x)) * self.model_rate_mod(t);
         let thrash_rate = (rate_mod * gw.thrash_frames as f32) as i64;
         if let Some(st) = self.towers[t].weapons.get_mut(wi) {
             st.gw_effect = true;
@@ -25136,7 +25507,7 @@ impl Game {
         let (tally0, saved) = (self.damage_tally, self.distribute);
         self.distribute = (true, true);
         self.hit_tower = Some(owner);
-        let n = self.damage(i, total, &mut Vec::new());
+        let n = self.damage_from(|g| g.mod_tower_hit(pet, owner, crate::mod_events::ATTACK), i, total, &mut Vec::new());
         self.hit_tower = None;
         self.distribute = saved;
         let dealt = self.damage_tally - tally0;
@@ -25183,7 +25554,7 @@ impl Game {
         self.projectiles[p].target = Some(id);
         let now = self.sim_elapsed;
         let b = &mut self.bloons[i];
-        b.effects.push(Effect { overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: latch.speed, glue: 0, bonus: 0.0 }, id: "LatchToBloon".into(), frames_left: 999_999_999.0, total: 999_999_999.0, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
+        b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: latch.speed, glue: 0, bonus: 0.0 }, id: "LatchToBloon".into(), frames_left: 999_999_999.0, total: 999_999_999.0, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
     }
 
     /// LatchToBloon.Process (VERIFIED-DECOMP @0x180cc7200), each latched projectile, after the
@@ -25215,7 +25586,7 @@ impl Game {
                     k += 1;
                 }
                 None => {
-                    self.projectiles.remove(k);
+                    self.projectiles.remove(k, End::Removed);
                 }
             }
         }
@@ -25284,7 +25655,7 @@ impl Game {
             if !self.gw_effects[k].exited && now - e.last_thrash >= e.thrash_rate {
                 if let Some(proj) = e.spec.thrash.clone() {
                     let tiers = self.towers[t].tiers;
-                    self.emit(pos, 0.0, &e.spec.emission, &proj, None, tiers, e.credit);
+                    self.emit(&Origin::Tower, pos, 0.0, &e.spec.emission, &proj, None, tiers, e.credit);
                 }
                 self.gw_effects[k].last_thrash = now;
             }
@@ -25430,7 +25801,7 @@ impl Game {
             let at = [tp[0] + ox, tp[1] - (oy - ez / TAN60)];
             let (tiers, owner) = (self.towers[t].tiers, self.towers[t].id);
             let start = self.projectiles.len();
-            self.emit(at, 0.0, &single, &proj, None, tiers, owner);
+            self.emit(&Origin::Tower, at, 0.0, &single, &proj, None, tiers, owner);
             // (Launch's ejectEffect at the launch point: display only.)
             if let Some((fx, k)) = self.tier(t).and_then(|tr| tr.preempt_fx.clone()) {
                 self.place_fx.push((at, fx, k));
@@ -25492,7 +25863,7 @@ impl Game {
             let at = [tp[0] + ox, tp[1] - (oy - ez / TAN60)];
             let (tiers, owner) = (self.towers[t].tiers, self.towers[t].id);
             let start = self.projectiles.len();
-            self.emit(at, 0.0, &fs.emission, &fs.projectile, None, tiers, owner);
+            self.emit(&Origin::Tower, at, 0.0, &fs.emission, &fs.projectile, None, tiers, owner);
             let obj = bloon_idx(&self.bloons, &self.bidx, target).map(|j| &self.bloons[j]).map(|b| b.obj);
             for pr in &mut self.projectiles[start..] {
                 pr.target = Some(target);
@@ -25580,7 +25951,7 @@ impl Game {
                     let (tiers, owner) = (self.towers[t].tiers, self.towers[t].id);
                     for proj in std::iter::once(&st.spec.projectile).chain(st.spec.dot.iter()) {
                         let start = self.projectiles.len();
-                        self.emit(st.at, 0.0, &single, proj, None, tiers, owner);
+                        self.emit(&Origin::Tower, st.at, 0.0, &single, proj, None, tiers, owner);
                         for pr in &mut self.projectiles[start..] {
                             pr.pos = st.at;
                             pr.vel = [0.0; 2];
@@ -25750,7 +26121,7 @@ impl Game {
     fn charge_base_projectiles(&mut self, t: usize) {
         let Some(st) = self.towers[t].charge.as_mut() else { return };
         let old = std::mem::take(&mut st.projs);
-        self.projectiles.retain(|p| !old.contains(&p.uid));
+        self.projectiles.retain(End::Removed, |p| !old.contains(&p.uid));
         for k in 0..self.tracks.len() {
             if let Some(leak) = self.track_ends.get(k).and_then(|e| e.1) {
                 self.charge_projectile(t, k, leak);
@@ -25770,7 +26141,7 @@ impl Game {
         let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
         let p0 = self.tracks[k].pos(d);
         let start = self.projectiles.len();
-        self.emit(p0, 0.0, &single, &proj, None, tiers, owner);
+        self.emit(&Origin::Tower, p0, 0.0, &single, &proj, None, tiers, owner);
         let mut made = Vec::new();
         for pr in &mut self.projectiles[start..] {
             pr.pos = p0;
@@ -25814,7 +26185,7 @@ impl Game {
     /// the last: the game's own off-by-one) picks one, which is taken out, and the projectile is
     /// emitted at its point (recording map_lotusisland_sub_paragon_040_r40 rt 1643: the Navarch's
     /// five Fallouts from its Aftershock). STAND-IN: useRotation (false here) isn't applied.
-    fn track_expire_emit(&mut self, at: [f32; 2], te: &crate::data::TrackExpire, tiers: [u8; 3], owner: u64) {
+    fn track_expire_emit(&mut self, origin: &Origin, at: [f32; 2], te: &crate::data::TrackExpire, tiers: [u8; 3], owner: u64) {
         let r2 = te.range * te.range;
         let mut segs: Vec<[f32; 2]> = Vec::new();
         for (pi, sg) in self.track_segs.iter().enumerate() {
@@ -25833,7 +26204,7 @@ impl Game {
             let k = (self.synced_double() * hi as f64) as usize;
             let q = segs.remove(k);
             let start = self.projectiles.len();
-            self.emit(q, 0.0, &te.emission, &te.projectile, None, tiers, owner);
+            self.emit(origin, q, 0.0, &te.emission, &te.projectile, None, tiers, owner);
             for pr in &mut self.projectiles[start..] {
                 pr.pos = q;
                 pr.prev = q;
@@ -25982,7 +26353,7 @@ impl Game {
         let tiers = self.towers.iter().find(|t| t.id == owner).map_or([0; 3], |t| t.tiers);
         let saved = self.emit_z;
         self.emit_z = z;
-        self.emit(at, 0.0, &hs.emission, &hs.explosion, None, tiers, owner);
+        self.emit(&Origin::Tower, at, 0.0, &hs.emission, &hs.explosion, None, tiers, owner);
         self.emit_z = saved;
         self.corvus_haunt_mana = -1;
     }
@@ -26812,7 +27183,7 @@ impl Game {
                         st.empty_chk = (clock - 1, st.burst_left != b.count && st.ready(clock - 1));
                     }
                 }
-                let br = buff.rate_mult * start_mult;
+                let br = buff.status_rate(buff.rate_mult * start_mult);
                 // (And so is an upgrade: recording dart_upgrades_r30, Quick Shots bought at 600
                 // throws on 601, 48 frames after the last.)
                 // LifeBasedAttackSpeed.GetRate (VERIFIED-DISASM @0x180c7bfb0): rate / (baseRateIncrease
@@ -27309,11 +27680,17 @@ impl Game {
                     Some(_) => 250.0,
                     None => self.stand_z(pos),
                 };
+                // (Mod API, versus: the bloons a script's `before_fire` skipped for this tower; empty
+                // without one.)
+                let mod_skip: Vec<u64> = if self.mod_skips.is_empty() { Vec::new() } else { self.mod_skips.get(&self.towers[t].id).cloned().unwrap_or_default() };
                 for &bi in &order {
                     let b = &self.bloons[bi];
                     // Path.Process (VERIFIED-DISASM @0xf6fe60) files on its segments only the bloons
                     // with offTrackCount 0; the wind's are taken after them (below).
                     if b.off_track() {
+                        continue;
+                    }
+                    if !mod_skip.is_empty() && mod_skip.contains(&b.id) {
                         continue;
                     }
                     // Bloon.isNonTargetable (Targetting.GetTargets skips it): on a stretch of
@@ -28213,7 +28590,7 @@ impl Game {
                 for weapon in &attack.weapons {
                     if std::mem::take(&mut brew_dropped) {
                         let nb = &self.compute_buffs_raw()[t];
-                        brew_rate = Some((nb.rate_mult * start_mult, nb.brew_up.clone()));
+                        brew_rate = Some((nb.status_rate(nb.rate_mult * start_mult), nb.brew_up.clone()));
                     }
                     if let Some((br, bu)) = brew_rate.as_ref() {
                         if let Some(st) = self.towers[t].weapons.get_mut(wi) {
@@ -28329,7 +28706,7 @@ impl Game {
                         if weapon.limit_destroyed && !env_flag!("RRBTD6_NO_LIMITDESTROY") {
                             if out >= n as usize {
                                 let drop: Vec<u64> = self.projectiles.iter().filter(|pr| (pr.owner == id || pr.emitted_by == id) && pr.spec.pid == weapon.limit_id).map(|pr| pr.uid).take(out + 1 - n as usize).collect();
-                                self.projectiles.retain(|pr| !drop.contains(&pr.uid));
+                                self.projectiles.retain(End::Removed, |pr| !drop.contains(&pr.uid));
                             }
                             return false;
                         }
@@ -29788,9 +30165,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 // ejectZ / tan 60 below the tower.)
                                 self.emit_z = ez + self.shot_base_z(t, weapon.from_air);
                                 self.emit_target = (target_id != 0).then_some(target_id);
+                                self.mod_fire_from = Some((t, w)); self.mod_retarget = None;
                                 self.emit_target_off = self.towers[t].weapons[w].aim_off;
                                 self.emit_aim = Some(target);
-                                self.emit(from, dir, emission, &spec, crit, tiers, owner);
+                                self.emit(&Origin::Tower, from, dir, emission, &spec, crit, tiers, owner);
                                 // EjectEffectModel: the muzzle effect at the eject point (visual).
                                 // (LinkDisplayScaleToTowerRangeModel: at range / displayRadius where
                                 // the tier links it: Mermonkey x-x-3's trance ground ring.)
@@ -29818,10 +30196,11 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     // when its _name equals the linked model's (BaseProjectile here). Recordings 58.2
                                     // ice_050/052/250, _complex/ability_ice_050, late_ice_050_r98: the pulse freezes
                                     // bloons 50-73 away; the Dec 2 (older build) ones had it in the blast's range.)
-                                    self.emit(from, dir, &single, sec, None, tiers, owner);
+                                    self.emit(&Origin::Tower, from, dir, &single, sec, None, tiers, owner);
                                 }
                                 self.emit_z = 0.0;
                                 self.emit_target = None;
+                                self.mod_fire_from = None;
                                 self.emit_target_off = [0.0; 2];
                                 self.emit_aim = None;
                             } else {
@@ -29878,8 +30257,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 let disp = !weapon.disp_rot && emission.kind == "Parallel" && !body_turns && attack.weapons.iter().any(|w| w.disp_rot);
                                 self.emit_rot = if disp { Some(self.towers[t].game_rot.unwrap_or(0.0)) } else { grot };
                                 self.emit_weapon = Some(w);
+                                // (Mod API 2: an ability's ActivateAttack weapons are its attacks.)
+                                let weapon_origin = if ai >= tier.attacks.len() { Origin::Ability } else { Origin::Tower };
+                                self.mod_cause = if ai >= tier.attacks.len() { crate::mod_events::ABILITY } else { crate::mod_events::ATTACK };
                                 self.emit_z = if self.towers[t].weapons[w].empty_throw { 20.0 } else { ez + self.shot_base_z(t, weapon.from_air) };
                                 self.emit_target = (target_id != 0).then_some(target_id);
+                                self.mod_fire_from = Some((t, w)); self.mod_retarget = None;
                                 self.emit_target_off = self.towers[t].weapons[w].aim_off;
                                 self.emit_aim = Some(target);
                                 let mut s0 = self.projectiles.len();
@@ -29907,6 +30290,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         from,
                                         supply: bf.supply.clone(),
                                         aimed: None,
+                                        mod_parent: 0,
+                                        origin: weapon_origin.clone(),
                                     });
                                     self.over_time_step(t, wi);
                                     // (What EmissionOverTime.Process makes isn't the weapon's
@@ -29942,6 +30327,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         owner,
                                         from,
                                         supply: Vec::new(),
+                                        mod_parent: 0,
+                                        origin: weapon_origin.clone(),
                                         aimed: Some(StoredAim {
                                             dir,
                                             rot: self.emit_rot,
@@ -29972,7 +30359,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     } else {
                                         from
                                     };
-                                    self.emit(from, dir, emission, changed.as_ref().unwrap_or(proj), crit, tiers, owner);
+                                    self.emit(&weapon_origin, from, dir, emission, changed.as_ref().unwrap_or(proj), crit, tiers, owner);
                                     // SwapProjectile.ProjectilesCreated with emitBoth (Flight Boost's): the other
                                     // projectile through the weapon's emission from its own eject
                                     // (GetEmitPositionForProjectile: turned by the AirUnit's rotation, display
@@ -29987,13 +30374,13 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         let saved_z = self.emit_z;
                                         self.emit_z = bz + self.shot_base_z(t, weapon.from_air);
                                         let sb0 = self.projectiles.len();
-                                        self.emit(fb, dir, emission, &sb.proj, crit, tiers, owner);
+                                        self.emit(&weapon_origin, fb, dir, emission, &sb.proj, crit, tiers, owner);
                                         self.emit_z = saved_z;
                                         // (DuplicateProjectilePerEmit sees B twice: from Swap's own ProjectilesCreated call and
                                         // from the weapon's, B's list put first; recording rosalia_l10_r40 rt 691, the
                                         // fifth boosted grenade the one tripled.)
-                                        self.dup_per_emit(t, w, weapon.dup_emit.as_ref(), emission, sb0, tiers, owner);
-                                        self.dup_per_emit(t, w, weapon.dup_emit.as_ref(), emission, sb0, tiers, owner);
+                                        self.dup_per_emit(&weapon_origin, t, w, weapon.dup_emit.as_ref(), emission, sb0, tiers, owner);
+                                        self.dup_per_emit(&weapon_origin, t, w, weapon.dup_emit.as_ref(), emission, sb0, tiers, owner);
                                     }
                                 }
                                 if let (true, Some(g)) = (disp, grot) {
@@ -30096,19 +30483,23 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 }
                                 self.emit_rot = None;
                                 self.emit_weapon = None;
+                                self.mod_cause = crate::mod_events::ATTACK;
                                 self.emit_z = 0.0;
                                 self.emit_target = None;
+                                self.mod_fire_from = None;
                                 self.emit_target_off = [0.0; 2];
                                 self.emit_aim = None;
                                 // MultiEmissionModel: its secondary projectile from the tower too.
                                 if let Some(sec) = &emission.secondary {
                                     let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
-                                    self.emit(pos, dir, &single, sec, None, tiers, owner);
+                                    self.emit(&Origin::Tower, pos, dir, &single, sec, None, tiers, owner);
                                 }
                                 if ambient {
                                     self.bursts.truncate(bursts);
                                 }
                             }
+                            // (Mod API, versus: `before_fire`'s `target` aimed the shots at another bloon.)
+                            let (target_id, aim_off) = match self.mod_retarget.take() { Some(id) => (id, [0.0f32; 2]), None => (target_id, aim_off) };
                             let aim_cache = self.bloons.iter().find(|b| b.id == target_id && target_id != 0).map(|b| [b.pos[0] + aim_off[0], b.pos[1] + aim_off[1]]);
                             for pr in &mut self.projectiles[start..] {
                                 pr.aim = (target_id != 0).then_some(target_id);
@@ -30223,7 +30614,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // TheBlazingSun.ProjectilesCreated (VERIFIED-DECOMP @0x180c961a0): see `blazing_created`.
                             if weapon.blazing_sun.is_some() {
                                 let wc = weapon.clone();
-                                self.blazing_created(t, w, &wc, target_id, owner, tiers);
+                                self.blazing_created(&Origin::Tower, t, w, &wc, target_id, owner, tiers);
                             }
                             // HYPOTHESIS P-INSTANTDOUBLE: a missed-frame extra shot isn't in this frame's
                             // InstantDamageEmission.Process; it hits in the next collision pass
@@ -30311,12 +30702,14 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     self.emit_rot = grot;
                                     self.emit_z = ez + self.shot_base_z(t, weapon.from_air);
                                 self.emit_target = (target_id != 0).then_some(target_id);
+                                self.mod_fire_from = Some((t, w)); self.mod_retarget = None;
                                 self.emit_target_off = self.towers[t].weapons[w].aim_off;
                                 self.emit_aim = Some(target);
-                                    self.emit(from, dir, emission, proj, crit, tiers, owner);
+                                    self.emit(&Origin::Tower, from, dir, emission, proj, crit, tiers, owner);
                                     self.emit_rot = None;
                                     self.emit_z = 0.0;
                                     self.emit_target = None;
+                                    self.mod_fire_from = None;
                                     self.emit_aim = None;
                                     if proj.instant || emission.kind == "AtTarget" || emission.kind == "InstantDamage" {
                                         for pr in &mut self.projectiles[s0..] {
@@ -30333,7 +30726,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // mk_up/bucc_paragon_mk rt 181: Grapple1 hooks MOAB 501, gone at 185, 381 cash).
                             // RRBTD6_NO_GRAPPLEHOOK.
                             if let Some(g) = attack.grapple.as_ref().filter(|_| !env_flag!("RRBTD6_NO_GRAPPLEHOOK")) {
-                                self.projectiles.truncate(start);
+                                self.projectiles.truncate(start, End::Removed);
                                 if target_id != 0 {
                                     let owner_id = self.towers[t].id;
                                     self.hooks.push(Hook { owner: owner_id, target: target_id, pos: from, z: ez, start: from, back: false, mult: g.mult, add: g.add, increase: g.increase, give_cash: false, fresh: !env_flag!("RRBTD6_NO_GRAPPLEFRESH"), fx: g.hit_fx.clone() });
@@ -30612,7 +31005,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         let (tiers_now, owner_now) = (self.towers[t].tiers, self.towers[t].id);
                                         let s0 = self.projectiles.len();
                                         self.emit_rot = Some(rot);
-                                        self.emit(bp, gd[1].datan2(gd[0]), &single, &ip, None, tiers_now, owner_now);
+                                        self.emit(&Origin::Tower, bp, gd[1].datan2(gd[0]), &single, &ip, None, tiers_now, owner_now);
                                         self.emit_rot = None;
                                         for pr in &mut self.projectiles[s0..] {
                                             pr.pos = bp;
@@ -30657,7 +31050,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     let s0 = self.projectiles.len();
                                     self.emit_rot = Some(rot);
                                     let (tiers_now, owner_now) = (self.towers[t].tiers, self.towers[t].id);
-                                    self.emit(end, gd[1].datan2(gd[0]), &single, &ep, None, tiers_now, owner_now);
+                                    self.emit(&Origin::Tower, end, gd[1].datan2(gd[0]), &single, &ep, None, tiers_now, owner_now);
                                     self.emit_rot = None;
                                     for pr in &mut self.projectiles[s0..] {
                                         pr.pos = end;
@@ -30902,7 +31295,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     let (tiers, owner) = (self.towers[t].tiers, self.towers[t].id);
                                     let b0 = self.projectiles.len();
                                     self.emit_z = if bf.tower_pos { self.tower_height(t) } else { self.projectiles[start].z };
-                                    self.emit(at, 0.0, &bf.emission, &bf.projectile, None, tiers, owner);
+                                    self.emit(&Origin::Tower, at, 0.0, &bf.emission, &bf.projectile, None, tiers, owner);
                                     self.emit_z = 0.0;
                                     for pr in &mut self.projectiles[b0..] {
                                         pr.pos = at;
@@ -30958,7 +31351,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 let st = &self.towers[t].weapons[w];
                                 let alive = st.upg_active.is_some_and(|u| self.projectiles.iter().any(|q| q.uid == u));
                                 if alive {
-                                    self.projectiles.truncate(start);
+                                    self.projectiles.truncate(start, End::Removed);
                                 } else {
                                     let count = st.upg_count as usize;
                                     self.towers[t].weapons[w].upg_active = Some(self.projectiles[start].uid);
@@ -31079,13 +31472,13 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     let sorted = self.projectiles[release_mark..].windows(2).all(|w| key(&w[0]) <= key(&w[1]));
                     if !sorted {
                         let ids: Vec<(u64, u64)> = self.projectiles[release_mark..].iter().map(|pr| (pr.uid, pr.cseq)).collect();
-                        let mut tail: Vec<Projectile> = self.projectiles.drain(release_mark..).collect();
+                        // (In place: a reorder, not a removal. The sort is stable, as Vec's.)
+                        let tail = &mut self.projectiles[release_mark..];
                         tail.sort_by_key(|pr| key(pr));
                         for (pr, (u, c)) in tail.iter_mut().zip(ids) {
                             pr.uid = u;
                             pr.cseq = c;
                         }
-                        self.projectiles.extend(tail);
                     }
                 }
             }
@@ -31847,101 +32240,114 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // Path (1)'s 798.19 leave that frame; others go at 798.19 + their radius).
         let at_leak = self.track_exit.get(b.path as usize).is_none_or(|e| e.0.is_empty()) && leak_at.is_some_and(|l| b.dist == l);
         if leak_at.is_some_and(|l| b.dist - self.defs[b.kind].radius >= l) || b.dist >= tr.length() || at_leak {
-            // Ability.OnPreLivesLost (VERIFIED-DISASM @0x180dfa8e0): an activateOnPreLeak ability goes
-            // off first (Bomb Blitz's Bomb Storm); if that destroys the bloon, it doesn't leak
-            // (recording bomb_005: 52 Blacks popped at 1190, cash + 572). HYPOTHESIS P-PRELEAKLOOP:
-            // the movement loop carries on from this index.
-            let leak_id = self.bloons[i].id;
-            if self.leak_immune <= 0.0 && self.pre_leak_abilities() && !bloon_idx(&self.bloons, &self.bidx, leak_id).is_some() {
-                return true;
-            }
-            let now = self.sim_elapsed;
-            self.leaked_now.retain(|x| x.2 == now);
-            self.leaked_now.push((leak_id, self.bloons[i].prev, now, self.bloons[i].born, self.bloons[i].cseq));
-            self.leaked_snap.retain(|x| x.0 == now);
-            self.leaked_snap.push((now, self.bloons[i].clone()));
-            // VigilanteTowerBehavior.GetModifiedLeakLivesLost (VERIFIED-DECOMP @0x180ddf3c0): while a
-            // Vigilante's buff runs, a bloon at or under oneHealthHighestBloon's layerNumber (not a
-            // boss) costs at most 1 (recording desperado_004_mk rt 1193: a Zebra, 1 life).
-            let leak_kind = self.bloons[i].kind;
-            // P-VIGIBOSS: GetModifiedLeakLivesLost and OnBloonLeaked (VERIFIED-DECOMP @0x180ddf3c0 /
-            // @0x180ddfa40) also skip TypedTagsBitmask 0x80 Rock and 0x8000 Miniboss (BloonModel.Tag
-            // enum order: the Dreadbloon's rock bloons, the MiniLychs). RRBTD6_NO_VIGIBOSS.
-            let vigi_boss = |d: &crate::data::BloonDef| d.is_boss || (!env_flag!("RRBTD6_NO_VIGIBOSS") && d.tags.iter().any(|t| t == "Rock" || t == "Miniboss"));
-            let one_hp_cap = if env_flag!("RRBTD6_NO_VIGIONEHP") || vigi_boss(&self.defs[leak_kind]) { false } else {
-                (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).and_then(|tr| tr.vigilante_one_hp.clone())).filter_map(|n| self.bloon_kind(&n)).any(|k1| self.defs[leak_kind].layer_number <= self.defs[k1].layer_number)
-            };
-            let b = &mut self.bloons[i];
-            let tr = &self.tracks[b.path as usize];
-            let _ = tr;
-            if self.leak_immune <= 0.0 {
-                let lost = self.rbe[b.kind] as f64; // P-LEAK
-                // (A bloon the Trojan stripped of its children leaks its own leakDamage only:
-                // recording benjamin_l10_mk rt 1837, a stripped MOAB costs 200, shield 25 first.)
-                let lost = if !env_flag!("RRBTD6_NO_STRIPLEAK") && b.effects.iter().any(|e| matches!(e.kind, EffectKind::Strip)) { self.defs[b.kind].leak_damage as f64 } else { lost };
-                let lost = if one_hp_cap { lost.dmin(1.0) } else { lost };
-                // (Magic Barrier's leak multiplier, rounded half to even: BloonModel.GetTotalLeakDamage
-                // (VERIFIED-DECOMP @0x181151e20) returns total x leakDamageMultiplier (+0xc4, the
-                // LeakDamageMutator's) through an inlined Math.Round (modf; an exact .5 goes to the even
-                // integer): an 11 Black costs 6, a 3 Green 2, a 5 Pink 2 (map_darkpath / downstream /
-                // coveredgarden_dand_l10_r40 rt ~2730));
-                // RRBTD6_NO_LEAKROUNDEVEN: rounded up.)
-                // HYPOTHESIS P-LEAKMULTMOAB: not on MOAB-class (dand_l10_mk rt 1898: a MOAB leaks its full
-                // 616 as Magic Barrier goes off; Blacks and Greens halve).
-                let lost = match self.leak_mult_now { Some((rt, m)) if rt == self.round_clock && !self.defs[leak_kind].is_moab => if env_flag!("RRBTD6_NO_LEAKROUNDEVEN") { (lost * m as f64).ceil() } else { (lost * m as f64).round_ties_even() }, _ => lost };
-                // Simulation.TakeDamage (VERIFIED-DECOMP @0x180b50840): the shield takes the damage
-                // first, only what it can't hold reaches health (extraShield is never set here); with a
-                // shield up noLivesLost stays. hasTakenLeakDamage is set either way.
-                let lost = if self.shield > 0.0 {
-                    let left = self.shield - lost as f32;
-                    if left >= 0.0 { self.shield = left; 0.0 } else { self.shield = 0.0; -left as f64 }
-                } else {
-                    lost
-                };
-                self.took_leak_damage = true;
-                self.lives -= lost;
-                self.logic.lives_lost += lost;
-                self.leaked = true;
-                let kind = b.kind;
-                self.record_leak(kind);
-                *leak_voice = true;
-                // (Simulation.OnLivesLost only when lives go: a leak the Mana Shield holds whole starts
-                // no Vigilante buff (recording desperado_004_mk rt 1185, a Zebra under the shield).)
-                if lost > 0.0 || env_flag!("RRBTD6_NO_SHIELDLIVES") {
-                    self.vigilante_lives_lost();
-                    self.lives_lost_abilities();
-                }
-            }
-            self.boss_leaked(leak_id);
-            // VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while a Vigilante's
-            // buff runs (this leak's lives lost may have just started it), the leaked bloon pays
-            // GetCashForLayers(all layers from its lowest) x GetIncomeMultiplierForRound(spawnRound) x
-            // bloonLeakValueModifier x the sim cash modifier, as shared cash, once (recordings
-            // desperado_004_mk rt 1186 +190, desperado_022_mk rt 1837 +762). Not a boss (INFERRED for
-            // the TypedTagsBitmask 0x80 / 0x8000 tests).
-            if !env_flag!("RRBTD6_NO_VIGILEAK") && !self.chimps() {
-                let (k, low, r) = (self.bloons[i].kind, self.bloons[i].lowest, self.bloons[i].spawn_round);
-                let m = (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).map(|tr| tr.vigilante_leak)).find(|m| *m != 0.0);
-                if let Some(m) = m.filter(|_| !vigi_boss(&self.defs[k])) {
-                    let v = self.income_mult_for(r) * self.cash_in_paid(k, low) as f32 * m;
-                    let v = v * self.sim_cash_modifier() as f32;
-                    if v > 0.0 {
-                        self.earn(v as f64);
-                    }
-                }
-            }
-            let (id, at, z) = (self.bloons[i].id, self.bloons[i].pos, self.bloons[i].height);
-            if let Some(w) = self.bloons[i].wl.take() {
-                self.wlf_destroy(&w);
-            }
-            self.plist_kill(id);
-            self.fact_kill(i);
-            self.bidx_swap_remove(i);
-            self.bloons.swap_remove(i);
-            self.bloon_destroyed(id, at, z);
+            // (HYPOTHESIS P-PRELEAKLOOP: the movement loop carries on from this index.)
+            self.bloon_leaks(i, leak_voice);
             return true;
         }
         false
+    }
+
+    /// Bloon `i` reaches the end of its track (`move_bloon_track`): the only place a bloon leaks
+    /// (Mod API 2's `before_leak`, then the Mana Shield, then lives; `on_bloon_gone` "leaked").
+    fn bloon_leaks(&mut self, i: usize, leak_voice: &mut bool) {
+        // Ability.OnPreLivesLost (VERIFIED-DISASM @0x180dfa8e0): an activateOnPreLeak ability goes
+        // off first (Bomb Blitz's Bomb Storm); if that destroys the bloon, it doesn't leak
+        // (recording bomb_005: 52 Blacks popped at 1190, cash + 572). HYPOTHESIS P-PRELEAKLOOP:
+        // the movement loop carries on from this index.
+        let leak_id = self.bloons[i].id;
+        if self.leak_immune <= 0.0 && self.pre_leak_abilities() && !bloon_idx(&self.bloons, &self.bidx, leak_id).is_some() {
+            return;
+        }
+        let now = self.sim_elapsed;
+        self.leaked_now.retain(|x| x.2 == now);
+        self.leaked_now.push((leak_id, self.bloons[i].prev, now, self.bloons[i].born, self.bloons[i].cseq));
+        self.leaked_snap.retain(|x| x.0 == now);
+        self.leaked_snap.push((now, self.bloons[i].clone()));
+        // VigilanteTowerBehavior.GetModifiedLeakLivesLost (VERIFIED-DECOMP @0x180ddf3c0): while a
+        // Vigilante's buff runs, a bloon at or under oneHealthHighestBloon's layerNumber (not a
+        // boss) costs at most 1 (recording desperado_004_mk rt 1193: a Zebra, 1 life).
+        let leak_kind = self.bloons[i].kind;
+        // P-VIGIBOSS: GetModifiedLeakLivesLost and OnBloonLeaked (VERIFIED-DECOMP @0x180ddf3c0 /
+        // @0x180ddfa40) also skip TypedTagsBitmask 0x80 Rock and 0x8000 Miniboss (BloonModel.Tag
+        // enum order: the Dreadbloon's rock bloons, the MiniLychs). RRBTD6_NO_VIGIBOSS.
+        let vigi_boss = |d: &crate::data::BloonDef| d.is_boss || (!env_flag!("RRBTD6_NO_VIGIBOSS") && d.tags.iter().any(|t| t == "Rock" || t == "Miniboss"));
+        let one_hp_cap = if env_flag!("RRBTD6_NO_VIGIONEHP") || vigi_boss(&self.defs[leak_kind]) { false } else {
+            (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).and_then(|tr| tr.vigilante_one_hp.clone())).filter_map(|n| self.bloon_kind(&n)).any(|k1| self.defs[leak_kind].layer_number <= self.defs[k1].layer_number)
+        };
+        let b = &mut self.bloons[i];
+        let tr = &self.tracks[b.path as usize];
+        let _ = tr;
+        if self.leak_immune <= 0.0 {
+            let lost = self.rbe[b.kind] as f64; // P-LEAK
+            // (A bloon the Trojan stripped of its children leaks its own leakDamage only:
+            // recording benjamin_l10_mk rt 1837, a stripped MOAB costs 200, shield 25 first.)
+            let lost = if !env_flag!("RRBTD6_NO_STRIPLEAK") && b.effects.iter().any(|e| matches!(e.kind, EffectKind::Strip)) { self.defs[b.kind].leak_damage as f64 } else { lost };
+            let lost = if one_hp_cap { lost.dmin(1.0) } else { lost };
+            // (Magic Barrier's leak multiplier, rounded half to even: BloonModel.GetTotalLeakDamage
+            // (VERIFIED-DECOMP @0x181151e20) returns total x leakDamageMultiplier (+0xc4, the
+            // LeakDamageMutator's) through an inlined Math.Round (modf; an exact .5 goes to the even
+            // integer): an 11 Black costs 6, a 3 Green 2, a 5 Pink 2 (map_darkpath / downstream /
+            // coveredgarden_dand_l10_r40 rt ~2730));
+            // RRBTD6_NO_LEAKROUNDEVEN: rounded up.)
+            // HYPOTHESIS P-LEAKMULTMOAB: not on MOAB-class (dand_l10_mk rt 1898: a MOAB leaks its full
+            // 616 as Magic Barrier goes off; Blacks and Greens halve).
+            let lost = match self.leak_mult_now { Some((rt, m)) if rt == self.round_clock && !self.defs[leak_kind].is_moab => if env_flag!("RRBTD6_NO_LEAKROUNDEVEN") { (lost * m as f64).ceil() } else { (lost * m as f64).round_ties_even() }, _ => lost };
+            // Mod API 2's `before_leak`: the lives it costs, or none (cancel: no leak damage taken);
+            // then the game's own Mana Shield below.
+            let (lost, mod_cancel) = if self.mod_runtime.notify & crate::mod_events::BEFORE_LEAK != 0 { self.mod_before_leak(i, lost) } else { (lost, false) };
+            // Simulation.TakeDamage (VERIFIED-DECOMP @0x180b50840): the shield takes the damage
+            // first, only what it can't hold reaches health (extraShield is never set here); with a
+            // shield up noLivesLost stays. hasTakenLeakDamage is set either way.
+            let lost = if self.shield > 0.0 {
+                let left = self.shield - lost as f32;
+                if left >= 0.0 { self.shield = left; 0.0 } else { self.shield = 0.0; -left as f64 }
+            } else {
+                lost
+            };
+            self.took_leak_damage |= !mod_cancel;
+            self.lives -= lost;
+            self.logic.lives_lost += lost;
+            self.leaked = true;
+            let kind = leak_kind;
+            self.record_leak(kind);
+            *leak_voice = true;
+            // (Simulation.OnLivesLost only when lives go: a leak the Mana Shield holds whole starts
+            // no Vigilante buff (recording desperado_004_mk rt 1185, a Zebra under the shield).)
+            if lost > 0.0 || env_flag!("RRBTD6_NO_SHIELDLIVES") {
+                self.vigilante_lives_lost();
+                self.lives_lost_abilities();
+            }
+        }
+        self.boss_leaked(leak_id);
+        // VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while a Vigilante's
+        // buff runs (this leak's lives lost may have just started it), the leaked bloon pays
+        // GetCashForLayers(all layers from its lowest) x GetIncomeMultiplierForRound(spawnRound) x
+        // bloonLeakValueModifier x the sim cash modifier, as shared cash, once (recordings
+        // desperado_004_mk rt 1186 +190, desperado_022_mk rt 1837 +762). Not a boss (INFERRED for
+        // the TypedTagsBitmask 0x80 / 0x8000 tests).
+        if !env_flag!("RRBTD6_NO_VIGILEAK") && !self.chimps() {
+            let (k, low, r) = (self.bloons[i].kind, self.bloons[i].lowest, self.bloons[i].spawn_round);
+            let m = (0..self.towers.len()).filter(|&t| self.vigilante_active(t)).filter_map(|t| self.tier(t).map(|tr| tr.vigilante_leak)).find(|m| *m != 0.0);
+            if let Some(m) = m.filter(|_| !vigi_boss(&self.defs[k])) {
+                let v = self.income_mult_for(r) * self.cash_in_paid(k, low) as f32 * m;
+                let v = v * self.sim_cash_modifier() as f32;
+                if v > 0.0 {
+                    self.earn(v as f64);
+                }
+            }
+        }
+        let (id, at, z) = (self.bloons[i].id, self.bloons[i].pos, self.bloons[i].height);
+        if let Some(w) = self.bloons[i].wl.take() {
+            self.wlf_destroy(&w);
+        }
+        self.plist_kill(id);
+        self.fact_kill(i);
+        if self.mod_runtime.notify & crate::mod_events::BLOON_EVENTS != 0 {
+            self.mod_note_removed(i, crate::mod_events::LEAKED);
+        }
+        self.bidx_swap_remove(i);
+        self.bloons.swap_remove(i);
+        self.bloon_destroyed(id, at, z);
     }
 
     /// VagrantWeaponBehavior's zones (GetTowerRange: the tower's range): other towers (INFERRED:
@@ -32159,7 +32565,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     let tiers = self.towers.iter().find(|w| w.id == owner).map_or([0; 3], |w| w.tiers);
                     self.emit_z = z;
                     self.emit_target = Some(id);
-                    self.emit(pos, -std::f32::consts::FRAC_PI_2, &c.emission, &c.projectile, None, tiers, owner);
+                    self.emit(&Origin::Tower, pos, -std::f32::consts::FRAC_PI_2, &c.emission, &c.projectile, None, tiers, owner);
                     self.emit_target = None;
                     self.emit_z = 0.0;
                 }
@@ -32574,7 +32980,7 @@ impl Game {
         if self.grid_on {
             self.grid.swap(i, j);
             if self.has_grid_rank {
-                self.ggrid.swap(i, j);
+                self.ggrid.swap(i, j, self.bloons.len());
             }
         }
         let m = self.bidx.get_mut();
@@ -32624,6 +33030,9 @@ impl Game {
     }
 
     fn remove_bloon(&mut self, i: usize) {
+        if self.mod_runtime.notify & crate::mod_events::BLOON_EVENTS != 0 {
+            self.mod_note_removed(i, crate::mod_events::POPPED);
+        }
         if let Some(w) = self.bloons[i].wl.take() {
             self.wlf_destroy(&w);
         }
@@ -32821,7 +33230,7 @@ impl Game {
             // (A segment point stands 2 up; ArriveAtTarget at its own spot arrives on its first
             // Process, colliding from the frame after, as an attack's point throw.)
             self.emit_z = 2.0;
-            self.emit(q, face, &fb.emission, &fb.projectile, None, tiers, owner);
+            self.emit(&Origin::Tower, q, face, &fb.emission, &fb.projectile, None, tiers, owner);
             self.emit_z = 0.0;
             let at = self.sim_elapsed;
             for pr in &mut self.projectiles[start..] {
@@ -32857,7 +33266,7 @@ impl Game {
                 }
                 self.cascades[k].2.remove(0);
                 let (tiers, face) = (self.towers[t].tiers, self.towers[t].angle);
-                self.emit(q, face, &fc.emission, &fc.projectile, None, tiers, owner);
+                self.emit(&Origin::Tower, q, face, &fc.emission, &fc.projectile, None, tiers, owner);
             }
             if self.cascades[k].2.is_empty() { self.cascades.remove(k); } else { k += 1; }
         }
@@ -33603,7 +34012,7 @@ impl Game {
             cur_path = np;
             let p0 = g.tracks[np].pos(d0);
             let start = g.projectiles.len();
-            g.emit(p0, 0.0, &single, &sp, None, tiers, owner);
+            g.emit(&Origin::Tower, p0, 0.0, &single, &sp, None, tiers, owner);
             // Vector3.GetOffsetFromRadius: NextDouble x radius, then NextDouble x 360 degrees.
             let rad = g.synced_double() as f32 * if prince { nc.prince_offset } else { nc.path_offset };
             let ang = -(g.synced_double() as f32 * 360.0).to_radians();
@@ -34335,7 +34744,7 @@ impl Game {
                     let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
                     let (pos, tiers) = (self.towers[t].pos, self.towers[t].tiers);
                     let n0 = self.projectiles.len();
-                    self.emit_native(pos, 0.0, &single, &spec, None, tiers, tid);
+                    self.emit_native(&Origin::Tower, pos, 0.0, &single, &spec, None, tiers, tid);
                     let uid = self.projectiles.get(n0).map(|p| p.uid);
                     self.scrappers.entry(tid).or_default().proj = uid;
                 }
@@ -34518,7 +34927,7 @@ impl Game {
         self.hit_tower = Some(owner);
         let mut kids = Vec::new();
         let was_moab = self.defs[self.bloons[i].kind].is_moab;
-        let n = self.damage(i, dmg.round() as i32, &mut kids);
+        let n = self.damage_from(|g| g.mod_tower_hit(owner, owner, crate::mod_events::ATTACK), i, dmg.round() as i32, &mut kids);
         self.hit_cash = (1.0, 0.0);
         self.hit_tower = None;
         let dealt = self.damage_tally - tally0;
@@ -34719,7 +35128,7 @@ impl Game {
                                 }
                                 let mult = if d.is_moab { cn.moab_mult } else { cn.mult };
                                 self.effect_seq += 1;
-                                let e = Effect { overlay: Default::default(), seq: self.effect_seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Skywarden:ChilledRadius".into(), frames_left: f, total: f, added: now, layers: 2, owner: 0, distribute: (true, false), keep: false };
+                                let e = Effect { src: 0, overlay: Default::default(), seq: self.effect_seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Skywarden:ChilledRadius".into(), frames_left: f, total: f, added: now, layers: 2, owner: 0, distribute: (true, false), keep: false };
                                 let b = &mut self.bloons[k];
                                 b.effects.retain(|x| *x.id != *"Skywarden:ChilledRadius");
                                 b.effects.push(e);
@@ -34747,7 +35156,7 @@ impl Game {
                             for &(_, tid, tp) in c.iter().take(cs.count) {
                                 let start = self.projectiles.len();
                                 self.emit_target = Some(tid);
-                                self.emit_as(by, hpos, 0.0, &cs.emission, &cs.projectile, None, tiers, owner);
+                                self.emit_as(&Origin::of(&self.projectiles[p]), by, hpos, 0.0, &cs.emission, &cs.projectile, None, tiers, owner);
                                 self.emit_target = None;
                                 let d = [tp[0] - hpos[0], -(tp[1] - hpos[1])];
                                 let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
@@ -34808,7 +35217,7 @@ impl Game {
                     spec.effects.retain(|e| *e.id != *rid.as_str());
                 }
             }
-            self.apply_effects(i, &spec, owner, dmg, false);
+            self.apply_effects_from(p, i, &spec, owner, dmg, false);
         }
     }
 
@@ -34823,7 +35232,7 @@ impl Game {
     /// `kids`: the copies the hit made, which the freeze cascades to (AddMutatorForNumLayers; no M
     /// add of their own: recording silas_l03_r20, the Black's copy 487 frozen from rt 95, 67 frames
     /// left at 179).
-    fn silas_rime_hit(&mut self, i: usize, spec: &Proj, owner: u64, kids: &[usize]) {
+    fn silas_rime_hit(&mut self, origin: &Origin, i: usize, spec: &Proj, owner: u64, kids: &[usize]) {
         let Some(sr) = spec.silas_rime.clone() else { return };
         let b = &self.bloons[i];
         if !b.effects.iter().any(|e| *e.id == *sr.rime_id.as_str()) {
@@ -34836,7 +35245,7 @@ impl Game {
                 let tiers = self.towers.iter().find(|w| w.id == owner).map_or([0; 3], |w| w.tiers);
                 self.emit_z = z;
                 self.emit_target = Some(id);
-                self.emit(pos, -std::f32::consts::FRAC_PI_2, &c.emission, &c.projectile, None, tiers, owner);
+                self.emit(origin, pos, -std::f32::consts::FRAC_PI_2, &c.emission, &c.projectile, None, tiers, owner);
                 self.emit_target = None;
                 self.emit_z = 0.0;
             }
@@ -34876,7 +35285,7 @@ impl Game {
             // cascades to has none, never depleted: recording silas_l10_r40, copy 1510 frozen at
             // 2788 stays put after losing 3 layers at 2821 (its source 1419 moves on after 3).)
             let layers = if k == i { sr.layers } else { u32::MAX };
-            b.effects.push(Effect { overlay: Default::default(), seq: 0, kind, id: sr.freeze_id.as_str().into(), frames_left: frames, total: frames, added: now, layers, owner, distribute: (true, false), keep: false });
+            b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind, id: sr.freeze_id.as_str().into(), frames_left: frames, total: frames, added: now, layers, owner, distribute: (true, false), keep: false });
         }
     }
 
@@ -34884,6 +35293,7 @@ impl Game {
     /// bloon inherit them through `layers`).
     /// `after`: the effects that go on after the damage (FreezeModel.applyAfterDamage), else the rest.
     fn apply_effects(&mut self, i: usize, spec: &Proj, owner: u64, dmg: f32, after: bool) {
+        let mod_src = self.mod_effect_source(owner);
         let d = &self.defs[self.bloons[i].kind];
         let tags = d.tags.clone();
         let has = |t: &str| tags.iter().any(|x| x == t);
@@ -35174,7 +35584,7 @@ impl Game {
             // Bloon.AddMutatorForNumLayers (VERIFIED-DISASM @0xfb01f0) gives layer charges only
             // for layers > 0: one with 0 is never depleted and goes to the children
             // (CopyMutatorsFrom; recording engineer_032, a foamed Black's pinned Pink half speed).
-            add.push((Effect { kind, id: if maim_bad { if e.kind == "slow" { "MaimBad" } else { "MaimBad:Damage" } } else { e.id.as_str() }.into(), frames_left: lf, total: lf, added: self.sim_elapsed, layers: if e.layers == 0 { u32::MAX } else { e.layers }, owner, distribute: (e.distribute, e.distribute_override), keep: e.keep_on_degrade, overlay: e.overlay.as_str().into(), seq: 0 }, e.refresh, (e.replace && !e.for_bloon, e.kind == "slow" && e.unique && !e.cascade && e.only_if_pop, (e.kind == "slow" && !e.cascade && !e.only_if_pop) || (e.kind == "freeze" && e.freeze_cascade == Some(false) && !env_flag!("RRBTD6_NO_FREEZEDUP")))));
+            add.push((Effect { kind, id: if maim_bad { if e.kind == "slow" { "MaimBad" } else { "MaimBad:Damage" } } else { e.id.as_str() }.into(), frames_left: lf, total: lf, added: self.sim_elapsed, layers: if e.layers == 0 { u32::MAX } else { e.layers }, owner, src: mod_src, distribute: (e.distribute, e.distribute_override), keep: e.keep_on_degrade, overlay: e.overlay.as_str().into(), seq: 0 }, e.refresh, (e.replace && !e.for_bloon, e.kind == "slow" && e.unique && !e.cascade && e.only_if_pop, (e.kind == "slow" && !e.cascade && !e.only_if_pop) || (e.kind == "freeze" && e.freeze_cascade == Some(false) && !env_flag!("RRBTD6_NO_FREEZEDUP")))));
         }
         let kind = self.bloons[i].kind;
         add.retain(|(e, _, _)| !self.bad_immune_to(kind, &e.id));
@@ -35372,7 +35782,7 @@ impl Game {
             let start = self.projectiles.len();
             self.emit_rot = Some(rot);
             self.emit_z = z;
-            self.emit(pos, 0.0, &emission, &proj, None, tiers, owner);
+            self.emit(&Origin::Tower, pos, 0.0, &emission, &proj, None, tiers, owner);
             self.emit_z = 0.0;
             self.emit_rot = None;
             let mut made = Vec::new();
@@ -35407,7 +35817,7 @@ impl Game {
                 }
             }
         }
-        self.projectiles.retain_mut(|pr| {
+        self.projectiles.retain_mut(End::Removed, |pr| {
             if pr.carrier == 0 {
                 return true;
             }
@@ -35427,13 +35837,13 @@ impl Game {
     /// EmitOnPop.PreDegrade (VERIFIED-DISASM @0x100bcd0): its projectiles from where the bloon
     /// popped, along its rotation, each with the popped bloon in collidedWith, so none hits what
     /// it degraded into (recording glue_005: a MOAB's glue splat passes over its Ceramics).
-    fn emit_pop(&mut self, pos: [f32; 2], proj: &Proj, emission: &Emission, owner: u64, rot: f32, layer: u64, z: f32) {
+    fn emit_pop(&mut self, origin: &Origin, pos: [f32; 2], proj: &Proj, emission: &Emission, owner: u64, rot: f32, layer: u64, z: f32) {
         let tiers = self.towers.iter().find(|t| t.id == owner).map_or([0; 3], |t| t.tiers);
         let start = self.projectiles.len();
         self.emit_rot = Some(rot);
         // At the bloon's height (recording glue_005: a MOAB's splat at z 120).
         self.emit_z = z;
-        self.emit(pos, 0.0, emission, proj, None, tiers, owner);
+        self.emit(origin, pos, 0.0, emission, proj, None, tiers, owner);
         self.emit_z = 0.0;
         self.emit_rot = None;
         for pr in &mut self.projectiles[start..] {
@@ -35522,7 +35932,7 @@ impl Game {
         })
     }
 
-    fn retire_projectile(&mut self, pr: &Projectile) -> (Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32), bool)>, Option<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)>) {
+    fn retire_projectile(&mut self, pr: &Projectile) -> (Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32), bool)>, Option<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)>) {
         let (mut out, mut sub) = (Vec::new(), None);
         // CreateProjectileOnExpire on a RegrowBananaSkin (Expired @0x180fca970).
         if pr.frames_left <= 0.0 {
@@ -35585,7 +35995,7 @@ impl Game {
             let expired = pr.pierce > 0.0 || (pr.spec.keep_spent && pr.frames_left <= 0.0);
             if let (true, Some(te)) = (expired, pr.spec.track_expire.clone()) {
                 let saved = self.emit_by.replace((pr.owner, pr.emitted_by));
-                self.track_expire_emit(pr.pos, &te, pr.tiers, pr.owner);
+                self.track_expire_emit(&Origin::of(pr), pr.pos, &te, pr.tiers, pr.owner);
                 self.emit_by = saved;
             }
             let order = pr.spec.on_exhaust.iter().enumerate().filter(|e| e.1.expire).chain(pr.spec.on_exhaust.iter().enumerate().filter(|e| !e.1.expire));
@@ -35646,7 +36056,7 @@ impl Game {
                         tgt = Some(b.id);
                     }
                 }
-                out.push((at, pr.vel[1].datan2(pr.vel[0]), ex, pr.tiers, (pr.owner, pr.emitted_by), tgt, (pr.grot, pr.z, pr.dir_rot()), pr.pierce <= 0.0));
+                out.push((at, pr.vel[1].datan2(pr.vel[0]), ex, pr.tiers, (pr.owner, pr.emitted_by, Origin::of(pr), pr.uid), tgt, (pr.grot, pr.z, pr.dir_rot()), pr.pierce <= 0.0));
             }
             // CreateTypedTower.Exhausted: the towerModelToMake chosen when it was fired.
             let n = pr.spec.create_tower.len();
@@ -35671,8 +36081,8 @@ impl Game {
 
     /// CreateProjectileOnExhaustFraction's projectiles.
     #[allow(clippy::type_complexity)]
-    fn spawn_exhausted(&mut self, exhausted: Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32))>) {
-        for (pos, dir, mut ex, tiers, (owner, by), target, (grot, z, dir_rot)) in exhausted {
+    fn spawn_exhausted(&mut self, exhausted: Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32))>) {
+        for (pos, dir, mut ex, tiers, (owner, by, origin, parent), target, (grot, z, dir_rot)) in exhausted {
             self.emit_by = Some((owner, by));
             self.emit_blast = ex.blast;
             // CreateDistanceProjectileOnExhaustFraction.CheckFraction (VERIFIED-DECOMP @0x180c9d8a0):
@@ -35727,6 +36137,8 @@ impl Game {
                         from: pos,
                         supply: ex.emission.supply.clone(),
                         aimed: None,
+                        mod_parent: if self.mod_runtime.loaded() { parent } else { 0 },
+                        origin: origin.clone(),
                     });
                     self.over_time_step(t, key.1);
                 }
@@ -35749,7 +36161,7 @@ impl Game {
             if ex.emission.kind == "Line" && ex.emission.line_grow.is_none() && !ex.emission.line_plain {
                 if let Some(ti) = self.towers.iter().position(|t| t.id == owner) {
                     let (from, rot) = (self.towers[ti].pos, self.towers[ti].game_rot.or(grot).unwrap_or(0.0));
-                    self.exhaust_line(from, pos, rot, &ex.emission, &ex.projectile, tiers, owner);
+                    self.exhaust_line(&origin, from, pos, rot, &ex.emission, &ex.projectile, tiers, owner);
                     self.emit_target = None;
                     self.emit_dir_rot = None;
                     self.emit_rot = None;
@@ -35758,7 +36170,7 @@ impl Game {
                 }
             }
             self.emit_acid = ex.acid_index;
-            self.emit(pos, dir, &ex.emission, &ex.projectile, None, tiers, owner); // P-EXHAUST
+            self.emit(&origin, pos, dir, &ex.emission, &ex.projectile, None, tiers, owner); // P-EXHAUST
             self.emit_acid = None;
             if !ex.inherited.is_empty() {
                 for pr in &mut self.projectiles[start..] {
@@ -35833,7 +36245,7 @@ impl Game {
     /// (Skip(index + 1) of the sequence walked again). Same as the weapon path's Ray of Doom branch.
     /// `key_from`: Emit's ejectPoint, the BaseProjectile's spot; the line's list is ordered by each
     /// bloon's distance to it (<>c__DisplayClass20_0.<Emit>b__0 @0x180c4d880).
-    fn exhaust_line(&mut self, from: [f32; 2], key_from: [f32; 2], rot: f32, emission: &Emission, proj: &Proj, tiers: [u8; 3], owner: u64) {
+    fn exhaust_line(&mut self, origin: &Origin, from: [f32; 2], key_from: [f32; 2], rot: f32, emission: &Emission, proj: &Proj, tiers: [u8; 3], owner: u64) {
         let gd = game_dir(rot);
         let mut end = [from[0] + gd[0] * 400.0, from[1] + gd[1] * 400.0];
         if !emission.line_ignore_blockers {
@@ -35881,7 +36293,7 @@ impl Game {
         single.markers = Vec::new();
         let start = self.projectiles.len();
         self.emit_rot = Some(rot);
-        self.emit(from, gd[1].datan2(gd[0]), &single, proj, None, tiers, owner);
+        self.emit(origin, from, gd[1].datan2(gd[0]), &single, proj, None, tiers, owner);
         self.emit_rot = None;
         let n_line = self.projectiles.len() - start;
         let mut ids = scan(self);
@@ -35894,7 +36306,7 @@ impl Game {
             if let Some(bp) = bloon_idx(&self.bloons, &self.bidx, first).map(|j| &self.bloons[j]).map(|b| b.pos) {
                 let s0 = self.projectiles.len();
                 self.emit_rot = Some(rot);
-                self.emit(bp, gd[1].datan2(gd[0]), &single, &ip, None, tiers, owner);
+                self.emit(origin, bp, gd[1].datan2(gd[0]), &single, &ip, None, tiers, owner);
                 self.emit_rot = None;
                 for pr in &mut self.projectiles[s0..] {
                     pr.pos = bp;
@@ -35959,7 +36371,7 @@ impl Game {
     /// forProjectileCount the count goes back to 0 and additionalProjectiles copies are emitted where
     /// it is, at its Target, each along its direction Vector2.Rotate-d by angleOffset x -0.5 and then
     /// by (i / (additionalProjectiles - 1)) x angleOffset.
-    fn dup_per_emit(&mut self, t: usize, w: usize, de: Option<&crate::data::DupEmit>, single: &crate::data::Emission, start: usize, tiers: [u8; 3], owner: u64) {
+    fn dup_per_emit(&mut self, origin: &Origin, t: usize, w: usize, de: Option<&crate::data::DupEmit>, single: &crate::data::Emission, start: usize, tiers: [u8; 3], owner: u64) {
         let Some(de) = de else { return };
         let Some(first) = self.projectiles.get(start) else { return };
         if de.orig.as_deref() != Some(first.spec.pid.as_str()) {
@@ -35995,7 +36407,7 @@ impl Game {
             let saved = (self.emit_z, self.emit_target);
             self.emit_z = z;
             self.emit_target = target;
-            self.emit(pos, g[1].datan2(g[0]) * -1.0, single, &spec, None, tiers, owner);
+            self.emit(origin, pos, g[1].datan2(g[0]) * -1.0, single, &spec, None, tiers, owner);
             (self.emit_z, self.emit_target) = saved;
             let sf = spec.speed * FRAME_TIME;
             for pr in &mut self.projectiles[s0..] {
@@ -36034,7 +36446,7 @@ impl Game {
         let (pos, z, camo, tiers, owner, by) = (pr.pos, pr.z, pr.camo, pr.tiers, pr.owner, pr.emitted_by);
         let start = self.projectiles.len();
         self.emit_z = z;
-        self.emit_as(by, pos, -std::f32::consts::FRAC_PI_2, &k.emission, &ex, None, tiers, owner);
+        self.emit_as(&Origin::of(&self.projectiles[p]), by, pos, -std::f32::consts::FRAC_PI_2, &k.emission, &ex, None, tiers, owner);
         self.emit_z = 0.0;
         for q in &mut self.projectiles[start..] {
             q.camo = camo;
@@ -36240,7 +36652,7 @@ impl Game {
         let start_len = self.projectiles.len();
         let saved = self.emit_rot;
         self.emit_rot = Some(0.0);
-        self.emit_as(by, pos, -std::f32::consts::FRAC_PI_2, &sp.emission, &sp.projectile, None, tiers, owner);
+        self.emit_as(&Origin::of(&self.projectiles[p]), by, pos, -std::f32::consts::FRAC_PI_2, &sp.emission, &sp.projectile, None, tiers, owner);
         self.emit_rot = saved;
         for q in &mut self.projectiles[start_len..] {
             q.camo = camo;
@@ -36344,7 +36756,7 @@ impl Game {
             } else if pick.is_none() && (v[0] != 0.0 || v[1] != 0.0) {
                 self.emit_rot = Some(RAD2DEG * crt_atan2(v[0], -v[1]));
             }
-            self.emit_as(by, pos, dir, &oi.emission, &oi.projectile, None, tiers, owner);
+            self.emit_as(&Origin::of(&self.projectiles[p]), by, pos, dir, &oi.emission, &oi.projectile, None, tiers, owner);
             self.emit_rot = saved_rot;
             for sp in &mut self.projectiles[start..] {
                 sp.camo = camo;
@@ -36479,18 +36891,18 @@ impl Game {
     /// `emit` for a projectile's children: they take its EmittedBy (`by`; CreateProjectileOnContact
     /// .Collide @0x180ca2a60 emits with get_EmittedBy).
     #[allow(clippy::too_many_arguments)]
-    fn emit_as(&mut self, by: u64, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
+    fn emit_as(&mut self, origin: &Origin, by: u64, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
         let saved = self.emit_by.replace((owner, by));
-        self.emit(from, dir, em, spec, crit, tiers, owner);
+        self.emit(origin, from, dir, em, spec, crit, tiers, owner);
         self.emit_by = saved;
     }
 
-    fn emit(&mut self, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
+    fn emit(&mut self, origin: &Origin, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
         // AddCorvusMana.OnEmit (VERIFIED-DECOMP @0x180c83ee0): amountOnEmit for each one made.
         if spec.mana.is_some_and(|n| n > 0) && self.emit_depth == 0 {
             let start = self.projectiles.len();
             self.emit_depth += 1;
-            self.emit_body(from, dir, em, spec, crit, tiers, owner);
+            self.emit_body(origin, from, dir, em, spec, crit, tiers, owner);
             self.emit_depth -= 1;
             let n = self.projectiles[start..].iter().filter(|p| p.spec.mana.is_some_and(|n| n > 0)).map(|p| p.spec.mana.unwrap_or(0)).collect::<Vec<i32>>();
             for m in n {
@@ -36498,7 +36910,7 @@ impl Game {
             }
             return;
         }
-        self.emit_body(from, dir, em, spec, crit, tiers, owner);
+        self.emit_body(origin, from, dir, em, spec, crit, tiers, owner);
     }
 
     /// Corvus's passives in its turn: Attunement.Process (VERIFIED-DECOMP @0x180faf000) activates the
@@ -36560,7 +36972,7 @@ impl Game {
         }
     }
 
-    fn emit_body(&mut self, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
+    fn emit_body(&mut self, origin: &Origin, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
         // SingleEmissionAtTrackExit: its positions are each path's leakDistance less
         // distanceFromEdge along it (recording dand_l20_r80 rt 399: Magic Barrier and Quick
         // Thinking at Tutorial's 1068.22). HYPOTHESIS P-TRACKEXIT: every path with a leakDist.
@@ -36578,7 +36990,7 @@ impl Game {
                 at.push(self.tracks[0].pos(self.leak_dist(0) - edge));
             }
             for q in at {
-                self.emit(q, dir, &one, spec, crit, tiers, owner);
+                self.emit(origin, q, dir, &one, spec, crit, tiers, owner);
             }
             return;
         }
@@ -36590,7 +37002,7 @@ impl Game {
         // shot is stretched where it's fired.
         let stretched = self.sub_life_stretch(owner, spec);
         let spec = stretched.as_ref().unwrap_or(spec);
-        self.emit_inner(from, dir, em, spec, crit, tiers, owner);
+        self.emit_inner(origin, from, dir, em, spec, crit, tiers, owner);
         // Projectile.emmisionIndex: each shot's place in its emission.
         for (k, pr) in self.projectiles[start..].iter_mut().enumerate() {
             pr.emit_index = k as u32;
@@ -36609,7 +37021,7 @@ impl Game {
     /// (Bloon.AddMutatorForNumLayers, no damage test), then burnBehaviorArea goes out through its
     /// emission at Target.Position (recording desperado_502_village_r102 rt 393: a
     /// BlazingSunAreaProjectile on the Zomg the shot hits).
-    fn blazing_created(&mut self, t: usize, w: usize, weapon: &crate::data::Weapon, target_id: u64, owner: u64, tiers: [u8; 3]) {
+    fn blazing_created(&mut self, origin: &Origin, t: usize, w: usize, weapon: &crate::data::Weapon, target_id: u64, owner: u64, tiers: [u8; 3]) {
         let Some([_, burn, ..]) = weapon.blazing_sun else { return };
         if self.towers[t].weapons[w].sun_stacks < burn as i32 || target_id == 0 {
             return;
@@ -36628,6 +37040,9 @@ impl Game {
                     e
                 })
                 .collect();
+            if self.mod_runtime.notify & crate::mod_events::ON_HIT != 0 && bs.immune & self.bloons[bi].properties(&self.defs[self.bloons[bi].kind]) == 0 {
+                self.mod_status_hit(bi, owner);
+            }
             self.apply_effects(bi, &bs, owner, 0.0, false);
         }
         if let (Some(area), Some(em)) = (weapon.blazing_area.clone(), weapon.blazing_emission.clone()) {
@@ -36638,7 +37053,7 @@ impl Game {
                 let saved = (self.emit_target, self.emit_z);
                 self.emit_target = None;
                 self.emit_z = z;
-                self.emit(at, 0.0, &em, &area, None, tiers, owner);
+                self.emit(origin, at, 0.0, &em, &area, None, tiers, owner);
                 (self.emit_target, self.emit_z) = saved;
             }
         }
@@ -36699,7 +37114,7 @@ impl Game {
         Some(q)
     }
 
-    fn emit_inner(&mut self, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
+    fn emit_inner(&mut self, origin: &Origin, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
         // AcidPoolEmission.OnEmit (VERIFIED-DECOMP @0x180c364f0; 58.1 @0x180f3f8d0 the same but
         // for the model offsets): for each shot made, the shot's own AcidPoolEmission (the one its
         // exhaust emission carries: Entity.GetBehavior<AcidPoolEmission>, slot 0x185702740 per
@@ -36714,7 +37129,7 @@ impl Game {
         // RRBTD6_NO_ACIDINDEX: that shared count.
         if em.pool_every > 0 {
             let start = self.projectiles.len();
-            if self.mod_runtime.intercepts & crate::mod_runtime::FIRE==0 { self.emit_native(from,dir,em,spec,crit,tiers,owner); } else { self.emit_modded(from,dir,em,spec,crit,tiers,owner); }
+            if self.mod_runtime.intercepts & crate::mod_runtime::FIRE==0 { self.emit_native(origin,from,dir,em,spec,crit,tiers,owner); } else { self.emit_modded(origin,from,dir,em,spec,crit,tiers,owner); }
             let old = env_flag!("RRBTD6_NO_ACIDINDEX");
             let made = (self.projectiles.len() - start) as u32;
             let index = match (self.emit_acid.filter(|_| !old), self.towers.iter_mut().find(|t| t.id == owner)) {
@@ -36735,26 +37150,77 @@ impl Game {
             }
             return;
         }
-        if self.mod_runtime.intercepts & crate::mod_runtime::FIRE==0 {
-            self.emit_native(from,dir,em,spec,crit,tiers,owner);return;
+        // (Mod API 2: a script's spawn skips `before_fire`, so no script can change how many are
+        // made: its reference names the uid it gets, `mod_spawn`.)
+        if self.mod_runtime.intercepts & crate::mod_runtime::FIRE==0 || matches!(origin, Origin::Mod) {
+            self.emit_native(origin,from,dir,em,spec,crit,tiers,owner);return;
         }
-        self.emit_modded(from,dir,em,spec,crit,tiers,owner);
+        self.emit_modded(origin,from,dir,em,spec,crit,tiers,owner);
     }
 
-    fn emit_modded(&mut self, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
-        let event=serde_json::json!({"owner":owner,"position":from,"direction":dir,"count":em.count,
-            "damage":spec.damage,"speed":spec.speed,"pierce":spec.pierce,"tiers":tiers});
+    fn emit_modded(&mut self, origin: &Origin, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
+        // (Versus, `docs/dev/research/mod-versus.md` sec. 8 item 10: the bloon it is aimed at, and
+        // the tower weapon a `skip` gives the cooldown back to.)
+        let fire_from = if matches!(origin, Origin::Tower) { self.mod_fire_from.take() } else { None };
+        let target = self.emit_target.filter(|&id| self.mod_bloon_index(id).is_some_and(|i| self.bloons[i].hp > 0)).unwrap_or(0);
+        let event=crate::mod_runtime::Payload::Fire{owner,position:from,direction:dir,count:em.count,
+            damage:spec.damage,speed:spec.speed,pierce:spec.pierce,tiers,target};
         // A mod's handler can change bloons.
         self.target_index = None;
         let d=self.mod_intercept("before_fire",event);if d.cancel{return;}
+        if d.skip {
+            if let (Some((t, w)), true) = (fire_from, target != 0) { self.mod_fire_skip(t, w, target); }
+            return;
+        }
+        let mut dir = dir;
+        let saved = (self.emit_target, self.emit_aim, self.emit_target_off, self.emit_rot);
+        if let Some(i) = d.target.and_then(|r| match crate::mod_refs::split(r) { Some((crate::mod_refs::BLOON, id)) => self.mod_bloon_index(id), _ => None }).filter(|&i| self.bloons[i].hp > 0) {
+            let p = self.bloons[i].pos;
+            // (As the attack aims: from the tower's attack position, not the eject point.)
+            let o = fire_from.map_or(from, |(t, _)| self.attack_pos(t));
+            if d.direction.is_none() {
+                dir = (p[1] - o[1]).datan2(p[0] - o[0]);
+                // (A turning tower's shots leave along its rotation, degrees: `game_dir`'s inverse.)
+                if self.emit_rot.is_some() { self.emit_rot = Some(RAD2DEG * crt_atan2(p[0] - o[0], p[1] - o[1])); }
+            }
+            self.emit_target = Some(self.bloons[i].id);
+            if fire_from.is_some() { self.mod_retarget = Some(self.bloons[i].id); }
+            self.emit_aim = Some(p);
+            self.emit_target_off = [0.0; 2];
+        }
         let modified=(d.damage.is_some()||d.speed.is_some()||d.pierce.is_some()).then(||{
             let mut p=spec.clone();if let Some(v)=d.damage{p.damage=v as f32;}
             if let Some(v)=d.speed{p.speed=v;}if let Some(v)=d.pierce{p.pierce=v;}p
         });
         let emission=d.count.map(|n|{let mut e=em.clone();e.count=n;e});
-        self.emit_native(from,d.direction.unwrap_or(dir),emission.as_ref().unwrap_or(em),modified.as_ref().unwrap_or(spec),crit,tiers,owner);
+        self.emit_native(origin,from,d.direction.unwrap_or(dir),emission.as_ref().unwrap_or(em),modified.as_ref().unwrap_or(spec),crit,tiers,owner);
+        (self.emit_target, self.emit_aim, self.emit_target_off, self.emit_rot) = saved;
     }
-    fn emit_native(&mut self, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
+    /// `before_fire` skipped bloon `bloon` for tower `t`'s weapon `w`: the tower's targeting passes
+    /// over it from now on (while it lives), and the weapon gets its cooldown back at the step's
+    /// end, so it takes its next candidate. Bounded: a bloon skipped before (a targeter that
+    /// doesn't look at the list) or a full list costs the cooldown, as `cancel` does.
+    fn mod_fire_skip(&mut self, t: usize, w: usize, bloon: u64) {
+        const MAX_SKIPS: usize = 32;
+        let id = self.towers[t].id;
+        let list = self.mod_skips.entry(id).or_default();
+        if list.contains(&bloon) || list.len() >= MAX_SKIPS { return; }
+        list.push(bloon);
+        self.mod_refunds.push((id, w));
+    }
+    /// The step's skips: cooldowns given back, lists of gone bloons and towers dropped.
+    fn mod_skip_step(&mut self) {
+        for (id, w) in std::mem::take(&mut self.mod_refunds) {
+            if let Some(st) = self.towers.iter_mut().find(|t| t.id == id).and_then(|t| t.weapons.get_mut(w)) { st.last -= st.rate_frames; }
+        }
+        let mut skips = std::mem::take(&mut self.mod_skips);
+        skips.retain(|tower, list| {
+            list.retain(|&b| self.mod_bloon_index(b).is_some_and(|i| self.bloons[i].hp > 0));
+            !list.is_empty() && self.towers.iter().any(|t| t.id == *tower)
+        });
+        self.mod_skips = skips;
+    }
+    fn emit_native(&mut self, origin: &Origin, from: [f32; 2], dir: f32, em: &Emission, spec: &Proj, crit: Option<f32>, tiers: [u8; 3], owner: u64) {
         // ScrapProjectile.OnEmit (VERIFIED-DECOMP @0x180ffac60): scrap = preloadedScrap when >= 0, else
         // the tower's (then RemoveScrap of it); rbe = scrap / rbeThreshold; its mutator adds
         // damagePerRBE x rbe damage and radiusPerRBE x rbe radius.
@@ -37065,12 +37531,15 @@ impl Game {
                 center: [pos[0], -pos[1]],
                 first: false,
             }));
+            let mod_src = self.mod_proj_source(origin, owner, tiers);
             self.projectiles.push(Projectile {
+                mod_src,
                 adora: None,
                 oto,
                 fall,
                 scale_t: 0.0,
                 radius0: spec.radius,
+                mod_data: origin.slots(),
                 uid: self.next_uid,
                 cseq: self.create_seq,
                 z: self.emit_height(),
@@ -37302,7 +37771,7 @@ impl Game {
         let sim_now = self.sim_elapsed;
         let mut kids: Vec<u64> = Vec::new();
         let mut subs: Vec<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)> = Vec::new();
-        let mut contacts: Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64), Option<u64>, f32, Option<u64>)> = Vec::new();
+        let mut contacts: Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64, Origin), Option<u64>, f32, Option<u64>)> = Vec::new();
         let mut ex2 = Vec::new();
         let grid_on = std::mem::replace(&mut self.grid_on, false);
         let mut cand2 = std::mem::take(&mut self.grid_cand);
@@ -37322,8 +37791,8 @@ impl Game {
         let sim_now = self.sim_elapsed;
         let mut kids: Vec<u64> = Vec::new();
         let mut subs: Vec<(std::sync::Arc<crate::data::SubTowerSpec>, [f32; 2], u64, Option<f32>, bool)> = Vec::new();
-        let mut contacts: Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64), Option<u64>, f32, Option<u64>)> = Vec::new();
-        let mut exhausted: Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64), Option<u64>, (Option<f32>, f32, f32))> = Vec::new();
+        let mut contacts: Vec<([f32; 2], f32, crate::data::Contact, [u8; 3], (u64, u64, Origin), Option<u64>, f32, Option<u64>)> = Vec::new();
+        let mut exhausted: Vec<([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32))> = Vec::new();
         if !self.instant_hits.is_empty() {
             let only = std::mem::take(&mut self.instant_hits);
             // (The grid is the last collision pass's: bloons made or removed since (with it off)
@@ -37347,7 +37816,7 @@ impl Game {
             let (now2, later2): (Vec<_>, Vec<_>) = ex2.into_iter().partition(|e| e.7);
             exhausted.extend(later2.into_iter().map(|(a, b, c, d, e, f, g, _)| (a, b, c, d, e, f, g)));
             for (pos, proj, emission, owner, rot, layer, z) in std::mem::take(&mut self.pop_emits) {
-                self.emit_pop(pos, &proj, &emission, owner, rot, layer, z);
+                self.emit_pop(&Origin::Tower, pos, &proj, &emission, owner, rot, layer, z);
             }
             self.spawn_exhausted(now2.into_iter().map(|(a, b, c, d, e, f, g, _)| (a, b, c, d, e, f, g)).collect());
         }
@@ -37368,12 +37837,22 @@ impl Game {
             }
             let gone: Vec<u64> = self.body_late.iter().filter(|x| x.1 == 0).map(|x| x.0).collect();
             self.body_late.retain(|x| x.1 > 0);
-            self.projectiles.retain(|pr| !gone.contains(&pr.uid));
+            self.projectiles.retain(End::Removed, |pr| !gone.contains(&pr.uid));
         }
     }
 
     pub fn step(&mut self) {
         self.prespawn_from = u64::MAX;
+        // (A mod ended the match: everything stops, as for the end screens.)
+        if self.match_result.is_some() {
+            return;
+        }
+        // (Mod API 2's lifecycle records, kept at every birth and projectile removal: only an api 2
+        // script's drain reads them.)
+        if !self.mod_runtime.v2 && !(self.mod_events.born.is_empty() && self.projectiles.ends.is_empty()) {
+            self.mod_events.born.clear();
+            self.projectiles.ends.clear();
+        }
         // (P-SPIRITBODYLATE: an old Spirit body's removal, due as this step starts.)
         if env_flag!("RRBTD6_NO_SPIRITBODYEND") {
             self.body_late_tick();
@@ -37388,9 +37867,13 @@ impl Game {
         }
         if !self.mod_runtime.active()&&!self.mod_runtime.pending_entities(){self.step_native();return;}
         let (round,active,towers,popped)=(self.round,self.round_active,self.mod_runtime.last_towers,self.popped);
-        self.mod_prune_tags(); self.mod_entity_commands();
-        self.mod_event("on_tick",None); self.mod_flush_damage();
+        self.mod_prune_tags(); self.mod_entity_commands(); self.mod_fire_timers(); self.mod_status_step();
+        // (Versus: once the co-op players are known, before the match's first step.)
+        if self.sim_elapsed==0 {self.mod_event("on_match_start",None);}
+        self.mod_tick(); self.mod_flush_damage();
         self.step_native();
+        if !self.mod_skips.is_empty() {self.mod_skip_step();}
+        if self.mod_runtime.v2 {self.mod_drain_events();}
         if self.towers.len()!=towers {self.mod_runtime.last_towers=self.towers.len();self.mod_event("on_towers_changed",None);}
         if self.popped!=popped {self.mod_event("on_pop",None);}
         if self.round!=round || (active&&!self.round_active&&!self.game_over){self.mod_event("on_round_end",None);}
@@ -37532,12 +38015,12 @@ impl Game {
             self.round_frame += 1;
         }
         // Sandbox spawns (any time, round or not).
-        while let Some(&(f, k)) = self.sandbox_queue.last() {
+        while let Some(&(f, k, on)) = self.sandbox_queue.last() {
             if f > self.steps {
                 break;
             }
             self.sandbox_queue.pop();
-            let path = self.spawn_tracks[self.steps as usize % self.spawn_tracks.len()] as u8;
+            let path = if on != ROTATE { on } else { self.spawn_tracks[self.steps as usize % self.spawn_tracks.len()] as u8 };
             self.spawn_emitted(k, path);
         }
         self.steps += 1;
@@ -37595,7 +38078,7 @@ impl Game {
         let p0 = std::time::Instant::now();
         // EmitOnPopModel: pops after last frame's collision pass (in a bloon's own Process).
         for (pos, proj, emission, owner, rot, layer, z) in std::mem::take(&mut self.pop_emits) {
-            self.emit_pop(pos, &proj, &emission, owner, rot, layer, z);
+            self.emit_pop(&Origin::Tower, pos, &proj, &emission, owner, rot, layer, z);
         }
         self.comanche_decide();
         self.forget_untouched();
@@ -37793,7 +38276,7 @@ impl Game {
         // the shards are out where the bloons popped on that frame), so this pass's pops come out
         // now. INFERRED: before the pass's exhaust projectiles.
         for (pos, proj, emission, owner, rot, layer, z) in std::mem::take(&mut self.pop_emits) {
-            self.emit_pop(pos, &proj, &emission, owner, rot, layer, z);
+            self.emit_pop(&Origin::Tower, pos, &proj, &emission, owner, rot, layer, z);
         }
         self.spawn_exhausted(now.into_iter().map(|(a, b, c, d, e, f, g, _)| (a, b, c, d, e, f, g)).collect());
         let e = p2.elapsed().as_secs_f64();
@@ -37817,7 +38300,7 @@ impl Game {
             self.distribute = distribute;
             self.hit_cash = self.hit_cash_for(owner);
             self.hit_tower = Some(owner);
-            let n = self.damage(i, dmg.round() as i32, &mut kids);
+            let n = self.damage_from(|g| g.mod_tower_hit(owner, owner, crate::mod_events::DOT), i, dmg.round() as i32, &mut kids);
             self.hit_cash = (1.0, 0.0);
             self.hit_tower = None;
             self.distribute = (true, false);
@@ -38016,10 +38499,17 @@ impl Game {
                         proj.damage = proj.damage * b.damage_mult + b.damage_add;
                         proj.tag_mods.extend(b.tag_mods.iter().cloned());
                     }
+                    // (Mod API 2: and its tower statuses' damage and pierce.)
+                    if let Some([_, _, dm, pm]) = b.mod_status {
+                        if proj.damage > 0.0 {
+                            proj.damage *= dm;
+                        }
+                        proj.pierce *= pm;
+                    }
                 }
             }
             let start = self.projectiles.len();
-            self.emit(pos, 0.0, &single, &proj, None, tiers, owner);
+            self.emit(&Origin::Tower, pos, 0.0, &single, &proj, None, tiers, owner);
             // (Its bloon is in the splash's collidedWith, its children by lineage: recording
             // ninja_004 rt 254, the splash passes over the four Ceramics of the MOAB it was on.)
             for pr in &mut self.projectiles[start..] {
@@ -38165,7 +38655,7 @@ impl Game {
         while p < self.projectiles.len() {
             let pr = &self.projectiles[p];
             if (pr.spec.instant && pr.born < now && pr.frames_left <= 0.0 && pr.pierce > 0.0 && pr.spec.on_exhaust.iter().any(|e| e.use_target)) || (pr.follow_expire && pr.frames_left <= 0.0) {
-                let pr = self.projectiles.remove(p);
+                let pr = self.projectiles.remove(p, End::Spent);
                 let (ex, sub) = self.retire_projectile(&pr);
                 exhausted.extend(ex.into_iter().map(|(a, b, c, d, e, f, g, _)| (a, b, c, d, e, f, g)));
                 subs.extend(sub);
@@ -38180,7 +38670,7 @@ impl Game {
             let live: FastSet<u64> = self.bloons.iter().map(|b| b.id).collect();
             // (With dontFollowTarget, once placed it returns before that check: it lives out
             // its age; recording mermonkey_320 rt 2528.)
-            self.projectiles.retain(|pr| !(pr.spec.instant && pr.spec.instant_destroy && pr.born < now && !(pr.spec.instant_once && pr.instant_set) && pr.target.is_some_and(|id| !live.contains(&id))));
+            self.projectiles.retain(End::Removed, |pr| !(pr.spec.instant && pr.spec.instant_destroy && pr.born < now && !(pr.spec.instant_once && pr.instant_set) && pr.target.is_some_and(|id| !live.contains(&id))));
         }
         for pr in self.projectiles.iter_mut().filter(|pr| pr.spec.instant && !pr.spec.lightning && pr.born < now && !(pr.spec.instant_once && pr.instant_set)) {
             // (Target.Position: the bloon's plus the collision circle it was aimed at; recording
@@ -38346,7 +38836,9 @@ impl Game {
             // Glue Storm's 1-damage CorrosiveDot takes 3 off a MOAB under its DamageBoost (+2).
             // RRBTD6_NO_DOTBONUS.
             let bonus = if env_flag!("RRBTD6_NO_DOTBONUS") { 0.0 } else { self.bloons[i].bonus_damage() };
-            let n = self.damage(i, (damage + bonus).round() as i32, &mut kids);
+            // (Moab Barrage's explosions are an ability's, not a damage-over-time mutator.)
+            let cause = if &*dots[k].5 == "MoabBarrage" { crate::mod_events::ABILITY } else { crate::mod_events::DOT };
+            let n = self.damage_from(|g| g.mod_effect_hit(i, &dots[k].5, owner, cause), i, (damage + bonus).round() as i32, &mut kids);
             self.hit_cash = (1.0, 0.0);
             self.hit_tower = None;
             (self.pop_after_move, self.distribute) = (false, (true, false));
@@ -38490,13 +38982,13 @@ impl Game {
                     None => gone.push(self.projectiles[k].uid),
                 }
             }
-            self.projectiles.retain(|pr| !gone.contains(&pr.uid));
+            self.projectiles.retain(End::Removed, |pr| !gone.contains(&pr.uid));
             let kcs: Vec<u64> = self.projectiles.iter().filter(|pr| pr.kc.is_some()).map(|pr| pr.uid).collect();
             for u in kcs {
                 self.kinetic_step(u);
             }
             // (An exploded charge is gone at once: recording rosalia_l10_r40 rt 770.)
-            self.projectiles.retain(|pr| !(pr.spec.kinetic.is_some() && pr.kc.is_none()));
+            self.projectiles.retain(End::Removed, |pr| !(pr.spec.kinetic.is_some() && pr.kc.is_none()));
             let areas: Vec<u64> = self.projectiles.iter().filter(|pr| pr.spec.area_spawn.is_some()).map(|pr| pr.uid).collect();
             for u in areas {
                 self.area_spawn_step(u);
@@ -38525,7 +39017,7 @@ impl Game {
             let pr = &mut self.projectiles[p];
             if pr.frames_left <= 0.0 {
                 // No target: it expires there, before travelling.
-                self.projectiles.remove(p);
+                self.projectiles.remove(p, End::Spent);
                 continue;
             }
             if pr.vel != old && !rt.after_travel {
@@ -38583,7 +39075,7 @@ impl Game {
                 self.towers[t].sub_base = Some(r);
             }
         }
-        for (pos, dir, c, tiers, (owner, by), skip, z, tgt) in contacts {
+        for (pos, dir, c, tiers, (owner, by, origin), skip, z, tgt) in contacts {
             let start = self.projectiles.len();
             self.emit_by = Some((owner, by));
             self.emit_z = z;
@@ -38591,7 +39083,7 @@ impl Game {
             if c.rot.is_some() {
                 self.emit_rot = c.rot;
             }
-            self.emit(pos, dir, &c.emission, &c.projectile, None, tiers, owner);
+            self.emit(&origin, pos, dir, &c.emission, &c.projectile, None, tiers, owner);
             self.emit_by = None;
             self.emit_rot = saved;
             self.emit_z = 0.0;
@@ -38754,7 +39246,7 @@ impl Game {
         // A latched projectile whose Age ends now goes in its own Process this frame (after the
         // bloons' moves and its interval's shot), with OnDestroy: not at the next frame's start.
         if self.projectiles.iter().any(|p| p.latch_on.is_some() && p.frames_left <= 1.0) {
-            self.projectiles.retain(|p| !(p.latch_on.is_some() && p.frames_left <= 1.0));
+            self.projectiles.retain(End::Expired, |p| !(p.latch_on.is_some() && p.frames_left <= 1.0));
             self.latch_release(false);
         }
         self.remove_sacrificed();
@@ -38894,7 +39386,7 @@ impl Game {
             // says they survive more round ends (EndOfRoundClearBypassModel is Apopalypse-only:
             // there nothing is cleared).
             if !self.apopalypse {
-                self.projectiles.retain_mut(|pr| {
+                self.projectiles.retain_mut(End::Expired, |pr| {
                     let keep = pr.rounds_left > 0;
                     pr.rounds_left = pr.rounds_left.saturating_sub(1);
                     keep
@@ -39088,9 +39580,121 @@ pub(crate) mod tests_support {
         }
     }
 
+    fn wasm(text:&str)->crate::mod_runtime::Definition{
+        crate::mod_runtime::Definition{present:Default::default(),api:2,id:"wasm".into(),source:String::new(),tick_interval:60,module:String::new(),digest:String::new(),
+            bytes:std::sync::Arc::new(wat::parse_str(text).unwrap())}
+    }
+    fn rhai(source:&str)->crate::mod_runtime::Definition{crate::mod_runtime::Definition{present:Default::default(),api:1,id:"rhai".into(),source:source.into(),module:String::new(),digest:String::new(),bytes:Default::default(),tick_interval:60}}
+    /// Doubles damage on a Green.
+    const DOUBLE:&str=r#"(module
+        (import "rtd6" "num" (func $num (param i32) (result f64)))
+        (import "rtd6" "is_name" (func $is (param i32 i32) (result i32)))
+        (import "rtd6" "decide" (func $decide (param i32 f64)))
+        (memory (export "memory") 1) (data (i32.const 0) "Green")
+        (func (export "before_damage")
+            (if (call $is (i32.const 0) (i32.const 5))
+                (then (call $decide (i32.const 2) (f64.mul (call $num (i32.const 20)) (f64.const 2)))))))"#;
+    const DOUBLE_RHAI:&str=r#"fn before_damage(ctx) { if ctx.event.bloon.bloon=="Green" { return #{damage:ctx.event.damage*2}; } #{} }"#;
+    #[test]#[ignore="requires locally extracted game data"]
+    fn wasm_and_rhai_damage_hooks_agree_and_compose(){
+        for (defs,popped) in [(vec![wasm(DOUBLE)],2),(vec![rhai(DOUBLE_RHAI)],2),
+            // The later script sees the earlier one's damage, in both directions.
+            (vec![rhai("fn before_damage(ctx) { #{damage:ctx.event.damage+0} }"),wasm(DOUBLE)],2),
+            (vec![wasm(DOUBLE),rhai("fn before_damage(ctx) { if ctx.event.damage==2 { return #{cancel:true}; } #{} }")],0)]{
+            let mut g=game();
+            g.mod_runtime=crate::mod_runtime::Runtime::new(defs);
+            g.spawn(g.by_name["Green"],100.0);
+            g.mod_damage_bloon(g.bloons[0].id,None,1);
+            assert_eq!(g.popped,popped);
+            assert!(g.mod_runtime.listens("before_damage"),"no script was disabled");
+        }
+    }
+    /// `cargo test --profile game ... mod_hook_cost -- --ignored --nocapture`
+    #[test]#[ignore="requires locally extracted game data"]
+    fn wasm_reads_the_bloon_after_a_rhai_script(){
+        // Cancels when `bloon::id()` (field 10) is not 0.
+        let guest=r#"(module
+            (import "rtd6" "num" (func $num (param i32) (result f64)))
+            (import "rtd6" "decide" (func $decide (param i32 f64)))
+            (memory (export "memory") 1)
+            (func (export "before_damage")
+                (if (f64.ne (call $num (i32.const 10)) (f64.const 0))
+                    (then (call $decide (i32.const 0) (f64.const 1))))))"#;
+        let mut g=game();
+        g.mod_runtime=crate::mod_runtime::Runtime::new(vec![rhai("fn before_damage(ctx) { #{} }"),wasm(guest)]);
+        g.spawn(g.by_name["Green"],100.0);
+        g.mod_damage_bloon(g.bloons[0].id,None,1);
+        assert_eq!(g.popped,0);
+    }
+    #[test]#[ignore="requires locally extracted game data"]
+    fn a_wasm_script_out_of_step_fuel_is_skipped_not_disabled(){
+        // About 600,000 fuel per hit, then cancels it.
+        let guest=r#"(module
+            (import "rtd6" "decide" (func $decide (param i32 f64)))
+            (memory (export "memory") 1)
+            (func (export "before_damage") (local $i i32)
+                (loop $l
+                    (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                    (br_if $l (i32.lt_u (local.get $i) (i32.const 100000))))
+                (call $decide (i32.const 0) (f64.const 1))))"#;
+        let mut g=game();
+        g.mod_runtime=crate::mod_runtime::Runtime::new(vec![wasm(guest)]);
+        g.spawn(g.by_name["Green"],100.0);
+        let hit=|g:&mut Game|g.mod_intercept("before_damage",crate::mod_runtime::Payload::Damage{bloon:0,damage:1}).cancel;
+        assert!(hit(&mut g));
+        let ran=1+(0..100).filter(|_|hit(&mut g)).count();
+        assert!(ran>1&&ran<101,"{ran}");
+        assert!(g.mod_runtime.listens("before_damage"));
+        g.sim_elapsed+=1;
+        assert!(hit(&mut g));
+    }
+    #[test]#[ignore="requires locally extracted game data"]
+    fn mod_bloon_state_is_inherited_and_in_the_coop_checksum(){
+        let mut g=game();g.spawn(g.by_name["Black"],100.0);
+        let plain=g.coop_digest();
+        let mut seen=vec![plain];
+        let mut differs=|g:&Game,what:&str|{let d=g.coop_digest();assert!(!seen.contains(&d),"{what}");seen.push(d);};
+        g.bloons[0].mod_hold=Some([1.0,2.0]);differs(&g,"hold");g.bloons[0].mod_hold=None;
+        assert_eq!(g.coop_digest(),plain,"no mod state, no mod bytes");
+        g.bloons[0].mod_tags=Some(Box::new(vec![("wet".into(),9,true)]));differs(&g,"tags");g.bloons[0].mod_tags=None;
+        g.bloons[0].mod_data=Some(std::sync::Arc::new(vec![crate::mod_refs::Slot{owner:"a".into(),data:vec![1],timers:vec![], ..Default::default()}]));differs(&g,"data");
+        std::sync::Arc::make_mut(g.bloons[0].mod_data.as_mut().unwrap())[0].timers.push(("t".into(),5));differs(&g,"timer");
+        let data=g.bloons[0].mod_data.clone();
+        g.damage(0,1,&mut Vec::new());
+        assert_eq!(g.bloons.len(),2);
+        assert!(g.bloons.iter().all(|b|b.mod_data==data),"every child");
+    }
+    #[test]#[ignore="requires locally extracted game data"]
+    fn script_state_is_in_the_coop_checksum(){
+        let counter=r#"(module (global $n (mut i32) (i32.const 0))
+            (func (export "on_poke") (global.set $n (i32.add (global.get $n) (i32.const 1)))))"#;
+        for def in [rhai("fn on_poke(ctx) { this.n = if \"n\" in this { this.n+1 } else { 1 }; [] }"),wasm(counter)]{
+            let mut g=game();let plain=g.coop_digest();
+            g.mod_runtime=crate::mod_runtime::Runtime::new(vec![def]);
+            let a=g.coop_digest();assert_ne!(a,plain);
+            g.mod_event("on_poke",None);
+            let b=g.coop_digest();assert_ne!(a,b);
+            g.mod_event("on_poke",None);
+            assert_ne!(b,g.coop_digest());
+        }
+    }
+    #[test]#[ignore="timing; requires locally extracted game data"]
+    fn mod_hook_cost(){
+        for (name,def) in [("rhai",rhai(DOUBLE_RHAI)),("wasm",wasm(DOUBLE))]{
+            let mut g=game();
+            g.mod_runtime=crate::mod_runtime::Runtime::new(vec![def]);
+            g.spawn(g.by_name["Green"],100.0);
+            let start=std::time::Instant::now();
+            for tick in 0..100_000u64{
+                g.sim_elapsed=tick;
+                assert_eq!(g.mod_intercept("before_damage",crate::mod_runtime::Payload::Damage{bloon:0,damage:1}).damage,Some(2.0));
+            }
+            println!("{name}: {} ns per hit",start.elapsed().as_nanos()/100_000);
+        }
+    }
     fn entity_script(source:&str)->crate::mod_runtime::Runtime{
-        crate::mod_runtime::Runtime::new(vec![crate::mod_runtime::Definition{
-            id:"entity-tests".into(),source:source.into(),tick_interval:60,
+        crate::mod_runtime::Runtime::new(vec![crate::mod_runtime::Definition{present:Default::default(),api:1,
+            id:"entity-tests".into(),source:source.into(),module:String::new(),digest:String::new(),bytes:Default::default(),tick_interval:60,
         }])
     }
     #[test]
@@ -39120,11 +39724,11 @@ pub(crate) mod tests_support {
         let t=place_near(&mut g,def,300.0);let owner=g.towers[t].id;
         let w=g.tier(t).unwrap().attacks[0].weapons[0].clone();
         g.mod_runtime=entity_script("fn before_fire(ctx) { #{count:3,damage:7,speed:10} }");
-        g.emit([0.0,0.0],0.0,&w.emission,&w.projectile,None,[0,0,0],owner);
+        g.emit(&Origin::Tower, [0.0,0.0],0.0,&w.emission,&w.projectile,None,[0,0,0],owner);
         assert_eq!(g.projectiles.len(),3);
         assert!(g.projectiles.iter().all(|p|p.spec.damage==7.0&&p.spec.speed==10.0));
         g.mod_runtime=entity_script("fn before_fire(ctx) { #{cancel:true} } fn before_sell(ctx) { #{cancel:true} } fn before_upgrade(ctx) { #{cancel:true} } fn before_place(ctx) { #{cancel:true} }");
-        g.emit([0.0,0.0],0.0,&w.emission,&w.projectile,None,[0,0,0],owner);
+        g.emit(&Origin::Tower, [0.0,0.0],0.0,&w.emission,&w.projectile,None,[0,0,0],owner);
         assert_eq!(g.projectiles.len(),3);
         let cash=g.cash;g.sell(t);assert_eq!(g.towers.len(),1);
         assert!(!g.upgrade(t,0));assert_eq!(g.cash,cash);
@@ -39541,6 +40145,8 @@ mod tests {
     fn target_segment_cache_preserves_simulation(){
         let (mut cached,_)=late_game_scenario();
         let (mut reference,_)=late_game_scenario();reference.reference_targeting=true;
+        // The clock seeds freeplay_seed (and the synced random from it): both need the same one.
+        for g in [&mut cached,&mut reference]{g.freeplay_seed=12345;g.synced=None;}
         for g in [&mut cached,&mut reference]{
             for (i,t) in g.towers.iter_mut().enumerate(){t.target=[super::TargetMode::First,super::TargetMode::Last,super::TargetMode::Close,super::TargetMode::Strong][i%4];}
             g.areas.push(serde_json::from_value(serde_json::json!({"type":3,"points":[[-20.0,-20.0],[-20.0,20.0],[20.0,20.0],[20.0,-20.0]],"height":50.0,"isBlocker":true})).unwrap());
@@ -42231,9 +42837,11 @@ mod beast_tests {
     #[ignore]
     fn all_tiers_pop() {
         let (mut g, pond) = logs_game();
-        // Support towers, cash heroes, and glue that only slows until Corrosive Glue.
-        let support = ["BananaFarm", "MonkeyVillage", "Benjamin"];
+        // Support towers (the Banana Farmer power only collects bananas: no attack), cash heroes,
+        // and glue that only slows until Corrosive Glue.
+        let support = ["BananaFarm", "MonkeyVillage", "Benjamin", "BananaFarmer"];
         let no_damage = |name: &str, key: &str| name == "GlueGunner" && key.as_bytes()[0] < b'2';
+        let lives = g.lives;
         let mut bad = Vec::new();
         let mut runs = 0;
         for def in 0..g.tower_defs.len() {
@@ -42304,9 +42912,12 @@ mod beast_tests {
                     g.towers.swap_remove(n);
                 }
                 g.bloons.clear();
-                g.projectiles.clear();
+                g.projectiles.clear(End::Removed);
                 g.pending.clear();
                 g.round_active = false;
+                // (Leaks lose the game, and a lost game no longer steps: each run starts afresh.)
+                g.lives = lives;
+                g.game_over = false;
             }
         }
         eprintln!("all_tiers_pop: {runs} runs, {} without pops", bad.len());
@@ -42327,6 +42938,7 @@ mod beast_tests {
         let pond = d.map.areas.iter().find(|a| a.kind == 1).expect("a water area").points.clone();
         let c = [pond.iter().map(|q| q[0]).sum::<f32>() / pond.len() as f32, pond.iter().map(|q| q[1]).sum::<f32>() / pond.len() as f32];
         let mut g = Game::new(d);
+        let lives = g.lives;
         let mut bad = Vec::new();
         for name in ["MonkeySub", "MonkeyBuccaneer", "Mermonkey"] {
             let def = g.tower_defs.iter().position(|(x, _)| x == name).unwrap();
@@ -42356,9 +42968,12 @@ mod beast_tests {
                     g.sell(g.towers.len() - 1);
                 }
                 g.bloons.clear();
-                g.projectiles.clear();
+                g.projectiles.clear(End::Removed);
                 g.pending.clear();
                 g.round_active = false;
+                // (Leaks lose the game, and a lost game no longer steps: each run starts afresh.)
+                g.lives = lives;
+                g.game_over = false;
             }
         }
         assert!(bad.is_empty(), "no pops: {bad:?}");
@@ -42479,7 +43094,7 @@ mod beast_tests {
         assert!(ok);
         let owner = g.towers.last().unwrap().id;
         g.cash = 0.0;
-        let gold = |flat: f32, mult: f32| Effect { kind: EffectKind::Gold { flat, mult, fx: "".into(), fx_life: 0.0 }, id: "G".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: 0, layers: 1, owner, distribute: (false, false), keep: false, overlay: "".into(), seq: 0 };
+        let gold = |flat: f32, mult: f32| Effect { kind: EffectKind::Gold { flat, mult, fx: "".into(), fx_life: 0.0 }, id: "G".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: 0, layers: 1, owner, src: 0, distribute: (false, false), keep: false, overlay: "".into(), seq: 0 };
         for (name, flat, mult, want) in [("Lead", 50.0, 0.0, 50.0), ("Pink", 0.0, 1.0, 5.0)] {
             g.spawn(g.by_name[name], 100.0);
             let i = g.bloons.len() - 1;
@@ -42918,7 +43533,7 @@ mod beast_tests {
                     g.sell(g.towers.len() - 1);
                 }
                 g.bloons.clear();
-                g.projectiles.clear();
+                g.projectiles.clear(End::Removed);
                 g.pending.clear();
                 g.round_active = false;
             }

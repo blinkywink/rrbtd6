@@ -12,7 +12,8 @@ impl Game{
     /// (data/modes.json); a sandbox can't be lost.
     pub fn continue_enabled(&self)->bool{
         // (A Custom match's noContinues: ApplyDCToGameModel's continueEnabled.)
-        !self.sandbox&&!matches!(self.mode_name.as_str(),"CHIMPS"|"Clicks"|"Deflation")&&!self.challenge.as_ref().is_some_and(|c|c.no_continues)
+        // (Nor after a mod's `end_match`.)
+        self.match_result.is_none()&&!self.sandbox&&!matches!(self.mode_name.as_str(),"CHIMPS"|"Clicks"|"Deflation")&&!self.challenge.as_ref().is_some_and(|c|c.no_continues)
     }
 
     /// UnityToSimulation.ContinueAction_Impl (VERIFIED-DECOMP @0x181582d90):
@@ -43,7 +44,7 @@ impl Game{
         self.lives=self.start_lives;
         self.shield=self.start_shield;
         self.game_over=false;
-        self.projectiles.clear();
+        self.projectiles.clear(End::Removed);
     }
 }
 

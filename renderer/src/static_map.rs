@@ -42,7 +42,7 @@ impl Programs{
     fn shared()->Option<Rc<Self>>{
         if let Some(p)=PROGRAMS.with(|p|p.borrow().upgrade()){return Some(p);}
         if unsafe{get_internal_gl()}.quad_context.info().backend!=mq::Backend::OpenGl{return None;}
-        let plain=Program::new(crate::render3d::SPRITE_VS,crate::render3d::SPRITE_FS,vec![])?;
+        let plain=Program::new(crate::render3d::sprite_vs(),crate::render3d::sprite_fs(),vec![])?;
         let gradient=Program::new(crate::render3d::GRAD_VS,crate::render3d::GRAD_FS,vec![
             mq::UniformDesc::new("Bot",mq::UniformType::Float4),mq::UniformDesc::new("Mid",mq::UniformType::Float4),
             mq::UniformDesc::new("Top",mq::UniformType::Float4),mq::UniformDesc::new("Middle",mq::UniformType::Float1),
@@ -128,8 +128,10 @@ impl Geometry{
         let projection=unsafe{get_internal_gl()}.quad_gl.get_projection_matrix();
         let base=||BaseUniforms{model:Mat4::IDENTITY.to_cols_array(),projection:projection.to_cols_array()};
         let mut raw=false;let mut stats=DrawStats::default();
+        // (A mod's `map` override on: everything streams through its material, mod_shaders.)
+        let modded=crate::mod_shaders::raw_generation("map").is_some();
         for entry in &self.entries{
-            let draw=match entry{Entry::Cached(run) if run.sources.iter().all(|&i|!hidden[i])=>Some(run),_=>None};
+            let draw=match entry{Entry::Cached(run) if !modded&&run.sources.iter().all(|&i|!hidden[i])=>Some(run),_=>None};
             if let Some(run)=draw{
                 if !raw{
                     let mut gl=unsafe{get_internal_gl()};gl.flush();

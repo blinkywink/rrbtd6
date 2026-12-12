@@ -146,6 +146,8 @@ pub struct Keybinds {
     pub keys: HashMap<String, KeyCode>,
     /// A text field has the keyboard: no hotkey fires.
     pub muted: bool,
+    /// Keys a match's mods claim (`mod_input`): their hotkeys don't fire, except pause.
+    pub claimed: Vec<KeyCode>,
 }
 
 impl Keybinds {
@@ -153,7 +155,7 @@ impl Keybinds {
         let mut keys: HashMap<String, KeyCode> =
             TOWER_DEFAULTS.iter().filter_map(|(t, k)| Some((format!("tower:{t}"), (*k)?))).collect();
         keys.extend(all_rows().filter_map(|(a, _, k)| Some((a.to_string(), (*k)?))));
-        Self { keys, muted: false }
+        Self { keys, muted: false, claimed: Vec::new() }
     }
 
     pub fn load(settings: &serde_json::Value) -> Self {
@@ -183,7 +185,7 @@ impl Keybinds {
     }
 
     pub fn pressed(&self, action: &str) -> bool {
-        !self.muted && self.keys.get(action).is_some_and(|k| macroquad::prelude::is_key_pressed(*k))
+        !self.muted && self.keys.get(action).is_some_and(|k| (action == "pause" || !self.claimed.contains(k)) && macroquad::prelude::is_key_pressed(*k))
     }
 
     /// Binds `action` to `key`; another action that had the key gets this action's old key

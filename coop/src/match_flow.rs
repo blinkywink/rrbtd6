@@ -35,6 +35,14 @@ pub enum Action{
     ModTowerEvent{owner:String,event:String,tower:u64},
     /// A player's map click fulfilling a mod's interactive `pick_map` request.
     ModPick{owner:String,tag:String,at:[f32;2]},
+    /// A player's key and mouse events for mods' `on_key` / `on_mouse` since their last send
+    /// (renderer `mod_input`): keys and buttons in order, then one move, then one wheel;
+    /// `dropped` counts the events past the caps. `look`: the player's mod-camera look (yaw,
+    /// pitch in degrees) when it changed since their last send (renderer `mod_camera`).
+    /// `messages` (protocol 28): what the player's mod presentation modules `send` since their last
+    /// send (renderer `mod_present`), for the sims' `on_message`; untrusted bytes.
+    ModInput{events:Vec<InputEvent>,dropped:u16,#[serde(default)]look:Option<[f32;2]>,
+        #[serde(default,skip_serializing_if="Vec::is_empty")]messages:Vec<ModMessage>},
     /// Sent by the host only, in the leaving player's own sequence: they left the match, their
     /// towers and cash go to the others (Simulation.RedistributeTowers).
     Leave,
@@ -83,6 +91,9 @@ pub enum TowerChange{
     /// Tech Bot Prime: TechBotTriggerToggle's ManualFire (true) / AutoFire.
     TechManual(bool),
 }
+/// A mod script's ID as the runtime names it (`<mod id>:<script name>`).
+fn script_id(s:&str)->bool{!s.is_empty()&&s.len()<=160&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))}
+fn event_name(s:&str)->bool{!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))}
 impl Action{
     pub fn valid(&self)->bool{
         let point=|p:&[f32;2]|p.iter().all(|v|v.is_finite()&&v.abs()<=4096.0);
@@ -97,16 +108,80 @@ impl Action{
             Self::Paragon{extra,..}=>extra.is_finite()&&*extra>=0.0&&*extra<1e9,
             Self::Item{index,at}=>*index<256&&at.as_ref().is_none_or(point),
             Self::Power{id,at}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))&&point(at),
-            Self::ModEvent{owner,event}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
-            Self::ModTowerEvent{owner,event,..}=>[owner,event].iter().all(|s|!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))),
-            Self::ModPick{owner,tag,at}=>!owner.is_empty()&&owner.len()<=64&&owner.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
+            // (A widget's owner is its script's ID, `<mod id>:<script>`: the colon was refused
+            // until VERSION 30, so no mod button or map pick reached a co-op match.)
+            Self::ModEvent{owner,event}=>script_id(owner)&&event_name(event),
+            Self::ModTowerEvent{owner,event,..}=>script_id(owner)&&event_name(event),
+            Self::ModPick{owner,tag,at}=>script_id(owner)
                 &&!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&point(at),
+            Self::ModInput{events,look,messages,..}=>InputEvent::batch_valid(events)&&look.is_none_or(|l|l[0].is_finite()&&l[0].abs()<=180.0&&l[1].is_finite()&&l[1].abs()<=90.0)
+                &&ModMessage::batch_valid(messages),
             Self::Remove{slot}=>*slot<MAX_PLAYERS as u8,
             Self::Emote{id}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)),
             // (20 characters, MONKEY_NAME_MAX; a key is a tower id and a count.)
             Self::MonkeyName{key,name}=>!key.is_empty()&&key.len()<=64&&key.bytes().all(|b|b.is_ascii_alphanumeric()||b"._- ".contains(&b))
                 &&!name.trim().is_empty()&&name.chars().count()<=20&&!name.chars().any(char::is_control),
             _=>true,
+        }
+    }
+}
+/// SPIKE (renderer `mod_present`, docs/dev/research/mod-presentation-layer.md): bytes a mod's
+/// presentation module sent to its script `to` (`<mod id>:<name>`), base64 on the wire.
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+pub struct ModMessage{pub to:String,#[serde(with="b64")]pub bytes:Vec<u8>}
+impl ModMessage{
+    /// Bytes per message and messages per batch (more are dropped where they are sent, and counted).
+    pub const MAX_BYTES:usize=256;
+    pub const MAX_BATCH:usize=16;
+    pub fn batch_valid(messages:&[ModMessage])->bool{
+        messages.len()<=Self::MAX_BATCH&&messages.iter().all(|m|m.bytes.len()<=Self::MAX_BYTES&&!m.to.is_empty()&&m.to.len()<=160
+            &&m.to.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_:".contains(&b)))
+    }
+}
+mod b64{
+    use base64::Engine as _;
+    pub fn serialize<S:serde::Serializer>(b:&[u8],s:S)->Result<S::Ok,S::Error>{s.serialize_str(&base64::engine::general_purpose::STANDARD.encode(b))}
+    pub fn deserialize<'de,D:serde::Deserializer<'de>>(d:D)->Result<Vec<u8>,D::Error>{
+        let s=<String as serde::Deserialize>::deserialize(d)?;
+        // (At most MAX_BYTES: a longer string is refused before decoding, a longer result after.)
+        let too_long=||serde::de::Error::custom("mod message too long");
+        if s.len()>(super::ModMessage::MAX_BYTES+2)/3*4{return Err(too_long());}
+        let b=base64::engine::general_purpose::STANDARD.decode(s.as_bytes()).map_err(serde::de::Error::custom)?;
+        if b.len()>super::ModMessage::MAX_BYTES{return Err(too_long());}
+        Ok(b)
+    }
+}
+/// Where the pointer was: the map (world) position, the window (screen) position, and whether it
+/// was over the map (else the world position is 0, 0).
+#[derive(Clone,Copy,Debug,Default,Serialize,Deserialize,PartialEq)]
+pub struct Spot{pub at:[f32;2],pub screen:[f32;2],pub over_map:bool}
+/// One input event for mods (renderer `mod_input`: key codes, actions, buttons, modifier bits).
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+pub enum InputEvent{
+    Key{code:u8,action:u8,mods:u8},
+    Button{button:u8,action:u8,mods:u8,spot:Spot},
+    /// `delta`: the pointer's movement since the batch's last move, logical pixels (raw while a
+    /// mod holds the pointer lock).
+    Move{spot:Spot,#[serde(default)]delta:[f32;2]},
+    Wheel{x:f32,y:f32,mods:u8,spot:Spot},
+}
+impl InputEvent{
+    /// Key and button events per batch; plus one move and one wheel.
+    pub const MAX_KEYS:usize=16;
+    pub const MAX_BUTTONS:usize=16;
+    pub fn batch_valid(events:&[InputEvent])->bool{
+        let count=|f:fn(&InputEvent)->bool|events.iter().filter(|e|f(e)).count();
+        count(|e|matches!(e,Self::Key{..}))<=Self::MAX_KEYS&&count(|e|matches!(e,Self::Button{..}))<=Self::MAX_BUTTONS
+            &&count(|e|matches!(e,Self::Move{..}))<=1&&count(|e|matches!(e,Self::Wheel{..}))<=1&&events.iter().all(Self::valid)
+    }
+    pub fn valid(&self)->bool{
+        let spot=|s:&Spot|s.at.iter().all(|v|v.is_finite()&&v.abs()<=4096.0)&&s.screen.iter().all(|v|v.is_finite()&&(0.0..=16384.0).contains(v))
+            &&(s.over_map||s.at==[0.0,0.0]);
+        match self{
+            Self::Key{code,action,mods}=>*code>0&&*action<3&&*mods<16,
+            Self::Button{button,action,mods,spot:s}=>*button<3&&*action<2&&*mods<16&&spot(s),
+            Self::Move{spot:s,delta}=>spot(s)&&delta.iter().all(|v|v.is_finite()&&v.abs()<=100000.0),
+            Self::Wheel{x,y,mods,spot:s}=>[x,y].iter().all(|v|v.is_finite()&&v.abs()<=10000.0)&&*mods<16&&spot(s),
         }
     }
 }
@@ -360,6 +435,14 @@ name"));
         assert!(Action::Ability{tower:1,index:0,at:Some([2.0,3.0]),target:None}.valid());
         assert!(Action::Ability{tower:1,index:0,at:None,target:Some(2)}.valid());
         assert!(!Action::Ability{tower:1,index:0,at:Some([2.0,3.0]),target:Some(2)}.valid());
+    }
+    /// Widget owners are script IDs, `<mod id>:<script>` (VERSION 30); event names stay plain.
+    #[test]fn mod_actions_take_script_ids(){
+        assert!(Action::ModEvent{owner:"versus-lanes:lanes".into(),event:"send_red".into()}.valid());
+        assert!(Action::ModTowerEvent{owner:"m:s".into(),event:"go".into(),tower:1}.valid());
+        assert!(Action::ModPick{owner:"m:s".into(),tag:"a:b".into(),at:[0.0,0.0]}.valid());
+        assert!(!Action::ModEvent{owner:"m:s".into(),event:"a:b".into()}.valid());
+        assert!(!Action::ModEvent{owner:"m s".into(),event:"go".into()}.valid());
     }
     #[test]fn another_player_takes_over_hosting_from_the_frames_it_has(){
         let mut f=running();

@@ -32,6 +32,21 @@ pub struct GameData {
     pub challenge: Option<rrbtd6_coop::Challenge>,
     #[serde(default)]
     pub mod_scripts: Vec<crate::mod_runtime::Definition>,
+    /// Mod API 2 statuses declared by the enabled mods (`mod_status`), with their mod's id.
+    #[serde(default)]
+    pub mod_statuses: Vec<crate::mod_status::Decl>,
+    /// The enabled mods' `input` (`mod_input`), with their mod's id, in load order.
+    #[serde(default)]
+    pub mod_input: Vec<crate::mod_input::Owned>,
+    /// The enabled mods' icons (`mod_visual`), as `mod:<id>/<path>`.
+    #[serde(default)]
+    pub mod_icons: Vec<String>,
+    /// The enabled mods' shader hooks (`mod_shaders`), in load order. Presentation only.
+    #[serde(default)]
+    pub mod_shaders: Vec<crate::mod_shaders::Decl>,
+    /// The enabled mods' projectile templates (`mod_spawn`), by `<mod id>:<name>`.
+    #[serde(default)]
+    pub mod_projectiles: HashMap<String, Proj>,
     #[serde(default)]
     pub mod_text: HashMap<String, String>,
     #[serde(default)]
@@ -335,7 +350,6 @@ pub struct TowerSounds {
     #[serde(default)]
     pub select: Vec<String>,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub select_alt: Vec<String>,
     #[serde(default)]
     pub leak: Vec<String>,
@@ -766,6 +780,29 @@ pub struct TowerTiers {
     /// Heroes: XP leveling (tiers are [level, 0, 0]).
     #[serde(default)]
     pub hero: Option<HeroDef>,
+    /// A mod's crosspath rule (none: the game's).
+    #[serde(default)]
+    pub crosspath: Option<Crosspath>,
+    /// A mod's tier states copied from another (the `crosspath` edit): the state whose model each
+    /// one shows.
+    #[serde(default)]
+    pub model_from: HashMap<String, String>,
+}
+
+/// Which tier combinations may be bought: at most `paths` paths used, at most `high` of them above
+/// tier `above` (a state for the combination must exist too).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Crosspath {
+    pub paths: u8,
+    pub high: u8,
+    pub above: u8,
+}
+impl Crosspath {
+    /// BTD6's: two paths, one above tier 2.
+    pub const GAME: Crosspath = Crosspath { paths: 2, high: 1, above: 2 };
+    pub fn allows(&self, t: [u8; 3]) -> bool {
+        t.iter().filter(|&&x| x > 0).count() <= self.paths as usize && t.iter().filter(|&&x| x > self.above).count() <= self.high as usize
+    }
 }
 
 impl TowerTiers {
@@ -1280,7 +1317,6 @@ pub struct FreeTower {
     #[serde(default)]
     pub reset: bool,
     /// MonkeyCityModel.multiplier: read by nothing in the game's code.
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub mult: f64,
     /// MonkeyCityModel.roundsTillMultiplier: round ends before the first free tower.
     #[serde(default)]
@@ -1292,7 +1328,6 @@ pub struct Comanche {
     /// Frames between call-ins, frames they stay, call-ins a round, how many.
     pub cooldown: f32,
     pub duration: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub per_round: u32,
     pub count: u32,
     /// Comanche Commander: they're there from the start and stay.
@@ -2173,11 +2208,9 @@ pub struct Biohack {
 
 #[derive(Deserialize, Clone)]
 pub struct Barrage {
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub targets: u32,
     pub damage: f32,
     pub interval: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub lifespan: f32,
     #[serde(default)]
     pub immune: u32,
@@ -2200,7 +2233,6 @@ pub struct TrackExpire {
     pub count: u32,
     pub range: f32,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub use_rotation: bool,
 }
 
@@ -2271,7 +2303,6 @@ pub struct BurstFire {
     pub air: bool,
     /// BurstWeaponIncreasingArcBehavior.angleIncreases: each shot's RandomArc randomAngle.
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub arcs: Vec<f32>,
     /// The EmissionOverTime's EmissionSupplyRandomTargetModels, in order: [minRadius, maxRadius,
     /// mapBorder, spawnProjectilesOnTarget (0 / 1)].
@@ -2476,7 +2507,6 @@ pub struct Brew {
     pub range: f32,
     pub tag_mods: Vec<TagMod>,
     /// Base tower ids it can't be thrown at.
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub ignore: Vec<String>,
 }
 
@@ -2600,7 +2630,6 @@ pub struct Contact {
     #[serde(default)]
     pub act_chance: f32,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub follow_tower: bool,
     pub projectile: Proj,
     pub emission: Emission,
@@ -3729,7 +3758,6 @@ pub struct Turbo {
 pub struct Stance {
     pub range: f32,
     pub rate: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub lifespan: f32,
 }
 
@@ -3742,12 +3770,9 @@ pub struct StatePierce {
     /// buffDuration (s).
     pub duration: f32,
     pub mult: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub add: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub cap: f32,
     /// mustBeModified: the mutator must also have mutated the bloon's model.
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub must_mod: bool,
 }
 
@@ -3907,7 +3932,6 @@ pub struct RosaliaSpec {
     pub slowdownRadiusMinSquared: f32,
     pub minVelocityCapScale: f32,
     pub pursuitDistance: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub groupingOffset: f32,
     pub jumpUpTimeFrames: f32,
     pub jumpDownTimeFrames: f32,
@@ -4454,7 +4478,6 @@ pub struct ScrapProj {
     pub radius_per_rbe: f32,
     pub damage_per_rbe: f32,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub max_scale: f32,
     #[serde(default)]
     pub kill_hp: f32,
@@ -4475,10 +4498,8 @@ pub struct ScrapperAdd {
     #[serde(default)]
     pub scrap_per_layer: f32,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub scrap_on_damage: bool,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub pass: i32,
 }
 
@@ -4502,7 +4523,6 @@ pub struct Hover {
     #[serde(rename = "chargeSpeedMultiplier")]
     pub charge_speed_mult: f32,
     #[serde(rename = "chargeSuctionRateMultiplier")]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub charge_suction_mult: f32,
     #[serde(rename = "chargeRadius")]
     pub charge_radius: f32,
@@ -4520,7 +4540,6 @@ pub struct Hover {
     #[serde(rename = "chargeCooldown")]
     pub charge_cooldown: f32,
     #[serde(rename = "chargeRefreshAfterLeak")]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub charge_refresh_after_leak: f32,
     #[serde(rename = "speedBoostDuration")]
     pub boost_duration: f32,
@@ -4535,17 +4554,13 @@ pub struct Scrapper {
     pub capacity: i32,
     pub suction_speed: f32,
     pub shred_hits: i32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub moab_damage_inc: f32,
     pub max_moab_damage: f32,
     pub scrap_mode: bool,
     pub moab_dist_mult: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub deposit: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub scrap_per_deposit: f32,
     pub overfill: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub charging: bool,
     pub moab_limit: i32,
     pub moabs_block: bool,
@@ -4562,7 +4577,6 @@ pub struct Scrapper {
     #[serde(default)]
     pub round_cash_value: f32,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub mutation_id: String,
     pub eject_wind: Option<Wind>,
     pub shred_hit: Option<std::sync::Arc<Proj>>,
@@ -4921,9 +4935,7 @@ pub struct RodEmit {
 #[derive(Deserialize, Clone)]
 pub struct RodZap {
     pub rate: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub damage: f32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub pierce_per_jump: f32,
     pub delay: f32,
     pub duration: f32,
@@ -5124,7 +5136,6 @@ pub struct CycleAnim {
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub random: bool,
 }
 
@@ -5147,7 +5158,6 @@ pub struct GreatWhite {
     pub moab_dps: i32,
     pub moab_pct: f32,
     pub exit_frames: i32,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub retreat_frames: i32,
     pub thrash_frames: i32,
     #[serde(default)]
@@ -5163,7 +5173,6 @@ pub struct GreatWhite {
 #[derive(Deserialize, Clone)]
 pub struct Latch {
     pub rotate: bool,
-    #[expect(dead_code, reason = "read from the game data; not used yet")]
     pub post_frames: i64,
     pub post_time: f32,
     pub speed: f32,

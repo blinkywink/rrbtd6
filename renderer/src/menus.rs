@@ -1036,7 +1036,9 @@ impl Hud {
                 if n.clicked(&format!("{VICTORY}/Container/Buttons/ReviewMapBtn")) {
                     state = ("VictoryOut", now, Some(MenuAction::ReviewMap));
                 }
-                if n.clicked(&format!("{VICTORY}/Container/Buttons/FreePlayBtn")) {
+                // (No freeplay after a mod's `end_match`.)
+                n.set_active(&format!("{VICTORY}/Container/Buttons/FreePlayBtn"), game.match_result.is_none());
+                if game.match_result.is_none() && n.clicked(&format!("{VICTORY}/Container/Buttons/FreePlayBtn")) {
                     state = ("VictoryOut", now, Some(MenuAction::Freeplay));
                 }
             }

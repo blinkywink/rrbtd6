@@ -43,8 +43,23 @@ mod nk_maps;
 mod mod_icon;
 mod mod_assets;
 mod mod_runtime;
+mod mod_wasm;
+mod mod_present;
+mod mod_refs;
+mod mod_schema;
+mod mod_wire;
+mod mod_commands;
+mod mod_helpers;
+mod mod_events;
+mod mod_status;
+mod mod_spawn;
+mod mod_input;
+mod mod_camera;
 mod mod_entities;
 mod mod_ui;
+mod mod_visual;
+mod mod_shaders;
+mod shader_guard;
 mod mod_maps;
 mod custom_maps;
 mod custom_map_render;
@@ -171,7 +186,15 @@ fn tower_metadata(root:&std::path::Path,names:&[String])->(Vec<HashMap<String,St
 /// The tier-index keys of tower `t`'s model and, for a Paragon, of its top: the display level's
 /// own versions when exported ("paragon3", "paragon_top3"), else the first level's.
 fn model_keys(game: &Game, t: &game::Tower, idx: &HashMap<String, String>) -> (String, Option<String>) {
-    let Some(lvl) = game.paragon_level(t) else { return (t.tier_key(), None) };
+    let Some(lvl) = game.paragon_level(t) else {
+        // (A mod's copied crosspath state shows its source's model: `TowerTiers::model_from`.)
+        let key = t.tier_key();
+        let key = match game.tower_tiers[t.def].as_ref().and_then(|tt| tt.model_from.get(&key)) {
+            Some(from) if !idx.contains_key(&key) => from.clone(),
+            _ => key,
+        };
+        return (key, None);
+    };
     let pick = |base: &str| {
         let k = format!("{base}{lvl}");
         if idx.contains_key(&k) { k } else { base.to_string() }
@@ -486,6 +509,10 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
             *slot = h;
         }
     }
+    mod_runtime::load_modules(&modding::directory(root), &mut d.mod_scripts);
+    // (Mod shaders, presentation only: a shader-only mod doesn't go through the content compile, so the
+    // game data stays exactly as it was. A compiled content mod already carries them.)
+    if local_mods && d.mod_shaders.is_empty() { d.mod_shaders = modding::shader_decls(root); }
     // Enabled Trophy Store bloon skins (cosmetic: the models drawn, nothing simulated).
     trophy_cosmetics::apply_bloon_skins(root, &mut d);
     trophy_cosmetics::apply_pop_sounds(root, &mut d);
@@ -634,6 +661,8 @@ const BACKGROUND_FPS: u32 = 30;
 fn pace(frame_t0: std::time::Instant, adv: &advanced::Advanced, pacer: &mut frame_pacer::FramePacer, legacy: bool, background: bool) {
     static SHOWN: std::sync::Mutex<(bool, f64)> = std::sync::Mutex::new((false, 0.0));
     platform::tint_title_bar();
+    // (The mod shader watchdog's heartbeat; a match's frame then says whether an override drew.)
+    shader_guard::beat_idle();
     if let Ok(mut shown) = SHOWN.lock() {
         let now = get_time();
         if adv.show_fps && now - shown.1 >= 0.5 {
@@ -802,7 +831,7 @@ fn bloon_overlays(table: &HashMap<String, data::OverlayDef>, decals: &HashMap<St
 
 /// Draws a layered projectile at Unity (x, y, z), flying along `heading` (radians), `age` seconds
 /// old. Bigger layers (glows) go first, under the smaller ones.
-fn draw_layers(layers: &[ProjLayer], x: f32, y: f32, z: f32, heading: f32, age: f32) {
+fn draw_layers(layers: &[ProjLayer], x: f32, y: f32, z: f32, heading: f32, age: f32, mod_tint: Option<[u8; 3]>) {
     for (i, l) in layers.iter().enumerate() {
         let a = heading + (l.angle + l.spin * age).to_radians();
         let k = l.scale_anim.as_ref().map_or(1.0, |an| an.at(age));
@@ -816,8 +845,33 @@ fn draw_layers(layers: &[ProjLayer], x: f32, y: f32, z: f32, heading: f32, age: 
         let (px, pz) = (x + rx * l.offset[0] + fx * l.offset[1], z + rz * l.offset[0] + fz * l.offset[1]);
         // SpriteRenderer flipX / flipY (and a mirroring parent): mirrored about the pivot.
         let (sx, sy) = (if l.flip[0] { -1.0 } else { 1.0 }, if l.flip[1] { -1.0 } else { 1.0 });
-        render3d::flat_sprite_tinted(&l.tex, px, y + i as f32 * 0.01, pz, l.w * k * sx, l.h * k * sy, l.pivot, [a.cos(), a.sin()], color);
+        render3d::flat_sprite_tinted(&l.tex, px, y + i as f32 * 0.01, pz, l.w * k * sx, l.h * k * sy, l.pivot, [a.cos(), a.sin()], mod_visual::multiply(color, mod_tint));
     }
+}
+
+thread_local! {
+    /// Mouse buttons a match's mods claim (`mod_input`), under the cursor over the map this frame
+    /// (bit 1 << button code): the game's own handling below ignores them.
+    static MOD_MOUSE_CLAIMS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+fn mod_claimed(b: MouseButton) -> bool {
+    let bit = match b { MouseButton::Right => 2, MouseButton::Middle => 4, _ => 0 };
+    MOD_MOUSE_CLAIMS.with(|c| c.get() & bit != 0)
+}
+// (These shadow macroquad's for this file: a claimed button is not the game's.)
+fn is_mouse_button_pressed(b: MouseButton) -> bool { !mod_claimed(b) && macroquad::input::is_mouse_button_pressed(b) }
+#[allow(dead_code)]
+fn is_mouse_button_down(b: MouseButton) -> bool { !mod_claimed(b) && macroquad::input::is_mouse_button_down(b) }
+#[allow(dead_code)]
+fn is_mouse_button_released(b: MouseButton) -> bool { !mod_claimed(b) && macroquad::input::is_mouse_button_released(b) }
+/// A screen point for mods' mouse events (`mod_input`): its map position when over the map (as
+/// the game's own `in_map` / `mouse_world`), the window position.
+fn mod_spot(hud: Option<&Hud>, view: &View, cam: &Camera3D, view3d: bool, vw: f32, vh: f32, x: f32, y: f32) -> rrbtd6_coop::Spot {
+    let p = vec2(x, y);
+    let at = if view3d { render3d::pick_ground(cam, p, vw, vh).unwrap_or([1e9, 1e9]) } else { view.to_world(p) };
+    let over_map = render3d::map_frame(vw, vh).contains(p) && !Hud::layout().shop.contains(p) && Hud::layout().map.contains(p)
+        && !hud.is_some_and(|h| h.blocks(p)) && at.iter().all(|v| v.is_finite() && v.abs() <= 4096.0);
+    rrbtd6_coop::Spot { at: if over_map { at } else { [0.0, 0.0] }, screen: [x.clamp(0.0, 16384.0), y.clamp(0.0, 16384.0)], over_map }
 }
 
 struct View {
@@ -853,6 +907,7 @@ async fn loading_task<F:std::future::Future>(future:F,front:&mut frontend::Front
         if began.elapsed().as_millis()>16&&std::env::var_os("RRBTD6_TIMING").is_some(){eprintln!("loading work slice: {:.1} ms {}",began.elapsed().as_secs_f64()*1000.0,std::any::type_name::<F>());}
         if let std::task::Poll::Ready(value)=result{return value;}
         platform::tint_title_bar();
+        shader_guard::beat_idle();
         if let Some(h)=hud.as_mut(){front.draw_loading(h);}
         audio.music(get_time());
         let remaining=target.saturating_sub(began.elapsed());if !remaining.is_zero(){std::thread::sleep(remaining);}
@@ -898,6 +953,8 @@ async fn game_main() {
     let load_t0 = std::time::Instant::now();
     let mark = |what: &str| if std::env::var("RRBTD6_TIMING").is_ok() { eprintln!("load: {what} at {:.0} ms, {} MB", load_t0.elapsed().as_secs_f64() * 1e3, private_mb()) };
     let root = root();
+    // (Mod shaders: --safe-mode-shaders, and Safe Mode after a run that stopped responding.)
+    shader_guard::startup(&root);
     // RustTD6 Utility ships with the client (mods/rusttd6-utility), its switches read once here and
     // again whenever the Mods screen changes them.
     modding::install_bundled(&root);
@@ -1308,6 +1365,7 @@ async fn game_main() {
     // and width from meta.json, drawn as a flat strip.
     let mut beam_strips: HashMap<String, Option<(Texture2D, [u8; 4], f32)>> = HashMap::new();
     let mut cash_pops: Vec<(([f32; 2], f64), f32)> = Vec::new();
+    let mut mod_icon_cache = mod_visual::Icons::default();
     // Crossbow Master's "Crit!" (CritText.prefab): (where, when).
     let mut crit_texts: Vec<([f32; 2], f32)> = Vec::new();
     // Effect prefabs (Unity particle systems): upgrade effects so far.
@@ -1504,6 +1562,16 @@ const VINE_END_FRAMES: i32 = 23;
     let mut coop_away_seen: Vec<u8> = Vec::new();
     let mut coop_error:Option<String>=None;
     let mut coop_mouse_at=0.0f64;
+    // Mods' key and mouse events (`mod_input`): nothing is captured until a match's script listens.
+    let mut mod_capture=mod_input::Capture::default();
+    // Mods' camera, look and pointer lock, as this player sees them (`mod_camera`).
+    let mut mod_view=mod_camera::View::default();
+    // SPIKE: the mod presentation layer (`mod_present`).
+    let mut mod_present=mod_present::Layer::default();
+    let mut present_from: Option<u32> = None;
+    let mut present_keys: u128;
+    let mut present_texts: Vec<mod_present::Text>;
+    let mut present_effects: Vec<mod_present::Effect>;
     let mut coop_test_stage=0u8;
     let mut coop_test_position=None;
     let mut sprite_batch = render3d::SpriteBatch::new();
@@ -1615,6 +1683,9 @@ const VINE_END_FRAMES: i32 = 23;
     front.binds = binds.clone();
     let mut view_rt: Option<(RenderTarget, u32, u32)> = None;
     let mut frame_t0 = std::time::Instant::now();
+    // Mod shaders' stall detector (shader_guard); runs once a mod override has drawn.
+    let mut shader_stalls = shader_guard::Detector::default();
+    let mut shader_stalls_seen = false;
     let mut frame_pacer = frame_pacer::FramePacer::default();
     let legacy_pacing = std::env::var_os("RRBTD6_LEGACY_FRAME_PACING").is_some();
     {
@@ -1911,6 +1982,15 @@ const VINE_END_FRAMES: i32 = 23;
     loop {
         // (Normally joined before the HUD; a frame that ended early still gets its real game back.)
         join_sim!();
+        MOD_MOUSE_CLAIMS.with(|c| c.set(0));
+        mod_capture.tick();
+        // A mod's pointer lock goes whenever the match isn't in front (menus, home) or the window
+        // lost focus; the match's frame takes it again (`mod_camera`).
+        if mod_view.locked && (in_front || menu.is_some() || miniquad::window::is_unfocused()) {
+            mod_view.locked = false;
+            macroquad::input::set_cursor_grab(false);
+        }
+        if in_front || menu.is_some() { mod_view.last_mouse = None; }
         // What plays here: the title theme on the menus; in a game its map's music, or the
         // jukebox playlist when the Settings jukebox tick is on (jukebox::place_music).
         {
@@ -2290,6 +2370,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 None => {}
             }
+            if let Some(h) = hud.as_mut() { h.draw_shader_guard(&root); }
             draw_cursor(&cursor_up, &cursor_down);
             audio.music(get_time());
             if let Some(path) = &autotest {
@@ -2394,7 +2475,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             // A co-op partner continued (or restarted) the match: the Defeat screen goes for everyone.
-            if matches!(kind, menus::Menu::Defeat | menus::Menu::CoopDefeat) && !game.game_over {
+            if matches!(kind, menus::Menu::Defeat | menus::Menu::CoopDefeat) && !game.game_over && game.match_result.is_none() {
                 close = true;
                 end_shown = false; review = review::Review::default();
             }
@@ -2508,6 +2589,16 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
             }
+            // While a mod camera is active the pause menu has "Reset camera" (not BTD6's:
+            // docs/DEVIATIONS.md): the stock camera until the mod's next `camera` (`mod_camera`).
+            if kind == menus::Menu::Pause && mod_view.engaged() && !mod_view.stock {
+                let r = Rect::new(16.0, 16.0, 210.0, 46.0);
+                let over = r.contains(mouse_position().into());
+                draw_rectangle(r.x, r.y, r.w, r.h, Color::from_rgba(18, 28, 40, if over { 240 } else { 205 }));
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, WHITE);
+                draw_text("Reset camera", r.x + 20.0, r.y + 31.0, 28.0, WHITE);
+                if over && is_mouse_button_pressed(MouseButton::Left) { mod_view.stock = true; close = true; }
+            }
             if std::mem::take(&mut refresh_models_after_menu){refresh_mod_models!(front);}
             // The upgrade screen goes once its Closed clip has played (Menus::close_upgrades).
             if close && kind == menus::Menu::Upgrades {
@@ -2549,6 +2640,12 @@ const VINE_END_FRAMES: i32 = 23;
             Some([a.parse().ok()?, b.parse().ok()?])
         });
         let cam = render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh);
+        // A mod camera (`mod_camera`): this player's, as last frame showed it (the input below
+        // picks what was seen); re-posed after the steps for drawing. Without one, the stock
+        // camera as before.
+        let mod_slot = if coop_runtime.is_some() { front.coop_slot() as usize } else { 0 };
+        let mod_cams = mod_view.engaged() || game.mod_runtime.camera.cameras.iter().chain(&mod_present.camera.cameras).any(Option::is_some);
+        let cam = match mod_view.shown.filter(|_| mod_cams && !mod_view.stock) { Some(p) => p.camera(&cam), None => cam };
         fx::set_camera(&cam);
         if frames%30==10&&std::env::var_os("RRBTD6_VIEWPORT_CHECK").is_some(){
             for p in [[0.0,0.0],[-100.0,-60.0],[100.0,60.0],[-100.0,60.0],[100.0,-60.0]]{
@@ -2569,9 +2666,44 @@ const VINE_END_FRAMES: i32 = 23;
         // Input.
         // Hotkeys (keybinds.rs, rebindable in Settings > Hotkeys); none while a sandbox text
         // field is being typed in.
-        if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game, selected);}
+        if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game, selected, game.mod_view_slot());}
         let mod_modal=hud.as_ref().is_some_and(|h|h.mod_ui.modal());
         binds.muted = review.active||mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing()||h.mode_popup.is_open());
+        // Mods' pointer lock and look (`mod_camera`), before anything reads the pointer: while
+        // locked it is pinned to the map's centre (clicks and picks there), the raw movement
+        // turning a look-mode camera. Released for a text field, popup or mod modal, focus lost,
+        // the game over, and by Escape (until the mod asks again).
+        let lock_centre = render3d::map_frame(vw, vh).center();
+        if mod_cams || mod_view.locked || game.mod_runtime.camera.locks.iter().chain(&mod_present.camera.locks).any(Option::is_some) {
+            // (Locked last frame: this frame's moves are raw movement from that pin.)
+            let held = mod_view.locked;
+            mod_capture.pin = held.then(|| (lock_centre.x * screen_dpi_scale(), lock_centre.y * screen_dpi_scale()));
+            let blocked = binds.muted || hud.as_ref().is_some_and(|h| h.temple_blocks()) || game.game_over || miniquad::window::is_unfocused();
+            if mod_view.locked && is_key_pressed(KeyCode::Escape) { mod_view.lock_escaped = true; }
+            let want = mod_view.lock_wanted(mod_present.camera.locks.get(mod_slot).and_then(Option::as_ref).or(game.mod_runtime.camera.locks.get(mod_slot).and_then(Option::as_ref))) && !blocked;
+            let delta = mod_view.pointer_delta(mouse_position(), (lock_centre.x, lock_centre.y));
+            if want != mod_view.locked { mod_view.locked = want; macroquad::input::set_cursor_grab(want); }
+            if mod_view.locked {
+                macroquad::input::set_mouse_position(lock_centre.x, lock_centre.y);
+                mod_view.resync = Some((lock_centre.x, lock_centre.y));
+            }
+            if let Some(l) = mod_view.look.as_mut() {
+                if !blocked { l.turn(delta.0, delta.1); }
+                let now = [l.yaw, l.pitch];
+                if mod_view.sent_look != Some(now) { mod_capture.batch.look = Some(now); mod_view.sent_look = Some(now); }
+            }
+        }
+        // Mod API 2 input (`mod_input`): claimed keys aren't the game's hotkeys in a match; claimed
+        // buttons aren't its clicks over the map (`is_mouse_button_pressed` above).
+        binds.claimed.clear();
+        if !game.mod_input_claims.is_empty() {
+            binds.claimed.extend(game.mod_input_claims.claimed_keys().filter_map(mod_input::to_keycode));
+            let (mx, my) = mouse_position();
+            if mod_spot(hud.as_ref(), &view, &cam, view3d, vw, vh, mx, my).over_map {
+                let mask = (1..3u8).filter(|b| game.mod_input_claims.button(*b).is_some()).fold(0, |m, b| m | 1 << b);
+                MOD_MOUSE_CLAIMS.with(|c| c.set(mask));
+            }
+        }
         if game.sandbox {
             let mut acts = Vec::new();
             for (a, _, _) in keybinds::SANDBOX.iter() {
@@ -2636,7 +2768,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }}
                 else if game.ability_targets_tower(&g.name) || game.ability_targets_point(&g.name) {
                     ability_pick = Some(g.name.clone());
-                } else if game.activate_ability(&g.name) {
+                } else if game.player_ability(&g.name) {
                     // The player's activations, for the end screens' Abilities Used.
                     game.stats.abilities += 1;
                 }
@@ -2691,7 +2823,7 @@ const VINE_END_FRAMES: i32 = 23;
         let modal_ui = mod_modal || hud.as_ref().is_some_and(|h| h.sandbox.typing() || h.named.editing() || h.temple_blocks() || h.mode_popup.is_open());
         let active_pick = placing.is_some() || ability_pick.is_some() || picking.is_some()
             || pet_pick.is_some() || merge_pick.is_some() || item_pick.is_some()
-            || power_pick.is_some() || game.mod_runtime.pick_request.is_some();
+            || power_pick.is_some() || game.mod_runtime.pick_for(game.mod_view_slot()).is_some();
         if !modal_ui && is_key_pressed(KeyCode::Escape) && !active_pick {
             if hud.as_ref().is_some_and(|h| h.geraldo.open) {
                 if let Some(h) = hud.as_mut() { h.geraldo.set_open(false); }
@@ -2719,7 +2851,13 @@ const VINE_END_FRAMES: i32 = 23;
             game.tracers.clear();
             view.to_world(vec2(mx, my))
         };
-        let in_map = preview.is_some()||(render3d::map_frame(vw,vh).contains(vec2(mx,my)) && !Hud::layout().shop.contains(vec2(mx,my)) && Hud::layout().map.contains(vec2(mx,my)) && !hud.as_ref().is_some_and(|h| h.blocks(vec2(mx, my))));
+        // (Past the co-op bound, |v| <= 4096 in `Action::valid`, is off the map: a mod camera
+        // looking just below the horizon picks ground thousands of units away, and sending that
+        // ended co-op matches with "Invalid match input".)
+        let mouse_world = if mouse_world.iter().all(|v| v.is_finite() && v.abs() <= 4096.0) { mouse_world } else { [1e9, 1e9] };
+        let in_map = preview.is_some()||(render3d::map_frame(vw,vh).contains(vec2(mx,my)) && !Hud::layout().shop.contains(vec2(mx,my)) && Hud::layout().map.contains(vec2(mx,my)) && !hud.as_ref().is_some_and(|h| h.blocks(vec2(mx, my)))
+            // (A mod camera's sky, or past the world's edge, is off the map.)
+            && mouse_world[0] < 1e8);
         // (InputManager.cursorActive: the cursor's over the map; FollowTouchSetting reads it.)
         game.cursor = None;
         if in_map && mouse_world[0] < 1e8 {
@@ -2752,13 +2890,13 @@ const VINE_END_FRAMES: i32 = 23;
         if power_pick.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some()) {
             power_pick = None;
         }
-        if game.mod_runtime.pick_request.is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some() || matches!(hud.as_mut().and_then(|h| h.placement_click()), Some(hud::PlaceClick::Cancel))) {
-            game.mod_cancel_pick();
+        if game.mod_runtime.pick_for(game.mod_view_slot()).is_some() && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) || placing.is_some() || matches!(hud.as_mut().and_then(|h| h.placement_click()), Some(hud::PlaceClick::Cancel))) {
+            game.mod_cancel_pick(game.mod_view_slot());
         }
-        if let Some(req) = game.mod_runtime.pick_request.clone().filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
+        if let Some(req) = game.mod_runtime.pick_for(game.mod_view_slot()).cloned().filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
             if coop_runtime.is_some() {
                 front.coop_input(rrbtd6_coop::Action::ModPick { owner: req.owner.clone(), tag: req.tag.clone(), at: mouse_world });
-                game.mod_cancel_pick();
+                game.mod_cancel_pick(game.mod_view_slot());
             } else {
                 game.mod_map_pick(&req.owner, &req.tag, mouse_world);
             }
@@ -2802,13 +2940,13 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
             }else if game.ability_targets_point(&name) {
-                if game.activate_ability_at(&name, mouse_world) {
+                if game.player_ability_at(&name, mouse_world) {
                     game.stats.abilities += 1;
                 }
             } else {
                 match game.tower_at(mouse_world) {
                     Some(t) if game.ability_target_valid(&name, t) => {
-                        if game.activate_ability_on(&name, t) {
+                        if game.player_ability_on(&name, t) {
                             game.stats.abilities += 1;
                         }
                     }
@@ -2896,8 +3034,11 @@ const VINE_END_FRAMES: i32 = 23;
             macro_rules! try_place {
                 () => {
                     if coop_runtime.is_some() {
-                        front.coop_input(rrbtd6_coop::Action::Place { kind: game.tower_defs[def].0.clone(), at: place_at });
-                        placing = None;
+                        // (Never off the map: past the co-op bound the match would end.)
+                        if place_at.iter().all(|v| v.abs() <= 4096.0) {
+                            front.coop_input(rrbtd6_coop::Action::Place { kind: game.tower_defs[def].0.clone(), at: place_at });
+                            placing = None;
+                        }
                     } else if game.place(def, place_at) {
                         placing = None;
                         let t = game.towers.len() - 1;
@@ -3043,6 +3184,49 @@ const VINE_END_FRAMES: i32 = 23;
             }
         }
 
+        // Mods' key and mouse events (`mod_input`): only while a script listens, the window has
+        // focus and no menu, popup or text field is open. Single player applies the frame's batch
+        // here, before its steps; co-op sends it (at most every 0.1 s) and every player applies it
+        // at the frame's start.
+        {
+            let (keys, mouse) = (game.mod_runtime.listens("on_key"), game.mod_runtime.listens("on_mouse"));
+            let open = open_menu.is_some() || binds.muted || hud.as_ref().is_some_and(|h| h.temple_blocks());
+            let active = (keys || mouse) && !open && !miniquad::window::is_unfocused() && !game.game_over;
+            let moves = mouse && !game.mod_input_claims.moves.is_empty();
+            // (While locked, every event is at the pinned centre.)
+            let locked = mod_view.locked.then_some(lock_centre);
+            mod_capture.frame(active, keys, mouse, moves, |x, y| { let p = locked.unwrap_or(vec2(x, y)); mod_spot(hud.as_ref(), &view, &cam, view3d, vw, vh, p.x, p.y) });
+            // (SPIKE: the presentation layer's live keys, under the same rule as capture's: no
+            // menu, focus, a match on. Its sim script need not listen to keys.)
+            present_keys = if !open && !miniquad::window::is_unfocused() && !game.game_over && mod_present.active() { mod_present::keys_held() } else { 0 };
+            // SPIKE debug (autotest only): RRBTD6_PRESENT_KEYS=W:120-240,D:200-260 holds those mod
+            // keys over those rendered frames (counted from the layer's first active frame) for
+            // the presentation layer (as held keys; nothing goes to `on_key`).
+            if mod_present.active() { present_from.get_or_insert(frames); }
+            if let Some(spec) = autotest.as_ref().and(std::env::var("RRBTD6_PRESENT_KEYS").ok()).filter(|_| mod_present.active()) {
+                let frames = frames - present_from.unwrap_or(frames);
+                for item in spec.split(',') {
+                    let Some((name, range)) = item.split_once(':') else { continue };
+                    let Some((from, to)) = range.split_once('-').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?))) else { continue };
+                    let Some(&(code, _)) = mod_input::KEYS.iter().find(|k| k.1.eq_ignore_ascii_case(name)) else { continue };
+                    if (from..to).contains(&frames) && mod_present.active() { present_keys |= 1u128 << code; }
+                }
+            }
+            // (SPIKE: the batch also carries the presentation modules' messages, `mod_present`.)
+            if coop_runtime.is_some() {
+                if get_time() - mod_capture.sent_at >= 0.1 {
+                    let messages = mod_present.take_messages();
+                    if let Some((events, dropped, look)) = mod_capture.batch.take().or_else(|| (!messages.is_empty()).then(Default::default)) {
+                        front.coop_input(rrbtd6_coop::Action::ModInput { events, dropped, look, messages }); mod_capture.sent_at = get_time();
+                    }
+                }
+            } else {
+                let messages = mod_present.take_messages();
+                if let Some((events, dropped, look)) = mod_capture.batch.take().or_else(|| (!messages.is_empty()).then(Default::default)) {
+                    game.mod_input(0, &events, dropped, look, &messages);
+                }
+            }
+        }
         // Fixed-step simulation (P-TIME).
         if coop_runtime.is_none(){
             // (RRBTD6_BENCH_REALTIME: a bench stepped like play, from the frame's real time.)
@@ -3157,6 +3341,42 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
         }
+        // The mod camera after the steps (`mod_camera`): blended to this frame's render time
+        // (single player: the steps owed, `acc`; co-op: its own clock). Its billboards' basis.
+        // SPIKE: the presentation layer's frame (`mod_present`): its eye replaces the mod camera's.
+        mod_present.sync(&game.mod_runtime);
+        // (SPIKE debug: RRBTD6_PRESENT_OFF skips `on_frame`, to time the layer against no layer.)
+        mod_present.pull(&mut game.mod_runtime);
+        let (present_eye, texts, effects) = if mod_present.active() && std::env::var_os("RRBTD6_PRESENT_OFF").is_none() {
+            let sps = if coop_runtime.is_some() { FPS as f64 } else { FPS as f64 * speed as f64 };
+            let input = mod_present::Input { slot: mod_slot, dt: get_frame_time() as f64, now: get_time(), look: mod_view.look.map(|l| [l.yaw, l.pitch]), keys: present_keys, sps, screen: [screen_width(), screen_height()] };
+            let drawn = mod_present.frame(&game, &input);
+            // (Its looks and floating texts: the game's look store, which only the renderer reads.)
+            game.mod_runtime.visuals.apply(drawn.visuals);
+            (drawn.eye, drawn.texts, drawn.effects)
+        } else { (None, Vec::new(), Vec::new()) };
+        present_texts = texts;
+        present_effects = effects;
+        let mod_pose = if mod_cams || game.mod_runtime.camera.cameras.iter().chain(&mod_present.camera.cameras).any(Option::is_some) {
+            let t = mod_view.render_time(game.sim_elapsed, coop_runtime.is_none().then_some(acc * FPS), get_time());
+            mod_view.update(mod_present.camera.cameras.get(mod_slot).and_then(Option::as_ref).or(game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref)), game.sim_elapsed, t)
+                .map(|mut p| {
+                    // SPIKE debug: RRBTD6_PRESENT_LOG prints each frame's sim eye and layer eye.
+                    if std::env::var_os("RRBTD6_PRESENT_LOG").is_some() { eprintln!("present-log frame {} step {} keys {present_keys:#x} sim_eye {:.2?} layer_eye {:.2?} req {:?}", frames - present_from.unwrap_or(0), game.sim_elapsed, p.eye.to_array(), present_eye,
+                        game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref).map(|s| (s.seq, s.request.eye))); }
+                    if let Some(e) = present_eye { p.eye = vec3(e[0], e[1], e[2]); } p })
+        } else { None };
+        let cam = match mod_pose { Some(p) => p.camera(&render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh)), None => cam };
+        if mod_cams || mod_pose.is_some() {
+            fx::set_camera(&cam);
+            shaders.forward = (cam.target - cam.position).normalize();
+            let basis = mod_pose.map(|p| p.basis());
+            sprite_batch.set_basis(basis.map(|b| (b.0, b.1)));
+            render3d::set_mod_view(basis);
+        }
+        // (The stock view's offsets for its 60 degree look: things drawn at a height move back
+        // along it so they stand over their ground spot. A mod camera draws them where they are.)
+        let tan60 = if mod_pose.is_some() { f32::INFINITY } else { 60f32.to_radians().tan() };
         if view3d {
             for t in &game.towers {
                 for m in t.fan.as_ref().and_then(|(f, _)| f.display.as_ref()).into_iter().chain(t.look.as_ref().map(|l| &l.0)).chain(t.morph.as_ref().and_then(|m| m.1.as_ref())) {
@@ -3231,7 +3451,14 @@ const VINE_END_FRAMES: i32 = 23;
             }
             // Render scale: the 3D view goes to an offscreen target of the scaled size (with
             // depth), drawn to the screen after (sharpened if on).
-            let scaled = adv.render_scale != 1.0;
+            // Mods' shader overrides (mod_shaders): built on a new match, on for the world pass only.
+            // A `post` hook draws the world view from the offscreen target (single-sampled, so
+            // without MSAA while it is on).
+            let post = mod_shaders::begin_world(&game, &root, acc, speed as f32);
+            let scaled = adv.render_scale != 1.0 || post;
+            // (At full scale the offscreen view for `post` keeps the window's map viewport, so it
+            // frames the world exactly as the direct path does.)
+            let world_viewport = if adv.render_scale != 1.0 { None } else { cam.viewport };
             if scaled {
                 let (w, h) = (((vw * screen_dpi_scale() * adv.render_scale) as u32).max(1), ((vh * screen_dpi_scale() * adv.render_scale) as u32).max(1));
                 if view_rt.as_ref().is_none_or(|r| r.1 != w || r.2 != h) {
@@ -3249,7 +3476,7 @@ const VINE_END_FRAMES: i32 = 23;
                     z_near: cam.z_near,
                     z_far: cam.z_far,
                     render_target: view_rt.as_ref().map(|r| r.0.clone()),
-                    viewport: None,
+                    viewport: world_viewport,
                     ..Default::default()
                 });
                 clear_background(Color::from_rgba(30, 40, 30, 255));
@@ -3269,12 +3496,13 @@ const VINE_END_FRAMES: i32 = 23;
             }
             macroquad::set_draw_tag("map");
             if let Some(m) = &map_model {
-                m.draw_map(if scaled{None}else{cam.viewport});
+                m.draw_map(world_viewport);
             }
             if let Some(p) = custom_props.as_mut() {
                 p.draw(&shaders, outline_scale);
             }
             macroquad::set_draw_tag("towers");
+            let mod_visuals = mod_visual::active(&game);
             // ParagonTower.SetTowerActive (Steam build @0xd53930): a Paragon not yet active (its
             // purchase playing) has its display scaled to zero, shadow and attack displays with it
             // (recording dart_paragon_fx: scale 0 from the purchase until Finish).
@@ -3384,6 +3612,9 @@ const VINE_END_FRAMES: i32 = 23;
                 if hidden(t) || revealing(t) {
                     continue;
                 }
+                if mod_visuals {
+                    anim::set_tint(mod_visual::tint(&game, mod_refs::TOWER, t.id, &t.mod_data));
+                }
                 let (key,top_key)=model_keys(&game,t,&tier_index[t.def]);
                 // A Heli's pad keeps its placement facing; the Heli itself turns.
                 // A base under turning attack models (Sun Temple, True Sun God, Dartling pads)
@@ -3409,7 +3640,7 @@ const VINE_END_FRAMES: i32 = 23;
                     // STAND-IN P-HELIHEIGHT: the Heli hovers at height 40, moved back along the
                     // camera tilt like the MOABs so it shows over its sim position.
                     let h = a.height;
-                    let ap = [a.pos[0], h, a.pos[1] - h / 60f32.to_radians().tan()];
+                    let ap = [a.pos[0], h, a.pos[1] - h / tan60];
                     let m = game.tier_of(t).and_then(|tr| tr.air.as_ref()).and_then(|s| s.display.as_ref());
                     match m.and_then(|m| air_models.get_mut(m)).and_then(|m| m.as_mut()) {
                         Some(m) => {
@@ -3676,13 +3907,20 @@ const VINE_END_FRAMES: i32 = 23;
                     None => draw_sphere(render3d::gl(t.pos[0], 6.0, t.pos[1]), 6.0, None, BROWN),
                 }
             }
+            if mod_visuals {
+                anim::set_tint(None);
+            }
             // Tower parts with the game's translated effect shaders (Apex Plasma Master's lightning).
             anim::draw_fx(get_time() as f32);
             // Back-pass effects (a held bloon's vines behind it), under the bloons.
             {
                 let a = render3d::PITCH_DEG.to_radians();
-                let px_per_unit = vh / cam.fovy.max(1.0);
-                particles.draw_back(vec3(1.0, 0.0, 0.0), render3d::gl(0.0, a.cos(), a.sin()), px_per_unit, vh);
+                // (A mod camera: its basis; px per unit as at 100 units from the eye.)
+                let (right, up, px_per_unit) = match mod_pose {
+                    Some(p) => { let b = p.basis(); (b.0, b.1, vh / (2.0 * (p.fov.to_radians() * 0.5).tan() * 100.0)) }
+                    None => (vec3(1.0, 0.0, 0.0), render3d::gl(0.0, a.cos(), a.sin()), vh / cam.fovy.max(1.0)),
+                };
+                particles.draw_back(right, up, px_per_unit, vh);
             }
             macroquad::set_draw_tag("bloons");
             let bloon_t0 = get_time();
@@ -3713,6 +3951,8 @@ const VINE_END_FRAMES: i32 = 23;
             // (bunched-up MOABs show the leader whole). Each is pushed toward the camera by its
             // rank; with the orthographic camera that only changes which is in front.
             const MOAB_STEP: f32 = 45.0;
+            /// A MOAB's height under a mod camera (presentation: low over the track).
+            const MOD_MOAB_H: f32 = 20.0;
             moab_rank.clear();
             {
                 moab_order.clear();moab_order.extend((0..game.bloons.len()).filter(|&i|game.defs[game.bloons[i].kind].model.is_some()));
@@ -3832,11 +4072,13 @@ const VINE_END_FRAMES: i32 = 23;
                 pet_frame = game.sim_elapsed;
                 game.sfx.extend(pet_sounds.into_iter().map(|name| game::Sfx { name, group: None }));
             }
-            let bloon_viewport = if scaled { None } else { cam.viewport };
+            let bloon_viewport = world_viewport;
             // Overlay prefabs (glue, ice, bleed... and Trophy Store decals) seen for the first time
             // (models/projectiles/<name>).
             let decals = trophy_cosmetics::bloon_decals(&root);
             let has_overlay = |b: &game::Bloon| b.effects.iter().any(|e| !e.overlay.is_empty()) || decals.contains_key(&game.defs[b.kind].overlay_class);
+            // (Mod shaders: the `sprites` hook's owner, whose looks' `slot`s ride on bloon vertices.)
+            let slot_owner = mod_shaders::sprites_owner();
             for b in &game.bloons {
                 if has_overlay(b) {
                     for n in bloon_overlays(&game.overlays, &decals, &game.defs[b.kind], b) {
@@ -3858,7 +4100,11 @@ const VINE_END_FRAMES: i32 = 23;
                 // Consecutive MOAB-class bloons draw as GPU instances (instanced.rs); anything
                 // else drawn here ends the run first, keeping the painter's order. One with an
                 // overlay draws on its own, the overlay right over it.
-                let instance = model.as_ref().is_some_and(|m| !m.has_fx()) && instancer.is_some() && overlays.is_empty();
+                // (A mod's tint: that one draws on its own too.)
+                let mod_tint = if mod_visuals { mod_visual::tint(&game, mod_refs::BLOON, b.id, &b.mod_data) } else { None };
+                let bloon_slot = slot_owner.as_deref().and_then(|o| mod_visual::slot(&game, mod_refs::BLOON, b.id, o));
+                // (A mod's `models` override draws through its materials: CPU-posed, mod_shaders.)
+                let instance = model.as_ref().is_some_and(|m| !m.has_fx()) && instancer.is_some() && overlays.is_empty() && mod_tint.is_none() && mod_shaders::raw_generation("models").is_none();
                 if !instance {
                     if let Some(inst) = instancer.as_mut().filter(|x| x.pending()) {
                         inst.flush(&mut bloon_models, &shaders, bloon_pose_t, outline_scale, bloon_viewport);
@@ -3874,9 +4120,10 @@ const VINE_END_FRAMES: i32 = 23;
                     // b.pos already has the bloon's 4 off the path line (Track::bloon_pos).
                     let ahead = game.tracks[b.path as usize].bloon_pos(b.dist + 1.0);
                     let heading = (ahead[1] - p[1]).atan2(ahead[0] - p[0]);
-                    let lift = moab_rank.get(&i).copied().unwrap_or(0.0) * MOAB_STEP;
+                    // (A mod camera: on the track, low, no draw-order lift.)
+                    let (h, lift) = if mod_pose.is_some() { (MOD_MOAB_H, 0.0) } else { (h, moab_rank.get(&i).copied().unwrap_or(0.0) * MOAB_STEP) };
                     let a = render3d::PITCH_DEG.to_radians();
-                    let pos = [p[0], h + lift * a.sin(), p[1] - h / 60f32.to_radians().tan() - lift * a.cos()];
+                    let pos = [p[0], h + lift * a.sin(), p[1] - h / tan60 - lift * a.cos()];
                     if instance {
                         if let Some(inst) = instancer.as_mut() {
                             inst.push(model_name.unwrap_or_default(), pos, std::f32::consts::FRAC_PI_2 - heading);
@@ -3884,7 +4131,13 @@ const VINE_END_FRAMES: i32 = 23;
                         continue;
                     }
                     let idle = m.idle_clip();
+                    if mod_tint.is_some() {
+                        anim::set_tint(mod_tint);
+                    }
                     m.draw(&shaders, idle, bloon_pose_t, pos, std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
+                    if mod_tint.is_some() {
+                        anim::set_tint(None);
+                    }
                     // The overlay mesh (MoabGlueBasic...): a child of the display, same space.
                     for o in &overlays {
                         if let ProjDisplay::Mesh(om) = o {
@@ -3909,7 +4162,8 @@ const VINE_END_FRAMES: i32 = 23;
                             } else {
                                 [255; 4]
                             };
-                            let y = p[1] - 20.0 / 60f32.to_radians().tan();
+                            let tint = mod_tint.map_or(tint, |m| std::array::from_fn(|k| if k < 3 { (tint[k] as u16 * m[k] as u16 / 255) as u8 } else { tint[k] }));
+                            let y = p[1] - 20.0 / tan60;
                             // A sprite MOAB-class bloon (Test MOAB): lies at the MOAB height and
                             // turns along the track like the 3D ones (rotateToFollowPath).
                             if d.rotate_to_follow_path {
@@ -3917,15 +4171,16 @@ const VINE_END_FRAMES: i32 = 23;
                                 let h = 120.0;
                                 let ahead = game.tracks[b.path as usize].bloon_pos(b.dist + 1.0);
                                 let heading = (ahead[1] - p[1]).atan2(ahead[0] - p[0]);
-                                let lift = moab_rank.get(&i).copied().unwrap_or(0.0) * MOAB_STEP;
+                                let (h, lift) = if mod_pose.is_some() { (MOD_MOAB_H, 0.0) } else { (h, moab_rank.get(&i).copied().unwrap_or(0.0) * MOAB_STEP) };
                                 let a = render3d::PITCH_DEG.to_radians();
                                 let (fx, fz) = (heading.cos(), heading.sin());
                                 let x = p[0] + fz * l.trim[0] + fx * l.trim[1];
-                                let z = p[1] - h / 60f32.to_radians().tan() - lift * a.cos() - fx * l.trim[0] + fz * l.trim[1];
+                                let z = p[1] - h / tan60 - lift * a.cos() - fx * l.trim[0] + fz * l.trim[1];
                                 render3d::flat_sprite_tinted(t, x, h + lift * a.sin(), z, l.w, l.h, [0.5, 0.5], [fx, fz], tint);
                                 continue;
                             }
                             sprite_batch.shift_next(l.trim);
+                            if let Some(n) = bloon_slot { sprite_batch.normal_next(vec4(n as f32 + 1.0, 1.0, 0.0, 0.0)); }
                             match (&atlas, bloon_uv.get(b.kind).copied().flatten()) {
                                 (Some(a), Some(uv)) => sprite_batch.billboard_uv(&a.tex, uv, p[0], y, 20.0, l.w, l.h, tint),
                                 _ => sprite_batch.billboard(t, p[0], y, 20.0, l.w, l.h, tint),
@@ -3962,7 +4217,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let k = gw.kind;
                 let (Some(t), Some(l)) = (bloon_tex.get(k).and_then(|t| t.as_ref()), game.defs.get(k).and_then(|d| d.display.first())) else { continue };
                 let p = gw.pos;
-                let y = p[1] - 20.0 / 60f32.to_radians().tan();
+                let y = p[1] - 20.0 / tan60;
                 sprite_batch.shift_next(l.trim);
                 match (&atlas, bloon_uv.get(k).copied().flatten()) {
                     (Some(a), Some(uv)) => sprite_batch.billboard_uv(&a.tex, uv, p[0], y, 20.0, l.w, l.h, [255; 4]),
@@ -3975,7 +4230,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let Some(k) = game.bloon_kind(&name).or_else(|| game.bloon_kind(LIST[v.2])) else { continue };
                 let (Some(t), Some(l)) = (bloon_tex.get(k).and_then(Option::as_ref), game.defs[k].display.first()) else { continue };
                 let p = v.1;
-                let y = p[1] - 20.0 / 60f32.to_radians().tan();
+                let y = p[1] - 20.0 / tan60;
                 sprite_batch.shift_next(l.trim);
                 match (&atlas, bloon_uv.get(k).copied().flatten()) {
                     (Some(a), Some(uv)) => sprite_batch.billboard_uv(&a.tex, uv, p[0], y, 20.0, l.w, l.h, [255; 4]),
@@ -3987,7 +4242,7 @@ const VINE_END_FRAMES: i32 = 23;
                 inst.flush(&mut bloon_models, &shaders, bloon_pose_t, outline_scale, bloon_viewport);
             }
             bloon_time += get_time() - bloon_t0;
-            let tilt = 1.0 / 60f32.to_radians().tan();
+            let tilt = 1.0 / tan60;
             // TurboMutator.Mutate (VERIFIED-DECOMP @0x180e7ac90): while Turbo Charge / Perma Charge
             // runs, the tower's weapons' projectiles are made with its projectileDisplay; ones
             // already flying keep theirs.
@@ -4101,7 +4356,8 @@ const VINE_END_FRAMES: i32 = 23;
                 m.draw(&shaders, clip, t, [gw.pos[0], 0.0, gw.pos[1]], std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
                 m.tilt = None;
             }
-            for prop in game.mod_runtime.props.values() {
+            // (The sim's props, then this machine's presentation ones.)
+            for prop in game.mod_runtime.props.values().chain(mod_present.props.values()) {
                 if !prop.visible || prop.scale <= 0.0 {
                     continue;
                 }
@@ -4117,7 +4373,7 @@ const VINE_END_FRAMES: i32 = 23;
                     m.tilt = None;
                 }
             }
-            if game.mod_runtime.pick_request.is_some() && in_map && mouse_world[0] < 1e8 {
+            if game.mod_runtime.pick_for(game.mod_view_slot()).is_some() && in_map && mouse_world[0] < 1e8 {
                 let (x, z) = (mouse_world[0], mouse_world[1]);
                 render3d::ground_band(x, z, 8.0, 8.0, Color::new(0.4, 0.85, 1.0, 0.25), Color::new(0.75, 0.45, 1.0, 0.65));
                 render3d::ground_band(x, z, 10.0, 2.0, Color::new(0.75, 0.45, 1.0, 0.75), Color::new(1.0, 1.0, 1.0, 0.0));
@@ -4152,7 +4408,12 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             let proj_skins = trophy_cosmetics::ProjectileSkins::new(&root);
-            for p in &game.projectiles {
+            // Mods' projectile tints. The tinted ones are drawn after the rest, so they don't split
+            // the others' mesh instances; without any, the order is the list's.
+            let proj_tints = if mod_visuals { mod_visual::projectile_tints(&game) } else { Default::default() };
+            let tinted = game.projectiles.iter().filter(|p| proj_tints.contains_key(&p.uid)).take(if proj_tints.is_empty() { 0 } else { usize::MAX });
+            for p in game.projectiles.iter().filter(|p| proj_tints.is_empty() || !proj_tints.contains_key(&p.uid)).chain(tinted) {
+                let mod_tint = if proj_tints.is_empty() { None } else { proj_tints.get(&p.uid).copied() };
                 // Display height 10 (HYPOTHESIS), tilt-corrected like bloons.
                 let (x, z) = (p.pos[0], p.pos[1] - 10.0 * tilt);
                 // SetSpriteFromPierceModel (spike piles; entry i shows i + 1 spikes). HYPOTHESIS
@@ -4218,11 +4479,11 @@ const VINE_END_FRAMES: i32 = 23;
                     // real particle effect plays (real sprite prefabs load as Layers).
                     Some(ProjDisplay::Sprite { .. }) if display.and_then(|g| proj_index.get(g)).is_some_and(|n| proj_fx.contains_key(n)) => continue,
                     Some(ProjDisplay::Sprite { tex, w, h, pivot }) => {
-                        render3d::flat_sprite(tex, x, y, z, *w, *h, *pivot, [heading.cos(), heading.sin()]);
+                        render3d::flat_sprite_tinted(tex, x, y, z, *w, *h, *pivot, [heading.cos(), heading.sin()], mod_visual::multiply([255; 4], mod_tint));
                         continue;
                     }
                     Some(ProjDisplay::Layers(ls)) => {
-                        draw_layers(ls, x, y, z, heading, p.age / FPS);
+                        draw_layers(ls, x, y, z, heading, p.age / FPS, mod_tint);
                         continue;
                     }
                     Some(ProjDisplay::Mesh(m)) => {
@@ -4249,13 +4510,22 @@ const VINE_END_FRAMES: i32 = 23;
                                         eprintln!("proj-anim: {name} uid {} age {:.4} clip {} t {:.4} y {:.4} {:.4}", p.uid, p.age / FPS, am.clip_name(c), t, lo, hi);
                                     }
                                     sprite_batch.flush();
+                                    if mod_tint.is_some() {
+                                        anim::set_tint(mod_tint);
+                                    }
                                     am.draw(&shaders, c, t, [x, y, z], std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
+                                    if mod_tint.is_some() {
+                                        anim::set_tint(None);
+                                    }
                                     continue;
                                 }
                             }
                         }
                         // (Its prefab's tweens play from when it was made: the pineapple's fall.)
-                        m.draw_at_aged([x, y, z], std::f32::consts::FRAC_PI_2 - heading, p.age / FPS, &mut scratch);
+                        match mod_tint {
+                            Some(_) => m.draw_posed([x, y, z], std::f32::consts::FRAC_PI_2 - heading, p.age / FPS, &mut scratch, mod_tint),
+                            None => m.draw_at_aged([x, y, z], std::f32::consts::FRAC_PI_2 - heading, p.age / FPS, &mut scratch),
+                        }
                         continue;
                     }
                     // A particle-only prefab (Wall of Fire): its own particle effect is all the game
@@ -4265,7 +4535,8 @@ const VINE_END_FRAMES: i32 = 23;
                     // fiery disc.
                     None if p.vel == [0.0, 0.0] && p.frames_left > 6.0 => {
                         let r = p.spec.radius;
-                        render3d::ground_band(p.pos[0], p.pos[1], r, r, Color::new(1.0, 0.75, 0.2, 0.35), Color::new(1.0, 0.3, 0.0, 0.55));
+                        let c = |c: Color| Color::from(mod_visual::multiply(c.into(), mod_tint));
+                        render3d::ground_band(p.pos[0], p.pos[1], r, r, c(Color::new(1.0, 0.75, 0.2, 0.35)), c(Color::new(1.0, 0.3, 0.0, 0.55)));
                         continue;
                     }
                     None => {}
@@ -4273,7 +4544,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let at = render3d::gl(x, 10.0, z);
                 let dir = render3d::gl(p.vel[0], 0.0, p.vel[1]);
                 match &dart {
-                    Some((m, axis)) => render3d::draw_oriented(m, *axis, at, dir, 1.0),
+                    Some((m, axis)) => render3d::draw_oriented(m, *axis, at, dir, 1.0, mod_tint),
                     None => {
                         let v = vec2(p.vel[0], p.vel[1]).normalize_or_zero() * 5.0;
                         draw_line_3d(render3d::gl(p.pos[0] - v.x, 10.0, p.pos[1] - v.y), render3d::gl(p.pos[0] + v.x, 10.0, p.pos[1] + v.y), BLACK);
@@ -4424,7 +4695,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 None => m.draw_at([x, 10.0, z], std::f32::consts::FRAC_PI_2 - heading, &mut scratch),
                             },
                             ProjDisplay::Sprite { tex, w, .. } => render3d::flat_sprite(tex, x, 10.0, z, *w, seg, [0.5, 0.5], [ux, uy]),
-                            ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, heading, 0.0),
+                            ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, heading, 0.0, None),
                         }
                     }
                 }
@@ -4492,6 +4763,13 @@ const VINE_END_FRAMES: i32 = 23;
                 match power_fullscreen.get(&fx) {
                     Some(&life) => particles.spawn_fullscreen(&fx, [p[0], 0.0, p[1]], k, life),
                     None => particles.spawn(&swapped(&game, p, &fx), [p[0], 0.0, p[1]], k),
+                };
+            }
+            // A presentation module's `spawn_effect`: this machine only, never in `game.place_fx`.
+            for (p, fx, k) in std::mem::take(&mut present_effects) {
+                match power_fullscreen.get(&fx) {
+                    Some(&life) => particles.spawn_fullscreen(&fx, [p[0], 0.0, p[1]], k, life),
+                    None => particles.spawn(&fx, [p[0], 0.0, p[1]], k),
                 };
             }
             // FreezeNearbyWater (ZoneEnter / ZoneExit): a land tower on water in an Ice Monkey's
@@ -4645,7 +4923,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let tag = VINE_FX_TAG | vine_tag;
                 // (At the bloon's display height, 20, moved back along the camera tilt as the
                 // bloons are drawn.)
-                let at = [p[0], 20.0, p[1] - 20.0 / 60f32.to_radians().tan()];
+                let at = [p[0], 20.0, p[1] - 20.0 / tan60];
                 // (The back display draws under the bloons, the stand-in among them, the front over.)
                 particles.spawn_display(&back, at, 1.0, 0.0, false, Some(tag | VINE_BACK));
                 particles.set_back(tag | VINE_BACK);
@@ -4747,7 +5025,7 @@ const VINE_END_FRAMES: i32 = 23;
             for (p, fx, text, life, h) in game.text_fx.drain(..) {
                 fx_tag += 1;
                 // (At a height, moved back along the camera tilt as the air units are drawn.)
-                if particles.spawn_display(&fx, [p[0], h, p[1] - h / 60f32.to_radians().tan()], 1.0, 0.0, false, Some(fx_tag)) {
+                if particles.spawn_display(&fx, [p[0], h, p[1] - h / tan60], 1.0, 0.0, false, Some(fx_tag)) {
                     particles.set_text(fx_tag, &text);
                     degree_texts.push((fx_tag, game.sim_elapsed + (life * 60.0).round() as u64));
                 }
@@ -4851,7 +5129,7 @@ const VINE_END_FRAMES: i32 = 23;
             // nothing over effectScaleDownTime. effectDuring plays on the Paragon until Finish,
             // which plays endEffect. (Finish's degree text, ParagonDegree.prefab, isn't exported
             // yet, so it isn't shown.)
-            let disp = |p: [f32; 2], h: f32| [p[0], h, p[1] - h / 60f32.to_radians().tan()];
+            let disp = |p: [f32; 2], h: f32| [p[0], h, p[1] - h / tan60];
             for s in game.sacrifices.drain(..) {
                 let Some(fx) = game.towers.iter().find(|t| t.id == s.tower)
                     .and_then(|t| game.tower_tiers[t.def].as_ref()).and_then(|x| x.paragon.as_ref()).and_then(|p| p.sacrifice.clone()) else { continue };
@@ -5075,7 +5353,7 @@ const VINE_END_FRAMES: i32 = 23;
             // Each projectile's own particle systems (bolt glows, trails) follow it; when it's
             // gone they stop emitting and what they left fades out.
             {
-                let tilt = 1.0 / 60f32.to_radians().tan();
+                let tilt = 1.0 / tan60;
                 let mut seen = std::collections::HashSet::new();
                 for p in &game.projectiles {
                     // (A Turbo Charge / Perma Charge shot: its swapped display's trail.)
@@ -5160,8 +5438,12 @@ const VINE_END_FRAMES: i32 = 23;
             macroquad::set_draw_tag("particles");
             {
                 let a = render3d::PITCH_DEG.to_radians();
-                let px_per_unit = vh / cam.fovy.max(1.0);
-                particles.draw(vec3(1.0, 0.0, 0.0), render3d::gl(0.0, a.cos(), a.sin()), px_per_unit, vh);
+                // (A mod camera: its basis; px per unit as at 100 units from the eye.)
+                let (right, up, px_per_unit) = match mod_pose {
+                    Some(p) => { let b = p.basis(); (b.0, b.1, vh / (2.0 * (p.fov.to_radians() * 0.5).tan() * 100.0)) }
+                    None => (vec3(1.0, 0.0, 0.0), render3d::gl(0.0, a.cos(), a.sin()), vh / cam.fovy.max(1.0)),
+                };
+                particles.draw(right, up, px_per_unit, vh);
             }
             {
             // (Drawn after the particles: the glaives sit over their own Glow trail.)
@@ -5177,18 +5459,23 @@ const VINE_END_FRAMES: i32 = 23;
                 let Some(st) = game.towers[t].orbit.as_ref() else { continue };
                 let spin = -(orbit.spin * (1.0 / 60.0) * st.age as f32).to_radians();
                 for g in &st.glaives {
-                    let (x, z) = (g[0], g[1] - 10.0 / 60f32.to_radians().tan());
+                    let (x, z) = (g[0], g[1] - 10.0 / tan60);
                     match disp {
                         ProjDisplay::Sprite { tex, w, h, pivot } => render3d::flat_sprite(tex, x, 10.0, z, *w, *h, *pivot, [spin.cos(), spin.sin()]),
                         ProjDisplay::Mesh(m) => m.draw_at([x, 10.0, z], std::f32::consts::FRAC_PI_2 - spin, &mut scratch),
-                        ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, spin, st.age as f32 / FPS),
+                        ProjDisplay::Layers(ls) => draw_layers(ls, x, 10.0, z, spin, st.age as f32 / FPS, None),
                     }
                 }
             }
             }
             set_default_camera();
+            // (Sprites drawn later, such as the HUD's previews, face the stock way.)
+            if mod_pose.is_some() { render3d::set_mod_view(None); }
+            mod_shaders::end_world();
             if let (true, Some((rt, _, _))) = (scaled, view_rt.as_ref()) {
-                render3d::draw_scaled(&rt.texture, vw, vh, adv.sharpen && adv.render_scale < 1.0);
+                if !(post && mod_shaders::draw_post(&rt.texture, vw, vh)) {
+                    render3d::draw_scaled(&rt.texture, vw, vh, adv.sharpen && adv.render_scale < 1.0);
+                }
             }
             // Window shapes the game doesn't offer (much wider or narrower than 16:9) show past
             // the terrain's edge. Mask that off so only the map is visible, and draw the scene's
@@ -5201,7 +5488,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let (x0, x1) = (a.x.min(b.x).max(0.0), a.x.max(b.x).min(vw));
                 let (y0, y1) = (a.y.min(b.y).max(0.0), a.y.max(b.y).min(vh));
                 let bg = Color::from_rgba(12, 14, 12, 255);
-                let masked = game.has_terrain && (x0 > 0.5 || y0 > 0.5 || x1 < vw - 0.5 || y1 < vh - 0.5);
+                let masked = mod_pose.is_none() && game.has_terrain && (x0 > 0.5 || y0 > 0.5 || x1 < vw - 0.5 || y1 < vh - 0.5);
                 if masked {
                     draw_rectangle(0.0, 0.0, vw, y0, bg);
                     draw_rectangle(0.0, y1, vw, vh - y1, bg);
@@ -5241,6 +5528,14 @@ const VINE_END_FRAMES: i32 = 23;
                 let p = game.towers[t].pos;
                 let at = render3d::to_screen(&cam, [p[0], 0.0, p[1]], vw, vh);
                 h.draw_buffs(at, &game.buff_icons_shown(t));
+            }
+            // Mods' icons, bars, effects and floating texts (mod_visual).
+            if mod_visual::active(&game) {
+                mod_visual::draw_overlay(&game, &cam, vw, vh, hud.as_ref(), &mut mod_icon_cache, &root);
+            }
+            // SPIKE: presentation modules' screen texts this frame (`mod_present`).
+            for t in &present_texts {
+                draw_text(&t.text, t.at[0], t.at[1], t.size, Color::from_rgba(t.rgb[0], t.rgb[1], t.rgb[2], 255));
             }
             // Collected cash: CashUp.prefab, "+${0}" in the title font, yellow (1, 0.85, 0) with
             // a black outline, popping in then rising and fading over its 1 s lifespan.
@@ -5373,10 +5668,11 @@ const VINE_END_FRAMES: i32 = 23;
             }
 
             // Darts.
+            let proj_tints = if mod_visual::active(&game) { mod_visual::projectile_tints(&game) } else { Default::default() };
             for p in &game.projectiles {
                 let c = view.to_screen(p.pos);
                 let v = vec2(p.vel[0], -p.vel[1]).normalize_or_zero() * 6.0 * view.s;
-                draw_line(c.x - v.x, c.y - v.y, c.x + v.x, c.y + v.y, 3.0, Color::from_rgba(60, 40, 20, 255));
+                draw_line(c.x - v.x, c.y - v.y, c.x + v.x, c.y + v.y, 3.0, Color::from(mod_visual::multiply([60, 40, 20, 255], proj_tints.get(&p.uid).copied())));
             }
 
             if let (Some(q), Some(tx)) = (marker_at(&game, picking, selected, in_map, mouse_world), &mortar_target) {
@@ -5440,7 +5736,7 @@ const VINE_END_FRAMES: i32 = 23;
             // An end screen opening this frame: its background is the map alone, blurred
             // (Backdrop::capture_map_blur), so it's taken before the HUD draws.
             let end_opening = open_menu.is_some_and(|m| matches!(m, menus::Menu::Victory | menus::Menu::Defeat | menus::Menu::CoopVictory | menus::Menu::CoopDefeat))
-                || ((game.won || game.game_over) && (!end_shown || review.return_pending));
+                || ((game.won || game.game_over || game.match_result.is_some()) && (!end_shown || review.return_pending));
             let mut end_map = end_opening.then(menus::Backdrop::capture_map_blur);
             // EnterCustomMode (VERIFIED-DECOMP @0x180a60e70): the selected tower is kept and
             // deselected, CancelPurchaseButton.Show, the helper message GetHelperMessage() (no
@@ -5528,7 +5824,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let msg = h.menus.loc.get("InvalidTarget").cloned().unwrap_or_else(|| "Invalid Target".into());
                 h.helper.set(&msg, -1.0);
             }
-            let mod_pick_cur = game.mod_runtime.pick_request.as_ref().map(|p| (p.tag.clone(), p.prompt.clone()));
+            let mod_pick_cur = game.mod_runtime.pick_for(game.mod_view_slot()).map(|p| (p.tag.clone(), p.prompt.clone()));
             if mod_pick_cur != mod_pick_was {
                 mod_pick_was = mod_pick_cur.clone();
                 if let Some((_, prompt)) = mod_pick_cur {
@@ -5538,7 +5834,7 @@ const VINE_END_FRAMES: i32 = 23;
                     h.helper.set("", -1.0);
                 }
             }
-            h.show_placement_buttons(placing.is_some() || ability_pick.is_some() || merge_pick.is_some() || game.mod_runtime.pick_request.is_some(), placing.is_some() && !h.menus.drag_and_drop);
+            h.show_placement_buttons(placing.is_some() || ability_pick.is_some() || merge_pick.is_some() || game.mod_runtime.pick_for(game.mod_view_slot()).is_some(), placing.is_some() && !h.menus.drag_and_drop);
             if selected.is_some() || placing.is_some() { selected_removeable = None; selected_gizmo = None; }
             // The statue's fires, timed on real time as the game does.
             for (k, (n, _)) in game.statue_fires().iter().enumerate() {
@@ -5635,8 +5931,8 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 match a {
                     hud::Action::ModEvent(owner,event)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModEvent{owner,event});}else{game.mod_event(&event,Some(&owner));}},
-                    hud::Action::ModTowerEvent(owner,event,tower)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModTowerEvent{owner,event,tower});}else{game.mod_event_payload(&event,Some(&owner),serde_json::json!({"tower":tower}));}},
-                    hud::Action::ModDismiss=>{game.mod_runtime.popup=None;game.mod_runtime.revision+=1;},
+                    hud::Action::ModTowerEvent(owner,event,tower)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::ModTowerEvent{owner,event,tower});}else{game.mod_event_player(&event,Some(&owner),0.0,||serde_json::json!({"tower":tower,"player":0}));}},
+                    hud::Action::ModDismiss=>{let slot=game.mod_view_slot();game.mod_runtime.dismiss_popup(slot);},
                     // A Named Monkey renamed (saved by the HUD): the co-op room hears of it.
                     hud::Action::MonkeyName(key,name)=>{if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::MonkeyName{key,name});}},
                     hud::Action::Coop(action)=>{if coop_runtime.is_some(){front.coop_input(action);}},
@@ -5831,7 +6127,7 @@ const VINE_END_FRAMES: i32 = 23;
                         }continue;}
                         if game.ability_targets_tower(&name) || game.ability_targets_point(&name) {
                             ability_pick = Some(name);
-                        } else if game.activate_ability(&name) {
+                        } else if game.player_ability(&name) {
                             game.stats.abilities += 1;
                         }
                     }
@@ -5849,7 +6145,10 @@ const VINE_END_FRAMES: i32 = 23;
             if let Some(t) = std::env::var("RRBTD6_FORCE_WIN").ok().and_then(|v| v.parse::<f64>().ok()) {
                 if get_time() > t && !game.game_over && !force_won { game.won = true; force_won = true; }
             }
-            let ended = game.won || game.game_over;
+            // (A mod's `end_match`: this player's own win or loss, `Game::mod_won`.)
+            let mod_won = game.mod_won(game.mod_view_slot());
+            let ended = game.won || game.game_over || mod_won.is_some();
+            let won_here = mod_won.unwrap_or(game.won);
             // Continued (a co-op partner's Continue too): the next end shows its screen again.
             if !ended && end_shown {
                 end_shown = false; review = review::Review::default();
@@ -5859,7 +6158,8 @@ const VINE_END_FRAMES: i32 = 23;
                 frontend::FrontEnd::coop_forget_rejoin(&root);
             }
             if ended && (!end_shown || review.return_pending) {
-                if !end_shown && !game.sandbox && std::env::var_os("RRBTD6_AUTOTEST").is_none() && frontend::account_preview::is_local() {
+                // (A mod-ended match records no result and pays no Monkey Money: mod-versus.md sec. 8.)
+                if !end_shown && !game.sandbox && mod_won.is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && frontend::account_preview::is_local() {
                     let profile_root=root.clone();let won=game.won;let completed_round=game.round;
                     let mode=game.mode_name.clone();let coop=coop_runtime.is_some();
                     let canonical_map=local_profile::map_id(&root,&map_key);
@@ -5884,21 +6184,22 @@ const VINE_END_FRAMES: i32 = 23;
                     }).is_ok(){frontend::account_preview::refresh_local(&profile_root);}});
 
                 }
-                h.menus.open_end(game.won, end_shown, game.freeplay);
+                if mod_won.is_some() { h.menus.trophy_reward = 0; }
+                h.menus.open_end(won_here, end_shown, game.freeplay);
                 // A co-op win: CoopVictoryUI (coop_end.rs).
-                let coop_win = game.won && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopVictory);
+                let coop_win = won_here && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopVictory);
                 if coop_win { h.menus.coop_end.open(end_shown); }
                 // A co-op loss: CoopDefeatUI (coop_defeat.rs).
-                let coop_loss = !game.won && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopDefeat);
+                let coop_loss = !won_here && coop_runtime.is_some() && h.menus.available(menus::Menu::CoopDefeat);
                 if coop_loss { h.menus.coop_defeat.open(end_shown, game.freeplay); }
                 end_shown = true;
                 review.opened();
-                open_menu = Some(if coop_win { menus::Menu::CoopVictory } else if coop_loss { menus::Menu::CoopDefeat } else if game.won { menus::Menu::Victory } else { menus::Menu::Defeat });
+                open_menu = Some(if coop_win { menus::Menu::CoopVictory } else if coop_loss { menus::Menu::CoopDefeat } else if won_here { menus::Menu::Victory } else { menus::Menu::Defeat });
             }
             // InGame.DrainXpAndCheckLevelUp: a rank owed after a round's XP opens the Level Up
             // screen (one per round end; the game pauses behind it). Not in co-op or once the game
             // has ended: the home screen shows it then (MainMenu.CheckRankUp).
-            if open_menu.is_none() && menu.is_none() && coop_runtime.is_none() && !game.game_over && h.menus.level_up.check(false) {
+            if open_menu.is_none() && menu.is_none() && coop_runtime.is_none() && !game.game_over && game.match_result.is_none() && h.menus.level_up.check(false) {
                 open_menu = Some(menus::Menu::LevelUp);
             }
             // Snapshot the finished game frame (before the cursor) as the menu backdrop.
@@ -5944,7 +6245,9 @@ const VINE_END_FRAMES: i32 = 23;
         if let Some(h) = hud.as_ref().filter(|_| perf_on && menu.is_none()) {
             perf.draw(h.perf_anchor(), Hud::canvas_scale());
         }
-        draw_cursor(&cursor_up, &cursor_down);
+        if let Some(h) = hud.as_mut() { h.draw_shader_guard(&root); }
+        // (A mod's pointer lock hides the hand: the pointer is the map's centre.)
+        if !mod_view.locked { draw_cursor(&cursor_up, &cursor_down); }
 
         if let Some(path) = &autotest {
             if presentation_check{presentation_check::arm();}
@@ -6055,6 +6358,12 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
                 game.start_round();
+            }
+            // SPIKE debug: RRBTD6_PRESENT_SHOTS=a,b,...: also save those frames (<path>.<frame>.png).
+            // (Counted like RRBTD6_PRESENT_KEYS when that is set.)
+            let rel = frames - present_from.unwrap_or(0);
+            if present_from.is_some_and(|f| f <= frames) && std::env::var("RRBTD6_PRESENT_SHOTS").is_ok_and(|v| v.split(',').any(|f| f.parse::<u32>().ok() == Some(rel))) {
+                get_screen_data().export_png(&format!("{path}.{rel}.png"));
             }
             // RRBTD6_BURST=n: also save the n frames before the final one (<path>.<frame>.png).
             let last = std::env::var("RRBTD6_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(420u32);
@@ -6178,8 +6487,40 @@ const VINE_END_FRAMES: i32 = 23;
         let frame_cpu=get_time()-cpu_t0;
         cpu_time += frame_cpu;
         pace(frame_t0, &adv, &mut frame_pacer, legacy_pacing, in_background(autotest.is_some(), coop_runtime.is_some()));
+        // Mod shaders (shader_guard, spec 2.4): who drew this frame, for the watchdog and the
+        // stall detector (measured once the swap returns).
+        let shader_drew = mod_shaders::take_drew();
+        if mod_shaders::take_loaded() { shader_stalls.match_loaded(); }
+        if !shader_drew.is_empty() || shader_stalls_seen {
+            shader_stalls_seen = true;
+            let (mut names, mut ids): (Vec<String>, Vec<String>) = shader_drew.iter().map(|d| (d.0.clone(), d.1.clone())).unzip();
+            names.dedup();
+            ids.dedup();
+            shader_guard::heartbeat(&root, !shader_drew.is_empty(), &names, &ids);
+        }
         let nf0 = get_time();
         next_frame().await;
+        if shader_stalls_seen {
+            let (mut total, mut wait) = (frame_t0.elapsed().as_secs_f64(), get_time() - nf0);
+            // RRBTD6_SHADER_STALL_TEST=<ms>: frames where a mod shader drew report that long a
+            // GPU wait (the dialog without a real stall).
+            if let Some(ms) = std::env::var("RRBTD6_SHADER_STALL_TEST").ok().and_then(|v| v.parse::<f64>().ok()).filter(|_| !shader_drew.is_empty()) {
+                (total, wait) = (ms / 1000.0, ms / 1000.0);
+            }
+            // RRBTD6_SHADER_HANG_TEST=<s>: once a mod shader has drawn for 120 frames, the main
+            // thread stops for that long and the process ends (a GPU that never returns, for the
+            // watchdog and the next launch's Safe Mode).
+            if let Some(secs) = std::env::var("RRBTD6_SHADER_HANG_TEST").ok().and_then(|v| v.parse::<f64>().ok()).filter(|_| !shader_drew.is_empty() && frames > 120) {
+                eprintln!("shader hang test: main thread stops for {secs} s");
+                std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+                std::process::exit(3);
+            }
+            let background = autotest.is_none() && (miniquad::window::is_minimized() || miniquad::window::is_unfocused());
+            if let Some((n, secs)) = shader_stalls.frame(shader_guard::Frame { total, wait, drew: !shader_drew.is_empty(), background }) {
+                let all: Vec<String> = game.mod_shaders.iter().map(|d| d.owner.clone()).collect();
+                shader_guard::stalled(&root, shader_drew.clone(), all, n, secs);
+            }
+        }
         if let Some(c)=frame_capture.as_mut(){c.record(frames,frame_t0.elapsed().as_secs_f64(),frame_cpu,game.bloons.len(),game.projectiles.len(),game.towers.len(),game.round+1,game.round_active,game.towers.iter().filter(|t|t.paragon.is_some()).count());}
         frame_t0 = std::time::Instant::now();
         flip_time += get_time() - nf0;

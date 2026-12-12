@@ -294,9 +294,9 @@ mod hidden_features_tests{
     fn hiding_double_cash_and_fast_track_switches_them_off_without_reenabling(){
         let mut a=Advanced::default();
         a.double_cash_enabled=true;a.fast_track_enabled=true;
-        for i in 8..=9{a.toggle(i);}
+        for i in 8..=9{a.toggle(i-ROW_OFFSET);}
         assert!(!a.double_cash_enabled && !a.fast_track_enabled);
-        for i in 8..=9{a.toggle(i);}
+        for i in 8..=9{a.toggle(i-ROW_OFFSET);}
         assert!(!a.double_cash_enabled && !a.fast_track_enabled);
     }
     #[test]
