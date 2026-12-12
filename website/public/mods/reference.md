@@ -1069,7 +1069,7 @@ Examples: `tools/mod_examples/first-person/` (Minecraft style: the sim owns bloc
 presentation module the eye, hotbar text, the glass shader's view, a frame on the block in sight (`prop`) and place / break effects (`spawn_effect`), both this machine only; `first-person-rhai` has a Rhai
 presentation module), `tools/mod_examples/status-glow/` (shader data from a presentation module),
 `tools/mod_examples/leak-insurance/` (screen text), and `tools/mod_examples/predict-walk/` (a sim module, a presentation module and a shared crate
-for the movement both must agree on). Design notes: `docs/dev/research/mod-presentation-layer.md`.
+for the movement both must agree on). `status-glow-rhai`, `leak-insurance-rhai` and `predict-walk-rhai` are the same three written entirely in Rhai (sim script and presentation module, no Rust build). Design notes: `docs/dev/research/mod-presentation-layer.md`.
 
 Example: `tools/mod_examples/first-person/` (a Minecraft-style first person: a sim module, a presentation
 module and a shared crate for the grid, the physics and the wire formats; its twin `first-person-rhai`
