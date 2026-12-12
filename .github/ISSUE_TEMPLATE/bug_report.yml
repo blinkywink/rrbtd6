@@ -1,30 +1,45 @@
 name: Bug report
-description: Something plays differently from BTD6, breaks or crashes
+description: Report a crash, setup problem or difference from BTD6
 labels: [bug]
 body:
   - type: textarea
     id: what
     attributes:
-      label: What happened?
-      description: And what does the real game do in the same situation?
+      label: What happened, and what did you expect?
+      description: For a parity bug, describe what BTD6 does with the same setup.
     validations:
       required: true
-  - type: input
-    id: where
+  - type: textarea
+    id: steps
     attributes:
-      label: Map, mode and round
-      placeholder: Monkey Meadow, Hard, round 42
-  - type: input
-    id: towers
-    attributes:
-      label: Towers involved
-      placeholder: Dart Monkey 0-2-5
+      label: Steps to reproduce
+      description: Start at the menu or setup step where the problem begins. For gameplay, include the map, mode, round, and any relevant tower tiers and targeting.
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. The issue appears when ...
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
       label: RustTD6 and BTD6 versions
+      description: Include the RustTD6 release or commit and your BTD6 version if known.
+      placeholder: RustTD6 release or commit, BTD6 version
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and BTD6 storefront
+      placeholder: Windows 11, Steam
+  - type: textarea
+    id: mods
+    attributes:
+      label: Enabled mods
+      description: Include mod versions and any settings relevant to the issue. In co-op, list the host's room mods. If none were active, say None.
   - type: textarea
     id: extra
     attributes:
-      label: Screenshots or logs
-      description: Please don't attach game files.
+      label: Screenshots or relevant log excerpts
+      description: |
+        For setup or update errors, look for setup.log in the RustTD6 install folder. On Windows, the launcher error dialog may have an Open setup log button.
+        For crashes, look for RustTD6-crash.log in your home folder (%USERPROFILE% on Windows, ~ on Mac or Linux). Logs can contain usernames and local paths. Remove private details before posting and leave out game files.

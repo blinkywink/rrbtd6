@@ -40,5 +40,8 @@ changed for the player or developer.
 
 ## Reporting bugs
 
-Use the [bug report form](https://github.com/blinkywink/rrbtd6/issues/new/choose). The map, tower,
-round and a screenshot help most. Please don't attach game files.
+Use the [bug report form](https://github.com/blinkywink/rrbtd6/issues/new?template=bug_report.yml).
+Include the steps to reproduce, versions, system and enabled mods. For setup
+failures, check `setup.log` in the RustTD6 install folder. For crashes, check
+`RustTD6-crash.log` in your home folder. Share the relevant excerpt after removing
+private details. Leave out game files.
