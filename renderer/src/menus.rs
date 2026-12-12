@@ -467,8 +467,6 @@ pub struct Menus {
     /// Upgrades screen: shop index of the shown tower and the picked upgrade.
     tower: usize,
     pick: Option<Pick>,
-    /// UpgradeModel.xpCost by name (ui/runtime/upgrade_xp.json), for the default selection.
-    upgrade_xp: HashMap<String, f64>,
     /// UpgradeDetails beginShowPopup / popupTimer: the card under the pointer, since when, and
     /// whether its description bubble is showing.
     hover: Option<(Pick, f64, bool)>,
@@ -702,8 +700,6 @@ impl Menus {
             root: root.to_owned(),
             tower: 0,
             pick: None,
-            upgrade_xp: std::fs::read_to_string(root.join("ui/runtime/upgrade_xp.json")).ok()
-                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             hover: None,
             upgrade_runtime,
             pick_since: (None, 0.0),

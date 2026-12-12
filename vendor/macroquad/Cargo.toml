@@ -241,3 +241,6 @@ opt-level = 3
 # RustTD6: upstream's own debug switch (src/lib.rs `cfg(one_screenshot)`), declared so the build doesn't warn.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(one_screenshot)"] }
+# RustTD6: upstream code that newer Rust lints (static mut globals, elided lifetimes); not ours to rewrite.
+static_mut_refs = "allow"
+mismatched_lifetime_syntaxes = "allow"
