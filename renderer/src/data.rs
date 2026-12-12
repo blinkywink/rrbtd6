@@ -747,6 +747,9 @@ pub struct TowerTiers {
     /// Tier states a mod built (`generate_tiers`): the existing state each one is drawn as.
     #[serde(default)]
     pub look_like: HashMap<String,String>,
+    /// Source tier, source attack and destination attack. -1 is an ability display.
+    #[serde(default)]
+    pub attack_looks: HashMap<String, Vec<(String, i32, i32)>>,
     /// The Paragon: its TowerModel's tier data and its upgrade.
     #[serde(default)]
     pub paragon: Option<ParagonDef>,

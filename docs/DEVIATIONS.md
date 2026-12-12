@@ -812,7 +812,7 @@ claimed from the single final capture (concurrent asset work affects timings).
   and paragons are as in the base game. The BTD6 mod's path-priority table and merge rules are
   copied as data; the original builds new states by deep-merging the game's own models, which
   this follows on RustTD6's tower data.
-- 2026-12-12: the merge now follows the BTD6 mod's DeepMerging part for part (same-part matching,
+- 2026-12-12: the merger implements the BTD6 mod's main DeepMerging rules (same-part matching,
   more-shots emissions, shallow projectile merges, bloon property AND, flags either parent turns
   on, attack ranges), and its post-merge fixes ship as mod data (`fixes`): Spike Storm throws the
   tower's own projectile (a 5-5-5 Spike Factory's Super Mines), Supply Drop and Bomb Blitz fire
@@ -834,8 +834,9 @@ claimed from the single final capture (concurrent asset work affects timings).
   table agrees with Towers.cs. Generation includes the separate Powers Pro tables.
   On this extract the mod generates 4,104 regular states and 270 power states.
 - Ring of Fire keeps a linked projectile's emission and converts extra shots to damage.
-  Destroyer slots 4 and 5 (zero-based) are the two cannons, including their arc variants.
-  Their interval is divided by five **after** merging, so 3-3-0 uses 2-3-0 as its reference.
+  Mod Helper counts weapon slots across all attacks. Destroyer divides intervals
+  4 and 5 (zero-based) by five after merging. These are cannons on 3-3-0 but can
+  be other weapons on carriers. The upstream rule still targets those positions.
   Carrier weapons use display facing with the extracted aim offsets. The plane spawner and its
   three-plane filter already agree on BuccaneerPlane at both carrier tiers.
 - MOAB Glue clears the extracted tag exclusions and synchronizes slow and attached effect
@@ -849,11 +850,17 @@ claimed from the single final capture (concurrent asset work affects timings).
   gives the cash ability a zero-recovery loan like Monkey-Nomics. The extracted cash
   multiplier is 1. Generated auto banks collect on reaching capacity during production
   and deposits. Existing vanilla states retain their ordinary collection timing.
-- **Remaining differences and limits.** RustTD6 stores flattened effects and flags. It
-  cannot distinguish every upstream behavior name, type, display reference or ordering
-  (including Create...On models). Attack display overrides, display text, runtime
-  target-provider rebuilding and exact carrier angles remain unverified. There is no
-  Elite Sniper target-supplier support to remove. Powers and Bloonscrapper use the
-  upstream default settings. The alternate scrap-mode switch is unavailable. The real
-  mod's generated Unity models were not available for a field-by-field comparison.
-  See docs/dev/TO_TEST.md for checks still needed.
+- The offline comparison in `tools/rec/compare_uc.py` reads the upstream loader field
+  order and binary tables. The mod now distinguishes attacks with different displays,
+  preserves the left projectile prefab and remaps attachments after attack list changes.
+  Weapon intervals compound on equal changes. Range calculations round to single
+  precision, and the minimum attack range is applied after all descendants are built.
+  Beacon 2-1-2, 2-1-3, 3-1-2 and 3-1-3 use the upstream table's 120-second cooldown
+  as an explicit data correction.
+- **Remaining differences and limits.** RustTD6 flattens effects and flags, losing some
+  Unity behavior names, types and ordering (including Create...On models). Matching
+  display references does not verify animation timing, attachment transforms, target
+  providers, display text or exact carrier angles. The upstream cannon fix itself
+  leaves carrier attack angles as a TODO. There is no Elite Sniper target supplier
+  to remove. The optional alternate scrap-mode switch is unavailable. See
+  `docs/dev/TO_TEST.md` for the scope of the model comparison and in-game checks.

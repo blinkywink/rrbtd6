@@ -34,7 +34,7 @@ Message the other session before editing its files.
 
 ## Status (2026-12-02)
 
-- Ultimate Crosspathing Windows audit against ff0f451 fixed root name matching and Powers Pro generation. Run the ignored extracted_crosspath_states test. Remaining checks are in TO_TEST.md. Tier-only local mods reuse prebuilt models (mod_prebuilt.rs, RRBTD6_TIMING=1).
+- Ultimate Crosspathing Windows audit against ff0f451 fixed root name matching and Powers Pro generation. Run the ignored extracted_crosspath_states test and tools/rec/compare_uc.py against the upstream byte tables. Remaining checks are in TO_TEST.md. Tier-only local mods reuse prebuilt models (mod_prebuilt.rs, RRBTD6_TIMING=1).
 
 - **TYPE sets (2026-12-10):** pending/types_t17 347/385, types_t20 346/385, types_t22 341/385 after P-WINDGROW / P-TAGSANY (data: tools/rec/patch_tags_any.py) / P-ACTOWN; types_t42 142 -> 215/286 after P-EMITABS / P-HITREGROWN / P-BIRDGROW; leads in research/sim/open-issues.md "TYPE SETS".
 - **BAD set (2026-12-09):** pending/bad 69/112 after P-ZONEBAD / P-GALVBAD / P-STATEBAD (BadImmunity filters zone slows, Galvanized stun, a shot's own state mutator), then P-SWITCHACTIVE / P-CANCELNOTARGET / P-EXHAUSTPASS (2026-12-10; wizard_050, mermonkey_050, tack_paragon now diverge much later); remaining 18 are tower one-offs, leads in research/sim/open-issues.md "BAD SET".

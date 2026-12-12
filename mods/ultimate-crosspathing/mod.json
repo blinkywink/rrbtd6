@@ -19,6 +19,77 @@
   "content": [
     {
       "op": "generate_tiers",
+      "attack_displays": {
+        "SuperMonkeyBeacon": [
+          {"tiers": ["030"], "first": 0, "count": 1}
+        ],
+        "PortableLakePro": [
+          {"tiers": ["020"], "first": 0, "count": 1, "source": ["030", 1]},
+          {"tiers": ["020"], "first": 1, "count": 1, "source": ["030", 5]},
+          {"tiers": ["030"], "first": 1, "count": 8}
+        ],
+        "DartlingGunner": [
+          {"tiers": ["001"], "first": 0, "count": 1},
+          {"tiers": ["002"], "first": 0, "count": 1},
+          {"tiers": ["003"], "first": 0, "count": 1},
+          {"tiers": ["004"], "first": 0, "count": 4},
+          {"tiers": ["005", "015", "025", "105", "205"], "first": 0, "count": 6},
+          {"tiers": ["011"], "first": 0, "count": 1},
+          {"tiers": ["012"], "first": 0, "count": 1},
+          {"tiers": ["013"], "first": 0, "count": 1},
+          {"tiers": ["014"], "first": 0, "count": 4},
+          {"tiers": ["021"], "first": 0, "count": 1},
+          {"tiers": ["022"], "first": 0, "count": 1},
+          {"tiers": ["023"], "first": 0, "count": 1},
+          {"tiers": ["024"], "first": 0, "count": 4},
+          {"tiers": ["031"], "first": 0, "count": 1},
+          {"tiers": ["032"], "first": 0, "count": 1},
+          {"tiers": ["041"], "first": 0, "count": 1},
+          {"tiers": ["042"], "first": 0, "count": 1},
+          {"tiers": ["101"], "first": 0, "count": 1},
+          {"tiers": ["102"], "first": 0, "count": 1},
+          {"tiers": ["103"], "first": 0, "count": 1},
+          {"tiers": ["104"], "first": 0, "count": 4},
+          {"tiers": ["201"], "first": 0, "count": 1},
+          {"tiers": ["202"], "first": 0, "count": 1},
+          {"tiers": ["203"], "first": 0, "count": 1},
+          {"tiers": ["204"], "first": 0, "count": 4},
+          {"tiers": ["301"], "first": 0, "count": 1},
+          {"tiers": ["302"], "first": 0, "count": 1},
+          {"tiers": ["401"], "first": 0, "count": 1},
+          {"tiers": ["402"], "first": 0, "count": 1},
+          {"tiers": ["500", "501", "502", "510", "520"], "first": 0, "count": 1}
+        ],
+        "GlueGunner": [
+          {"tiers": ["050", "051", "052", "150", "250"], "first": -1, "count": 1}
+        ],
+        "Mermonkey": [
+          {"tiers": ["300", "301", "302", "310", "320"], "first": 1, "count": 8},
+          {"tiers": ["400", "401", "402", "410", "420"], "first": 1, "count": 8},
+          {"tiers": ["500", "501", "502", "510", "520"], "first": 1, "count": 8}
+        ],
+        "MonkeyBuccaneer": [
+          {"tiers": ["005", "015", "025", "105", "205", "400", "401", "402", "410", "420", "500", "501", "502", "510", "520"], "first": 0, "count": 1}
+        ],
+        "MonkeyVillage": [
+          {"tiers": ["500", "501", "502", "510", "520"], "first": 1, "count": 1}
+        ],
+        "SuperMonkey": [
+          {"tiers": ["030", "130", "230"], "first": 0, "count": 2},
+          {"tiers": ["031", "032"], "first": 0, "count": 2},
+          {"tiers": ["040", "042"], "first": 0, "count": 2},
+          {"tiers": ["041"], "first": 0, "count": 2},
+          {"tiers": ["050", "051", "052", "150", "250"], "first": 0, "count": 2},
+          {"tiers": ["140"], "first": 0, "count": 2},
+          {"tiers": ["240"], "first": 0, "count": 2},
+          {"tiers": ["400"], "first": 0, "count": 1},
+          {"tiers": ["401"], "first": 0, "count": 1},
+          {"tiers": ["402"], "first": 0, "count": 1},
+          {"tiers": ["410"], "first": 0, "count": 1},
+          {"tiers": ["420"], "first": 0, "count": 1},
+          {"tiers": ["500", "501", "502", "510", "520"], "first": 0, "count": 1}
+        ]
+      },
       "path_priority": {
         "BananaFarm": [
           1,
@@ -123,6 +194,7 @@
       },
       "merge": {
         "keep": [
+          "display",
           "is_power_tower",
           "is_power_pro"
         ],
@@ -168,6 +240,14 @@
         "attacks_reach_tower_range": true
       },
       "fixes": [
+        {
+          "towers": ["SuperMonkeyBeacon"],
+          "when": [2, 1, 2],
+          "below": [4, 2, 4],
+          "actions": [
+            {"do": "set", "path": "/abilities/0/cooldown", "value": 120}
+          ]
+        },
         {
           "towers": [
             "SpikeFactory"
@@ -447,12 +527,8 @@
           "actions": [
             {
               "do": "scale",
-              "path": "/attacks/0/weapons/4/rate",
-              "by": 0.2
-            },
-            {
-              "do": "scale",
-              "path": "/attacks/0/weapons/5/rate",
+              "path": "/attacks/*/weapons/*/rate",
+              "indices": [4, 5],
               "by": 0.2
             }
           ]

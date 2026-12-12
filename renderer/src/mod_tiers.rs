@@ -44,12 +44,73 @@ pub struct Generate {
     /// not given). The higher priority path's parent is "left": its look and its kept fields win.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub path_priority: BTreeMap<String, [u8; 3]>,
+    /// Groups of source states with identical attack displays, by tower ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attack_displays: BTreeMap<String, Vec<DisplayGroup>>,
     /// How two states are merged.
     #[serde(default)]
     pub merge: MergeRules,
     /// Changes made to each new state after its merge (the BTD6 mod's PostMergeFixes), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixes: Vec<Fix>,
+}
+
+/// Each attack in the interval has the same display across the listed tiers.
+/// The first tier supplies the renderer's existing model and placement offset.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DisplayGroup {
+    tiers: Vec<String>,
+    first: i32,
+    count: usize,
+    /// Alias a single display that occupies another slot in a different tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<(String, u8)>,
+}
+
+const DISPLAY: &str = "__mod_attack_display";
+
+fn tag_displays(table: &mut Value, groups: &[DisplayGroup]) {
+    for group in groups {
+        for tier in &group.tiers {
+            let Some(state) = table["tiers"].get_mut(tier) else { continue };
+            let field = if group.first < 0 { "abilities" } else { "attacks" };
+            let Some(items) = state.get_mut(field).and_then(Value::as_array_mut) else { continue };
+            for (index, item) in items.iter_mut().enumerate().skip(group.first.max(0) as usize).take(group.count) {
+                if item.is_object() {
+                    let slot = if group.first < 0 { -1 } else { index as i32 };
+                    item[DISPLAY] = match &group.source {
+                        Some(source) => serde_json::json!(source),
+                        None => serde_json::json!([group.tiers[0], slot]),
+                    };
+                }
+            }
+        }
+    }
+}
+
+fn collect_displays(table: &mut Value) {
+    let mut looks = Map::new();
+    let Some(states) = table.get("tiers").and_then(Value::as_object) else { return };
+    let keys: Vec<_> = states.keys().cloned().collect();
+    for tier in keys {
+        let generated = table["look_like"].get(&tier).is_some();
+        let state = &mut table["tiers"][&tier];
+        let mut refs = Vec::new();
+        for field in ["attacks", "abilities"] {
+            let Some(parts) = state.get_mut(field).and_then(Value::as_array_mut) else { continue };
+            for (index, part) in parts.iter_mut().enumerate() {
+                if let Some(source) = part.as_object_mut().and_then(|m| m.remove(DISPLAY)) {
+                    let dest = if field == "abilities" { -1 } else { index as i32 };
+                    refs.push(serde_json::json!([source[0], source[1], dest]));
+                }
+            }
+        }
+        if generated {
+            looks.insert(tier, Value::Array(refs));
+        }
+    }
+    table["attack_looks"] = Value::Object(looks);
 }
 
 /// A change made to the new states of some towers that have at least some upgrades.
@@ -129,7 +190,13 @@ pub enum FixAction {
     /// Sets every number at `path` to the largest of them.
     SetMax { path: String },
     /// Multiplies every number at `path` by `by`.
-    Scale { path: String, by: f64 },
+    Scale {
+        path: String,
+        by: f64,
+        /// Optional zero-based positions across all path matches, in traversal order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        indices: Option<Vec<u16>>,
+    },
     /// Sets each value at `to` to a list of the first value at each `from` path (those found).
     Gather { from: Vec<String>, to: String },
     /// Replace a ground attack with its alternate form and replay other paths on its weapon.
@@ -232,6 +299,20 @@ impl Generate {
                 return Err(format!("generate_tiers: max_total must be a whole number from 1 to {MAX_TOTAL} (found {v})"));
             }
         }
+        for (id, groups) in &self.attack_displays {
+            if !id_ok(id) || groups.len() > 216 {
+                return Err("invalid attack display group list".into());
+            }
+            for group in groups {
+                if group.tiers.is_empty() || group.tiers.len() > 216 ||
+                    group.tiers.iter().any(|k| triple(k).is_none()) ||
+                    !(-1..256).contains(&group.first) || !(1..=256).contains(&group.count) ||
+                    (group.first == -1 && group.count != 1) ||
+                    group.source.as_ref().is_some_and(|(k, _)| triple(k).is_none() || group.count != 1) {
+                    return Err(format!("invalid attack display group for {id}"));
+                }
+            }
+        }
         if self.path_priority.len() > 512 {
             return Err("generate_tiers: at most 512 path priorities".into());
         }
@@ -325,7 +406,10 @@ impl Generate {
             } else {
                 &mut game["power_towers"][&id]["tiers"]
             };
+            let groups = self.attack_displays.get(&id);
+            if let Some(groups) = groups { tag_displays(table, groups); }
             made += fill_tower(table, priority, max_total, &self.merge, &fixes, &reads);
+            if groups.is_some() { collect_displays(table); }
         }
         Ok(made)
     }
@@ -481,6 +565,9 @@ pub fn fill_tower(tt: &mut Value, priority: [u8; 3], max_total: u8, rules: &Merg
         }
         tiers.extend(fixed);
     }
+    for k in &made {
+        rules.fix_small_ranges(tiers.get_mut(k).unwrap());
+    }
     if !made.is_empty() {
         if !tt.get("look_like").is_some_and(Value::is_object) {
             tt["look_like"] = Value::Object(Map::new());
@@ -594,22 +681,34 @@ impl Compiled {
                 raise(a, tr);
             }
         }
-        // FixSmallRanges: the tower's own attacks reach at least its range.
-        if self.small_ranges {
-            for a in attacks_mut(&mut out, false) {
-                raise(a, tr);
-            }
-        }
         out
     }
 
+    // FixSmallRanges runs only after generation. Raising parent ranges earlier
+    // would multiply those changes into descendants a second time.
+    fn fix_small_ranges(&self, state: &mut Value) {
+        if !self.small_ranges { return; }
+        let Some(range) = state.get("range").and_then(Value::as_f64) else { return };
+        for attack in attacks_mut(state, false) {
+            if attack.get("range").and_then(Value::as_f64).is_some_and(|r| r < range) {
+                attack["range"] = num(range, attack["range"].is_i64() || attack["range"].is_u64());
+            }
+        }
+    }
+
     /// MergeInt / MergeFloat.
-    fn merge_num(&self, scale: bool, l: &Value, r: &Value, a: Option<&Value>) -> Value {
+    fn merge_num(&self, field: &str, l: &Value, r: &Value, a: Option<&Value>) -> Value {
         let Some(a) = a.filter(|a| a.is_number()) else { return l.clone() };
-        if l == r {
+        let scale = matches!(self.kind(field), Kind::Scale) && !field.is_empty();
+        // Weapon intervals compound even when both parents made the same change.
+        if l == r && !(scale && field == "rate") {
             return l.clone();
         }
         let (lf, rf, af) = (l.as_f64().unwrap_or(0.0), r.as_f64().unwrap_or(0.0), a.as_f64().unwrap_or(0.0));
+        // Range equality in later merges depends on Unity's single-precision rounding.
+        if scale && field == "range" && af != 0.0 {
+            return num((lf as f32 * (rf as f32 / af as f32)) as f64, false);
+        }
         let v = if scale && af != 0.0 { lf * (rf / af) } else { lf + (rf - af) };
         // An integer field stays one (C#'s int arithmetic truncates), and one that can't be negative
         // in any of the three isn't made negative.
@@ -633,7 +732,7 @@ impl Compiled {
         }
         if is_attack(lo) && is_attack(ro) {
             let rotate = |o: &Map<String, Value>| o.get("rotate").and_then(Value::as_bool).unwrap_or(true);
-            if has_line(lo) != has_line(ro) || rotate(lo) != rotate(ro) {
+            if has_line(lo) != has_line(ro) || rotate(lo) != rotate(ro) || lo.get(DISPLAY) != ro.get(DISPLAY) {
                 return false;
             }
         }
@@ -672,7 +771,7 @@ impl Compiled {
                 (Some(x), Some(y)) => Value::from(x & y),
                 _ => l.clone(),
             },
-            (Value::Number(_), Value::Number(_)) => self.merge_num(matches!(self.kind(field), Kind::Scale) && !field.is_empty(), l, r, a),
+            (Value::Number(_), Value::Number(_)) => self.merge_num(&f, l, r, a),
             // BetterBooleans.
             (Value::Bool(x), Value::Bool(y)) if self.prefer_true.contains(&f) => Value::Bool(*x || *y),
             (Value::Bool(_), Value::Bool(_)) | (Value::String(_), Value::String(_)) => take_changed(l, r, a),
@@ -734,7 +833,7 @@ impl Compiled {
 
     /// MergeArray.
     fn merge_array(&self, field: &str, la: &[Value], ra: &[Value], aa: Option<&Vec<Value>>, shallow: bool) -> Value {
-        if la == ra {
+        if la == ra && !la.iter().any(Value::is_object) {
             return Value::Array(la.to_vec());
         }
         // Lists of parts: each of left's merged with the first of right's that is the same part
@@ -1096,7 +1195,7 @@ impl FixAction {
                 None | Some(Seg::Deep) => Err(format!("remove's path {path:?} must end in a field, a number, * or a [...] filter")),
                 _ => Ok(()),
             },
-            FixAction::Scale { path, by } => {
+            FixAction::Scale { path, by, .. } => {
                 finite(*by, "scale's by")?;
                 parse_path(path).map(drop)
             }
@@ -1227,11 +1326,17 @@ impl FixAction {
                     }
                 });
             }
-            FixAction::Scale { path: p, by } => visit_mut(state, &path(p), false, &mut |v| {
-                if let Some(x) = v.as_f64() {
-                    *v = num(x * by, v.is_i64() || v.is_u64());
-                }
-            }),
+            FixAction::Scale { path: p, by, indices } => {
+                let mut position = 0usize;
+                visit_mut(state, &path(p), false, &mut |v| {
+                    if indices.as_ref().is_none_or(|list| list.iter().any(|&i| i as usize == position))
+                        && let Some(x) = v.as_f64()
+                    {
+                        *v = num(x * by, v.is_i64() || v.is_u64());
+                    }
+                    position += 1;
+                });
+            }
             FixAction::RebaseAttack { source, target, base_path, cross_limit, copy_changed } => {
                 ctx.rebase_attack(state, source, target, *base_path, *cross_limit, copy_changed.as_deref());
             }
@@ -1259,7 +1364,10 @@ fn take_changed(l: &Value, r: &Value, a: Option<&Value>) -> Value {
 /// One state merged from its parents with these rules.
 #[cfg(test)]
 pub fn merge_state(rules: &MergeRules, left: &Value, right: &Value, ancestor: &Value) -> Value {
-    Compiled::new(rules).merge_state(left, right, ancestor)
+    let compiled = Compiled::new(rules);
+    let mut state = compiled.merge_state(left, right, ancestor);
+    compiled.fix_small_ranges(&mut state);
+    state
 }
 
 #[cfg(test)]
@@ -1602,6 +1710,7 @@ pub(crate) mod tests {
         assert!(count >= 4374, "only generated {count} states");
         let power = |id: &str| &game["power_towers"][id]["tiers"]["tiers"]["333"];
         let beacon = power("SuperMonkeyBeacon");
+        assert_eq!(game["power_towers"]["SuperMonkeyBeacon"]["tiers"]["tiers"]["212"]["abilities"][0]["cooldown"], 120);
         assert_eq!(beacon["abilities"][0]["activate"][0]["lifespan"], 3.05);
         assert_eq!(first(beacon, "/**/weapons/[name~=Third]/custom_start"), Some(&json!(3)));
         let boost = &power("MonkeyBoostPro")["abilities"][0];
@@ -1611,6 +1720,13 @@ pub(crate) mod tests {
         assert_eq!(power("TechBotPrime")["abilities"][0]["tech_link"]["in_radius"], true);
         let tiers = &game["tower_tiers"];
         let state = |id: &str, key: &str| &tiers[id]["tiers"][key];
+        for (tower, attacks, displays) in [("SuperMonkey", 4, 3), ("DartlingGunner", 8, 7),
+            ("Mermonkey", 9, 8), ("MonkeyBuccaneer", 3, 1)] {
+            assert_eq!(state(tower, "555")["attacks"].as_array().unwrap().len(), attacks, "{tower}");
+            assert_eq!(tiers[tower]["attack_looks"]["555"].as_array().unwrap().len(), displays, "{tower}");
+        }
+        assert_eq!(power("PortableLakePro")["attacks"].as_array().unwrap().len(), 11);
+        assert!((state("WizardMonkey", "343")["range"].as_f64().unwrap() - 90.0).abs() < 0.001);
         let spike = state("SpikeFactory", "555");
         let main = &spike["attacks"][0]["weapons"][0]["projectile"];
         let storm = &spike["abilities"][0]["activate"][0]["attacks"][0]["weapons"][0]["projectile"];

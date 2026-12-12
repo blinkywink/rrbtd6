@@ -264,7 +264,19 @@ fn overlay_mod_visuals(game:&Game,tiers:&mut [HashMap<String,String>],attacks:&m
             for suffix in ["","_top"]{
                 if let Some(model)=tiers[i].get(&format!("{from}{suffix}")).cloned(){tiers[i].insert(format!("{key}{suffix}"),model);}
             }
-            if let Some(display)=attacks[i].get(from).cloned(){attacks[i].entry(key.clone()).or_insert(display);}
+            if let Some(sources) = definitions.attack_looks.get(key) {
+                let mut displays = Vec::new();
+                for (source, slot, dest) in sources {
+                    for (model, off, _) in attacks[i].get(source).into_iter().flatten()
+                        .filter(|(_, _, ai)| *ai == *slot as usize)
+                    {
+                        displays.push((model.clone(), *off, *dest as usize));
+                    }
+                }
+                if !displays.is_empty() { attacks[i].insert(key.clone(), displays); }
+            } else if let Some(display)=attacks[i].get(from).cloned(){
+                attacks[i].entry(key.clone()).or_insert(display);
+            }
         }
     }}
 }

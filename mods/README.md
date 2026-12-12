@@ -76,7 +76,7 @@ Operations run in written order; enabled manifests compile in sorted ID order.
   changes select a new file. A missing or damaged file rebuilds automatically.
   Matches in the same session reuse immutable tier models unless cosmetic swaps need
   the full JSON. Other content edits and room packages use the regular compiler.
-- `generate_tiers`: `{op,towers?,max_total?,path_priority?,merge?,fixes?}` builds the upgrade states a
+- `generate_tiers`: `{op,towers?,max_total?,path_priority?,attack_displays?,merge?,fixes?}` builds the upgrade states a
   game doesn't have (such as `553`) by merging the states it does. See below.
 
 Inspect your local `local_extracted/game/game.json` and `ui/prefabs` for supported fields.
@@ -113,12 +113,21 @@ other's numbers are added on top.
 
 - `path_priority`: per tower ID, the order the three paths rank in, e.g. `{"BombShooter": [2,1,0],
   "default": [0,2,1]}` (`default` covers the rest; without it, `[0,2,1]`).
+- `attack_displays` optionally groups existing tiers by tower ID and shared attack visuals.
+  For example, `{"Example":[{"tiers":["030","031"],"first":0,"count":2}]}` gives each of
+  the first two slots a distinct identity shared across those tiers. The first tier supplies
+  the model and offset. Set `first` to -1 and `count` to 1 for an ability display.
+  If a display moves between tiers, `"source":["030",1]` aliases a single slot to that
+  tier and index. Attacks with different display identities stay separate. Their displays
+  follow the final attack order after fixes.
 - `merge` (all optional; defaults shown):
   - `keep: ["is_power_tower","is_power_pro"]` and `keep_containing: ["anim","offset","eject","rate"]`:
     number fields named, or whose names contain these, keep the left state's value.
   - `scale: ["rate"]` and `scale_containing: ["pierce","range"]`: these are scaled by the right
     state's change instead of added. An exact `scale` name wins over everything; then `keep`
     and `keep_containing`; then `scale_containing`. Names are matched in lower case.
+    Scaled weapon rates compound even if both changed to the same value. Tower and
+    attack ranges round to single precision before the next merge.
   - `list_keys: ["model_name","name","id","tag"]`: two objects are the same part when the first of
     these fields either has is equal in both. In a list, each of left's parts merges with the
     first same part of right's, and right's parts that match none of left's are added. Two parts
@@ -161,7 +170,9 @@ other's numbers are added on top.
     `where` value is `equals`, they are taken out and the first is put back at the end.
   - `{"do":"remove","path"}` takes out what the last part picks (a field, list parts).
   - `{"do":"set_max","path"}` sets every number at the path to the largest of them.
-  - `{"do":"scale","path","by"}` multiplies every number at the path.
+  - `{"do":"scale","path","by"}` multiplies every number at the path. Optional
+    `"indices":[4,5]` selects the fifth and sixth matches across the whole path.
+    Use array wildcards such as `/attacks/*/weapons/*/rate` for stable ordering.
   - `rebase_attack` replaces a named `source` attack with its `target` variant from
     `base_path` (0-2). It replays vanilla crosspaths through `cross_limit`, then applies
     higher-tier weapon changes for matching names and updates attack filters.

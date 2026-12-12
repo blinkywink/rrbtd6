@@ -572,6 +572,26 @@ compares explosive mine coverage with the track supplier and activates ScrapT5Ca
 Rendered checks used the game's autotest mode and isolated settings. Gallery cases
 exercise the selected state directly. They do not test purchases or the upgrade menu.
 
+For the offline comparison, use a local checkout of doombubbles/ultimate-crosspathing
+at ff0f451 and Python with zstandard installed. Load a match with only Ultimate
+Crosspathing at its defaults. Pass that match's file from
+`local_extracted/cache/mod-tiers` to
+`python tools/rec/compare_uc.py <upstream-checkout> <pack.zst>`.
+Use the matching local extract with decoded objects. Other content mods or Monkey
+Knowledge can change the numbers. The script reads the upstream binary tables and
+accounts for applicable runtime fixes. It exits nonzero on differences.
+
+- [x] The offline audit matched 4,374 bodies, portraits, tower ranges and attack
+  layouts, 2,463 ability names and cooldowns, and 10,147 firing intervals and
+  projectile display references. Attack ranges and attachment slots matched in
+  the detailed comparison. For 93 air Bloonscrapper states only the layout is
+  checked within attacks. The audit does not compare every nested effect or ability.
+- [x] Purchased 5-5-5 and inspected the Super Monkey's two arms and ability buttons,
+  Dartling beam and guns, and Mermonkey tentacles. With 350,000 cash the autotest
+  stops before the Paragon purchase for Spike Factory, Buccaneer and Engineer.
+  Confirmed Perma-Spike, Carrier Flagship with planes and Sentry Champion.
+  On round 55, manual Spike Storm succeeded at frame 135 after the opening volley.
+
 - [x] Bought Spike Factory 5-5-5 and activated Spike Storm during round 55. Mines covered
   the visible track and all eligible tenths of the simulation path. The first and last
   tenths are outside the supplier's points on this map.
@@ -589,7 +609,7 @@ exercise the selected state directly. They do not test purchases or the upgrade 
 - [ ] Compare Storm explosions against ordinary Super Mines. Check hot spikes at
   3-4-0 and the 1-5-0 storm. Both lower states rendered and Spike Storm activated.
 - [ ] Count beams and check width on Dartling 4-0-5 and 5-0-4. Check Temple 4-2-5
-  facing and both ability buttons on 5-5-5 Super Monkey, Alchemist and Engineer.
+  facing and ability targeting on 5-5-5 Super Monkey, Alchemist and Engineer.
 - [ ] Verify carrier broadside angles, plane camo and Sub shared vision against camo
   targets outside its own range. Check Mermonkey 5-0-4 and 0-5-4 trance picker.
 - [ ] Check bank payouts precisely at capacity on 5-3-2 and 3-5-2, and direct cash
@@ -597,8 +617,9 @@ exercise the selected state directly. They do not test purchases or the upgrade 
 - [ ] Count Supply Drop crates and Bomb Blitz triggers. Check Ice radius at range + 5.
 - [ ] Measure 5-5-5 and 5-0-3 Glue slow durations on MOABs and verify Boss and BAD
   immunities. Check Mauler damage on cluster explosions at 5-3-5 and 3-3-5.
-- [ ] Compare 3-3-0 cannon intervals with 2-3-0 divided by five. Trace seeking
-  Boomerang 5-0-3 in flight after removing FollowPath.
+- [x] Compared 3-3-0 cannon intervals with 2-3-0 divided by five and checked slots
+  4 and 5 across all attacks on carriers.
+- [ ] Trace seeking Boomerang 5-0-3 in flight after removing FollowPath.
 - [ ] Check 4-0-5 shredding, 0-3-3 and 5-5-5 held bloons, 2-5-2 scrap collection
   and the preloaded projectile's impact. The 5-5-5 cash ability paid 1,500 in simulation.
 - [ ] Time Beacon follow-up and third strikes at 2 and 3 seconds and Boost durations
