@@ -591,6 +591,8 @@ const BACKOFF_SECS: u64 = 300;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Preview {
     #[serde(default)]
+    pub name: String,
+    #[serde(default)]
     pub description: String,
     #[serde(default)]
     pub version: String,
@@ -681,6 +683,7 @@ pub fn preview_of(pkg: &serde_json::Value) -> Preview {
     }
     let version = match &m["version"] { serde_json::Value::Number(n) => n.to_string(), v => text(v, 16) };
     Preview {
+        name: text(&m["name"], 80),
         description: text(&m["description"], 1000), version, game_version: text(&m["gameVersion"], 16), tags, changes,
         open_source: m["openSource"].as_bool(), icon: m["icon"].is_object().then(|| m["icon"].clone()),
     }
@@ -798,6 +801,7 @@ impl Previews {
                     let mut k = self.known.borrow_mut();
                     let old = k.get(&code).cloned().unwrap_or_default();
                     k.insert(code, PreviewRecord { fetched: now, ..old });
+                    changed = true;
                 }
             }
         }

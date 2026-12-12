@@ -1029,32 +1029,40 @@ impl Browser {
     fn refresh_mod_page(&mut self,node:&mut Node){
         use crate::community_mods as cm;
         let p=format!("{BASE}/ContentBrowser/{MOD_PAGE}");
-        let picked=self.extra.cb_page_of.as_ref().and_then(|code|match &self.extra.listing{Some(Ok(l))=>l.find(code).cloned(),_=>None}).or_else(||{
-            let code=self.extra.cb_page_of.as_ref()?;
-            self.browser_list().into_iter().find(|m|&m.id==code)
-        });
-        node.set_active(&p,picked.is_some());
-        let Some(m)=picked else{return};
-        let (preview,icon)=self.listed_icon(&m.id);
-        let record=self.extra.previews.record(&self.root,&m.id);
-        let ready=icon!=MODS_BUTTON_SPRITE;
-        let c=format!("{p}/Panel/Content");
-        node.set_text(&format!("{p}/Panel/Background/TopInfo/ModNameInput/Text Area/Text"),&m.name);
-        node.set_sprite(&format!("{c}/ModImage/Thumbnail/Icon"),Some(if ready{icon.as_str()}else{"ModLoadingImage"}));
+        let code = self.extra.cb_page_of.clone();
+        node.set_active(&p, code.is_some());
+        let Some(code) = code else { return };
+        let (preview, icon) = self.listed_icon(&code);
+        let record = self.extra.previews.record(&self.root, &code);
+        let listed = self.extra.listing.as_ref().and_then(|r| r.as_ref().ok()).and_then(|l| l.find(&code))
+            .or_else(|| self.extra.favourites.mods.get(&code));
+        let installed = cm::list(&self.root).into_iter().find(|mod_info| mod_info.code == code);
+        let title = listed.map(|m| m.name.as_str())
+            .or_else(|| installed.as_ref().map(|m| m.name.as_str()))
+            .or_else(|| preview.as_ref().map(|p| p.name.as_str()).filter(|s| !s.is_empty()))
+            .unwrap_or(&code);
+        let c = format!("{p}/Panel/Content");
+        node.set_text(&format!("{p}/Panel/Background/TopInfo/ModNameInput/Text Area/Text"), title);
+        let sprite = if icon == MODS_BUTTON_SPRITE && record.is_none() { "ModLoadingImage" } else { &icon };
+        node.set_sprite(&format!("{c}/ModImage/Thumbnail/Icon"), Some(sprite));
         let desc=match (&preview,&record){
             (Some(p),_)=>p.description.clone(),
             (None,Some(r)) if r.missing=>"Ninja Kiwi's content server no longer has this mod.".to_owned(),
-            _=>String::new(),
+            (None, _) => installed.as_ref().map(|m| m.description.clone()).unwrap_or_else(|| {
+                if record.is_some() { "Preview unavailable. You can still try adding this mod.".to_owned() }
+                else { "Loading mod preview...".to_owned() }
+            }),
         };
         node.set_text(&format!("{c}/DescriptionColumn/ModDescription/DescriptionInput/Text Area/Text"),&desc);
         // Mod Info (PlayerContentInfo): the maker, the version, the upvotes and the share code.
         let info=format!("{c}/PlayModeStuff/PlayerContentInfo");
-        node.set_text(&format!("{info}/AuthorGroup/NameStarGroup/AuthorNameTxt"),&m.author);
+        node.set_text(&format!("{info}/AuthorGroup/NameStarGroup/AuthorNameTxt"),listed.map(|m| m.author.as_str()).unwrap_or(""));
         let version=preview.as_ref().map(|p|p.version.clone()).filter(|v|!v.is_empty());
         node.set_active(&format!("{info}/VersionTxt"),version.is_some());
         if let Some(v)=&version{node.set_text(&format!("{info}/VersionTxt"),&format!("v{v}"));}
-        node.set_text(&format!("{info}/LikeGroup/RatingTxt"),&cm::count(m.upvotes));
-        node.set_text(&format!("{info}/CodeAndCopy/Code/Text"),&m.id);
+        let likes = listed.map(|m| cm::count(m.upvotes)).unwrap_or_else(|| "Unknown".to_owned());
+        node.set_text(&format!("{info}/LikeGroup/RatingTxt"), &likes);
+        node.set_text(&format!("{info}/CodeAndCopy/Code/Text"), &code);
         // Content: what the package changes, as its items' labels (no per-item icons offline).
         let changes=preview.as_ref().map(|p|p.changes.clone()).unwrap_or_default();
         if let Some(t)=node.find(&format!("{c}/ModContent/ModContentPreview/ContentLayout/Template")).cloned(){
@@ -1071,9 +1079,10 @@ impl Browser {
         node.set_active(&format!("{c}/ModContent"),changes.iter().any(|(k,_)|!matches!(k.as_str(),"operations"|"rules")));
         // Add / Remove (BindBrowserActions: AddBtn while not added, RemoveBtn once added; ShowAdding
         // makes both non-interactable while it downloads).
-        let added=cm::list(&self.root).iter().any(|d|d.code==m.id);
+        let added = installed.is_some();
+        let unavailable = record.as_ref().is_some_and(|r| r.missing);
         let adding=self.extra.community.busy.is_some();
-        node.set_active(&format!("{c}/ButtonGroup/AddBtn"),!added);
+        node.set_active(&format!("{c}/ButtonGroup/AddBtn"),!added && !unavailable);
         node.set_active(&format!("{c}/ButtonGroup/RemoveBtn"),added);
         node.set_active(&format!("{c}/ButtonGroup/AddBtn/UpdateSpinner"),adding&&!added);
         for b in ["AddBtn","RemoveBtn"]{if let Some(n)=node.find_mut(&format!("{c}/ButtonGroup/{b}")){n.alpha=if adding{0.5}else{1.0};}}
@@ -1302,7 +1311,12 @@ impl Browser {
             card.set_active(&format!("{b}/SecondaryActions/WinPercTxt"),known);
             card.set_active(&format!("{b}/SecondaryActions/TrophyImgTgl"),known);
             card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);card.set_active(&format!("{b}/SecondaryActions/FavouriteToggle/Background/Checkmark"),self.extra.favourites.items(maps_tab).contains_key(&m.id));
-            card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&crate::community_mods::count(if maps_tab{info.upvotes.max(m.upvotes)}else{m.upvotes}));
+            let likes = if maps_tab && !info.upvotes_known && m.upvotes == 0 {
+                "\u{2014}".to_owned()
+            } else {
+                crate::community_mods::count(if maps_tab { info.upvotes.max(m.upvotes) } else { m.upvotes })
+            };
+            card.set_text(&format!("{b}/SecondaryActions/RatingTxt"), &likes);
             let loading=if maps_tab{self.extra.map_job.as_ref().is_some_and(|(c,_)|c==&m.id)}else{busy.as_deref()==Some(m.id.as_str())&&self.extra.chal_play};
             for (p,on) in [("ContinueBtn",false),("ReplayBtn",false),("PlayBtn",!loading),("LoadingIcon",loading)]{card.set_active(&format!("PlayButton/{p}"),on);}
             if let Some(n)=card.find_mut("PlayButton/LoadingIcon"){n.spin_rate=-270.0;}
@@ -1542,6 +1556,7 @@ impl Browser {
                     self.save_heart(node,result);
                     return true;
                 }
+                if hit(node, &format!("{card}/Background/SecondaryActions/LikeToggle")) { return true; }
                 // (A map's card, anywhere, plays it: its details are the game's own map select.)
                 if self.extra.cb_maps{
                     if hit(node,&card){self.play_map(&m.id);self.refresh_browser(node);return true;}
@@ -1561,6 +1576,7 @@ impl Browser {
                 self.save_heart(node,result);
                 return true;
             }
+            if hit(node, &format!("{card}/Background/SecondaryActions/LikeToggle")) { return true; }
             if hit(node,&card){
                 // (The game's mod page over the browser: ModPanel.OnOpenClicked.)
                 if self.extra.mod_page{self.extra.cb_page_of=Some(m.id.clone());self.refresh_browser(node);return true;}
@@ -1571,8 +1587,7 @@ impl Browser {
         if was{self.refresh_browser(node);}
         false
     }
-    /// Typing in the Content Browser's search field: Enter with a mod's code adds it (as the
-    /// game's "Code / Search" field opens it), otherwise the text searches the list.
+    /// A share code opens its details. Other text searches the list.
     fn browser_text(&mut self,node:&mut Node,text:&str,erase:bool,enter:bool){
         if erase{self.extra.cb_query.pop();}
         for ch in text.chars().filter(|c|!c.is_control()){if self.extra.cb_query.chars().count()<128{self.extra.cb_query.push(ch);}}
@@ -1591,8 +1606,16 @@ impl Browser {
             let listed=matches!(&self.extra.listing,Some(Ok(l)) if l.mods.iter().any(|m|m.name.eq_ignore_ascii_case(&q)));
             if !listed{
                 if let Ok(code)=crate::community_mods::parse_code(&q){
-                    let root=self.root.clone();
-                    self.notice=Some(match self.extra.community.add(&root,code.clone()){Ok(())=>format!("Adding {code}..."),Err(e)=>e});
+                    if self.extra.mod_page {
+                        self.extra.cb_page_of = Some(code);
+                        self.extra.cb_query.clear();
+                    } else {
+                        let root = self.root.clone();
+                        self.notice = Some(match self.extra.community.add(&root, code.clone()) {
+                            Ok(()) => format!("Adding {code}..."),
+                            Err(e) => e,
+                        });
+                    }
                 }
             }
         }
@@ -2529,7 +2552,11 @@ impl Browser {
         let root=self.root.clone();
         if let Some((code,r))=self.extra.chal_fetch.poll(&root){self.got_challenge(&code,r);changed=true;}
         if self.extra.cb&&self.extra.cb_chal{
-            let cards:Vec<_>=self.chal_list().into_iter().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE).collect();
+            let cards: Vec<_> = if let Some(code) = &self.extra.chal_open {
+                vec![crate::community_index::Item { id: code.clone(), ..Default::default() }]
+            } else {
+                self.chal_list().into_iter().skip(self.extra.cb_page * Self::CB_PAGE).take(Self::CB_PAGE).collect()
+            };
             let blocked=self.extra.chal_fetch.pending().is_some();
             if self.extra.card_fetch.drive(&root,&cards,blocked,self.extra.cb_maps){changed=true;}
         }
@@ -3062,6 +3089,17 @@ mod tests {
         browser.extra.cb_query.clear();browser.refresh_browser(&mut node);
         click(&mut browser,&mut node,&format!("{grid}/Card0"));
         assert!(!browser.extra.cb);assert!(browser.extra.listing_pick.is_some());assert!(browser.filter==ModFilter::Browse);
+        // Entering an unlisted share code opens the preview without installing anything.
+        let view = node.find_mut(&format!("{BASE}/ContentBrowser")).unwrap();
+        view.children.push(Node::from_json(&n(MOD_PAGE, vec![])));
+        browser.extra.mod_page = true;
+        browser.show_browser(&mut node);
+        browser.extra.cb_query.clear();
+        browser.browser_text(&mut node, "https://join.btd6.com/Mod/ZOOOZZZ", false, true);
+        assert_eq!(browser.extra.cb_page_of.as_deref(), Some("ZOOOZZZ"));
+        assert!(browser.extra.community.busy.is_none());
+        assert!(node.find(&format!("{BASE}/ContentBrowser/{MOD_PAGE}")).unwrap().active);
+
         let _=std::fs::remove_dir_all(&base);
     }
     #[test]

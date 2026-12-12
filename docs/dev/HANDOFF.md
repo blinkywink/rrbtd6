@@ -8,6 +8,8 @@ Goal: RustTD6 exact to BTD6 **58.0** (57.4 is no longer a target). Every recordi
 game must match the clone frame for frame; UI, visuals and setup must match the game except the
 intended differences in `docs/DEVIATIONS.md`.
 
+- Content Browser share codes open a mod preview before installation. Like counts are read-only and card clicks on them never start play.
+
 ## Workflow (owner rules)
 
 - Work in `C:\Users\Admin\Desktop\rrbtd6` on `master`. No worktrees, no branches, no pushing branches.

@@ -39,6 +39,7 @@ pub struct Info {
     pub plays: u64,
     pub wins: u64,
     pub upvotes: u64,
+    pub upvotes_known: bool,
 }
 impl Info {
     /// ChallengePanel's win percentage text.
@@ -128,7 +129,7 @@ pub fn info_with_creator(root: &Path, code: &str, maps: bool, creator: &str) -> 
     let dir = challenge_folder(root);
     let body = cached(&kept_dir(&dir, maps), code).map(|(body, _)| body).unwrap_or_default();
     let n = |k: &str| body[k].as_u64().unwrap_or(0);
-    let mut out = Info { plays: n("plays"), wins: n("wins"), upvotes: n("upvotes"), ..Info::default() };
+    let mut out = Info { plays: n("plays"), wins: n("wins"), upvotes: n("upvotes"), upvotes_known: body["upvotes"].is_u64(), ..Info::default() };
     if maps { out.map_image = Some(preview_file(&dir, code)).filter(|p| p.exists()); }
     else if let Some(map) = custom_map_code(&body) { out.map_image = Some(preview_file(&dir, map)).filter(|p| p.exists()); }
     if let Some(user) = user_id(body["creator"].as_str().filter(|s| !s.is_empty()).unwrap_or(creator)).and_then(|id| read_user(&dir, &id)) {
