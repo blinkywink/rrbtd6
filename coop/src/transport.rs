@@ -81,9 +81,7 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
     }
     let mut builder=Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]);
     // Rejoining: the same network identity as before (Ticket::secret).
-    if let Role::Rejoin(_,ticket)=&role{
-        if let Some(bytes)=decode_secret(&ticket.secret){builder=builder.secret_key(iroh::SecretKey::from_bytes(&bytes));}
-    }
+    if let Role::Rejoin(_,ticket)=&role&&let Some(bytes)=decode_secret(&ticket.secret){builder=builder.secret_key(iroh::SecretKey::from_bytes(&bytes));}
     if options.force_relay{builder=builder.clear_ip_transports();}
     let endpoint=builder.bind().await.map_err(|_|"Could not open the peer connection".to_owned())?;
     let work=async{
@@ -263,9 +261,9 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 }},
                 // (Held just after a takeover, for the others to come back first, and for a while after
                 // losing every player.)
-                Some(Command::Advance)=>{if hold.is_none()&&!holding(&lost){if let Some(frame)=flow.advance()?{
+                Some(Command::Advance)=>{if hold.is_none()&&!holding(&lost)&&let Some(frame)=flow.advance()?{
                     send_peers(&peers,&Wire::Frame(frame.clone()))?;history.push(frame);
-                }}},
+                }},
                 Some(Command::Loaded(digest))=>{if let Some(w)=game_message(&mut flow,me,Wire::Loaded(digest))?{publish_match(&peers,events,w)?;}},
                 Some(Command::Input{sequence,action})=>{game_message(&mut flow,me,Wire::Input{sequence,action})?;},
                 Some(Command::Ack{frame,digest})=>{game_message(&mut flow,me,Wire::Ack{frame,digest})?;settle_diverged!();},
@@ -330,7 +328,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             generation+=1;
                             let _=tx.try_send(Wire::Resume{sequence:flow.sequence(slot)});
                             // Back after closing the game: the match's start first (the frames follow).
-                            if next_frame<=1{if let Some(start)=&flow.start{let _=tx.try_send(Wire::Prepare(start.clone()));let _=tx.try_send(Wire::Running);}}
+                            if next_frame<=1&&let Some(start)=&flow.start{let _=tx.try_send(Wire::Prepare(start.clone()));let _=tx.try_send(Wire::Running);}
                             // (The frames it has are out there: this host's game may have them.)
                             flush!(acks.iter().map(|a|a.0).max().unwrap_or(0).max(next_frame.saturating_sub(1)));
                             // (A bad one is ignored, not the end of the room; a differing digest marks it.)
@@ -469,7 +467,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
             emit(events,Event::Away(now_away.clone()));announced_away=now_away;
         }
         // A takeover's hold ends once the players expected back are, or after a while.
-        if let Some((until,slots))=&hold{if Instant::now()>=*until||slots.iter().all(|&s|!flow.is_away(s)||flow.slots_left(s)){hold=None;}}
+        if let Some((until,slots))=&hold&&(Instant::now()>=*until||slots.iter().all(|&s|!flow.is_away(s)||flow.slots_left(s))){hold=None;}
         if flow.waiting(){
             if progress!=flow.progress||waiting_since.is_none(){waiting_since=Some(Instant::now());}
             if waiting_since.is_some_and(|t:Instant|t.elapsed()>Duration::from_secs(30)){return Err("A player stopped loading or acknowledging simulation frames".into());}
@@ -714,7 +712,7 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
     let mut candidates=vec![invite.clone()];
     for (s,e) in hosts.iter().enumerate(){
         if ticket.as_ref().is_some_and(|t|t.slot as usize==s){continue;}
-        if let Ok(endpoint)=e.parse(){if !candidates.iter().any(|c|c.endpoint==endpoint){candidates.push(Invite{endpoint,token:invite.token.clone()});}}
+        if let Ok(endpoint)=e.parse()&&!candidates.iter().any(|c|c.endpoint==endpoint){candidates.push(Invite{endpoint,token:invite.token.clone()});}
     }
     // Never ourselves: a host back after a crash has its old identity (Ticket::secret), and its
     // ticket's invite is that identity; the room is now with whoever took over.

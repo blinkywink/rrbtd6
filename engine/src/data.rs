@@ -113,7 +113,7 @@ impl BloonTable {
         } else {
             let mut t = r.leak_damage;
             for c in &r.children {
-                t = t + self.total_leak_damage_inner(c, depth + 1)?;
+                t += self.total_leak_damage_inner(c, depth + 1)?;
             }
             t
         };

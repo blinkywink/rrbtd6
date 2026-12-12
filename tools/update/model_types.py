@@ -12,7 +12,6 @@ versions and prints:
 Reads local data only.
 """
 import collections
-import json
 import os
 import sys
 

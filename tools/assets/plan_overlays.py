@@ -8,7 +8,6 @@ Reads game.json's bloon overlay classes and effect overlay types; writes
 local_extracted/display_plans/Overlays.json. Proprietary art: local use only.
 """
 import json
-import os
 from pathlib import Path
 
 L = Path("local_extracted")

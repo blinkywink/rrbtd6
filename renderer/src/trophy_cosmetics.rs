@@ -85,7 +85,7 @@ pub fn global_pop_fx(root: &Path) -> Option<String> {
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Option<String>)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((ids, fx)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((ids, fx)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         let _ = ids;
         return fx.clone();
     }
@@ -115,7 +115,7 @@ pub fn bloon_decals(root: &Path) -> std::sync::Arc<HashMap<String, (i32, String)
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Decals)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, decals)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, decals)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return decals.clone();
     }
     let (changes, names) = enabled_changes(root);
@@ -152,7 +152,7 @@ pub fn tower_props(root: &Path) -> std::sync::Arc<HashMap<String, Vec<TowerProp>
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Props)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, props)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, props)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return props.clone();
     }
     let (changes, names) = enabled_changes(root);
@@ -213,7 +213,7 @@ fn cached_changes(root: &Path) -> std::sync::Arc<(Vec<Value>, HashMap<String, St
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Parsed)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, parsed)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, parsed)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return parsed.clone();
     }
     let parsed = std::sync::Arc::new(enabled_changes(root));
@@ -227,7 +227,7 @@ pub fn tower_pets(root: &Path) -> std::sync::Arc<HashMap<String, crate::pets::Pe
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Pets)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, pets)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, pets)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return pets.clone();
     }
     let parsed = cached_changes(root);
@@ -257,7 +257,7 @@ pub fn power_skins(root: &Path) -> std::sync::Arc<HashMap<String, PowerSkin>> {
     static CACHE: std::sync::Mutex<Option<(std::sync::Arc<Vec<String>>, Skins)>> = std::sync::Mutex::new(None);
     let enabled = crate::local_profile::enabled_trophy_items(root);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, skins)) = cache.as_ref().filter(|(ids, _)| (std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled)) {
+    if let Some((_, skins)) = cache.as_ref().filter(|(ids, _)| std::sync::Arc::ptr_eq(ids, &enabled) || **ids == *enabled) {
         return skins.clone();
     }
     let parsed = cached_changes(root);
@@ -362,7 +362,7 @@ pub fn hero_animation_models(root: &Path, name: &str, tiers: &Path) -> HashMap<S
 /// reveal_delay: INFERRED slot order).
 fn animation_swap_change(changes: &[Value], name: &str) -> Option<String> {
     kept_slots(changes, name, 16).iter().flatten().filter(|c| c["animationSwaps"].as_array().is_some_and(|a| !a.is_empty()))
-        .last().and_then(|c| c["id"].as_str().map(str::to_owned))
+        .next_back().and_then(|c| c["id"].as_str().map(str::to_owned))
 }
 
 /// TowerSet names (TowerSetHelpers) as the game data's set flags.
@@ -623,7 +623,7 @@ pub fn apply_pop_sounds(root: &Path, data: &mut crate::data::GameData) {
 }
 
 fn pop_sounds(changes: &[Value], names: &HashMap<String, String>, exported: impl Fn(&str) -> bool) -> Option<(Vec<String>, Option<u32>, Option<u32>)> {
-    let change = changes.iter().filter(|c| c["type"] == "BloonPopEffect" && c["change"]["applyGlobal"].as_i64() == Some(1)).last()?;
+    let change = changes.iter().filter(|c| c["type"] == "BloonPopEffect" && c["change"]["applyGlobal"].as_i64() == Some(1)).next_back()?;
     let change = &change["change"];
     let clips: Vec<String> = (1..=4).filter_map(|i| change[format!("popSound{i}")]["guidRef"].as_str().and_then(|g| names.get(g)).filter(|n| exported(n)).cloned()).collect();
     if clips.is_empty() {

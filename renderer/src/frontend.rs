@@ -2043,7 +2043,7 @@ impl Hud {
                     }else if left{
                         if fe.page>0{fe.page-=1;}
                         else if fe.tier>0{
-                            fe.tier-=1;fe.page=fe.list.iter().filter(|(map,_)|map.difficulty as usize==fe.tier).count().div_ceil(6).saturating_sub(1);
+                            fe.tier-=1;fe.page=fe.list.iter().filter(|(map,_)|map.difficulty==fe.tier).count().div_ceil(6).saturating_sub(1);
                         }
                     }
                     m.set_active(&format!("{MAPS}/PageRightBtn"),fe.page+1<pages || fe.tier+1<TIERS.len());

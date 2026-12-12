@@ -532,6 +532,8 @@ mod tests {
         assert_eq!(mode(&args(&["--uninstall-finish", r"C:\x y\RustTD6"])), Mode::Finish { dir: r"C:\x y\RustTD6".into(), wait: 0, quiet: false, backup: None });
     }
 
+    // Windows paths and registry values: only meaningful (and only `\`-joined) on Windows.
+    #[cfg(windows)]
     #[test]
     fn entry_values_point_at_the_launcher() {
         let dir = Path::new(r"C:\Users\P\AppData\Local\RustTD6");

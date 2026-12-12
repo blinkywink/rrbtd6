@@ -101,6 +101,9 @@ pub fn message_box(title: &str, text: &str, error: bool) {
     }
     #[cfg(not(windows))]
     eprintln!("{title}: {text}");
+    // Only the Windows and macOS dialogs show the icon.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = error;
     // A Mac app has no console: an alert (text through argv, so nothing in it needs quoting).
     #[cfg(target_os = "macos")]
     {

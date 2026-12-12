@@ -7,7 +7,6 @@ Writes <out_dir>/<prefab name>.json: a node tree
 {name, active, rect: {anchor_min, anchor_max, pos, size, pivot, scale, rot_z}, comps: [...], children: [...]}.
 Sprites are referenced by name (see export_sprites.py), fonts by asset name. Proprietary data: local use only.
 """
-import glob
 import json
 import math
 import os

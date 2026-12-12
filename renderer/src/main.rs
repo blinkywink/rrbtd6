@@ -925,6 +925,8 @@ async fn game_main() {
     if std::env::var_os("RRBTD6_AUTOTEST").is_none() && !menu_background_mode() {
         apply_window_size(&adv);
     }
+    // Read only by the Windows fullscreen check below.
+    #[cfg(target_os = "windows")]
     let mut display_pending = true;
     mark("hud");
     let mut hud = Hud::load(&root, &game).await;
@@ -1194,7 +1196,7 @@ async fn game_main() {
                     flip: [l["flip"][0].as_bool().unwrap_or(false), l["flip"][1].as_bool().unwrap_or(false)],
                     spin: f(&l["spin"]),
                     color: [c(0), c(1), c(2), c(3)],
-                    scale_anim: l["scale_anim"].as_object().map(|a| anim(a)),
+                    scale_anim: l["scale_anim"].as_object().map(&anim),
                     color_anim: l["color_anim"].as_object().map(|a| {
                         let col = |i: usize| std::array::from_fn(|c| f(&a["colors"][i][c]));
                         (anim(a), col(0), col(1))
@@ -1207,7 +1209,7 @@ async fn game_main() {
             }
         }
         let meta: Option<serde_json::Value> = std::fs::read_to_string(dir.join("sprite.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
-        let d = match meta {
+        match meta {
             Some(m) => tex(dir.join("sprite.png")).await.map(|t| ProjDisplay::Sprite {
                 tex: t,
                 w: m["w"].as_f64().unwrap_or(3.0) as f32,
@@ -1215,8 +1217,7 @@ async fn game_main() {
                 pivot: [m["pivot"][0].as_f64().unwrap_or(0.5) as f32, m["pivot"][1].as_f64().unwrap_or(0.5) as f32],
             }),
             None => render3d::Model::load(&dir).await.map(ProjDisplay::Mesh),
-        };
-        d
+        }
     }
     fn projectile_art(tier:&data::Tier)->Vec<&str>{
         fn visit<'a>(p:&'a data::Proj,out:&mut Vec<&'a str>){
@@ -2043,7 +2044,7 @@ const VINE_END_FRAMES: i32 = 23;
             for d in &shop {
                 if let Some(dir) = tier_index[*d].get("000").or(tier_index[*d].get("100")) {
                     if !tier_anims.contains_key(&(*d, dir.clone())) {
-                        prefetch.request(mod_assets::tier(&root,game.tower_model(*d),&dir));
+                        prefetch.request(mod_assets::tier(&root,game.tower_model(*d),dir));
                     }
                 }
             }
@@ -2057,7 +2058,7 @@ const VINE_END_FRAMES: i32 = 23;
             for (k, d) in shop.iter().enumerate() {
                 for upcoming in shop.iter().skip(k).take(4){
                     if let Some(dir)=tier_index[*upcoming].get("000").or(tier_index[*upcoming].get("100")){
-                        if !tier_anims.contains_key(&(*upcoming,dir.clone())){prefetch.request(mod_assets::tier(&root,game.tower_model(*upcoming),&dir));}
+                        if !tier_anims.contains_key(&(*upcoming,dir.clone())){prefetch.request(mod_assets::tier(&root,game.tower_model(*upcoming),dir));}
                     }
                 }
                 if let Some(dir) = tier_index[*d].get("000").or(tier_index[*d].get("100")).cloned() {
@@ -2072,7 +2073,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             for (index,m) in moabs.iter().enumerate() {
                 for upcoming in moabs.iter().skip(index).take(4){prefetch.request(root.join("models").join("bloons").join(upcoming));}
-                let path = root.join("models").join("bloons").join(&m);
+                let path = root.join("models").join("bloons").join(m);
                 bloon_models.insert(m.clone(),loading_task(prefetch.load_cooperative(&path),&mut front,&mut hud,&mut audio,adv.fps_cap).await);
                 mark(&format!("warm bloon {m}"));
                 if let Some(h) = hud.as_mut() { front.draw_loading(h); }
@@ -2253,7 +2254,8 @@ const VINE_END_FRAMES: i32 = 23;
                 Some(frontend::FrontAction::Advanced(a)) => {
                     if a.fullscreen != adv.fullscreen {
                         apply_display_mode(&a);
-                        display_pending = true;
+                        #[cfg(target_os = "windows")]
+                        { display_pending = true; }
                     }
                     if a.window_size != adv.window_size {
                         apply_window_size(&a);
@@ -3102,7 +3104,7 @@ const VINE_END_FRAMES: i32 = 23;
                         if !hero&&tw.tiers[path]>=5{continue;}
                         let mut tiers=tw.tiers;tiers[path]+=1;
                         if let Some(dir)=tier_index[tw.def].get(&format!("{}{}{}",tiers[0],tiers[1],tiers[2])){
-                            predicted_models.push(((tw.def,dir.clone()),mod_assets::tier(&root,game.tower_model(tw.def),&dir)));
+                            predicted_models.push(((tw.def,dir.clone()),mod_assets::tier(&root,game.tower_model(tw.def),dir)));
                         }
                     }
                 }
@@ -3111,7 +3113,7 @@ const VINE_END_FRAMES: i32 = 23;
                         predicted_projectiles.extend(projectile_art(tier).into_iter().filter_map(|id|proj_index.get(id)).cloned());
                     }
                     if let Some(dir)=tier_index[d].get("000").or(tier_index[d].get("100")){
-                        predicted_models.push(((d,dir.clone()),mod_assets::tier(&root,game.tower_model(d),&dir)));
+                        predicted_models.push(((d,dir.clone()),mod_assets::tier(&root,game.tower_model(d),dir)));
                     }
                 }
             }
@@ -3125,7 +3127,7 @@ const VINE_END_FRAMES: i32 = 23;
                 k[path] += 1;
                 if let Some(dir) = tier_index[tw.def].get(&format!("{}{}{}", k[0], k[1], k[2])) {
                     if !tier_anims.contains_key(&(tw.def, dir.clone())) {
-                        prefetch.request(mod_assets::tier(&root,game.tower_model(tw.def),&dir));
+                        prefetch.request(mod_assets::tier(&root,game.tower_model(tw.def),dir));
                     }
                 }
             }
@@ -3175,7 +3177,7 @@ const VINE_END_FRAMES: i32 = 23;
                 for (dir, _, _) in attack_index[t.def].get(&base).into_iter().flatten() {
                     let key = (t.def, dir.clone());
                     if !tier_anims.contains_key(&key) {
-                        let path = mod_assets::tier(&root,game.tower_model(t.def),&dir);
+                        let path = mod_assets::tier(&root,game.tower_model(t.def),dir);
                         tier_anims.insert(key, prefetch.load(&path));
                     }
                 }
@@ -3183,7 +3185,7 @@ const VINE_END_FRAMES: i32 = 23;
                     if let Some(dir) = tier_index[t.def].get(&k) {
                         let key = (t.def, dir.clone());
                         if !tier_anims.contains_key(&key) {
-                            let path = mod_assets::tier(&root,game.tower_model(t.def),&dir);
+                            let path = mod_assets::tier(&root,game.tower_model(t.def),dir);
                             tier_anims.insert(key, prefetch.load(&path));
                         }
                     }
@@ -3456,7 +3458,7 @@ const VINE_END_FRAMES: i32 = 23;
                             m.draw(&shaders, clip.0, clip.1, pos, yaw, outline_scale, false, None);
                         }
                     }
-                    if t.air.is_none() && s.spec.base.as_ref().and_then(|b| sub_models.get(b)).map_or(true, |m| m.is_none()) {
+                    if t.air.is_none() && s.spec.base.as_ref().and_then(|b| sub_models.get(b)).is_none_or(|m| m.is_none()) {
                         draw_cube(render3d::gl(t.pos[0], 3.0, t.pos[1]), vec3(6.0, 6.0, 6.0), None, GRAY);
                     }
                     continue;

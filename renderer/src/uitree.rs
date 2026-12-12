@@ -765,7 +765,7 @@ impl Ctx<'_> {
         (min, pref.max(min), flex)
     }
 
-    fn layout_children<'n>(&self, n: &'n Node) -> Vec<usize> {
+    fn layout_children(&self, n: &Node) -> Vec<usize> {
         n.children.iter().enumerate().filter(|(_, c)| c.active && !c.ignore_layout).map(|(i, _)| i).collect()
     }
 

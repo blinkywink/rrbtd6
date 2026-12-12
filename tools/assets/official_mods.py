@@ -1327,7 +1327,7 @@ def refresh(rec, field, chains, info, undo, stored=None):
             return
         count, angle = f.get(count_key), f.get("angle")
         if not (count_key in f and (count_sure or _stored(stored, rec, count_key))) or isinstance(count, bool)                 or not isinstance(count, int) or not isinstance(angle, float):
-            raise Unsupported(f"an emission's slices from a count the decoded data doesn't name for sure")
+            raise Unsupported("an emission's slices from a count the decoded data doesn't name for sure")
         if count == 1:
             put(slice_key, 0.0)
             put("offsetStart", 0.0)

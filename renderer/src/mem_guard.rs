@@ -6,6 +6,7 @@
 //! as likely to be another program's doing. `limit_process` is the backstop for every mode: past it
 //! allocations fail and the game crashes, which is better than freezing the PC.
 
+#[cfg(any(windows, target_os = "ios"))]
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 /// The game alone holding this much is always too much.
 const MAX_GAME_GB: f64 = 10.0;
@@ -193,6 +194,7 @@ mod os {
 
 /// The hard limit in GB, for a PC with this much commit in total: well below it, so Windows keeps
 /// room to work, and at least what a normal game needs.
+#[cfg(any(windows, test))]
 pub fn process_limit(total_commit_gb: f64) -> f64 {
     (total_commit_gb * 0.5).clamp(6.0, 16.0)
 }

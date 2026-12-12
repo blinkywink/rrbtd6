@@ -19,7 +19,6 @@ For every models/projectiles/<name> folder whose prefab has them, writes tweens.
   "rot": {"keys": [[time, value, in, out], ...], "duration", "speed", "loop", "turns", "offset",
           "axis": [x, y, z]} or null, "scale": {... no turns / offset / axis} or null}, ...]}
 """
-import glob
 import json
 import os
 import sys

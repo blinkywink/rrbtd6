@@ -241,7 +241,7 @@ fn before_damage(ctx) {
 
 page("mods-menu", "Getting started", "The Mods menu",
      "Finding, enabling and previewing installed mods, and mod artwork.",
-     f"""
+     """
 <h2 id="list">Installed mods</h2>
 <p>The Mods screen lists every folder in <code>mods/</code> that has a valid <code>mod.json</code>, up to 256 folders.
 <strong>Open Mods Folder</strong> opens the installation directory. Enabled IDs are saved in local settings
@@ -930,7 +930,7 @@ page("units", "Reference", "Units & coordinates",
 
 page("troubleshooting", "Reference", "Troubleshooting",
      "What to check when a mod doesn't show up, load or behave.",
-     f"""
+     """
 <h2 id="missing">My mod isn't in the list</h2>
 <ul>
   <li>Its folder must be inside <code>mods/</code> next to the game, with a <code>mod.json</code> (build it with the SDK first).</li>
@@ -973,7 +973,7 @@ art must sit in a folder named after its ID, and every <code>mod:</code> model i
 
 page("faq", "Reference", "Modder FAQ",
      "Quick answers about what the mod system is and isn't.",
-     f"""
+     """
 <h2 id="melon">Do MelonLoader mods work?</h2>
 <p>No. RustTD6 is a separate engine with its own mod format; BTD6 MelonLoader mods don't run in it.</p>
 

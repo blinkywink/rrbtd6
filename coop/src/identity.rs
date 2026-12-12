@@ -50,7 +50,7 @@ pub fn identity(salt:&str,build:&Build,files:&[&Path])->Result<String,String>{
 fn cached_data_hash(path:&Path,bytes:&[u8])->Result<[u8;32],String>{
     static CACHE:std::sync::Mutex<Vec<(std::path::PathBuf,[u8;32],[u8;32])>>=std::sync::Mutex::new(Vec::new());
     let raw=*blake3::hash(bytes).as_bytes();
-    if let Ok(cache)=CACHE.lock(){if let Some(e)=cache.iter().find(|e|e.0==path&&e.1==raw){return Ok(e.2);}}
+    if let Ok(cache)=CACHE.lock()&&let Some(e)=cache.iter().find(|e|e.0==path&&e.1==raw){return Ok(e.2);}
     let skip=if path.file_name().is_some_and(|n|n=="game.json"){DERIVED_FIELDS}else{&[]};
     let canonical=data_hash(bytes,skip)?;
     if let Ok(mut cache)=CACHE.lock(){cache.retain(|e|e.0!=path);cache.push((path.to_owned(),raw,canonical));}

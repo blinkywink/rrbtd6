@@ -5,7 +5,6 @@ iconName is a buff id, and the table maps it to a sprite that can have another n
 
     python -I export_buff_icons.py <game dir> <root (local_extracted)>
 """
-import glob
 import os
 import re
 import shutil

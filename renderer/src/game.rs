@@ -6758,7 +6758,7 @@ macro_rules! collide_pass {
             // (CreateProjectileOnExhaustPierce.Collide then sets canCollideWithBloons from the gap,
             // false right after making one: the shot's later hits that frame are refused, H lines
             // with its pierce unchanged; recording dartling_030 rt 127, 733 after 725.)
-            if pr.exhaust_made.1 > 0 && pr.exhaust_made.0 == $s.sim_elapsed as f32 && pr.spec.on_contact.iter().any(|c| c.gap > 0.0 && c.gap > 1.0) {
+            if pr.exhaust_made.1 > 0 && pr.exhaust_made.0 == $s.sim_elapsed as f32 && pr.spec.on_contact.iter().any(|c| c.gap > 1.0) {
                 k += 1;
                 continue;
             }

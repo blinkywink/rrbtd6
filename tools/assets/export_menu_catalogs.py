@@ -2,7 +2,7 @@
 Usage: python export_menu_catalogs.py GAME EXTRACTED [--images]
 All outputs are proprietary, local-only extracted data.
 """
-import glob,json,os,sys,gc,xml.etree.ElementTree as ET
+import json,os,sys,gc,xml.etree.ElementTree as ET
 from pathlib import Path
 os.environ['OPENBLAS_NUM_THREADS']='1'
 import UnityPy

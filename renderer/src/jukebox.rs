@@ -162,7 +162,7 @@ impl Browser {
         let Some(mut btn)=node.find(&format!("{BASE}/AvailableTracks/AddAllBtn")).cloned() else{return};
         btn.name="OpenFolderBtn".into();
         let k=0.86;
-        let add=btn.rt.clone();
+        let add=btn.rt;
         btn.rt.scale=Vec2::splat(k);
         btn.rt.pos.x=add.pos.x-add.size.x*0.5-30.0-add.size.x*k*0.5;
         btn.set_text("AddAllBtn/Text","My Music");

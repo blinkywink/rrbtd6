@@ -153,7 +153,7 @@ impl Game {
             let now = self.sim_elapsed;
             let seq = { self.effect_seq += 1; self.effect_seq };
             let b = &mut self.bloons[i];
-            if let Some(e) = b.effects.iter_mut().find(|e| &*e.id == slow.id) {
+            if let Some(e) = b.effects.iter_mut().find(|e| *e.id == slow.id) {
                 e.kind = EffectKind::Slow { mult: slow.mult, glue: 0, bonus: 0.0 };
                 e.frames_left = frames;
                 e.total = frames;

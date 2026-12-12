@@ -1187,7 +1187,7 @@ impl Hud {
             // TowerPurchaseButton2D.SetNotEnoughCash: bg and icon get the GrayscaleUI material,
             // the cost text notEnoughCashTextColor (1, 0, 0).
             // LockTowerModModel / LockTowerSetModModel: SetLocked shows the lock over a grey tile.
-            let locked = game.locked.iter().any(|l| *l == item.id);
+            let locked = game.locked.contains(&item.id);
             // One hero per game: once it's placed its tile is greyed out and can't be picked up.
             // (Co-op: each player's own hero, UnityToSimulation.IsTowerPlaced(owner).)
             let hero_out = item.hero && game.towers.iter().any(|t| game.hero_def(t.def).is_some() && game.is_mine(t.id));
@@ -1754,7 +1754,7 @@ impl Hud {
                 };
                 // TowerSelectionMenu.UpdateXpBar: HeroXpBar (a Filled image) at relativeXp / relativeXpForNextLevel.
                 if let Some(bar) = self.tsm.find_mut(&format!("{hd}/CurrentUpgrade/UpgradeBar/Mask/Bar")).and_then(|n| n.img.as_mut()) {
-                    bar.fill_amount = frac as f32;
+                    bar.fill_amount = frac;
                 }
                 self.tsm.set_text(&format!("{hd}/CurrentUpgrade/UpgradeBar/Star/Text"), &level.to_string());
                 // TowerSelectionMenu.UpdateCurrentLevel / UpdateNextLevel: "Level" N, and "Unlock Hero"

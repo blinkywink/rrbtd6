@@ -98,14 +98,14 @@ fn epic_installs() -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir.join("Epic").join("EpicGamesLauncher").join("Data").join("Manifests")) else { return out };
     for e in entries.flatten() {
-        if e.path().extension().is_some_and(|x| x == "item") {
-            if let Ok(v) = std::fs::read_to_string(e.path()).map(|s| serde_json::from_str::<serde_json::Value>(&s).unwrap_or_default()) {
-                let name = v["DisplayName"].as_str().unwrap_or("");
-                if name.to_ascii_lowercase().contains("bloons td 6") {
-                    if let Some(at) = v["InstallLocation"].as_str() {
-                        out.push(PathBuf::from(at));
-                    }
-                }
+        if e.path().extension().is_some_and(|x| x == "item")
+            && let Ok(v) = std::fs::read_to_string(e.path()).map(|s| serde_json::from_str::<serde_json::Value>(&s).unwrap_or_default())
+        {
+            let name = v["DisplayName"].as_str().unwrap_or("");
+            if name.to_ascii_lowercase().contains("bloons td 6")
+                && let Some(at) = v["InstallLocation"].as_str()
+            {
+                out.push(PathBuf::from(at));
             }
         }
     }

@@ -3,7 +3,6 @@
 Usage: tools/.venv/Scripts/python.exe tools/assets/export_rounds.py <game install> <out_dir>
 Output is proprietary game data; keep it in local_extracted/.
 """
-import glob
 import json
 import os
 import sys

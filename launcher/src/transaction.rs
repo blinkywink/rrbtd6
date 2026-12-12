@@ -199,13 +199,13 @@ mod tests {
         for name in [
             "tools/extract_all.py",
             "tools/requirements.txt",
-            "rrbtd6.exe",
+            crate::GAME,
             "version.json",
         ] {
             fs::write(dir.join(name), value).unwrap();
         }
         if launcher {
-            fs::write(dir.join("rrbtd6-launcher.exe"), value).unwrap();
+            fs::write(dir.join(crate::LAUNCHER), value).unwrap();
         }
     }
 
@@ -217,7 +217,7 @@ mod tests {
                     fs::read_to_string(dir.join("tools/extract_all.py")).unwrap(),
                     value
                 );
-            } else if launcher || name != "rrbtd6-launcher.exe" {
+            } else if launcher || name != crate::LAUNCHER {
                 assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), value);
             }
         }

@@ -382,7 +382,7 @@ pub(crate) fn reset_animated(n: &mut Node, pristine: &Node, data: &serde_json::V
             for b in clip["bindings"].as_array().into_iter().flatten() {
                 let Some(path) = b["path"].as_str() else { continue };
                 let (Some(dst), Some(src)) = (n.find_mut(path), pristine.find(path)) else { continue };
-                dst.rt = src.rt.clone();
+                dst.rt = src.rt;
                 dst.active = src.active;
                 dst.alpha = src.alpha;
                 if let (Some(d), Some(s)) = (dst.img.as_mut(), src.img.as_ref()) {
@@ -509,7 +509,8 @@ pub(crate) fn set_slider(p: &mut Node, sl: &str, v: f32) {
     if let Some(f) = p.find_mut(&format!("{sl}/Fill Area/Fill")) {
         f.rt.amin = Vec2::ZERO;
         f.rt.amax = vec2(v, 1.0);
-        f.rt.size = vec2(0.0, f.rt.size.y.min(0.0).max(0.0));
+        // (Was `vec2(0.0, size.y.min(0.0).max(0.0))`: always zero, NaN included.)
+        f.rt.size = Vec2::ZERO;
     }
     if let Some(hd) = p.find_mut(&format!("{sl}/Handle Slide Area/Handle")) {
         hd.rt.amin = vec2(v, 0.0);
@@ -687,7 +688,7 @@ impl Menus {
             radio_since: 0.0,
             drag_and_drop: std::fs::read_to_string(root.join("settings.json")).ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                .map_or(true, |v| v["drop_and_lock"].as_bool() != Some(true)),
+                .is_none_or(|v| v["drop_and_lock"].as_bool() != Some(true)),
             victory,
             defeat,
             upgrades,
