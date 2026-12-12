@@ -12,6 +12,8 @@ intended differences in `docs/DEVIATIONS.md`.
 
 - Mod manifests can declare required mod IDs. Local and room content apply dependencies first and report missing or circular requirements. Optional load_after and explicit conflicts work in local and room mod sets.
 
+- Content mods can add tiers 6-9 to an existing path with add_tier. The Upgrades rows scale to fit extra tiers.
+
 ## Workflow (owner rules)
 
 - Work in `C:\Users\Admin\Desktop\rrbtd6` on `master`. No worktrees, no branches, no pushing branches.

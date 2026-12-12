@@ -447,7 +447,19 @@
               "tier": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 5
+                "maximum": 9
+              },
+              "create": {
+                "type": "boolean",
+                "description": "Add a missing tier from 6 to 9. Requires the previous tier, name and cost."
+              },
+              "name": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "icon": {
+                "type": ["string", "null"]
               },
               "cost": {
                 "type": [
@@ -504,6 +516,18 @@
                   "string",
                   "null"
                 ]
+              }
+            },
+            "if": {
+              "required": ["create"],
+              "properties": { "create": { "const": true } }
+            },
+            "then": {
+              "required": ["name", "cost"],
+              "properties": {
+                "tier": { "minimum": 6 },
+                "name": { "type": "string" },
+                "cost": { "type": "number" }
               }
             }
           },

@@ -11,7 +11,7 @@ pub enum Edit {
     /// Clone a complete tower including tiers; model/portrait references stay shared.
     Tower {id:String,base:String,#[serde(default)] patch:Value},
     TowerModel {tower:String,asset:String,muzzle:[f32;3],release:f32},
-    UpgradePatch {tower:String,path:usize,tier:u8,#[serde(default)] name:Option<String>,#[serde(default)] icon:Option<String>,#[serde(default)] cost:Option<f64>,#[serde(default)] stats:Value,#[serde(default)] weapon:Value,#[serde(default)] projectile:Value,#[serde(default)] projectile_from:Option<String>,#[serde(default)] model:Option<String>,#[serde(default)] muzzle:Option<[f32;3]>,#[serde(default)] release:Option<f32>},
+    UpgradePatch {tower:String,path:usize,tier:u8,#[serde(default,skip_serializing_if="std::ops::Not::not")] create:bool,#[serde(default)] name:Option<String>,#[serde(default)] icon:Option<String>,#[serde(default)] cost:Option<f64>,#[serde(default)] stats:Value,#[serde(default)] weapon:Value,#[serde(default)] projectile:Value,#[serde(default)] projectile_from:Option<String>,#[serde(default)] model:Option<String>,#[serde(default)] muzzle:Option<[f32;3]>,#[serde(default)] release:Option<f32>},
     Text {entries:std::collections::BTreeMap<String,String>},
     Map {id:String,definition:crate::mod_maps::Definition},
     Bloon {id:String,base:String,#[serde(default)] patch:Value},
@@ -44,6 +44,51 @@ fn merge(target:&mut Value,patch:&Value)->Result<(),String>{
     }
     Ok(())
 }
+/// Clone each state on the previous tier, including its existing crosspaths and art.
+fn extend_path(definitions: &mut Value, path: usize, tier: u8) -> Result<(), String> {
+    if !definitions["hero"].is_null() {
+        return Err("Heroes use levels and cannot gain upgrade path tiers".into());
+    }
+    let previous = tier - 1;
+    let mut base = [b'0'; 3];
+    base[path] += previous;
+    let base = std::str::from_utf8(&base).unwrap();
+    let states = definitions["tiers"].as_object().ok_or("Tower has no tier states")?;
+    if !states.contains_key(base) {
+        return Err(format!("Tier {tier} needs an existing tier {previous} on the same path"));
+    }
+    let upgrades = definitions["upgrades"].as_array().ok_or("Tower has no upgrades")?;
+    if !upgrades.iter().any(|u| u["path"] == path && u["tier"] == usize::from(previous - 1)) {
+        return Err(format!("Tier {tier} needs the previous tier's upgrade"));
+    }
+    if upgrades.iter().any(|u| u["path"] == path && u["tier"] == usize::from(previous)) {
+        return Err(format!("Tier {tier} already exists on path {}", path + 1));
+    }
+    let mut added = Vec::new();
+    for (key, state) in states {
+        let Some(path_tiers) = super::tiers::triple(key) else { continue };
+        if path_tiers[path] != previous { continue; }
+        let mut next = path_tiers;
+        next[path] = tier;
+        let next = format!("{}{}{}", next[0], next[1], next[2]);
+        if states.contains_key(&next) { return Err(format!("Tier state {next} already exists")); }
+        added.push((next, key.clone(), state.clone()));
+    }
+    for (next, key, state) in added {
+        let look = definitions["look_like"][&key].as_str().unwrap_or(&key).to_owned();
+        let visual = definitions["visuals"].get(&key).cloned();
+        let attack_looks = definitions["attack_looks"].get(&key).cloned();
+        definitions["tiers"][&next] = state;
+        definitions["look_like"][&next] = json!(look);
+        if let Some(visual) = visual { definitions["visuals"][&next] = visual; }
+        if let Some(attacks) = attack_looks { definitions["attack_looks"][&next] = attacks; }
+    }
+    definitions["upgrades"].as_array_mut().unwrap().push(json!({
+        "name": "", "path": path, "tier": previous, "cost": 0
+    }));
+    Ok(())
+}
+
 impl Edit {
     pub fn validate(&self)->Result<(),String>{
         match self {
@@ -56,9 +101,14 @@ impl Edit {
                 }
             },
             Self::Map{id,definition}=>{if !identifier(id){return Err("Invalid custom map ID".into());}definition.validate()?;},
-            Self::UpgradePatch{tower,path,tier,name,icon,cost,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
+            Self::UpgradePatch{tower,path,tier,create,name,icon,cost,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
                 if let Some(from)=projectile_from{Self::Set{path:from.clone(),value:Value::Null}.validate()?;}
-                if !identifier(tower)||*path>=3||!(1..=5).contains(tier){return Err("Upgrade edits currently support paths 0–2 and tiers 1–5".into());}
+                if !identifier(tower) || *path >= 3 || !(1..=9).contains(tier) {
+                    return Err("Upgrade edits support paths 0-2 and tiers 1-9".into());
+                }
+                if *create && (*tier < 6 || name.is_none() || cost.is_none()) {
+                    return Err("Adding an upgrade needs tier 6-9, a name and a cost".into());
+                }
                 if name.as_ref().is_some_and(|n|n.trim().is_empty()||n.len()>96||n.chars().any(char::is_control))
                     ||icon.as_ref().is_some_and(|i|!crate::mod_assets::sprite_key_ok(i)&&!identifier(i)){
                     return Err("Invalid upgrade name or icon".into());
@@ -133,9 +183,10 @@ impl Edit {
                 if !game["mod_maps"][id].is_null(){return Err(format!("Duplicate map ID {id}"));}
                 game["mod_maps"][id]=serde_json::to_value(definition).map_err(|e|e.to_string())?;
             },
-            Self::UpgradePatch{tower,path,tier,name,icon,cost,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
+            Self::UpgradePatch{tower,path,tier,create,name,icon,cost,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
                 let copied=projectile_from.as_ref().map(|from|game.pointer(from).cloned().ok_or("Unknown projectile template")).transpose()?;
                 let definitions=game["tower_tiers"].get_mut(tower).ok_or("Unknown upgrade tower")?;
+                if *create { extend_path(definitions, *path, *tier)?; }
                 let upgrade=definitions["upgrades"].as_array_mut().ok_or("Tower has no upgrades")?.iter_mut()
                     .find(|u|u["path"].as_u64()==Some(*path as u64)&&u["tier"].as_u64()==Some((*tier-1) as u64)).ok_or("Upgrade does not exist")?;
                 if let Some(name)=name{upgrade["name"]=json!(name);}
@@ -143,7 +194,7 @@ impl Edit {
                 if let Some(cost)=cost{upgrade["cost"]=json!(cost);}
                 let mut visual_keys=Vec::new();
                 for (key,state) in definitions["tiers"].as_object_mut().ok_or("Tower has no tier states")?{
-                    if key.len()!=3||!key.bytes().all(|b|(b'0'..=b'5').contains(&b))||key.as_bytes()[*path]-b'0'<*tier{continue;}
+                    if key.len()!=3||!key.bytes().all(|b|b.is_ascii_digit())||key.as_bytes()[*path]-b'0'<*tier{continue;}
                     if let Some(obj)=state.as_object_mut(){for k in ["mod_point","mod_targets"]{if !obj.contains_key(k)&&stats.get(k).is_some(){obj.insert(k.to_owned(),Value::Null);}}}
                     merge(state,stats)?;
                     if !weapon.is_null()||!projectile.is_null()||copied.is_some()||muzzle.is_some()||release.is_some(){
@@ -300,7 +351,7 @@ pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> 
     for tiers in data.tower_tiers.values(){
         let state=|k:&str|super::tiers::triple(k).is_some();
         if tiers.look_like.iter().any(|(key,from)|!state(key)||!state(from)||!tiers.tiers.contains_key(from)){return Err("Invalid look_like tier state".into());}
-        if tiers.visuals.iter().any(|(key,model)|key.len()!=3||!key.bytes().all(|b|(b'0'..=b'5').contains(&b))||crate::mod_assets::segments(model).is_none()) {return Err("Invalid per-tier model reference".into());}
+        if tiers.visuals.iter().any(|(key,model)|key.len()!=3||!key.bytes().all(|b|b.is_ascii_digit())||crate::mod_assets::segments(model).is_none()) {return Err("Invalid per-tier model reference".into());}
     }
     for tiers in data.tower_tiers.values(){for tier in tiers.tiers.values(){for attack in &tier.attacks{for weapon in &attack.weapons{
         if !weapon.rate.is_finite()||weapon.rate<0.0{return Err("Weapon rate cannot be negative".into());}
@@ -311,6 +362,28 @@ pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> 
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn added_tiers_require_the_previous_tier_and_clone_only_its_states() {
+        let mut data = json!({"tower_tiers":{"DartMonkey":{
+            "tiers":{"500":{"range":45},"520":{"range":46},"302":{"range":12}},
+            "upgrades":[{"name":"Ultra Juggernaut","path":0,"tier":4,"cost":15000}]
+        }}});
+        let edit = |tier| serde_json::from_value::<Edit>(json!({
+            "op":"upgrade_patch","tower":"DartMonkey","path":0,"tier":tier,"create":true,
+            "name":"Upgrade","cost":12345,"stats":{"range":80}
+        })).unwrap();
+        assert!(edit(7).apply(&mut data).is_err());
+        edit(6).validate().unwrap();
+        edit(6).apply(&mut data).unwrap();
+        assert!(edit(6).apply(&mut data).is_err());
+        edit(7).apply(&mut data).unwrap();
+        let tower = &data["tower_tiers"]["DartMonkey"];
+        assert_eq!(tower["tiers"]["720"]["range"], 80);
+        assert_eq!(tower["look_like"]["720"], "520");
+        assert!(tower["tiers"]["702"].is_null());
+        assert_eq!(tower["upgrades"][2]["cost"].as_f64(), Some(12345.0));
+    }
+
     #[test]
     fn shop_moves_and_array_edits_are_strict(){
         let mut data=json!({"shop":[{"id":"A","set":1},{"id":"B","set":1},{"id":"C","set":1}],
@@ -347,7 +420,7 @@ mod tests{
         let state=json!({"range":32,"attacks":[{"weapons":[{"rate":1,"eject":[0,0,0],"animation_offset":0,"projectile":{"damage":1,"display":"original","pierce_sprites":["old-stage"]}}]}]});
         let mut game=json!({"tower_tiers":{"robot":{"upgrades":[{"path":0,"tier":0,"cost":100}],"tiers":{}}}});
         for key in ["000","100","200","102","010"]{game["tower_tiers"]["robot"]["tiers"][key]=state.clone();}
-        Edit::UpgradePatch{tower:"robot".into(),path:0,tier:1,name:None,icon:None,cost:Some(150.),stats:json!({"range":40}),weapon:json!({"rate":0.5}),projectile:json!({"damage":5,"display":"mod:example/bolt"}),projectile_from:None,model:Some("mod:example/robot2".into()),muzzle:Some([4.,8.,6.]),release:Some(0.15)}.apply(&mut game).unwrap();
+        Edit::UpgradePatch{tower:"robot".into(),path:0,tier:1,create:false,name:None,icon:None,cost:Some(150.),stats:json!({"range":40}),weapon:json!({"rate":0.5}),projectile:json!({"damage":5,"display":"mod:example/bolt"}),projectile_from:None,model:Some("mod:example/robot2".into()),muzzle:Some([4.,8.,6.]),release:Some(0.15)}.apply(&mut game).unwrap();
         assert_eq!(game["tower_tiers"]["robot"]["upgrades"][0]["cost"],150.);
         for key in ["100","200","102"]{
             let tier=&game["tower_tiers"]["robot"]["tiers"][key];

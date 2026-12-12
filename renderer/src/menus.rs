@@ -467,6 +467,7 @@ pub struct Menus {
     /// Upgrades screen: shop index of the shown tower and the picked upgrade.
     tower: usize,
     pick: Option<Pick>,
+    upgrade_columns: usize,
     /// UpgradeModel.xpCost by name (ui/runtime/upgrade_xp.json), for the default selection.
     upgrade_xp: HashMap<String, f64>,
     /// UpgradeDetails beginShowPopup / popupTimer: the card under the pointer, since when, and
@@ -702,6 +703,7 @@ impl Menus {
             root: root.to_owned(),
             tower: 0,
             pick: None,
+            upgrade_columns: 5,
             upgrade_xp: std::fs::read_to_string(root.join("ui/runtime/upgrade_xp.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             hover: None,
@@ -1318,6 +1320,8 @@ impl Hud {
         let id = item.id.clone();
         let def = game.tower_defs.iter().position(|(n, _)| *n == id);
         let tt = def.and_then(|d| game.tower_tiers[d].as_ref());
+        let columns = tt.and_then(|t| t.upgrades.iter().map(|u| u.tier + 1).max())
+            .unwrap_or(5).clamp(5, 9);
         let name_of = |path: usize, tier: usize| tt.and_then(|t| t.upgrades.iter().find(|u| u.path == path && u.tier == tier));
         let paragon = self.menus.loc.get(&format!("{id} Paragon")).cloned();
         let tower_name = self.menus.text(&id);
@@ -1330,19 +1334,32 @@ impl Hud {
         let menus = &mut self.menus;
         let Some(u) = menus.upgrades.as_mut() else { return out };
 
+        if columns != menus.upgrade_columns {
+            resize_upgrade_rows(u, menus.upgrade_columns, columns);
+            menus.upgrade_columns = columns;
+        }
+
         u.set_text(&format!("{UPG}/TowerInfo/TowerTitle"), &tower_name);
         u.set_text(&format!("{UPG}/TowerInfo/XPToSpend"), &xp);
         u.set_text(&format!("{UPG}/TowerInfo/TowerDescription"), &description);
         let paragon_panel=paragon.is_some() && tt.is_some();
-        if menus.pick.is_none(){menus.pick=Some(if paragon_panel{Pick::Paragon}else{Pick::Upgrade(0,0)});}
+        if menus.pick.is_none() {
+            menus.pick = if paragon_panel {
+                Some(Pick::Paragon)
+            } else {
+                Some(Pick::Upgrade(0, 0))
+            };
+        }
         // Upgrade cards: all owned, so ResetUpgradeUnlocks calls SetPurchased(HasUpgrade(Paragon)):
         // the theme's owned sprite, or its paragonPurchased one once the Paragon is owned
         // (standardTheme UpgradeContainerBlue / UpgradeContainerSkillParagon; tier5Theme
         // UpgradeContainerTier5 for both). The picked one glows.
         for path in 0..3 {
-            for tier in 0..5 {
+            for tier in 0..columns {
                 let c = format!("{UPG}/UpgradeInfo/UpgradePaths/Path {} Upgrades/Upgrade{tier}", path + 1);
                 let up = name_of(path, tier);
+                u.set_active(&c, tier < 5 || up.is_some());
+
                 let container = if up.is_none() {
                     "UpgradeContainerGrey"
                 } else if tier == 4 {
@@ -1353,7 +1370,11 @@ impl Hud {
                     "UpgradeContainerBlue"
                 };
                 u.set_sprite(&format!("{c}/UpgradeButton"), Some(container));
-                let icon = up.and_then(|x| x.icon.clone().or_else(|| icon_of(&self.icons, &x.name, path, tier)));
+                let icon = up.and_then(|x| x.icon.clone().or_else(|| icon_of(&self.icons, &x.name, path, tier)))
+                    .or_else(|| {
+                        if tier < 5 || up.is_none() { return None; }
+                        name_of(path, 4).and_then(|base| base.icon.clone().or_else(|| icon_of(&self.icons, &base.name, path, 4)))
+                    });
                 u.set_sprite(&format!("{c}/UpgradeButton/UpgradeIcon"), icon.as_deref());
                 u.set_active(&format!("{c}/UpgradeButton/UpgradeIcon"), icon.is_some());
                 if let Some(i) = u.find_mut(&format!("{c}/UpgradeButton/UpgradeIcon")).and_then(|n| n.img.as_mut()) {
@@ -1412,7 +1433,10 @@ impl Hud {
                 (
                     up.map(|x| menus.loc.get(&x.name).cloned().unwrap_or_else(|| x.name.clone())).unwrap_or_default(),
                     up.map(|x| x.cost),
-                    String::from_utf8(key.to_vec()).unwrap_or_default(),
+                    {
+                        let key = String::from_utf8(key.to_vec()).unwrap_or_default();
+                        tt.and_then(|t| t.look_like.get(&key)).cloned().unwrap_or(key)
+                    },
                 )
             }
             // SelectedUpgrade.UpdateText writes the Paragon UpgradeModel's cost like any other
@@ -1455,7 +1479,7 @@ impl Hud {
                 let glow = format!("{PARAGON}/SelectedGlowParagon");
                 play_looping_at(u, &menus.upgrade_runtime, "UpgradeSelectionPulseParagon", "UpgradeSelectionPulseParagon", &glow, pulse_t);
             }
-            None => {}
+            _ => {}
         }
         let tier_portrait = tt.and_then(|t| t.tiers.get(&portrait_key).or_else(|| t.tiers.get("000")))
             .map(|tr| tr.portrait.clone())
@@ -1530,7 +1554,7 @@ impl Hud {
         // the pointer after 0.5 s and hides as soon as the pointer leaves it; selecting doesn't show it.
         let pointer: Vec2 = mouse_position().into();
         let hovered = self.menus.upgrades.as_ref().and_then(|u| {
-            let mut cards: Vec<(Pick, String)> = (0..3).flat_map(|p| (0..5).map(move |t| (Pick::Upgrade(p, t),
+            let mut cards: Vec<(Pick, String)> = (0..3).flat_map(|p| (0..columns).map(move |t| (Pick::Upgrade(p, t),
                 format!("{UPG}/UpgradeInfo/UpgradePaths/Path {} Upgrades/Upgrade{t}", p + 1)))).collect();
             cards.push((Pick::Paragon, PARAGON.to_string()));
             cards.into_iter().find(|(_, c)| u.find(c).is_some_and(|n| n.active) && u.rect(&format!("{c}/UpgradeButton")).is_some_and(|r| r.contains(pointer))).map(|(p, _)| p)
@@ -1544,8 +1568,10 @@ impl Hud {
         let shown = self.menus.hover.filter(|h| h.2).map(|h| h.0);
         // The bubble shows the hovered upgrade's text (UpgradeModel.LocsKey + " Description").
         let card = match shown {
-            Some(Pick::Upgrade(path, tier)) => Some((format!("{UPG}/UpgradeInfo/UpgradePaths/Path {} Upgrades/Upgrade{tier}", path + 1), tier == 0,
-                name_of(path, tier).map(|x| x.name.clone()).unwrap_or_default())),
+            Some(Pick::Upgrade(path, tier)) => Some((
+                format!("{UPG}/UpgradeInfo/UpgradePaths/Path {} Upgrades/Upgrade{tier}", path + 1), tier == 0,
+                name_of(path, tier).map(|x| x.name.clone()).unwrap_or_default(),
+            )),
             Some(Pick::Paragon) => Some((PARAGON.to_string(), false, paragon.clone().unwrap_or_default())),
             None => None,
         };
@@ -1572,6 +1598,50 @@ impl Hud {
         }
         out
     }
+}
+
+/// Keep the original five-card footprint, scaling art, hit boxes and text together.
+fn resize_upgrade_rows(tree: &mut Node, previous: usize, columns: usize) {
+    for path in 1..=3 {
+        let Some(row) = tree.find_mut(&format!("{UPG}/UpgradeInfo/UpgradePaths/Path {path} Upgrades")) else { continue };
+        let Some(crate::uitree::Layout::Grid { cell, spacing, .. }) = &row.layout else { continue };
+        let width = |count: usize| cell.x * count as f32 + spacing.x * count.saturating_sub(1) as f32;
+        let old_scale = width(5) / width(previous);
+        let scale = width(5) / width(columns);
+        // Scale about the row's left edge while keeping its original vertical center.
+        row.rt.pos.x += row.rt.size.x * row.rt.pivot.x * (scale - old_scale);
+        row.rt.scale *= scale / old_scale;
+        row.children.truncate(columns);
+        while row.children.len() < columns {
+            let Some(mut card) = row.children.first().cloned() else { break };
+            card.name = format!("Upgrade{}", row.children.len());
+            row.children.push(card);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn extension_rows_fit_more_tiers_without_changing_the_original_layout() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/ui/prefabs");
+    let Some(mut tree) = scene(&root.join("UpgradeScreen.json")) else { return };
+    let Some(card) = Node::load(&root.join("UpgradeDetails.json")) else { return };
+    let path = format!("{UPG}/UpgradeInfo/UpgradePaths/Path 1 Upgrades");
+    let row = tree.find_mut(&path).unwrap();
+    row.children = vec![card; 5];
+    let original = row.rt.clone();
+    resize_upgrade_rows(&mut tree, 5, 9);
+    let row = tree.find(&path).unwrap();
+    let Some(crate::uitree::Layout::Grid { cell, spacing, .. }) = row.layout else { panic!("missing upgrade grid") };
+    let width = |n: f32| cell.x * n + spacing.x * (n - 1.0);
+    assert_eq!(row.children[8].name, "Upgrade8");
+    assert!((row.rt.scale.x * width(9.0) - width(5.0)).abs() < 0.01);
+    assert_eq!(row.rt.scale.x, row.rt.scale.y);
+    resize_upgrade_rows(&mut tree, 9, 5);
+    let row = tree.find(&path).unwrap();
+    assert_eq!(row.children.len(), 5);
+    assert!((row.rt.pos.x - original.pos.x).abs() < 0.01);
+    assert!((row.rt.scale.x - original.scale.x).abs() < 0.001);
 }
 
 /// MonkeyPortraits sprite for a tier key ("300") or the paragon.

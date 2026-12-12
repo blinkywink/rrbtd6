@@ -1802,7 +1802,12 @@ impl Hud {
                 let owned_up = if cur > 0 { tt.and_then(|tt| tt.upgrades.iter().find(|u| u.path == path && u.tier == cur - 1)) } else { None };
                 let owned = owned_up.map(|u| u.name.clone());
                 let tower = game.tower_defs[tw.def].0.clone();
-                let owned_icon = owned_up.and_then(|u| u.icon.clone()).or_else(|| owned.as_deref().and_then(|n| self.icon(n, &tower, path, cur.saturating_sub(1))));
+                let tier_five_icon = (cur >= 5 && tt.is_some_and(|tt| tt.extended_path_cap(path) > 5))
+                    .then(|| tt.and_then(|tt| tt.upgrades.iter().find(|u| u.path == path && u.tier == 4))
+                        .and_then(|u| u.icon.clone().or_else(|| self.icon(&u.name, &tower, path, 4))))
+                    .flatten();
+                let owned_icon = owned_up.and_then(|u| u.icon.clone()).or_else(|| owned.as_deref().and_then(|n| self.icon(n, &tower, path, cur.saturating_sub(1))))
+                    .or_else(|| if cur > 5 { tier_five_icon.clone() } else { None });
                 self.tsm.set_active(&format!("{u}/PreviousUpgrade/UpgradeImage"), owned.is_some());
                 self.tsm.set_active(&format!("{u}/PreviousUpgrade/UpgradeName"), owned.is_some());
                 self.tsm.set_active(&format!("{u}/PreviousUpgrade/NotUpgradedText"), owned.is_none());
@@ -1836,7 +1841,8 @@ impl Hud {
                 let block = game.upgrade_block_id(t, path);
                 // Only an unused path that can't be started is "Path Closed"; a started path that
                 // the crosspath rule caps (2-3-0's top path) shows "Max Upgrades", as in the game.
-                let maxed = block.is_none() && (cur >= 5 || (cur > 0 && next.is_none()));
+                let is_paragon = next.is_some() && game.next_is_paragon(t, path);
+                let maxed = block.is_none() && (is_paragon || (cur > 0 && next.is_none()));
                 let n = format!("{u}/NextUpgrade");
                 self.tsm.set_active(&n, maxed || next.is_some());
                 self.tsm.set_active(&format!("{u}/ClosedPath"), !maxed && next.is_none());
@@ -1855,7 +1861,8 @@ impl Hud {
                     // Paragon icons are named after the Paragon ("Apex Plasma Master").
                     let paragon_icon = pdef.as_ref().filter(|p| p.name == *nm && !p.icon.is_empty()).map(|p| p.icon.clone());
                     let next_up_icon = tt.and_then(|tt| tt.upgrades.iter().find(|u| u.path == path && u.tier == cur)).and_then(|u| u.icon.clone());
-                    let icon = paragon_icon.or(next_up_icon).or_else(|| self.icon(nm, &tower, path, cur)).or_else(|| self.menus.loc.get(nm).and_then(|l| self.icon(l, &tower, path, cur)));
+                    let icon = paragon_icon.or(next_up_icon).or_else(|| self.icon(nm, &tower, path, cur)).or_else(|| self.menus.loc.get(nm).and_then(|l| self.icon(l, &tower, path, cur)))
+                        .or_else(|| if !is_paragon { tier_five_icon.clone() } else { None });
                     self.tsm.set_sprite(&format!("{n}/UpgradeIcon"), icon.as_deref());
                     if let Some(i) = self.tsm.find_mut(&format!("{n}/UpgradeIcon")).and_then(|n| n.img.as_mut()) {
                         i.preserve = true;
@@ -1869,7 +1876,6 @@ impl Hud {
                 let unlocked = afford && !maxed;
                 // The Paragon (a tier-5 path's next upgrade): ParagonArrowBtn with the purple
                 // UpgradeNameParagon / CostParagon texts.
-                let is_paragon = cur >= 5 && next.is_some();
                 self.tsm.set_active(&format!("{n}/UpgradeNameParagon"), is_paragon);
                 self.tsm.set_active(&format!("{n}/CostParagon"), is_paragon);
                 if is_paragon {

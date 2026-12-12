@@ -10325,7 +10325,7 @@ impl Game {
         false
     }
 
-    /// `Map.CanPlace` for circle-footprint land towers (research/04 §11, VERIFIED-DISASM except
+    /// `Map.CanPlace` for circle-footprint land towers (research/04 Â§11, VERIFIED-DISASM except
     /// the polygon geometry helpers and the base area's exact shape).
     /// The ship (tower index) and deck height if `p` is on a deck tower `def` may stand on.
     /// HYPOTHESIS P-DECK: deck points are (x right, y forward) of the ship's facing, like
@@ -18318,7 +18318,7 @@ impl Game {
             s.path_index = Some(idx);
             let to = point(idx);
             // Vector3.MoveTowards (VERIFIED-DISASM @0xf47cf0) to (point, 250) by speedFrames
-            // (speed x 1/60 in f32, the model's .ctor @0x1225980): dx² + dy² + dz² unfused, sqrt
+            // (speed x 1/60 in f32, the model's .ctor @0x1225980): dxÂ² + dyÂ² + dzÂ² unfused, sqrt
             // in double, (d / length) x maxDelta + current per component.
             let (dx, dy, dz) = (to[0] - tw.pos[0], to[1] - tw.pos[1], 250.0 - s.z);
             let sq = dx * dx + dy * dy + dz * dz;
@@ -20635,12 +20635,44 @@ impl Game {
         self.mopolis_farms(t, &mc.filter, self.range(t)).is_empty().then_some("MonkeyVillageRequirement")
     }
 
+    fn upgrade_tier_reachable(&self, t: usize, path: usize, next: [u8; 3]) -> bool {
+        let tw = &self.towers[t];
+        let Some(tt) = &self.tower_tiers[tw.def] else { return false };
+        let extended = tt.extended_path_cap(path);
+        let cap = if tw.tier_cap == 5 { extended } else { tw.tier_cap };
+        let allowed = if self.challenge.is_some() { self.challenge_max_tier(tw.def, path) } else { extended };
+        if next[path] > cap || next[path] > allowed {
+            return false;
+        }
+        let used = next.iter().filter(|&&x| x > 0).count();
+        let high = next.iter().filter(|&&x| x > 2).count();
+        let rule = match &self.upgrade_rules {
+            Some(rules) if tt.hero.is_none() => {
+                let three_tier = tt.upgrades.iter().map(|u| u.tier + 1).max().is_some_and(|t| t <= 3);
+                rules.allows(&self.tower_defs[tw.def].0, next, three_tier)
+            }
+            _ => used <= 2 && high <= 1,
+        };
+        rule && tt.tiers.contains_key(&format!("{}{}{}", next[0], next[1], next[2]))
+    }
+
+    /// A path offers its reachable modded tiers before offering the Paragon.
+    pub fn next_is_paragon(&self, t: usize, path: usize) -> bool {
+        let Some(tw) = self.towers.get(t) else { return false };
+        if path >= 3 || tw.tiers[path] < 5 || !self.paragon_ready(t) {
+            return false;
+        }
+        let mut next = tw.tiers;
+        next[path] = next[path].saturating_add(1);
+        !self.upgrade_tier_reachable(t, path, next)
+    }
+
     pub fn next_upgrade(&self, t: usize, path: usize) -> Option<(String, f64)> {
         // A Paragon has no more upgrades; a sub-tower has none.
-        if self.towers[t].paragon.is_some() || self.towers[t].sub.is_some() {
+        if path >= 3 || self.towers[t].paragon.is_some() || self.towers[t].sub.is_some() {
             return None;
         }
-        if path < 3 && self.towers[t].tiers[path] == 5 && self.paragon_ready(t) {
+        if self.next_is_paragon(t, path) {
             if !self.challenge_paragon_ok() {
                 return None;
             }
@@ -20655,22 +20687,7 @@ impl Game {
         let cur = tw.tiers[path] as usize;
         let mut next = tw.tiers;
         next[path] += 1;
-        // (A Custom match's blocked tiers: the path's top tiers.)
-        if next[path] > tw.tier_cap || next[path] > self.challenge_max_tier(tw.def, path) {
-            return None;
-        }
-        // BTD6 crosspath rule: at most two paths used, at most one above tier 2 (or a content
-        // mod's upgrade rules; Powers Pro towers are the ones whose paths stop at tier 3).
-        let used = next.iter().filter(|&&x| x > 0).count();
-        let high = next.iter().filter(|&&x| x > 2).count();
-        let rule = match &self.upgrade_rules {
-            Some(rules) if tt.hero.is_none() => {
-                let three_tier = tt.upgrades.iter().map(|u| u.tier + 1).max().is_some_and(|t| t <= 3);
-                rules.allows(&self.tower_defs[tw.def].0, next, three_tier)
-            }
-            _ => used <= 2 && high <= 1,
-        };
-        if !rule || !tt.tiers.contains_key(&format!("{}{}{}", next[0], next[1], next[2])) {
+        if !self.upgrade_tier_reachable(t, path, next) {
             return None;
         }
         // BeastHandlerUpgradeLock.IsUpgradeBlocked (VERIFIED-DISASM @0xd220e0): buying a path's
@@ -20702,7 +20719,7 @@ impl Game {
         if next[path] == 5 {
             let base = &self.tower_defs[tw.def].0;
             let allowed = 1 + self.tier_extra.iter().filter(|(b, p, t, _)| b == base && *p == path && *t == 5).map(|x| x.3).sum::<u32>();
-            let have = self.towers.iter().filter(|o| o.def == tw.def && o.tiers[path] == 5 && self.same_player(o.id, tw.id)).count() as u32;
+            let have = self.towers.iter().filter(|o| o.def == tw.def && o.tiers[path] >= 5 && self.same_player(o.id, tw.id)).count() as u32;
             if have >= allowed {
                 return None;
             }
@@ -20721,7 +20738,7 @@ impl Game {
         // MonkeyopolisUpgradeCost (IsUpgradeBlocked @0x180d48d60, GetUpgradeCost @0x180d489a0): on
         // its path the upgrade needs a farm in range and costs costPerFarm per farm, in place of
         // the model's cost (TowerManager.GetTowerUpgradeCost: behaviours before the discounts).
-        if let Some(mc) = self.tier(t).and_then(|tr| tr.mopolis_cost.clone()).filter(|mc| mc.path == path) {
+        if let Some(mc) = self.tier(t).and_then(|tr| tr.mopolis_cost.clone()).filter(|mc| mc.path == path && next[path] <= 5) {
             let n = self.mopolis_farms(t, &mc.filter, self.range(t)).len();
             if n == 0 {
                 return None;
@@ -20763,13 +20780,13 @@ impl Game {
     /// kind together have a tier 5 on every path.
     pub fn paragon_ready(&self, t: usize) -> bool {
         let tw = &self.towers[t];
-        if tw.paragon.is_some() || tw.sub.is_some() || !tw.tiers.contains(&5) {
+        if tw.paragon.is_some() || tw.sub.is_some() || !tw.tiers.iter().any(|&tier| tier >= 5) {
             return false;
         }
         if self.tower_tiers[tw.def].as_ref().and_then(|x| x.paragon.as_ref()).is_none() {
             return false;
         }
-        (0..3).all(|p| self.towers.iter().any(|o| o.def == tw.def && o.sub.is_none() && o.paragon.is_none() && o.tiers[p] == 5))
+        (0..3).all(|p| self.towers.iter().any(|o| o.def == tw.def && o.sub.is_none() && o.paragon.is_none() && o.tiers[p] >= 5))
     }
 
     /// The Paragon's degree from the towers sacrificed for it (research: ParagonTower.
@@ -20917,7 +20934,7 @@ impl Game {
             return false;
         }
         // Upgrading a tier-5 path when a Paragon is possible buys the Paragon (no extra cash).
-        if path < 3 && self.towers[t].tiers[path] == 5 && self.paragon_ready(t) {
+        if self.next_is_paragon(t, path) {
             return self.buy_paragon(t, 0.0);
         }
         let Some((_, cost)) = self.next_upgrade(t, path) else { return false };
@@ -32702,7 +32719,7 @@ impl Game {
         let vd = b.dist;
         let behind = self.track_ends.get(b.path as usize).and_then(|e| e.0).is_some_and(|sd| vd < sd - d.radius * 1.25);
         let filtered = !w.tag_filter.is_empty() && w.tag_filter.iter().any(|t| d.tags.contains(t) == w.tag_inclusive) == w.tag_inclusive;
-        // (… nor within 10 past the path's first on-map segment: recording ninja_010,
+        // (â€¦ nor within 10 past the path's first on-map segment: recording ninja_010,
         // the game's first wind roll is on rt 49's hit, not the entering bloon's on 15.)
         // (Path.segments: the first whose point is on the map, its centre.)
         let pi = b.path as usize;
@@ -34862,7 +34879,7 @@ impl Game {
         for &k in std::iter::once(&i).chain(kids) {
             // (Without canFreezeMoabs the freeze mutator holds no MOAB-class bloon (its speed
             // unchanged: rt 157-307, the frozen MOAB at full speed) but is there, keyed "Freeze":
-            // a ×1 slow under its id.)
+            // a Ã—1 slow under its id.)
             let moab = self.defs[self.bloons[k].kind].is_moab && !sr.moabs;
             let b = &mut self.bloons[k];
             // HYPOTHESIS P-RIMEKIDKEEP: a copy that already has the freeze (taken from its frozen
@@ -43071,6 +43088,58 @@ mod beast_tests {
             g.step();
         }
         assert!(!g.bloons.iter().any(|b| g.names[b.kind] == "Zomg"), "the mine took the ZOMG");
+    }
+
+    #[test]
+    #[ignore = "requires locally extracted game data"]
+    fn mod_tiers_extend_crosspaths_and_keep_paragon_purchase_available() {
+        // Compiling and deserializing the extracted models needs a larger stack on Windows.
+        std::thread::Builder::new().stack_size(32 * 1024 * 1024).spawn(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+            let original = std::fs::read_to_string(root.join("game/game.json")).unwrap();
+            let manifest = crate::modding::Manifest::parse(br#"{
+                "api_version":1, "id":"extra-darts", "name":"Extra Darts", "version":"1",
+                "content":[
+                    {"op":"upgrade_patch","tower":"DartMonkey","path":0,"tier":6,"create":true,
+                     "name":"Master Spikes","cost":4000,"stats":{"range":80},"projectile":{"damage":25}},
+                    {"op":"upgrade_patch","tower":"DartMonkey","path":0,"tier":7,"create":true,
+                     "name":"Spike Mastery","cost":6000,"projectile":{"damage":50}}
+                ]
+            }"#).unwrap();
+            let compiled = crate::modding::content::compile(&original, &[&manifest]).unwrap();
+            let mut g = Game::new(serde_json::from_str(&compiled).unwrap());
+            g.cash = 1e9;
+            let dart = g.tower_defs.iter().position(|(id, _)| id == "DartMonkey").unwrap();
+            let a = place_near(&mut g, dart, 200.0);
+            let b = place_near(&mut g, dart, 400.0);
+            let c = place_near(&mut g, dart, 600.0);
+            g.towers[a].tiers = [5, 2, 0];
+            g.towers[b].tiers = [0, 5, 2];
+            g.towers[c].tiers = [2, 0, 5];
+            assert!(g.paragon_ready(a));
+            // A rule that caps this crosspath must leave the Paragon available.
+            g.upgrade_rules = Some(crate::modding::rules::UpgradeRules {
+                max_total: Some(7), ..Default::default()
+            });
+            assert!(g.next_is_paragon(a, 0));
+            g.upgrade_rules = None;
+            assert!(!g.next_is_paragon(a, 0));
+            let cash = g.cash;
+            let (name, cost) = g.next_upgrade(a, 0).unwrap();
+            assert_eq!(name, "Master Spikes");
+            assert!(g.upgrade(a, 0));
+            assert_eq!(g.cash, cash - cost);
+            assert_eq!(g.towers[a].tiers, [6, 2, 0]);
+            assert_eq!(g.tier(a).unwrap().range, 80.0);
+            let model = g.tower_tiers[dart].as_ref().unwrap();
+            assert_eq!(model.look_like["720"], "520");
+            assert_eq!(g.next_upgrade(a, 0).unwrap().0, "Spike Mastery");
+            assert!(g.upgrade(a, 0));
+            assert_eq!(g.towers[a].tiers, [7, 2, 0]);
+            assert!(g.next_is_paragon(a, 0));
+            assert!(g.upgrade(a, 0));
+            assert!(g.towers[a].paragon.is_some());
+        }).unwrap().join().unwrap();
     }
 
     /// Paragon: needs a tier 5 on every path among the towers of its kind; buying it sacrifices

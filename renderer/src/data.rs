@@ -765,6 +765,12 @@ pub struct TowerTiers {
 }
 
 impl TowerTiers {
+    /// Additional tiers exist only when declared in a content mod.
+    pub fn extended_path_cap(&self, path: usize) -> u8 {
+        self.upgrades.iter().filter(|u| u.path == path && (5..=8).contains(&u.tier))
+            .map(|u| u.tier as u8 + 1).max().unwrap_or(5)
+    }
+
     /// `tiers[key]` for the key a tower on `t` is filed under (each path's tier in decimal, run
     /// together: [1, 0, 2] is "102", a level-12 hero's [12, 0, 0] "1200"), without hashing a string.
     pub fn by_tiers(&self, t: [u8; 3]) -> Option<&std::sync::Arc<Tier>> {

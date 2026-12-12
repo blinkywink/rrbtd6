@@ -68,6 +68,28 @@ the pair so players can choose which one to disable.
 - `tower`: `{op,id,base,patch?}` clones a non-hero tower, tiers, shop entry and shared visual
   references. `patch` changes existing base fields such as cost/range/icon. Use namespaced
   IDs (the SDK prefixes the mod ID). No game assets are copied or distributed.
+- `upgrade_patch` with `create: true` adds the next tier (6-9) on an existing
+  path (0-2). It needs a name, a cost and the previous tier. The new upgrade
+  inherits that tier's existing crosspaths and appearance. Supply `stats`,
+  `weapon`, `projectile`, `model` or `icon` to customise it. Install all
+  crosspath generation edits before adding tiers.
+
+  ```python
+  mod = Mod("extra-darts", "Extra Darts")
+  mod.existing_tower("DartMonkey").add_tier(
+      0, 6, name="Master Spikes", cost=4000,
+      description="Throws tougher spikes.",
+      stats={"range": 80}, projectile={"damage": 25},
+  )
+  ```
+
+  Buy extra tiers with the normal in-match upgrade button. In the Upgrades
+  screen, extra tiers appear in the same rows with proportionally smaller cards.
+  The Paragon is offered after a path's last reachable tier. Other paths still follow
+  the tower's normal crosspath rules or the mod's `upgrade_rules`.
+  Custom challenges retain their tier caps. Extra paths and tiers above 9
+  are outside this API.
+
 - `bloon`: `{op,id,base,patch?}` clones a bloon and adds it to the Sandbox list. Camel-case
   native fields include `maxHealth`, `isCamo`; children must exist and cannot form cycles.
 - `mode`: `{op,id,base,patch?}` clones a mode. New IDs appear in the mode screen's custom
@@ -363,7 +385,7 @@ tower.upgrade(0, 1, cost=150,
     model="robot-upgraded")
 ```
 
-Paths are currently 0–2 and tiers 1–5. This edits the purchase price and the selected
+Paths are 0-2. Tiers are 1-5, plus tiers 6-9 added by a mod. This edits the purchase price and the selected
 upgrade's resulting tier states, including later tiers and crosspaths. Values are
 absolute replacements; write lower tiers first, then higher tiers to override them.
 `stats` edits native tower-tier fields, `weapon` edits the primary weapon, and

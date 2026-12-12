@@ -623,3 +623,14 @@ accounts for applicable runtime fixes. It exits nonzero on differences.
   and the preloaded projectile's impact. Repeat 5-5-5 in a new game with Scrap Mode 1. The 5-5-5 cash ability paid 1,500 in simulation.
 - [ ] Time Beacon follow-up and third strikes at 2 and 3 seconds and Boost durations
   at 15, 20 and 30 seconds. Check Tech Bot radius links and drone behavior.
+
+
+### Extra tower tiers from a file-authored mod
+
+Use the `add_tier` example in `mods/README.md` and add tier 7 to the same path.
+Open the tower's Upgrades screen and confirm all seven cards fit the existing
+rows. Check proportions, selection and hover descriptions, then switch to a
+five-tier tower and confirm its original card sizing returns. Buy both extra tiers on a 5-2-0 tower, then
+confirm the Paragon remains available when prerequisites are met. The ignored
+`mod_tiers_extend_crosspaths_and_keep_paragon_purchase_available` test covers
+the purchase and applies the real local extract.

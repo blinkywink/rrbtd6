@@ -379,6 +379,7 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>tower.weapon(rate=…)</code>", "Edits a weapon; <code>rate</code> is seconds between shots"],
     ["<code>tower.stats(**fields)</code>", "Edits the tower definition"],
     ["<code>tower.upgrade(path, tier, …)</code>", "Edits one upgrade and its later states"],
+    ["<code>tower.add_tier(path, tier, name=, cost=, ...)</code>", "Adds a consecutive tier from 6 to 9 to an existing path. Buy it in-game and view it in the same row in Upgrades."],
     ["<code>tower.shop(before|after|index, category, visible)</code>", "Places the tower in the shop"],
     ["<code>tower.model(name)</code>", "Uses a custom baked model"],
     ["<code>mod.projectile(name, base_tower, **fields)</code>", "Reusable projectile template"],
@@ -416,9 +417,19 @@ page("upgrades", "Content API", "Upgrades",
     projectile={"damage": 5, "pierce": 5, "display": mod.model("bolt")},
     model="robot-upgraded")''', "python")}
 
+<h2 id="extra-tiers">Add a tier to an existing tower</h2>
+{code('''mod = Mod("extra-darts", "Extra Darts")
+mod.existing_tower("DartMonkey").add_tier(
+    0, 6, name="Master Spikes", cost=4000,
+    description="Throws tougher spikes.",
+    stats={"range": 80}, projectile={"damage": 25},
+)''', "python")}
+<p>Add tiers in order from 6 to 9. They inherit the previous tier's models and available crosspaths.
+The existing Upgrades rows shrink to fit all the cards. These upgrades use the tower's three paths.</p>
+
 <h2 id="rules">How upgrade edits apply</h2>
 <ul>
-  <li>Paths are 0–2 and tiers 1–5.</li>
+  <li>Paths are 0-2. Edit tiers 1-5 or tiers 6-9 that a mod has added.</li>
   <li>The edit sets the purchase price and the resulting tier states, including later tiers and crosspaths.</li>
   <li>Values are absolute replacements: write lower tiers first, then higher tiers to override them.</li>
   <li><code>stats</code> edits native tower-tier fields, <code>weapon</code> the primary weapon, and <code>projectile</code> that weapon's projectile.</li>
@@ -806,7 +817,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>.stats(**fields)</code>", "Sets tower fields such as <code>cost</code> or <code>range</code>"],
     ["<code>.weapon(tier=\"000\", attack=0, weapon=0, **fields)</code>", "Sets weapon fields such as <code>rate</code>"],
     ["<code>.projectile(template=None, tier=\"000\", **fields)</code>", "Sets projectile fields such as <code>damage</code>, <code>pierce</code>"],
-    ["<code>.upgrade(path, tier, cost=, stats=, weapon=, projectile=, model=)</code>", "Edits an upgrade (paths 0–2, tiers 1–5)"],
+    ["<code>.upgrade(path, tier, cost=, stats=, weapon=, projectile=, model=)</code>", "Edits an upgrade (paths 0-2, tiers 1-9)"],
     ["<code>.shop(before= | after= | index=, visible=, category=)</code>", "Moves, hides or recategorises it in the shop"],
     ["<code>.model(asset, tiers=None)</code>", "Uses a baked custom model"],
 ])}
@@ -910,7 +921,7 @@ page("units", "Reference", "Units & coordinates",
     ["<code>direction</code> (<code>before_fire</code>)", "Radians"],
     ["Entity <code>position</code>", "Native world coordinates"],
     ["<code>ctx.round</code>", "Completed rounds"],
-    ["Upgrade paths / tiers", "Paths 0–2, tiers 1–5 (<code>tower.upgrade</code>); tier strings like <code>&quot;100&quot;</code> in helpers"],
+    ["Upgrade paths / tiers", "Paths 0–2, tiers 1-5 plus added tiers 6-9 (<code>tower.upgrade</code>); tier strings like <code>&quot;100&quot;</code> in helpers"],
     ["Spawn <code>spacing</code>", "Seconds between bloons"],
     ["UI rects", "3840 × 2160 reference canvas, Y up"],
     ["Models", "Game units; the starter robot is about 14 units tall"],

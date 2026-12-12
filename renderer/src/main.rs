@@ -3009,7 +3009,7 @@ const VINE_END_FRAMES: i32 = 23;
         if let Some(t) = selected {
             for (a, path) in [("upgrade1", 0), ("upgrade2", 1), ("upgrade3", 2)] {
                 if binds.pressed(a) {
-                    if game.towers[t].tiers[path] == 5 && game.paragon_quote(t).is_some() {
+                    if game.next_is_paragon(t, path) && game.paragon_quote(t).is_some() {
                         if let Some(h) = hud.as_mut() {
                             h.menus.paragon_tower = t;
                         }
@@ -3117,7 +3117,7 @@ const VINE_END_FRAMES: i32 = 23;
                             (false,4..)=>"UpgradeEffectTier5",_=>"UpgradeEffect",
                         };
                         if !predicted_effects.contains(&effect){predicted_effects.push(effect);}
-                        if !hero&&tw.tiers[path]>=5{continue;}
+                        if !hero && game.next_is_paragon(t, path) { continue; }
                         let mut tiers=tw.tiers;tiers[path]+=1;
                         if let Some(dir)=tier_index[tw.def].get(&format!("{}{}{}",tiers[0],tiers[1],tiers[2])){
                             predicted_models.push(((tw.def,dir.clone()),mod_assets::tier(&root,game.tower_model(tw.def),dir)));
@@ -5672,7 +5672,7 @@ const VINE_END_FRAMES: i32 = 23;
                     hud::Action::Upgrade(path) => {
                         if let Some(t) = selected {
                             // A tier-5 path's next upgrade is the Paragon: confirm it first.
-                            if game.towers[t].tiers[path] == 5 && game.paragon_quote(t).is_some() {
+                            if game.next_is_paragon(t, path) && game.paragon_quote(t).is_some() {
                                 h.menus.paragon_tower = t;
                                 open_menu = Some(menus::Menu::Paragon);
                             } else if !game.temple_prompt(t, path).is_some_and(|two| h.open_temple(t, path, two)) {

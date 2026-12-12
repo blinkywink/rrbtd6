@@ -55,13 +55,23 @@ class Tower:
             self.weapon(tier=tier, eject=[-muzzle[0], muzzle[2], muzzle[1]], animation_offset=release)
         return self
 
-    def upgrade(self, path, tier, *, cost=None, stats=None, weapon=None, projectile=None, model=None):
-        """Edit an upgrade and all later/crosspath states. Paths 0–2, tiers 1–5.
+    def upgrade(self, path, tier, *, name=None, description=None, icon=None, cost=None, stats=None, weapon=None, projectile=None, model=None, _create=False):
+        """Edit an upgrade and all later/crosspath states. Paths 0-2, tiers 1-9.
         Values are absolute replacements; later calls override earlier calls.
         """
-        if not isinstance(path, int) or not 0 <= path < 3 or not isinstance(tier, int) or not 1 <= tier <= 5:
-            raise ValueError("The current engine supports paths 0–2, tiers 1–5; extra paths are not implemented yet")
+        if not isinstance(path, int) or not 0 <= path < 3 or not isinstance(tier, int) or not 1 <= tier <= 9:
+            raise ValueError("Upgrade paths are 0-2 and tiers are 1-9")
         edit=dict(op="upgrade_patch", tower=self.id, path=path, tier=tier)
+        if _create:
+            edit["create"] = True
+        if name is not None:
+            edit["name"] = name
+        if icon is not None:
+            edit["icon"] = icon
+        if description is not None:
+            if name is None:
+                raise ValueError("Pass name=... when setting upgrade description=...")
+            self.mod.text({f"{name} Description": description})
         if isinstance(projectile, Projectile):
             edit["projectile_from"]=projectile.path
             projectile=projectile.fields
@@ -73,6 +83,14 @@ class Tower:
             edit["muzzle"]=socket.get("muzzle",[0,8,5]);edit["release"]=socket.get("release",.15)
         self.mod.manifest["content"].append(edit)
         return self
+
+    def add_tier(self, path, tier, *, name, cost, **changes):
+        """Extend a tower's selected path with the next tier, from tier 6 through 9."""
+        if type(tier) is not int or tier not in range(6, 10):
+            raise ValueError("Added tiers must be consecutive, from 6 through 9")
+        if not name or cost is None:
+            raise ValueError("An added tier needs a name and cost")
+        return self.upgrade(path, tier, name=name, cost=cost, _create=True, **changes)
 
     def projectile(self, template=None, *, tier="000", attack=0, weapon=0, **fields):
         if template is not None:

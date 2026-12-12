@@ -30,6 +30,17 @@ class ModSdkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mod.load_after("my-addon")
 
+    def test_add_tier_emits_an_upgrade_for_an_existing_tower(self):
+        mod = sdk.Mod("extra-darts", "Extra Darts")
+        mod.existing_tower("DartMonkey").add_tier(
+            0, 6, name="Master Spikes", description="Stronger spikes.", cost=4000,
+            projectile={"damage": 25},
+        )
+        edit = mod.manifest["content"][-1]
+        self.assertEqual((edit["tower"], edit["path"], edit["tier"]), ("DartMonkey", 0, 6))
+        self.assertTrue(edit["create"])
+        self.assertEqual(edit["projectile"], {"damage": 25})
+
     def test_quickstart_builds_with_no_third_party_dependencies(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "mod.json"
