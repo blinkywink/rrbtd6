@@ -62,7 +62,7 @@ the game state, the presentation module everything a machine shows by itself.
 | first-person | Wasm | Wasm | `mod_first_person_tests` |
 | first-person-rhai | Wasm | Rhai | `mod_first_person_tests` |
 | orbit-camera, spike-drop | Wasm + Rhai twin | | `mod_input_tests` |
-| versus-lanes | Wasm + Rhai twin | | `mod_versus_tests` |
+| versus-lanes | Wasm + Rhai twin; own map Twin Lanes (`map` op, `mod.map`, `map/make_map.py`) | | `mod_versus_tests` (Infernal match; `twin_lanes_*`: catalog, geometry / own-side placement, a full match on the mod's map) |
 | entity-lab, workshop | Rhai | | `mod_runtime` |
 | sprite-tint, world-look | (shaders only) | | `mod_shaders` |
 

@@ -228,6 +228,25 @@ class ModSdkTests(unittest.TestCase):
             finally:
                 sdk.Mod.author_directory = Path(".")
 
+    def test_map_helper_emits_the_map_op_and_needs_the_baked_model_and_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "arenas"
+            (folder / "assets/pit").mkdir(parents=True)
+            (folder / "assets/pit/meta.json").write_text("{}", encoding="utf-8")
+            sdk.Mod.author_directory = folder
+            try:
+                mod = sdk.Mod("arenas", "Arenas")
+                with self.assertRaisesRegex(ValueError, "preview.png"):
+                    mod.map("pit", "Pit", 1, "pit", {"path": []})
+                (folder / "assets/pit/preview.png").write_bytes(b"x")
+                mod.map("pit", "Pit", 1, "pit", {"path": []})
+                self.assertEqual(mod.manifest["content"][-1], {"op": "map", "id": "arenas-pit", "definition": {
+                    "name": "Pit", "difficulty": 1, "model": "mod:arenas/pit", "data": {"path": []}}})
+                with self.assertRaisesRegex(ValueError, "letters"):
+                    mod.map("bad id", "Pit", 1, "pit", {})
+            finally:
+                sdk.Mod.author_directory = Path(".")
+
 
 if __name__ == "__main__":
     unittest.main()

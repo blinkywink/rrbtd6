@@ -453,7 +453,9 @@ example). Co-op VERSION 30.
   mod refunds with `cash`). Mod placements still skip `before_place` / `on_tower_placed` (the runtime
   is out of the game during dispatch).
 - **Example `tools/mod_examples/versus-lanes`** (Rhai `lanes.rhai`, Rust `src/lib.rs`; tests
-  `mod_versus_lanes_example_rhai` / `_wasm`, the Wasm one skipped when not built). Map: Infernal (top
+  `mod_versus_lanes_example_rhai` / `_wasm`, the Wasm one skipped when not built). Own map: Twin Lanes
+  (`map/make_map.py`; two mirrored tracks 52-76 units off the centre line, an unplaceable strip |y| <= 7;
+  tests `twin_lanes_*` play a match on it; not seen rendered). Also Infernal (top
   track 0 / bottom track 1, 13.8 apart at the closest; the only two-lane map with halves). Rounds:
   held with `before_round_start` (the mod's waves come from `on_tick`); towers fire with no round
   running. SDK: `players::end_match`, `track::count`, `track::closest`.

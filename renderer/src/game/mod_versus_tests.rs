@@ -646,6 +646,9 @@ fn infernal(scripts: Vec<Definition>) -> (Game, Replica) {
     d.mode = String::new();
     let mp = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/maps/infernal/map.json");
     d.map = serde_json::from_str(&std::fs::read_to_string(mp).unwrap()).unwrap();
+    two_players(d, scripts)
+}
+fn two_players(d: crate::data::GameData, scripts: Vec<Definition>) -> (Game, Replica) {
     let mut g = Game::new(d);
     g.cash = 4000.0;
     g.freeplay_seed = 1;
@@ -665,7 +668,11 @@ fn lane_spot(g: &Game, path: usize, reach: f32) -> [f32; 2] {
 /// native rounds held, placing only on your side, sends onto the other lane, faked lives and
 /// `end_match` for the player whose lives run out; the peers agree throughout.
 fn versus_lanes(script: Definition) {
-    let make = || infernal(vec![script.clone()]);
+    versus_lanes_on(script, infernal);
+}
+/// `arena(scripts)`: a two-player game on the map under test with those scripts.
+fn versus_lanes_on(script: Definition, arena: impl Fn(Vec<Definition>) -> (Game, Replica)) {
+    let make = || arena(vec![script.clone()]);
     let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
     let mut f = Frames::new();
     let mut run = |ga: &mut Game, gb: &mut Game, acts: Vec<(u8, Action)>| {
@@ -681,7 +688,7 @@ fn versus_lanes(script: Definition) {
     let (mine, theirs) = (lane_spot(&ga, 0, 30.0), lane_spot(&ga, 1, 30.0));
     let place = |at| Action::Place { kind: "DartMonkey".into(), at };
     // (Control: without the mod player 0 may build at `theirs`, so the refusal below is the mod's.)
-    let (mut gc, mut rc) = infernal(vec![]);
+    let (mut gc, mut rc) = arena(vec![]);
     assert_eq!(rc.apply(&mut gc, &Frames::new().of(vec![(0, place(theirs))])).unwrap(), vec![true]);
     let lives = ga.lives;
     let send = |e: &str| Action::ModEvent { owner: script.id.clone(), event: e.into() };
@@ -725,4 +732,89 @@ fn mod_versus_lanes_example_wasm() {
     s.bytes = std::sync::Arc::new(module);
     assert_eq!((s.id.as_str(), s.api, s.tick_interval), ("versus-lanes:lanes", 2, 60));
     versus_lanes(s);
+}
+
+// ---- Twin Lanes: the example's own map ----
+
+/// The built example installed the way a player has it (`mods/versus-lanes`: its manifest from
+/// out/, its assets/ folder) under a temporary root with the mod enabled; `preview` false leaves
+/// the map's preview.png out.
+fn twin_root(tag: &str, preview: bool) -> std::path::PathBuf {
+    let src = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/versus-lanes"));
+    let build = "build tools/mod_examples/versus-lanes first (sh tools/mod_examples/build_all.sh versus-lanes)";
+    let top = std::env::temp_dir().join(format!("rrbtd6-twin-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&top);
+    let (root, mods) = (top.join("local_extracted"), top.join("mods/versus-lanes"));
+    for dir in [root.clone(), mods.join("assets/twin-lanes"), mods.join("assets/scripts")] { std::fs::create_dir_all(dir).unwrap(); }
+    std::fs::copy(src.join("out/mod.json"), mods.join("mod.json")).expect(build);
+    std::fs::copy(src.join("out/assets/scripts/lanes.wasm"), mods.join("assets/scripts/lanes.wasm")).expect(build);
+    for f in ["meta.json", "verts.bin", "idx.bin", "preview.png"] {
+        if f != "preview.png" || preview { std::fs::copy(src.join("assets/twin-lanes").join(f), mods.join("assets/twin-lanes").join(f)).expect(build); }
+    }
+    std::fs::write(root.join("settings.json"), r#"{"mods":["versus-lanes"]}"#).unwrap();
+    root
+}
+const TWIN: &str = "versus-lanes-twin-lanes";
+/// The game data the frontend builds for Twin Lanes (`game_data`: the mod's content, its map, its
+/// module loaded from the mods folder), no mode, optionally without the mod's scripts.
+fn twin_data(root: &std::path::Path, scripts: bool) -> crate::data::GameData {
+    let mut d = crate::game_data(root, &original(), None, TWIN, true);
+    assert!(d.mod_maps.contains_key(TWIN) && d.map.terrain.is_some(), "the mod's map is the game's map");
+    d.mode = String::new();
+    if !scripts { d.mod_scripts.clear(); }
+    d
+}
+
+#[test]
+fn twin_lanes_registers_validates_and_needs_its_model() {
+    let root = twin_root("catalog", true);
+    let maps = crate::mod_maps::catalog(&root);
+    let def = maps.get(TWIN).expect("Twin Lanes is in the map list");
+    assert_eq!((def.name.as_str(), def.difficulty, def.model.as_str()), ("Twin Lanes", 0, "mod:versus-lanes/twin-lanes"));
+    def.validate().unwrap();
+    assert!(crate::mod_maps::terrain_file(&root, TWIN).is_file(), "preview.png is the terrain picture");
+    assert!(crate::mod_maps::model_dir(&root, TWIN).join("meta.json").is_file());
+    let manifest = std::fs::read_to_string(root.parent().unwrap().join("mods/versus-lanes/mod.json")).unwrap();
+    assert!(manifest.contains("play it on Twin Lanes"), "the mod's description says where to play it");
+    assert!(crate::mod_maps::catalog(&twin_root("nopreview", false)).is_empty(), "a map without its preview.png is left out");
+}
+
+/// Two tracks; each side of the arena is nearer its own lane; the middle strip and the tracks
+/// hold no tower.
+#[test]
+fn twin_lanes_geometry_and_placement() {
+    let root = twin_root("geometry", true);
+    let g = Game::new(twin_data(&root, false));
+    assert_eq!(g.tracks.len(), 2, "two active tracks");
+    assert_eq!(g.bounds, ([-150.0, -116.0], [150.0, 116.0]));
+    let def = g.tower_defs.iter().position(|(n, _)| n == "DartMonkey").unwrap();
+    let mut sides = [0u32; 2];
+    for x in -50..=50 { for y in -38..=38 {
+        let p = [x as f32 * 3.0, y as f32 * 3.0];
+        if g.can_place(def, p) {
+            let lane = g.mod_closest_track_point(p).unwrap().0 as usize;
+            assert_eq!(lane, usize::from(p[1] < 0.0), "{p:?} is on lane {lane}'s side");
+            sides[lane] += 1;
+        }
+    } }
+    assert!(sides[0] > 1000 && sides[0] == sides[1], "roomy, equal sides: {sides:?}");
+    assert!(!g.can_place(def, [0.0, 0.0]) && !g.can_place(def, [40.0, 6.0]), "the middle strip is unplaceable");
+    for t in 0..2 {
+        for at in g.tracks[t].pts.iter().step_by(10).filter(|p| p[0].abs() < 140.0) {
+            assert!(!g.can_place(def, *at), "track {t} at {at:?}");
+        }
+    }
+    let length = |t: usize| *g.tracks[t].cum.last().unwrap();
+    assert!(length(0) > 300.0 && (length(0) - length(1)).abs() < 1.0, "equal lanes: {} {}", length(0), length(1));
+}
+
+/// The example's Wasm module on its own map, installed from the built mod: the same match as on
+/// Infernal (panels, own-side placing, sends, faked lives, `end_match`), the peers agreeing.
+#[test]
+fn twin_lanes_plays_the_versus_match() {
+    let root = twin_root("play", true);
+    let script = twin_data(&root, true).mod_scripts.remove(0);
+    assert_eq!(script.id, "versus-lanes:lanes");
+    assert!(!script.bytes.is_empty(), "the module loaded from the mods folder");
+    versus_lanes_on(script, |scripts| two_players(twin_data(&root, false), scripts));
 }

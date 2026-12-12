@@ -448,6 +448,17 @@ class Mod:
         self.manifest["content"].append(edit)
         return self
 
+    def map(self, id, name, difficulty, model, data):
+        """Register a playable map (the `map` content op). `id` is your part of its ID (the op's id is
+        '<mod id>-<id>'), `model` a baked model folder under assets/ (it needs a meta.json and a
+        preview.png) or a 'mod:<mod id>/<folder>' key, `data` the map geometry (path, paths, areas, terrain)."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", id): raise ValueError("A map ID uses letters, digits, underscores and hyphens")
+        key = model if model.startswith("mod:") else self.model(model)
+        folder = self.directory / "assets" / key.split("/", 1)[1]
+        if not (folder / "preview.png").is_file(): raise ValueError(f"A map model needs assets/{folder.name}/preview.png (also the terrain picture)")
+        self.manifest["content"].append(dict(op="map", id=f"{self.id}-{id}", definition=dict(name=name, difficulty=difficulty, model=key, data=data)))
+        return self
+
     def check_size(self, manifest_bytes, out, shipped):
         """A mod is under MAX_MOD_BYTES in all: the manifest plus every file under the output
         folder's assets/ (what the game and co-op read) and the modules and icons about to be

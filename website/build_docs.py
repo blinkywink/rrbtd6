@@ -845,10 +845,18 @@ and a challenge by its round sets. There is no SDK helper yet: append the op by 
 ])}
 <p>Every coordinate must be finite and within 1000 units, and a map has at most 8192 polygon vertices. The checks run when the
 mod loads, and a map that fails is refused with the reason. A bad map that slips through falls back to the normal map data.
-There is no SDK helper: append the op to <code>mod.manifest["content"]</code> by hand. The native quick caches
+In the Python SDK, <code>mod.map(id, name, difficulty, model, data)</code> writes it (the op's ID is <code>&lt;mod id&gt;-&lt;id&gt;</code>; <code>model</code> is the folder name under <code>assets/</code>). The native quick caches
 (<code>quick</code>, <code>quick_rot</code>) can't be supplied: give control points. There is no map editor or import of
 game map files in the mod API, and the baked model that draws the map is yours to make (see
 <a href="/docs/models/">Custom models</a>).</p>
+<p>A worked map: <a href="{GH}/tree/main/tools/mod_examples/versus-lanes">versus-lanes</a> ships <strong>Twin Lanes</strong>, two
+mirrored tracks (ids 1 and 2, both active, bloons entering at the left) with an unplaceable strip between them.
+<code>map/make_map.py</code> (Python standard library only) writes <code>map/twin-lanes.json</code> (the <code>data</code>) and
+<code>assets/twin-lanes/</code> (a ground quad's <code>meta.json</code>, <code>verts.bin</code>, <code>idx.bin</code> and a drawn
+<code>preview.png</code> that is both its texture and the terrain picture); <code>mod.py</code> adds it with <code>mod.map(...)</code>.
+Notes from building it: leave out a full-arena land polygon (the game puts its own base land under every map, and the first area over a
+point decides, so a land polygon listed first would win over your unplaceable areas); the tracks' polygons keep towers off the lanes.
+Play it by enabling the mod and opening a private co-op room on <em>Twin Lanes</em>.</p>
 """)
 
 page("python-sdk", "Content API", "Python SDK",
@@ -880,10 +888,12 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.set(path, value)</code>", "Raw JSON Pointer write"],
     ["<code>mod.insert(path, index, value)</code> / <code>mod.remove(path, index)</code>", "Array edits"],
     ["<code>mod.menu(page, path, text=…, visible=…)</code>", "Menu node edit"],
+    ["<code>mod.map(id, name, difficulty, model, data)</code>", "A playable <a href='/docs/content/#map'>map</a> (ID <code>&lt;mod id&gt;-&lt;id&gt;</code>); <code>model</code> is a baked folder under <code>assets/</code> with a <code>preview.png</code>"],
     ["<code>mod.model(name)</code>", "Reference to a baked model in your assets"],
     ["<code>mod.asset_png(rel)</code>", "Reference (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>) to a PNG under <code>assets/</code>, such as <code>icons/portal.png</code>; an error if it is missing"],
     ["<code>mod.text({key: text, …})</code>", "Adds or overrides text keys (tower names, upgrade titles, <code>&lt;Name&gt; Description</code>): a <a href='/docs/content/#text'><code>text</code> operation</a>"],
     ["@rhai <code>mod.script(name, file=…, tick_interval=…)</code>", "Embeds a Rhai event script"],
+    ["@rhai <code>mod.wasm_script(name, file=…, present=\"present.rhai\")</code>", "A Wasm sim module with a <a href='/docs/presentation/#rhai'>Rhai presentation module</a> (a <code>.rhai</code> file with <code>on_frame(dt)</code>, run on each player's machine every frame; API 2)"],
     ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=60, present=None)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a> (API 2). <code>present=</code> is its <a href='/docs/presentation/'>presentation module</a>: a second <code>.wasm</code> build with <code>on_frame</code>, or Rhai source (<code>.rhai</code>, at most 32 KiB) defining <code>on_frame(dt)</code>"],
     ["<code>mod.shader_hook(target, fragment, about=None)</code>", "A <a href='/docs/shaders/'>GLSL fragment hook</a> for <code>sprites</code>, <code>particles</code>, <code>map</code>, <code>post</code> or <code>models</code> (API 2)"],
     ["<code>mod.shader_data(name, width, height=1, filter=None)</code>", "Declares a <a href='/docs/shaders/#data'>data texture</a> the hooks read and the script's presentation module fills; needs a <code>shader_hook</code> first (API 2)"],
@@ -1138,6 +1148,9 @@ page("scripts", "Scripting", "Event scripts",
 <p>Rhai is a small embedded language with functions, loops, conditions, arrays and maps. Embed a script from your
 build script, and it compiles once when a match loads. Scripts can also be <a href="/docs/wasm/">written in Rust</a>.</p>
 {code('mod.script("mechanics", file="mechanics.rhai", tick_interval=60)', "python")}
+<p>Screen text, a camera, looks and shader data are written by a per-machine <a href="/docs/presentation/">presentation
+module</a>, which can be a Rhai file too (<code>mod.wasm_script("name", file=…, present="present.rhai")</code>, API 2). It
+belongs to a Wasm script; a Rhai event script cannot have one.</p>
 [[/]]
 [[wasm]]
 <p>A script can be a compiled WebAssembly module, written in Rust and added from your build script with
@@ -2021,8 +2034,10 @@ seconds).</p>
 {code(VERSUS_RHAI, "rhai")}
 {code(VERSUS_RS, "rust")}
 <p>A whole versus mod is <code>tools/mod_examples/versus-lanes</code> (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>;
-play it on Infernal in a private co-op room): the mod's own waves down both lanes every 20 seconds, income every 6,
-a send panel for each player, 100 lives each, towers only on your side and shooting only at your lane.</p>
+play it on its own map, Twin Lanes, in a private co-op room): the mod's own waves down both lanes every 20 seconds, income every 6,
+a send panel for each player, 100 lives each, towers only on your side and shooting only at your lane. Twin Lanes is a
+<a href="/docs/content/#map"><code>map</code> operation</a> too: <code>map/make_map.py</code> writes its geometry (two mirrored tracks,
+a neutral unplaceable strip between them) and its baked ground model from a script.</p>
 """)
 
 page("camera", "Scripting", "Camera",
@@ -2113,13 +2128,16 @@ is a lockstep batch behind your mouse in co-op; with a presentation module the s
 """)
 
 page("presentation", "Scripting", "Presentation layer",
-     "A second Wasm module per script that runs on each player's machine every frame, for what must not lag co-op.",
+     "A second module per script, Rust (Wasm) or Rhai, that runs on each player's machine every frame, for what must not lag co-op.",
      f"""
-<p class="lead">A script can have a separate <strong>presentation module</strong>: Rust compiled to Wasm that runs on each
+<p class="lead">A script can have a separate <strong>presentation module</strong>: Rust compiled to Wasm, or <strong>Rhai source</strong>, that runs on each
 player's own machine, every rendered frame, outside the co-op lockstep. Use it for what must not wait for the
 players' input to reconcile: a first-person camera, shader data, screen text, looks on entities. It never changes the
 game: it is not in the checksum, a rejoin snapshot or a save.</p>
-{note("Rust + Wasm and API 2 only: the sim module is Rust. The presentation module itself may be Rust or <a href=\"#rhai\">Rhai source</a>.", "note")}
+{note("API 2 only, and the <em>sim</em> module must be Rust + Wasm. The presentation module itself may be Rust or <a href=\"#rhai\">Rhai source</a>: a Rhai event script cannot have one, but a Wasm script can have a Rhai presentation module, and then needs no second Rust build.", "note")}
+<p data-doc-lang="rhai">You are reading the Rhai variant of the docs: a Rhai <em>presentation module</em> is a <code>.rhai</code> file with <code>on_frame(dt)</code>
+(<a href="#rhai">the Rhai section</a> has the example and every call). Its sim module is the Wasm script it belongs to
+(<a href="/docs/wasm/">WebAssembly mods</a>); your Rhai event scripts keep using the sim's own calls.</p>
 
 <h2 id="module">The module</h2>
 {code(PRESENT_PY, "python")}
@@ -2137,7 +2155,7 @@ game: it is not in the checksum, a rejoin snapshot or a save.</p>
 <code>present="present.rhai"</code>. Use it for small things, such as text, a few texels or a camera nudge, without a second Rust build.
 It has its own Rhai engine with only the presentation calls, so the sim module's calls (<code>set</code>, <code>damage</code>, <code>apply</code>, ...) do not exist
 in it. <code>this</code> keeps its state between frames.</p>
-{code(PRESENT_RHAI, "rhai", doc="wasm")}
+{code(PRESENT_RHAI, "rhai")}
 {table(["Rust", "Rhai"], [
     ["<code>frame::dt / time / ...</code>, <code>key_held(code)</code>", "<code>frame(field)</code> (the number of the field, 0 = dt), <code>key_held(code)</code>"],
     ["<code>entity_get</code>, <code>status_*</code>, <code>query</code>, <code>helper</code>", "<code>get</code>, <code>status</code>, <code>query</code> and the helpers (<code>players()</code>, <code>query_bloons_near</code>, ...) as in the sim's Rhai"],
@@ -2508,6 +2526,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>mod.text({key: text})</code>", "Adds or overrides text keys"],
     ["<code>mod.asset_png(rel)</code>", "Reference to a PNG under <code>assets/</code> (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>)"],
     ["<code>mod.menu(page, path, text=, visible=)</code>", "Changes a menu node's text or visibility"],
+    ["<code>mod.map(id, name, difficulty, model, data)</code>", "Registers a playable map (<a href='/docs/content/#map'>docs</a>)"],
     ["<code>mod.set</code> / <code>insert</code> / <code>remove</code> / <code>copy</code>", "Raw edits by JSON Pointer path"],
 ], ('mod.status', 'wasm_script', 'spawn_template', 'mod.input', 'shader_'))}
 
@@ -2614,7 +2633,7 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
     [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", "Poisoned bloons glow: a sim module poisons, a presentation module writes the shader's data texture, uniform and slots", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/orbit-camera'>orbit-camera</a>", "Press C: an orbit around the map, then a mouse look with the pointer locked; each co-op player has their own view", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/spike-drop'>spike-drop</a>", "Press B over the map to drop road spikes: claimed keys, mouse moves and a projectile template", "2"],
-    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A two-player versus on Infernal: a lane each, waves, income, sending bloons and lives (with a Rhai twin)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A two-player versus on its own map, Twin Lanes: a lane each, waves, income, sending bloons and lives (with a Rhai twin)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/predict-walk'>predict-walk</a>", "A presentation module predicts a walk every frame and sends it to the sim module as messages", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns blocks and bodies, the presentation module the eye, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
 ])}
@@ -2849,7 +2868,7 @@ def toc(body):
 
 # Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
 # and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
-PAGE_LANG = {"wasm": "wasm", "presentation": "wasm"}
+PAGE_LANG = {"wasm": "wasm"}
 PAGE_API = {"presentation": "2", "entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2", "versus": "2"}
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
 ALT_LANG = {"wasm": "/docs/scripts/"}

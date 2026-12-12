@@ -1,5 +1,6 @@
 //! Mod API 2 example: a two-player versus (the Rhai twin is `lanes.rhai`; the same rules).
-//! Play it on Infernal in a private co-op room: track 0 is the top lane, track 1 the bottom one.
+//! Play it on its own map, Twin Lanes (or on Infernal), in a private co-op room: track 0 is the top
+//! lane, track 1 the bottom one.
 //! - Native rounds never start (`before_round_start` cancels them): a wave goes down every lane
 //!   every 20 seconds, harder each time.
 //! - Each player gets income every 6 seconds (their "eco"); sending bloons to the other lanes

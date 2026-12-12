@@ -1,5 +1,5 @@
-// Versus Lanes: two players, a lane each, in a private co-op room (play it on Infernal: track 0
-// is the top lane, track 1 the bottom one). The Rust twin is src/lib.rs.
+// Versus Lanes: two players, a lane each, in a private co-op room (play it on its map, Twin Lanes,
+// or on Infernal: track 0 is the top lane, track 1 the bottom one). The Rust twin is src/lib.rs.
 //
 // - Native rounds never start (before_round_start cancels them): a wave goes down every lane
 //   every 20 seconds, harder each time.

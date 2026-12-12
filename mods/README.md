@@ -285,7 +285,7 @@ This is a growing authoring API, not unrestricted access to every game system.
 Extra upgrade paths (fourth paths and beyond) are not supported: the current engine
 and upgrade UI store exactly three paths. Existing menu text/visibility can be
 patched. Script-created interactive in-match UI is supported; arbitrary new frontend screens remain pending.
-There is no map importer or editor; the `map` content operation registers a playable map from a hand-written definition and a baked model, with no SDK helper (documented on the website's Content operations page; not verified end to end). Additional native simulation behaviors also
+There is no map importer or editor; the `map` content operation registers a playable map from a hand-written definition and a baked model (Python SDK: `mod.map(id, name, difficulty, model, data)`; documented on the website's Content operations page; worked example: the Twin Lanes map of `tools/mod_examples/versus-lanes`, whose `map/make_map.py` writes the geometry and the baked ground quad + `preview.png`; host tests play a match on it, nobody has seen it rendered). Additional native simulation behaviors also
 need engine hooks; changing data does not invent an unsupported behavior.
 
 The intended direction is a general mod platform: arbitrary upgrade graphs, complete
@@ -1175,8 +1175,8 @@ winners as bits). Hit hooks can't send commands: note a loss in `before_leak` an
 quitting on purpose comes there as well, since another player takes the match over and frames the old
 host's leave (within about ten seconds).
 
-**Example.** `tools/mod_examples/versus-lanes` (Rust `src/lib.rs`, Rhai twin `lanes.rhai`; play it on
-Infernal in a private co-op room): native rounds held with `before_round_start` and the mod's own waves
+**Example.** `tools/mod_examples/versus-lanes` (Rust `src/lib.rs`, Rhai twin `lanes.rhai`; play it on its
+own map, Twin Lanes, in a private co-op room): native rounds held with `before_round_start` and the mod's own waves
 sent down both lanes every 20 s, income every 6 s, a send panel per player (`player`), 100 lives each
 (`before_leak` cancelled), towers only on your side (`before_place` with `closest_point`) and shooting only
 at your lane (`before_fire` skip), `end_match` at 0 lives or when a player leaves. Wasm helpers it uses:
