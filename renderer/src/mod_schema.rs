@@ -36,9 +36,11 @@ fn read<C>(c: C, f: impl FnOnce(C) -> f64) -> f64 { f(c) }
 fn check(v: f64, f: impl FnOnce(f64) -> bool) -> bool { f(v) }
 fn write<C>(c: C, x: f64, f: impl FnOnce(C, f64) -> Apply) -> Apply { f(c, x) }
 
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope { Bloon, Tower, Projectile, Match, Event, Source, Decide, Text }
 impl Scope {
+    #[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
     pub fn label(self) -> &'static str {
         ["bloon", "tower", "projectile", "match", "event", "source", "decide", "text"][self as usize]
     }
@@ -46,10 +48,12 @@ impl Scope {
         match self { Self::Bloon => Some(BLOON), Self::Tower => Some(TOWER), Self::Projectile => Some(PROJECTILE), _ => None }
     }
 }
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 /// `paths`: where a value lives in an event's payload (JSON pointers, first found wins), for the
 /// rows `num` / `event_text` read from it generically.
 pub struct FieldInfo { pub id: u32, pub name: &'static str, pub scope: Scope, pub settable: bool, pub doc: &'static str, pub paths: &'static [&'static str] }
 impl FieldInfo {
+    #[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
     /// The manifest `api_version` a script needs to read it with `num` (ids below 100 are api 1's).
     /// (`decide`: 0-6 are api 1's, `lives` / `skip` / `target` api 2's.)
     pub fn api(&self) -> u32 {
@@ -171,6 +175,7 @@ entity_fields! { projectile, Projectile, ctx |g, i| (g, &g.projectiles[i]), cur 
 
 macro_rules! info_rows {
     ($table:ident: $( $id:literal $scope:ident $name:literal $doc:literal $([$($p:literal),*])?; )*) => {
+        #[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
         pub const $table: &[FieldInfo] = &[$(FieldInfo { id: $id, name: $name, scope: Scope::$scope, settable: false, doc: $doc, paths: &[$($($p),*)?] }),*];
     };
 }
@@ -268,7 +273,9 @@ pub fn settable(field: u32, v: f64) -> bool {
 
 // ---- Generated files ----
 
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 fn ident(name: &str) -> String { name.replace('.', "_") }
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 /// `mod_schema.lock`: every id ever given out, one line each.
 pub fn lock() -> String {
     let mut out = String::from("# Generated from renderer/src/mod_schema.rs; ids are permanent (see its header).\n");
@@ -287,6 +294,7 @@ pub fn lock() -> String {
     }
     out
 }
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 /// `tools/modsdk-rs/src/schema_gen.rs`: ids and typed entity accessors.
 pub fn sdk_rust() -> String {
     let mut out = String::from("// Generated from renderer/src/mod_schema.rs by its `generated_files_are_current` test\n// (RRBTD6_BLESS=1 rewrites it). Don't edit.\n\n/// Field ids (`num`, `entity::get` / `set`).\npub mod id {\n");
@@ -307,6 +315,7 @@ pub fn sdk_rust() -> String {
     }
     out
 }
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 /// A command field's type in the SDK's builders: the argument type and the `Op` call writing it
 /// (`v` is the value, `{id}` the field id). Anything else is a nested value built in a closure.
 fn sdk_arg(ty: &str) -> (String, String) {
@@ -324,9 +333,11 @@ fn sdk_arg(ty: &str) -> (String, String) {
     };
     (arg.to_string(), call.to_string())
 }
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 fn rust_name(name: &str) -> String {
     if ["ref", "type", "move", "match", "loop", "self", "use", "mod", "fn", "impl", "where", "in", "as"].contains(&name) { format!("r#{name}") } else { name.to_string() }
 }
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 /// `tools/modsdk-rs/src/commands_gen.rs`: a typed builder per command, writing ids, not names.
 pub fn sdk_commands() -> String {
     let mut out = String::from("// Generated from renderer/src/mod_commands.rs by mod_schema's `generated_files_are_current` test\n// (RRBTD6_BLESS=1 rewrites it). Don't edit.\n\nuse crate::{Op, Value};\n");
@@ -355,6 +366,7 @@ pub fn sdk_commands() -> String {
     out += "}\n";
     out
 }
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 /// `tools/modsdk-rs/src/helpers_gen.rs`: a typed function per read helper.
 pub fn sdk_helpers() -> String {
     let mut out = String::from("// Generated from renderer/src/mod_helpers.rs by mod_schema's `generated_files_are_current` test\n// (RRBTD6_BLESS=1 rewrites it). Don't edit.\n\nuse crate::abi::host_helper;\nfn run<const N: usize>(id: u32, args: &[f64]) -> Option<[f64; N]> {\n    let mut out = [0.0; N];\n    let k = unsafe { host_helper(id, args.as_ptr(), args.len(), out.as_mut_ptr(), N) };\n    (k == N as i32).then_some(out)\n}\n");
@@ -377,6 +389,7 @@ pub fn sdk_helpers() -> String {
     }
     out
 }
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 /// `mods/FIELDS.md`: the field reference.
 pub fn reference() -> String {
     let mut out = String::from("<!-- Generated from renderer/src/mod_schema.rs; don't edit. -->\n# Mod fields\n\nRead with `num(id)` in a hook (api 1 for ids below 100), `get(r, name)` / `entity::get` on an\nentity reference (api 2). `rw` fields can be written with `set`; values outside the range are refused.\n");

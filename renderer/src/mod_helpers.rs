@@ -6,6 +6,7 @@
 //! Rhai keeps its own helpers (`mod_runtime::helper`), which return maps.
 use crate::game::Game;
 
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 pub struct HelperInfo { pub id: u16, pub name: &'static str, pub args: &'static [(&'static str, &'static str)], pub outputs: &'static [&'static str], pub doc: &'static str }
 /// The most outputs a helper has.
 pub const MAX_OUT: usize = 8;
@@ -20,6 +21,7 @@ impl Arg for usize { fn arg(v: f64) -> Option<Self> { (v.fract() == 0.0 && (0.0.
 
 macro_rules! helpers {
     ($( $(#[doc = $doc:literal])* $id:literal $name:ident ( $( $a:ident : $t:ty ),* ) -> [ $( $o:ident ),* ] = |$g:ident| $body:expr ; )*) => {
+        #[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
         pub const HELPERS: &[HelperInfo] = &[$(HelperInfo {
             id: $id, name: stringify!($name), args: &[$((stringify!($a), stringify!($t))),*], outputs: &[$(stringify!($o)),*], doc: concat!($($doc),*),
         }),*];

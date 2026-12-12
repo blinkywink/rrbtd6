@@ -84,6 +84,7 @@ impl<'de> MapAccess<'de> for Items<'_, 'de> {
     fn size_hint(&self) -> Option<usize> { Some(self.left) }
 }
 
+#[allow(dead_code)] // from the fork; nothing reads it yet
 /// One encoded value (a query spec, say) read into `T`; the bytes must hold exactly it.
 pub fn value<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     let mut w = Wire { b: bytes, depth: 0 };

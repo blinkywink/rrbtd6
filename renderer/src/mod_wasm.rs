@@ -502,6 +502,7 @@ pub(crate) mod test_guest {
             (i32.store (i32.const 60004) (i32.add (local.get $at) (local.get $n))))
         (func (export "rtd6_commands") (result i32) (i32.store (i32.const 60000) (i32.const 60016)) (i32.const 60000))"#;
     /// A value in the command encoding (`mod_wire`).
+    #[allow(dead_code)] // test guest values: not every kind is built by a test yet
     #[derive(Clone)]
     pub enum V<'a> { I(i64), F(f64), B(bool), S(&'a str), L(Vec<V<'a>>), M(Vec<(&'a str, V<'a>)>) }
     /// The same value as Rhai's map gives it (a test running one spec through both).

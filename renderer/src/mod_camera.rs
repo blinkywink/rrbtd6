@@ -146,6 +146,7 @@ impl Pose {
         let f = forward(self.yaw, self.pitch);
         (crate::render3d::gl(self.eye.x, self.eye.y, self.eye.z), crate::render3d::gl(f.x, f.y, f.z))
     }
+    #[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
     /// The view-projection (as macroquad's `Camera3D::matrix` for this camera).
     pub fn matrix(&self, aspect: f32) -> Mat4 {
         let (eye, f) = self.gl();

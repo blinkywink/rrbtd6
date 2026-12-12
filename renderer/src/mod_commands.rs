@@ -16,7 +16,9 @@ use crate::mod_entities::{Patch, Query};
 use crate::mod_runtime::Widget;
 use crate::mod_camera::{self as cam, Mode};
 
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 pub struct CommandField { pub id: u16, pub name: &'static str, pub ty: &'static str, pub required: bool, pub doc: &'static str }
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 pub struct CommandInfo { pub id: u16, pub variant: &'static str, pub doc: &'static str, pub fields: &'static [CommandField] }
 impl CommandInfo {
     /// The name scripts use (`"place_tower"`).
@@ -149,7 +151,9 @@ impl Command {
     }
 }
 
+#[allow(dead_code)] // from the fork; nothing reads it yet
 pub fn info(op: u16) -> Option<&'static CommandInfo> { COMMANDS.iter().find(|c| c.id == op) }
+#[allow(dead_code)] // from the fork; nothing reads it yet
 pub fn spec_info(id: u16) -> Option<&'static CommandInfo> { SPECS.iter().find(|c| c.id == id) }
 
 /// A Rhai callback's command (its map, as JSON): names turned into ids, then `build`.

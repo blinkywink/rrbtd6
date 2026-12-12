@@ -167,6 +167,7 @@ pub mod blk {
     pub const CMD_REMOVE_PROP: u8 = 9;
     /// Most bytes of outbox or commands a frame.
     pub const BUFFER_MAX: usize = 64 * 1024;
+    #[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
     /// (name, offset) for the abi.rs check (`abi_header_matches_host_imports`).
     pub const OFFSETS: [(&str, usize); 26] = [("NUMS", NUMS), ("KEYS", KEYS), ("PUBLISHED_LEN", PUBLISHED_LEN), ("INBOX_LEN", INBOX_LEN), ("INBOX_COUNT", INBOX_COUNT),
         ("DROPPED", DROPPED), ("PUBLISHED_PTR", PUBLISHED_PTR), ("PUBLISHED_CAP", PUBLISHED_CAP), ("INBOX_PTR", INBOX_PTR), ("INBOX_CAP", INBOX_CAP),
@@ -329,7 +330,7 @@ impl Module {
         data[b + blk::KEYS..b + blk::KEYS + 8].copy_from_slice(&(frame.keys as u64).to_le_bytes());
         data[b + blk::KEYS + 8..b + blk::KEYS + 16].copy_from_slice(&((frame.keys >> 64) as u64).to_le_bytes());
         self.frames = self.frames.wrapping_add(1);
-        let mut put = |data: &mut [u8], off: usize, v: u32| data[b + off..b + off + 4].copy_from_slice(&v.to_le_bytes());
+        let put = |data: &mut [u8], off: usize, v: u32| data[b + off..b + off + 4].copy_from_slice(&v.to_le_bytes());
         put(data, blk::FRAME_NO, self.frames);
         put(data, blk::DROPPED, self.dropped);
         // The published buffer: copied only when it is a new one (and fits what the module reserved).
@@ -1171,7 +1172,7 @@ mod tests {
             const N: u32 = 20_000;
             let mut run = |i: u32| {
                 out.lock().unwrap().sent.clear();
-                e.call_fn_with_options::<Dynamic>(rhai::CallFnOptions::new().eval_ast(false).rewind_scope(true).bind_this_ptr(&mut state), &mut scope, &ast, "on_frame", (i as f64 / 60.0,)).unwrap();
+                let _ = e.call_fn_with_options::<Dynamic>(rhai::CallFnOptions::new().eval_ast(false).rewind_scope(true).bind_this_ptr(&mut state), &mut scope, &ast, "on_frame", (i as f64 / 60.0,)).unwrap();
             };
             for i in 0..1000 { run(i); }
             let t = std::time::Instant::now();

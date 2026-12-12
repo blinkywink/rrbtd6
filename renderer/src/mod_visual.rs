@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::Value;
 use crate::game::Game;
 use crate::mod_refs as m;

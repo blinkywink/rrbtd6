@@ -6,12 +6,14 @@ Rust cannot drift from the SDK. Usage: python tools/check_doc_snippets.py [scrat
 import os
 import subprocess
 import sys
+import tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# (Forward slashes: the path goes into each sample's Cargo.toml, where a backslash is an escape.)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\", "/")
 sys.path.insert(0, os.path.join(ROOT, "website"))
 import build_docs  # noqa: E402
 
-scratch = sys.argv[1] if len(sys.argv) > 1 else "/Volumes/OmData/tmp-doc-snippets"
+scratch = sys.argv[1] if len(sys.argv) > 1 else os.path.join(tempfile.gettempdir(), "rrbtd6-doc-snippets")
 blocks = list(dict.fromkeys(build_docs.RUST_BLOCKS))
 members = []
 for i, src in enumerate(blocks):

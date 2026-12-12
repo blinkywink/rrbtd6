@@ -118,6 +118,7 @@ pub struct Call {
     /// What it may spawn (None in hit hooks) and what it spawned (`mod_spawn`).
     pub spawn: Option<crate::mod_spawn::Room>,
     pub spawns: Vec<crate::mod_spawn::Spawn>,
+    #[allow(dead_code)] // from the fork; nothing reads it yet
     /// Bytes `shader_write` copied in this call (`mod_shaders::CALL_BYTES`).
     pub shader_bytes: usize,
     /// The presentation layer: what a Rhai sim script `publish`ed (the latest wins) and the messages it

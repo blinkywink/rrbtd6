@@ -683,6 +683,7 @@ pub fn hooked(p: &Program, fragment: &str) -> Result<(String, String), String> {
     Ok((vs, fs))
 }
 
+#[cfg_attr(not(test), allow(dead_code))] // read by tests and the SDK / docs generators
 /// The `sprites` program with a fragment hook (tests and the example's check).
 pub fn sprite_program(hook: &str, additive: bool) -> Result<(String, String), String> {
     use crate::render3d::{SPRITE_FS, SPRITE_VS};
@@ -728,6 +729,7 @@ fn one_line(s: &str) -> String {
     if clean.chars().count() > 200 { clean.chars().take(199).chain(std::iter::once('…')).collect() } else { clean }
 }
 
+#[allow(dead_code)] // from the fork; nothing reads it yet
 /// One mod's checked hook for a target.
 #[derive(Clone)]
 struct Hooked { name: String, id: String, rel: String, f: String }
@@ -1026,6 +1028,7 @@ pub fn raw_generation(target: &'static str) -> Option<u64> {
     if !ON.get() { return None; }
     REG.with(|r| { let r = r.borrow(); r.hooks.contains_key(target).then_some(r.generation) })
 }
+#[allow(dead_code)] // from the fork; nothing reads it yet
 pub fn mark_drew(target: &'static str) { drew(target); }
 
 /// The `sprites` override's mod id while on (its looks' slots go on bloon vertices).
@@ -1052,6 +1055,7 @@ pub fn draw_post(tex: &macroquad::texture::Texture2D, w: f32, h: f32) -> bool {
 // or saved; a status depends only on the manifest, the arguments and the call's own byte count.
 // ---------------------------------------------------------------------------------------------
 
+#[allow(dead_code)] // from the fork; nothing reads it yet
 /// One data texture's staging copy and the texel range marked for upload (first, last).
 #[derive(Clone, Debug)]
 pub struct Tex { pub w: u32, pub h: u32, pub bytes: Vec<u8>, pub dirty: Option<(u32, u32)>, pub linear: bool }
