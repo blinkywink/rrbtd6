@@ -1479,7 +1479,7 @@ mod tests {
     fn workshop_runs_ui_mechanics_and_isolates_bad_callbacks(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
         let data=std::fs::read_to_string(root.join("game/game.json")).unwrap();
-        let manifest=crate::modding::Manifest::parse(&std::fs::read(root.join("../mods/workshop/mod.json")).unwrap()).unwrap();
+        let manifest=crate::modding::Manifest::parse(&std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/mod_examples/workshop/out/mod.json")).expect("build it first: sh tools/mod_examples/build_all.sh workshop")).unwrap();
         let compiled=crate::modding::content::compile(&data,&[&manifest]).unwrap();
         let mut game=Game::new(serde_json::from_str(&compiled).unwrap());
         assert_eq!(game.mod_runtime.widgets.len(),1);
