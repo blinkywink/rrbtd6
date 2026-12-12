@@ -767,7 +767,10 @@ impl Previews {
     pub fn schedule_with(&mut self, root: &Path, wanted: &[String], now: u64, fetch: impl Fn(&str, Option<&str>) -> Result<rrbtd6_coop::codes::Fetched, String> + Send + Clone + 'static) {
         if now < self.paused_until { return; }
         let dir = folder(root);
-        for code in wanted {
+        // Fetch cards with no preview before revalidating previews already visible.
+        let mut ordered: Vec<_> = wanted.iter().filter(|code| valid_id(code)).collect();
+        ordered.sort_by_cached_key(|code| self.record(root, code).is_some());
+        for code in ordered {
             if self.in_flight.len() >= MAX_IN_FLIGHT { break; }
             if self.in_flight.contains(code) || !valid_id(code) { continue; }
             let due = self.record(root, code).is_none_or(|r| now.saturating_sub(r.fetched) >= REFETCH_SECS);

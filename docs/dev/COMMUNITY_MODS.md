@@ -419,10 +419,10 @@ No login, no LiNK API call, no account or session data read.
 
 A Challenges card shows what the game's ContentBrowserChallengePanel shows: name, map art, creator name,
 avatar and banner, upvotes and the win rate (wins / plays), from `card_info.rs`, not from the minimal index.
-For the cards on screen only: the challenge answer (`challenges/challenge/<code>`, kept in
-`community_challenges/`), the creator (`btd6/users/<id>`: display name and picture addresses, kept in
-`community_challenges/users/`) and the two pictures (`images/`), one request at a time, a second apart (the shown cards' challenge answers first, then creators, then pictures), none while the opened challenge's own request runs, no retry after a failure until the next run.
-Until answered the card has no name, no pictures and no win rate. The tick (own completion), Modded and
-Featured marks, likes toggle state and favourite heart need the player's NK account or server data and stay
-hidden. Ninja Kiwi has no public mods endpoint (data.ninjakiwi.com/btd6/mods is a 404), so Mods cards keep
-the listing's fields. The opened challenge's rules line adds "By <creator>", plays and win rate.
+Visible cards cache metadata, profiles and art on disk. Up to four requests can run
+at once, with at least 225 ms between starts and a cooldown on HTTP 429.
+The map listing's creator URL lets the browser resolve the name before the map
+details arrive. A missing profile leaves the creator line empty. Favourites
+are local. The public Mod CDN package contains its title and icon but carries
+no author field, so author names on Mods cards depend on the listing.
+The opened challenge's rules line adds "By <creator>", plays and win rate.

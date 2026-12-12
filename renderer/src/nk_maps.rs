@@ -20,6 +20,7 @@ pub fn parse_page(body: &[u8]) -> Result<(Vec<Item>, bool), String> {
     let items = v["body"].as_array().ok_or("no maps in the answer")?.iter().filter_map(|m| {
         let id = m["id"].as_str().filter(|i| crate::community_index::Kind::Maps.valid_id(i))?;
         Some(Item { id: id.to_owned(), name: m["name"].as_str().unwrap_or(id).chars().take(80).collect(), map: String::new(),
+            creator: m["creator"].as_str().filter(|s| s.len() <= 180).unwrap_or_default().to_owned(),
             created: String::new(), plays: 0, upvotes: 0 })
     }).collect();
     Ok((items, v["next"].is_string()))

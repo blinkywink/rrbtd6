@@ -1154,7 +1154,7 @@ impl Browser {
                 let code=path.file_stem()?.to_string_lossy().into_owned();
                 if path.extension()? != "json"||!ci::Kind::Maps.valid_id(&code){return None;}
                 let doc=crate::custom_maps::parse_document(&std::fs::read(&path).ok()?).ok()?;
-                Some(ci::Item{name:doc["name"].as_str().unwrap_or(&code).chars().take(80).collect(),map:String::new(),created:String::new(),plays:0,upvotes:0,id:code})
+                Some(ci::Item{creator:String::new(),name:doc["name"].as_str().unwrap_or(&code).chars().take(80).collect(),map:String::new(),created:String::new(),plays:0,upvotes:0,id:code})
             }).filter(|m|q.split_whitespace().all(|t|format!("{} {}",m.name,m.id).to_lowercase().contains(t))).collect();
             out.sort_by(|a,b|a.name.cmp(&b.name));
             return out;
@@ -1164,7 +1164,7 @@ impl Browser {
             return ci::cached_codes(&dir).into_iter().filter_map(|code|{
                 let (b,_)=ci::cached(&dir,&code)?;
                 let n=|k:&str|b[k].as_u64().unwrap_or(0);
-                Some(ci::Item{name:b["name"].as_str().unwrap_or(&code).chars().take(80).collect(),map:b["map"].as_str().unwrap_or("").to_owned(),
+                Some(ci::Item{creator:b["creator"].as_str().unwrap_or_default().to_owned(),name:b["name"].as_str().unwrap_or(&code).chars().take(80).collect(),map:b["map"].as_str().unwrap_or("").to_owned(),
                     created:String::new(),plays:n("plays"),upvotes:n("upvotes"),id:code})
             }).collect();
         }
@@ -1269,8 +1269,8 @@ impl Browser {
             // (The maker, their pictures and the win rate come from Ninja Kiwi per card as it is
             // shown (card_info.rs); until then the game's empty placeholders: no name, no pictures.)
             let maps_tab=self.extra.cb_maps;
-            let info=crate::card_info::info(&self.root,&m.id,maps_tab);
-            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),info.creator.as_deref().unwrap_or(&m.id));
+            let info=crate::card_info::info_with_creator(&self.root,&m.id,maps_tab,&m.creator);
+            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),info.creator.as_deref().unwrap_or(""));
             for (part,path,fallback) in [("CreatorGroup/AvatarImg",&info.avatar,&info.avatar_sprite),("CreatorGroup/CustomBanner",&info.banner,&info.banner_sprite)]{
                 // (The downloaded picture once it is in; until then, or when NK has none, the game's own sprite.)
                 let down=path.as_ref().map(|p|crate::card_info::sprite_name(p));
@@ -1283,7 +1283,7 @@ impl Browser {
                 card.set_sprite(&format!("{b}/{target}"),Some(&name));
                 if let Some(img)=card.find_mut(&format!("{b}/{target}")).and_then(|n|n.img.as_mut()){img.preserve=true;}
             }
-            if maps_tab&&self.extra.map_card.is_some()&&info.map_image.is_none(){
+            if maps_tab&&self.extra.map_card.is_some()&&info.map_image.is_none()&&!self.extra.card_fetch.preview_unavailable(&m.id){
                 card.set_active(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner"),true);
                 if let Some(n)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner")){n.spin_rate=-270.0;}
             }
@@ -1459,16 +1459,17 @@ impl Browser {
             let mut card=template.clone();card.name=format!("Card{k}");card.active=true;
             let (_,icon)=self.listed_icon(&m.id);
             let ready=icon!=MODS_BUTTON_SPRITE;
+            let tried=self.extra.previews.record(&self.root,&m.id).is_some();
             let b="Background";
             card.set_text(&format!("{b}/ChalNameTxt"),&m.name);
-            card.set_sprite(&format!("{b}/MapGroup/MapMask/MapImg"),Some(if ready{icon.as_str()}else{"ModLoadingImage"}));
+            card.set_sprite(&format!("{b}/MapGroup/MapMask/MapImg"),Some(if ready||tried{icon.as_str()}else{"ModLoadingImage"}));
             if let Some(img)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapImg")).and_then(|n|n.img.as_mut()){img.preserve=true;}
-            card.set_active(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner"),!ready);
+            card.set_active(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner"),!ready&&!tried);
             if let Some(n)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner")){n.spin_rate=-270.0;}
             card.set_active(&format!("{b}/MapGroup/ModInfo/UpdateAvailablePip"),false);
             card.set_active(&format!("{b}/MapGroup/ModInfo/InstalledIcon"),added.contains(&m.id));
             // (The maker's name from the published listing; no avatars, banners or follows offline.)
-            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),if m.author.is_empty(){&m.id}else{&m.author});
+            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),&m.author);
             for part in ["CreatorGroup/CustomBanner","CreatorGroup/AvatarImg","CreatorGroup/AvatarFrame"]{card.set_active(&format!("{b}/{part}"),false);}
             card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);card.set_active(&format!("{b}/SecondaryActions/FavouriteToggle/Background/Checkmark"),self.extra.favourites.mods.contains_key(&m.id));
             card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&cm::count(m.upvotes));
@@ -2528,9 +2529,9 @@ impl Browser {
         let root=self.root.clone();
         if let Some((code,r))=self.extra.chal_fetch.poll(&root){self.got_challenge(&code,r);changed=true;}
         if self.extra.cb&&self.extra.cb_chal{
-            let codes:Vec<String>=self.chal_list().into_iter().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE).map(|m|m.id).collect();
+            let cards:Vec<_>=self.chal_list().into_iter().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE).collect();
             let blocked=self.extra.chal_fetch.pending().is_some();
-            if self.extra.card_fetch.drive(&root,&codes,blocked,self.extra.cb_maps){changed=true;}
+            if self.extra.card_fetch.drive(&root,&cards,blocked,self.extra.cb_maps){changed=true;}
         }
         // Composed icons arrive next frame as sprites (warm_icons), then the rows repaint.
         let ready=self.extra.painter.take_ready();
@@ -2543,7 +2544,7 @@ impl Browser {
                 self.extra.status_tick=running.then(std::time::Instant::now);changed=true;
             }
         }
-        if self.extra.cb{
+        if self.extra.cb&&!self.extra.cb_chal{
             // (The Content Browser's page of cards: their packages and icons, a few times a second.)
             let now=crate::community_mods::now();
             if self.extra.previews.poll(now){changed=true;}
@@ -3104,8 +3105,8 @@ mod tests {
         assert!(browser.extra.cb_chal);
         let txt=|node:&Node,path:&str|node.find(path).and_then(|n|n.txt.as_ref().map(|t|t.text.clone()));
         assert_eq!(txt(&node,&format!("{grid}/Card0/Background/ChalNameTxt")).as_deref(),Some("Challenge 0"));
-        // Use the playable code until the creator name arrives.
-        assert_eq!(txt(&node,&format!("{grid}/Card0/Background/CreatorGroup/AuthorNameTxt")).as_deref(),Some("CHALAAB"));
+        // The creator line stays empty until the profile arrives.
+        assert_eq!(txt(&node,&format!("{grid}/Card0/Background/CreatorGroup/AuthorNameTxt")).as_deref(),Some(""));
         assert_eq!(txt(&node,&format!("{grid}/Card0/Background/SecondaryActions/RatingTxt")).as_deref(),Some("100"));
         assert_eq!(node.find(&format!("{grid}/Card0/Background/MapGroup/MapMask/MapImg")).and_then(|n|n.img.as_ref()).and_then(|i|i.sprite.clone()).as_deref(),Some("MapSelectMonkeyMeadowButton"));
         assert!(!node.find(&format!("{cb}/ButtonsGroup")).unwrap().active);
