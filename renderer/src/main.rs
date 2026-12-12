@@ -264,7 +264,19 @@ fn overlay_mod_visuals(game:&Game,tiers:&mut [HashMap<String,String>],attacks:&m
             for suffix in ["","_top"]{
                 if let Some(model)=tiers[i].get(&format!("{from}{suffix}")).cloned(){tiers[i].insert(format!("{key}{suffix}"),model);}
             }
-            if let Some(display)=attacks[i].get(from).cloned(){attacks[i].entry(key.clone()).or_insert(display);}
+            if let Some(sources) = definitions.attack_looks.get(key) {
+                let mut displays = Vec::new();
+                for (source, slot, dest) in sources {
+                    for (model, off, _) in attacks[i].get(source).into_iter().flatten()
+                        .filter(|(_, _, ai)| *ai == *slot as usize)
+                    {
+                        displays.push((model.clone(), *off, *dest as usize));
+                    }
+                }
+                if !displays.is_empty() { attacks[i].insert(key.clone(), displays); }
+            } else if let Some(display)=attacks[i].get(from).cloned(){
+                attacks[i].entry(key.clone()).or_insert(display);
+            }
         }
     }}
 }
@@ -451,14 +463,29 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
     let mk = (local_mods && mode != "CHIMPS" && !owned.is_empty()).then(|| knowledge_json(root, &owned)).flatten();
     let base = json;
     let json: &str = mk.as_deref().map(|s| s.as_str()).unwrap_or(json);
-    let compiled=match modding::game_json(root,json,own_mods){Ok(v)=>v,Err(error)=>{eprintln!("Content mods not applied: {error}");None}};
-    // Enabled Trophy Store projectile skins' explosions (the skinned towers' effect names).
-    let skinned = trophy_cosmetics::retarget_tower_effects(root, compiled.as_deref().unwrap_or(json));
-    // The first that loads: a Monkey Knowledge build from an older version (or a mod's output)
-    // that no longer matches the data format falls back to the plain game data (was a panic).
-    let mut d = [skinned.as_deref(), compiled.as_deref(), Some(json), Some(base)].into_iter().flatten()
-        .find_map(|j| with_hero(j, hero).map_err(|e| eprintln!("game data doesn't load ({e}); trying the plain data")).ok())
-        .expect("The game data (local_extracted/game/game.json) doesn't load. Start RustTD6 through rrbtd6-launcher.exe to extract it again.");
+    let effects = trophy_cosmetics::tower_effects(root);
+    let models = modding::local_models(root, json, own_mods, effects.is_some()).unwrap_or_else(|error| {
+        eprintln!("Content mods not applied: {error}");
+        None
+    });
+    let mut d = match models {
+        Some(modding::prebuilt::Models::Ready(data)) => *data,
+        other => {
+            let compiled = match &other {
+                Some(modding::prebuilt::Models::Json(text)) => Some(text.as_str()),
+                _ => None,
+            };
+            let skinned = effects.and_then(|apply| apply(compiled.unwrap_or(json)));
+            [skinned.as_deref(), compiled, Some(json), Some(base)].into_iter().flatten()
+                .find_map(|j| serde_json::from_str(j).map_err(|e| eprintln!("game data doesn't load ({e}); trying the plain data")).ok())
+                .expect("The game data (local_extracted/game/game.json) doesn't load. Start RustTD6 through rrbtd6-launcher.exe to extract it again.")
+        }
+    };
+    if let Some(h) = hero.and_then(|h| d.heroes.iter().find(|x| x.id == h)).cloned() {
+        if let Some(slot) = d.shop.iter_mut().find(|s| s.hero) {
+            *slot = h;
+        }
+    }
     // Enabled Trophy Store bloon skins (cosmetic: the models drawn, nothing simulated).
     trophy_cosmetics::apply_bloon_skins(root, &mut d);
     trophy_cosmetics::apply_pop_sounds(root, &mut d);
@@ -492,17 +519,6 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
         Err(e) => eprintln!("map {map}: no map.json ({e}); using game.json's map"),
     }
     d
-}
-
-/// The game data with `hero` in the shop's hero slot (the default hero if unknown).
-fn with_hero(json: &str, hero: Option<&str>) -> Result<data::GameData, serde_json::Error> {
-    let mut d: data::GameData = serde_json::from_str(json)?;
-    if let Some(h) = hero.and_then(|h| d.heroes.iter().find(|x| x.id == h)).cloned() {
-        if let Some(slot) = d.shop.iter_mut().find(|s| s.hero) {
-            *slot = h;
-        }
-    }
-    Ok(d)
 }
 
 fn win_size() -> (i32, i32) {
@@ -3620,19 +3636,26 @@ const VINE_END_FRAMES: i32 = 23;
                             // The weapon's animation state picks the clip here as on the body
                             // (Weapon.SetAnimation sets it on the attack's display: Rocket Storm's
                             // gun cycles RocketSwivelAttack01-04; by name it only ever played 01).
-                            let clip = if t.anim_state >= 1 && !m.state_in_range(t.anim_state) {
+                            let independent = game.tier_of(t).and_then(|tr| tr.attacks.get(*ai))
+                                .is_some_and(|attack| attack.independent_display);
+                            let (state, elapsed) = if independent {
+                                t.display_animations.playback(t.tiers, *ai, game.sim_elapsed)
+                            } else {
+                                (t.anim_state, t.attack_t)
+                            };
+                            let clip = if state >= 1 && !m.state_in_range(state) {
                                 None
                             } else {
-                                (t.anim_state >= 1).then(|| m.state_clip(t.anim_state)).flatten().or_else(|| m.attack_clip_n(throws))
+                                (state >= 1).then(|| m.state_clip(state)).flatten().or_else(|| m.attack_clip_n(throws))
                             };
                             let (b, o) = match clip {
                                 _ if shown(m).is_some() => {
                                     let (c, at) = shown(m).unwrap();
                                     m.meshes(c, at, p, aim_yaw, outline_scale, blink, sel_outline)
                                 }
-                                Some(a) if t.attack_t < m.clip_duration(a) => m.meshes(a, t.attack_t, p, aim_yaw, outline_scale, blink, sel_outline),
+                                Some(a) if elapsed < m.clip_duration(a) => m.meshes(a, elapsed, p, aim_yaw, outline_scale, blink, sel_outline),
                                 _ => {
-                                    let (c, at) = m.idle_pose(attacked, t.idle_t, &mut (usize::MAX, 0.0));
+                                    let (c, at) = m.idle_pose(elapsed < f32::MAX, t.idle_t, &mut (usize::MAX, 0.0));
                                     m.meshes(c, at, p, aim_yaw, outline_scale, blink, sel_outline)
                                 }
                             };

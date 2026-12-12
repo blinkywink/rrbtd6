@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashSet,BTreeMap}, path::{Path, PathBuf}};
 
+#[path="mod_prebuilt.rs"]
+pub mod prebuilt;
 #[path="mod_content.rs"]
 pub mod content;
 #[path="mod_rules.rs"]
@@ -391,7 +393,7 @@ impl Catalog {
 
 /// Compile at the game-loading boundary, never in a simulation/render frame.
 /// Explicit manifest IDs define stable ordering, independent of folder enumeration.
-pub fn game_json(root:&Path,json:&str,local:bool)->Result<Option<String>,String>{
+pub fn local_models(root:&Path,json:&str,local:bool,needs_json:bool)->Result<Option<prebuilt::Models>,String>{
     if !local{return Ok(None);}
     let ids=enabled(root);if ids.is_empty(){return Ok(None);}
     let catalog=Catalog::scan(&directory(root));
@@ -406,7 +408,7 @@ pub fn game_json(root:&Path,json:&str,local:bool)->Result<Option<String>,String>
     let overrides=overrides(root);
     let filled:Vec<Option<Manifest>>=mods.iter().map(|m|m.uses_settings().then(||m.with_settings(&m.resolved(&overrides)?.values)).transpose()).collect::<Result<_,_>>()?;
     let mods:Vec<&Manifest>=mods.iter().zip(&filled).map(|(m,f)|f.as_ref().unwrap_or(m)).collect();
-    content::compile(json,&mods).map(Some)
+    prebuilt::load(root,json,&mods,needs_json).map(Some)
 }
 
 pub fn custom_mode_buttons(root:&Path,node:&mut crate::uitree::Node)->Vec<String>{
@@ -634,12 +636,12 @@ mod tests{
         let m=Manifest::parse(CROSSPATHING).unwrap();
         assert!(m.uses_settings());
         assert_eq!(m.default_values()["max_tiers"],15.0);
-        assert_eq!(m.settings.controls().iter().map(|(k,l,_)|(k.as_str(),l.as_str())).collect::<Vec<_>>(),[("max_tiers","Max Tiers")]);
+        assert_eq!(m.settings.controls().iter().map(|(k,l,_)|(k.as_str(),l.as_str())).collect::<Vec<_>>(),[("max_tiers","Max Tiers"),("scrap_mode","Bloonscrapper Scrap Mode")]);
         let mut saved=Overrides::new();
         assert_eq!(m.resolved(&saved).unwrap().values["max_tiers"],15.0);
         saved.insert(m.id.clone(),json!({"max_tiers":9}));
         let rules=m.resolved(&saved).unwrap();assert_eq!(rules.get("max_tiers"),Some(9.0));
-        assert_eq!(rules.saved(&m.settings),json!({"max_tiers":9.0}));
+        assert_eq!(rules.saved(&m.settings),json!({"max_tiers":9.0,"scrap_mode":0.0}));
         let filled=m.with_settings(&rules.values).unwrap();assert!(!filled.uses_settings());
         let text=serde_json::to_string(&filled.content).unwrap();
         assert!(!text.contains("$setting"));assert!(text.contains(r#""max_total":9"#),"{text}");
@@ -650,7 +652,7 @@ mod tests{
             saved.insert(m.id.clone(),bad.clone());
             assert!(m.resolved(&saved).unwrap_err().contains("Reset this mod's settings"),"{bad}");
         }
-        assert!(m.with_settings(&BTreeMap::new()).unwrap_err().contains("Unknown setting \"max_tiers\""));
+        assert!(m.with_settings(&BTreeMap::new()).unwrap_err().contains("Unknown setting"));
     }
     #[test]
     #[ignore = "requires locally extracted game data"]
@@ -658,14 +660,17 @@ mod tests{
         let json=std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted/game/game.json")).expect("game.json");
         let m=Manifest::parse(CROSSPATHING).unwrap();
         let game=|max:f64|{
-            let m=m.with_settings(&BTreeMap::from([("max_tiers".to_owned(),max)])).unwrap();
+            let m=m.with_settings(&BTreeMap::from([("max_tiers".to_owned(),max),("scrap_mode".to_owned(),0.)])).unwrap();
             let d:crate::data::GameData=serde_json::from_str(&content::compile(&json,&[&m]).unwrap()).unwrap();
             let mut g=crate::game::Game::new(d);g.cash=1e9;g
         };
         let dart=|g:&crate::game::Game|g.tower_defs.iter().position(|(d,_)|d=="DartMonkey").unwrap();
         let mut g=game(15.0);let def=dart(&g);let t=crate::game::tests_support::place_near(&mut g,def,400.0);
         for path in [0,0,0,0,1,1,1,2,2,2,0,1,1,2,2]{assert!(g.upgrade(t,path),"path {path}");}
-        assert!(g.next_upgrade(t,0).is_none());
+        assert_eq!(g.towers[t].tiers, [5,5,5]);
+        // The existing Paragon purchase remains available after the fifteenth upgrade.
+        let paragon=&g.tower_tiers[def].as_ref().unwrap().paragon.as_ref().unwrap().name;
+        assert_eq!(&g.next_upgrade(t,0).unwrap().0,paragon);
         for _ in 0..600{g.step();}
         // Max tiers 7 stops at seven upgrades in all.
         let mut g=game(7.0);let t=crate::game::tests_support::place_near(&mut g,def,400.0);

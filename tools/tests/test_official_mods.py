@@ -1787,6 +1787,20 @@ class ProfileTests(unittest.TestCase):
 
 
 class ImportTests(unittest.TestCase):
+    def test_import_reads_storage_packed_decoded_model(self):
+        import zstandard
+        with tempfile.TemporaryDirectory() as d:
+            fx = Fixture(d)
+            for rel in ("named/objects.jsonl", "values.json"):
+                path = fx.root / "decoded" / rel
+                path.with_name(path.name + ".zst").write_bytes(zstandard.ZstdCompressor().compress(path.read_bytes()))
+                path.unlink()
+            (fx.saves / "creation-1").write_text(json.dumps(package([{"op": "Inc", "path": "cost", "value": 50}])), encoding="utf-8")
+            report = om.Importer(str(fx.root), str(fx.mods), build=fx.build).run([str(fx.saves)])
+            self.assertEqual(len(report["imported"]), 1, report)
+            self.assertFalse((fx.root / "decoded/values.json").exists())
+
+
     def test_import_writes_updates_and_removes_mods(self):
         with tempfile.TemporaryDirectory() as d:
             fx = Fixture(d)

@@ -127,6 +127,8 @@ pub struct ModEditor {
     // entity view
     sel: Option<Sel>,
     tab: usize,
+    show_icon: bool,
+    portrait: Option<String>,
     param: Option<ParamEdit>,
     reach: Reach,
     side: bool,
@@ -292,7 +294,7 @@ impl ModEditor {
             root: root.to_path_buf(), loc, node, open: false, view: View::Manifest, game_view, tower_view, t_section, t_tile, t_filter, t_slider,
             t_params, t_tags, t_tag, t_tabs, t_tab, t_header, t_upgrade, t_hero, t_item, t_row, catalog: None, catalog_job: None,
             families: HashMap::new(), upgrade_icons, icons_registered: false, draft: Draft::default(), saved: None, dirty: false,
-            rail: Rail::Monkeys, filter: 0, search: String::new(), tiles: Vec::new(), sel: None, tab: 0, param: None, reach: Reach::CascadeAll,
+            rail: Rail::Monkeys, filter: 0, search: String::new(), tiles: Vec::new(), sel: None, tab: 0, show_icon: false, portrait: None, param: None, reach: Reach::CascadeAll,
             side: false, focus: None, scroll: [0.0; 4], status: String::new(), summary: None, imports_at_save: None, confirm_delete: false, confirm_leave: false, grid_cols: 7, rebuild: true, autotest: None,
         }
     }
@@ -317,6 +319,8 @@ impl ModEditor {
         self.focus = None;
         self.search.clear();
         self.scroll = [0.0; 4];
+        self.show_icon = false;
+        self.portrait = None;
         self.confirm_delete = false;
         self.confirm_leave = false;
         self.status.clear();
@@ -453,6 +457,9 @@ impl ModEditor {
         n.set_sprite(&format!("{MP}/Content/ButtonGroup/PreviewContentBtn/Image"), Some("GreenBtnLong"));
         n.set_sprite(&format!("{MP}/Content/ButtonGroup/EditBtn/Image"), Some("BlueBtnLong"));
         n.set_sprite(&format!("{MP}/Content/ModImage/Thumbnail/Icon"), Some(MOD_ICON));
+        if let Some(img) = n.find_mut(&format!("{MP}/Content/ModImage/Thumbnail/Icon")).and_then(|n| n.img.as_mut()) {
+            img.preserve = true;
+        }
         if self.rebuild {
             let edited = self.draft.edited();
             let items: Vec<Node> = edited.iter().enumerate().filter_map(|(i, (kind, base, name))| {
@@ -688,7 +695,15 @@ impl ModEditor {
         // The left panel: portrait, name, tier; a tower's tiers (base, paragon, paths / levels).
         let (title, icon) = self.entity_face(target.kind, &target.base, &target.base);
         text_of(n, &format!("{LEFT}/GameAssetDisplay/ItemLabel"), &title);
-        n.set_sprite(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage"), Some(icon.as_deref().unwrap_or(MOD_ICON)));
+        let image = format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage");
+        let face = self.portrait.as_deref().filter(|_| !self.show_icon).or(icon.as_deref()).unwrap_or(MOD_ICON);
+        n.set_sprite(&image, Some(face));
+        n.set_active(&format!("{image}/Icon"), false);
+        n.set_active(&format!("{image}/SwitchVisualButton"), self.portrait.is_some());
+        text_of(n, &format!("{image}/SwitchVisualButton/SwitchLabel"), if self.show_icon {"Portrait"} else {"Switch Icon"});
+        n.set_active(&format!("{image}/PathBGImage"), target.kind == Kind::Tower);
+        let [a,b,c] = target.tiers;
+        text_of(n, &format!("{image}/PathBGImage/PathTxt"), &format!("{a}-{b}-{c}"));
         n.set_img_color(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage"), WHITE);
         if let Some(img) = n.find_mut(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage")).and_then(|x| x.img.as_mut()) {
             img.preserve = true;
@@ -741,6 +756,7 @@ impl ModEditor {
                                 .or_else(|| self.upgrade_icons.get(&crate::ui::icon_key(&u.name)).cloned()));
                             b.set_sprite("UpgradeButton/UpgradeIcon", icon.as_deref());
                             b.set_active("UpgradeButton/UpgradeIcon", icon.is_some());
+                            b.set_active("UpgradeButton/LevelLabel", icon.is_none());
                             b.set_text("UpgradeButton/LevelLabel", &k.to_string());
                             b.set_active("UpgradeButton/ActiveUpgrade", cur[p] >= k as i64);
                             b.set_active("UpgradeButton/AvailableUpgrade", cur[p] < k as i64);
@@ -803,18 +819,13 @@ impl ModEditor {
             let tab = self.tab.min(tabs - 1);
             if let Some(mut tg) = self.t_tabs.clone() {
                 tg.name = "Tabs".into();
-                let tab_nodes: Vec<Node> = (0..tabs).filter_map(|i| {
+                let weapon_tab = tab < weapons.len();
+                let tab_nodes: Vec<Node> = [(0, weapons.len(), "Weapons"), (weapons.len(), abilities.len(), "Abilities")].into_iter().filter_map(|(i,count,label)| {
+                    if count == 0 { return None; }
                     let mut t = self.t_tab.clone()?;
                     t.name = format!("Tab{i}");
-                    let title = if i < weapons.len() {
-                        let w = weapons[i].name.clone().filter(|n| !n.is_empty() && n != "Weapon").unwrap_or_else(|| format!("{} {}", self.text("Weapon", "Weapon"), i + 1));
-                        crate::spaced(&w)
-                    } else {
-                        let a = &abilities[i - weapons.len()];
-                        a.name.clone().map(|n| crate::spaced(&n)).unwrap_or_else(|| format!("{} {}", self.text("Ability", "Ability"), i - weapons.len() + 1))
-                    };
-                    t.set_text("Text", &title);
-                    t.set_active("BgSelected", i == tab);
+                    t.set_text("Text", &self.text(label,label));
+                    t.set_active("BgSelected", (i..i+count).contains(&tab));
                     t.set_active("Pip", false);
                     Some(t)
                 }).collect();
@@ -824,11 +835,45 @@ impl ModEditor {
                 let group = if tab < weapons.len() { format!("w{tab}") } else { format!("a{}", tab - weapons.len()) };
                 let tab_fields: Vec<&Field> = fields.iter().filter(|f| f.g == group).collect();
                 let mut main = Vec::new();
+                // Group all selectable models under their own tab, keeping the catalog's
+                // absolute index for edits and resets even when weapons share a name.
+                let indices = if weapon_tab { 0..weapons.len() } else { weapons.len()..tabs };
+                if indices.len() > 1 && let Some(mut list) = self.t_tags.clone() {
+                    list.name = "Choices".into();
+                    list.set_active("SectionHeader", false);
+                    for i in indices {
+                        let (index, title) = if weapon_tab {
+                            (i, weapons[i].name.as_deref().filter(|s| !s.is_empty()).unwrap_or("Weapon"))
+                        } else {
+                            let j = i - weapons.len();
+                            (j, abilities[j].name.as_deref().filter(|s| !s.is_empty()).unwrap_or("Ability"))
+                        };
+                        let label = format!("{}. {}", index+1, crate::spaced(title));
+                        if let Some(mut choice) = self.tag(format!("Choice{i}"), &label, i == tab, None, false) {
+                            choice.set_active("EditParameterBtn", false);
+                            list.children.push(choice);
+                        }
+                    }
+                    main.push(list);
+                }
                 let title = if tab < weapons.len() { self.text("WeaponParameters", "Weapon Parameters") } else { self.text("AbilityParameters", "Ability Parameters") };
                 main.extend(self.header("TabHeader", &title, tab_fields.iter().any(|f| changed(f))));
                 if let Some(mut c) = self.t_params.clone() {
                     c.name = "TabParams".into();
                     c.children = tab_fields.iter().filter(|f| !f.is_bool()).enumerate().filter_map(|(i, f)| self.slider(f, self.field_change(&target, f), i)).collect();
+                    main.push(c);
+                }
+                if tab_fields.iter().any(|f| f.is_bool()) && let Some(mut c) = self.t_tags.clone() {
+                    c.name = "Options".into();
+                    c.set_active("SectionHeader", false);
+                    for (i, f) in tab_fields.iter().filter(|f| f.is_bool()).enumerate() {
+                        let change = self.field_change(&target, f);
+                        let on = match change.map(|c| &c.value) {
+                            Some(Amount::Bool(b)) => *b,
+                            _ => f.v.as_bool() == Some(true),
+                        };
+                        c.children.extend(self.tag(format!("G{i}"), &self.label(&f.l), on, change.map(|c| c.reach), f.x.is_some()));
+                    }
                     main.push(c);
                 }
                 if let Some(w) = weapons.get(tab) {
@@ -920,9 +965,9 @@ impl ModEditor {
         n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/UpdatedState"), false);
         n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn"), true);
         n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn"), true);
-        text_of(n, &format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn/LinkTypeLabel"), &format!("{} {}", self.text("LinkType", "Link type:"), self.reach_name(p.reach)));
+        text_of(n, &format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn/LinkTypeLabel"), &self.reach_name(p.reach));
         n.set_sprite(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn/LinkTypeIcon"), Some(p.reach.icon()));
-        text_of(n, &format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn/LinkTypeLabel"), &format!("{} {}", self.text("ModOp", "Mod OP:"), p.op.label()));
+        text_of(n, &format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn/LinkTypeLabel"), &p.op.label());
         text_of(n, &format!("{PV}/Bottom/OriginalValueGroup/OriginalValueLabel"), &self.text("OgValue", "OG value"));
         text_of(n, &format!("{PV}/Bottom/OriginalValueGroup/OriginalValue/OriginalValueTxt"), &Self::value_text(&p.field, p.field.number()));
         let caret = if self.focus == Some(Focus::Value) && (get_time() * 2.0) as i64 % 2 == 0 { "|" } else { "" };
@@ -1270,6 +1315,26 @@ impl ModEditor {
                 }
             }
         }
+        if self.view != View::Manifest {
+            // The game browser remains live behind the editor. Cover the gutters and header.
+            draw_rectangle(0., 0., screen_width(), screen_height(), Color::from_rgba(10, 58, 109, 255));
+        }
+        if self.rebuild && self.view == View::Entity {
+            self.portrait = None;
+            if let Some(Sel::Tower {family, tier}) = &self.sel {
+                let t = &family.tiers[*tier];
+                let [a,b,c] = t.tiers3();
+                let key = if t.paragon { "Paragon-".into() } else { format!("{a}{b}{c}-") };
+                let dir = self.root.join("ui/portraits").join(&family.id);
+                if let Some(path) = std::fs::read_dir(dir).into_iter().flatten().flatten()
+                    .map(|e|e.path()).find(|p|p.extension().is_some_and(|e|e=="png") &&
+                        p.file_name().is_some_and(|s|s.to_string_lossy().starts_with(&key))) {
+                    let sprite = format!("mod-editor/portrait/{}-{key}",family.id);
+                    if !ctx.sprites.has(&sprite) { ctx.sprites.register_file(&sprite, &path, MOD_ICON); }
+                    self.portrait = Some(sprite);
+                }
+            }
+        }
         self.bind();
         let Some(mut node) = self.node.take() else { return None };
         let k = ctx.scale;
@@ -1344,6 +1409,18 @@ impl ModEditor {
             self.commit_param();
         }
         if self.view == View::Manifest {
+            for (index,(kind,base,name)) in self.draft.edited().into_iter().enumerate() {
+                if hit(&format!("{MP}/Content/ModContent/ModContentPreview/ContentLayout/I{index}")) {
+                    let kind = if kind == Kind::Upgrade {Kind::Tower} else {kind};
+                    self.open_entity(&Tile {kind, id:base, name:String::new(), icon:None, section:String::new(), modded:true});
+                    if let Some(Sel::Tower {family,tier}) = &mut self.sel {
+                        if let Some(i) = family.tiers.iter().position(|t|t.name==name || t.upgrade.as_deref()==Some(&name)) {
+                            *tier=i;
+                        }
+                    }
+                    return None;
+                }
+            }
             if hit(&format!("{MP}/Background/TopInfo/ModNameInput")) || hit(&format!("{MP}/Background/TopInfo/EditModNameIcon")) {
                 self.focus = Some(Focus::Name);
             } else if hit(&format!("{MP}/Content/DescriptionColumn/ModDescription")) {
@@ -1524,6 +1601,11 @@ impl ModEditor {
     fn entity_click(&mut self, n: &Node, at: Vec2) {
         let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
         let Some((target, fields)) = self.entity_fields() else { return };
+        if hit(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage/SwitchVisualButton")) {
+            self.show_icon = !self.show_icon;
+            self.rebuild = true;
+            return;
+        }
         // Tiers.
         if let Some(Sel::Tower { family, tier }) = self.sel.clone() {
             if hit(&format!("{LEFT}/TowerUpgradeButtons/BaseTowerButton")) {
@@ -1594,7 +1676,8 @@ impl ModEditor {
             _ => (Vec::new(), 0),
         };
         let tabs = weapons.len() + abilities;
-        if let Some(i) = (0..tabs).find(|i| hit(&format!("{EDITS}/Tabs/Tabs/Tab{i}"))) {
+        if let Some(i) = (0..tabs).find(|i| hit(&format!("{EDITS}/Tabs/Tabs/Tab{i}"))
+            || hit(&format!("{EDITS}/Tabs/MainSectionContent/Choices/Choice{i}"))) {
             self.tab = i;
             self.rebuild = true;
             return;
@@ -1602,6 +1685,11 @@ impl ModEditor {
         if tabs > 0 {
             let tab = self.tab.min(tabs - 1);
             let group = if tab < weapons.len() { format!("w{tab}") } else { format!("a{}", tab - weapons.len()) };
+            for (i, f) in fields.iter().filter(|f| f.g == group && f.is_bool()).enumerate() {
+                let path = format!("{EDITS}/Tabs/MainSectionContent/Options/G{i}");
+                if hit(&format!("{path}/EditParameterBtn")) { return self.open_param(f); }
+                if hit(&path) { return self.toggle_bool(f); }
+            }
             let tab_fields: Vec<Field> = fields.iter().filter(|f| f.g == group && !f.is_bool()).cloned().collect();
             for (i, f) in tab_fields.iter().enumerate() {
                 if hit(&format!("{EDITS}/Tabs/MainSectionContent/TabParams/P{i}")) {
@@ -1729,6 +1817,33 @@ mod tests {
         assert_eq!(change_text(&json!(0.95), &json!(0.475)), "0.95 -> 0.475");
         assert_eq!(change_text(&json!({"pierce": 2.0, "a": [1], "b": 1}), &json!({"pierce": 3.0, "a": [2], "c": true})),
                    "a changed, c added, pierce 2 -> 3, b removed");
+    }
+
+    #[test]
+    fn buccaneer_weapon_choices_and_ability_tab_keep_their_catalog_indices() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let Some(family) = Family::load(&pkg::catalog_dir(&root), "MonkeyBuccaneer") else { return };
+        let tier = family.tiers.iter().position(|t| t.tiers3() == [0, 4, 0]).unwrap();
+        let weapons = family.tiers[tier].weapons.len();
+        assert!(weapons > 1 && !family.tiers[tier].abilities.is_empty());
+        let mut editor = ModEditor::load(&root, HashMap::new());
+        editor.sel = Some(Sel::Tower { family, tier });
+        editor.view = View::Entity;
+        editor.rebuild = true;
+        for (path, expected) in [
+            ("MainSectionContent/Choices/Choice1".to_owned(), 1),
+            (format!("Tabs/Tab{weapons}"), weapons),
+            ("Tabs/Tab0".to_owned(), 0),
+        ] {
+            editor.bind();
+            let mut tree = editor.node.take().unwrap();
+            let path = format!("{EDITS}/Tabs/{path}");
+            tree.find_mut(&path).unwrap().screen = Rect::new(10., 10., 40., 40.);
+            assert!(tree.rect(&path).is_some(), "inactive {path}");
+            editor.entity_click(&tree, vec2(20., 20.));
+            assert_eq!(editor.tab, expected);
+            editor.node = Some(tree);
+        }
     }
 
     #[test]

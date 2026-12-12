@@ -25,7 +25,7 @@ pub struct OverlayDef {
     pub assets: HashMap<String, String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct GameData {
     /// A co-op Custom match's rules (game/challenge.rs; set by the loader, not exported).
     #[serde(skip)]
@@ -132,7 +132,7 @@ pub struct ShopItem {
     pub modded: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Start {
     pub cash: f64,
     pub lives: f64,
@@ -464,7 +464,7 @@ pub struct FreeplayGroup {
     pub score: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct MapData {
     pub path: Vec<[f32; 2]>,
     /// The BaseArea's AreaType (from the SimRecorder map dump; land when absent).
@@ -677,7 +677,7 @@ pub struct AreaBuff {
     pub priority: i32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Terrain {
     pub min: [f32; 2],
     pub max: [f32; 2],
@@ -747,6 +747,9 @@ pub struct TowerTiers {
     /// Tier states a mod built (`generate_tiers`): the existing state each one is drawn as.
     #[serde(default)]
     pub look_like: HashMap<String,String>,
+    /// Source tier, source attack and destination attack. -1 is an ability display.
+    #[serde(default)]
+    pub attack_looks: HashMap<String, Vec<(String, i32, i32)>>,
     /// The Paragon: its TowerModel's tier data and its upgrade.
     #[serde(default)]
     pub paragon: Option<ParagonDef>,
@@ -1345,6 +1348,9 @@ pub struct Necro {
 
 #[derive(Deserialize, Clone)]
 pub struct Attack {
+    /// A generated attack with its own display receives its own animation events.
+    #[serde(default)]
+    pub independent_display: bool,
     /// RotateToTargetModel.useMainAttackRotation: paused with the main attack (P-ROTMAIN).
     #[serde(default)]
     pub rot_main: bool,
@@ -4353,6 +4359,9 @@ pub struct Cash {
 pub struct Bank {
     pub capacity: f32,
     pub interest: f32,
+    /// Mods can also trigger auto-collection during deposits and production.
+    #[serde(default)]
+    pub collect_on_full: bool,
     pub auto: bool,
     /// BankDepositsModel.depositPercent (Monkey Knowledge), if the bank takes deposits.
     #[serde(default)]

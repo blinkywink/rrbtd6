@@ -371,7 +371,7 @@ impl Worker {
 const MAX_LISTING: u64 = 4 * 1024 * 1024;
 const MAX_LISTED: usize = 20_000;
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Default)]
 pub struct Listed {
     pub id: String,
     pub name: String,

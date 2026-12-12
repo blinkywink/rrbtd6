@@ -328,8 +328,12 @@ const CODE_SPRITE:&str="mod-browser/EnterCodeIcon";
 const TABS:[(&str,&str,&str,ModFilter);3]=[("Manager","Mod Manager",MODS_BUTTON_SPRITE,ModFilter::Manager),
     ("Browse","Browse Mods","SearchIcon",ModFilter::Browse),("RustTD6","RustTD6 Mods","ShareAndroidIcon",ModFilter::RustTD6)];
 /// The online catalogue (mod_catalog.rs) and the gallery's place.
+#[path = "browser_favourites.rs"]
+mod favourites;
+
 #[derive(Default)]
 struct Extra{
+    favourites: favourites::Favourites,
     /// The gallery image shown (both tabs).
     gallery_at:usize,
     /// The catalogue: None until fetched (or while fetching), else its index or why not.
@@ -534,6 +538,7 @@ impl Browser {
         let mut browser=Self{root:root.to_owned(),catalog:Catalog::scan(&modding::directory(root)),selected:modding::enabled(root),overrides:modding::overrides(root),
             rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::Manager,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None,extra:Extra::default(),entry:0,
             carousel:crate::welcome_popup::Carousel::load(&root.join("ui/prefabs")),design:Vec::new()};
+        browser.extra.favourites=favourites::Favourites::load(root);
         browser.extra.imports_seen=crate::official_mods::finished();
         browser.extra.order=read_order(root);
         // The Mods page opens on 58.0's Mod Manager popup (its prefab, when setup exported it).
@@ -789,6 +794,7 @@ impl Browser {
             row.set_active("AllAssets",false);
             let usable=card.id.is_some()&&(card.error.is_none()||on);
             row.set_active(&format!("{b}/ActionButtons/ModEnabledToggle/InsertImage/Tick"),on);
+            row.set_text(&format!("{b}/ActionButtons/ModEnabledToggle/Text"),if on{"Enabled"}else{"Enable"});
             if let Some(t)=row.find_mut(&format!("{b}/ActionButtons/ModEnabledToggle")){if !usable{t.alpha=0.45;if let Some(img)=&mut t.img{img.gray=true;}}}
             for (name,allowed) in [("MoveUpButton",k>0&&self.rows[ids[k-1]].btd6==card.btd6),("MoveDownButton",k+1<ids.len()&&self.rows[ids[k+1]].btd6==card.btd6)]{
                 if let Some(n)=row.find_mut(&format!("{b}/ListOrderButtons/{name}")){n.button=allowed;if !allowed{n.alpha=0.4;}}
@@ -1023,7 +1029,10 @@ impl Browser {
     fn refresh_mod_page(&mut self,node:&mut Node){
         use crate::community_mods as cm;
         let p=format!("{BASE}/ContentBrowser/{MOD_PAGE}");
-        let picked=self.extra.cb_page_of.as_ref().and_then(|code|match &self.extra.listing{Some(Ok(l))=>l.find(code).cloned(),_=>None});
+        let picked=self.extra.cb_page_of.as_ref().and_then(|code|match &self.extra.listing{Some(Ok(l))=>l.find(code).cloned(),_=>None}).or_else(||{
+            let code=self.extra.cb_page_of.as_ref()?;
+            self.browser_list().into_iter().find(|m|&m.id==code)
+        });
         node.set_active(&p,picked.is_some());
         let Some(m)=picked else{return};
         let (preview,icon)=self.listed_icon(&m.id);
@@ -1121,6 +1130,21 @@ impl Browser {
     /// The challenges the Challenges tab lists: the sort's loaded rows matching every word of the
     /// search (name, map, code), or on Library the ones opened before (kept on this PC).
     fn chal_list(&self)->Vec<crate::community_index::Item>{
+        let mut rows=self.available_items();
+        if self.extra.cb_library {
+            let q=self.extra.cb_query.to_lowercase();
+            let fav=self.extra.favourites.items(self.extra.cb_maps);
+            rows.retain(|m|!fav.contains_key(&m.id));
+            rows.extend(fav.values().cloned());
+            rows.retain(|m|{
+                let hay=format!("{} {} {}",m.name,m.map,m.id).to_lowercase();
+                q.split_whitespace().all(|word|hay.contains(word))
+            });
+            rows.sort_by(|a,b|b.created.cmp(&a.created).then(a.name.cmp(&b.name)).then(a.id.cmp(&b.id)));
+        }
+        rows
+    }
+    fn available_items(&self)->Vec<crate::community_index::Item>{
         use crate::community_index as ci;
         if self.extra.cb_library&&self.extra.cb_maps{
             // (Maps downloaded here to play: custom_maps' folder.)
@@ -1246,7 +1270,7 @@ impl Browser {
             // shown (card_info.rs); until then the game's empty placeholders: no name, no pictures.)
             let maps_tab=self.extra.cb_maps;
             let info=crate::card_info::info(&self.root,&m.id,maps_tab);
-            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),info.creator.as_deref().unwrap_or(""));
+            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),info.creator.as_deref().unwrap_or(&m.id));
             for (part,path,fallback) in [("CreatorGroup/AvatarImg",&info.avatar,&info.avatar_sprite),("CreatorGroup/CustomBanner",&info.banner,&info.banner_sprite)]{
                 // (The downloaded picture once it is in; until then, or when NK has none, the game's own sprite.)
                 let down=path.as_ref().map(|p|crate::card_info::sprite_name(p));
@@ -1277,8 +1301,8 @@ impl Browser {
             let known=info.plays>0||(!maps_tab&&cached_known(&self.root,&m.id));
             card.set_active(&format!("{b}/SecondaryActions/WinPercTxt"),known);
             card.set_active(&format!("{b}/SecondaryActions/TrophyImgTgl"),known);
-            card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);card.set_active(&format!("{b}/SecondaryActions/FavouriteToggle/Background/Checkmark"),false);
-            card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&crate::community_mods::count(if maps_tab{info.upvotes}else{m.upvotes}));
+            card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);card.set_active(&format!("{b}/SecondaryActions/FavouriteToggle/Background/Checkmark"),self.extra.favourites.items(maps_tab).contains_key(&m.id));
+            card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&crate::community_mods::count(if maps_tab{info.upvotes.max(m.upvotes)}else{m.upvotes}));
             let loading=if maps_tab{self.extra.map_job.as_ref().is_some_and(|(c,_)|c==&m.id)}else{busy.as_deref()==Some(m.id.as_str())&&self.extra.chal_play};
             for (p,on) in [("ContinueBtn",false),("ReplayBtn",false),("PlayBtn",!loading),("LoadingIcon",loading)]{card.set_active(&format!("PlayButton/{p}"),on);}
             if let Some(n)=card.find_mut("PlayButton/LoadingIcon"){n.spin_rate=-270.0;}
@@ -1360,10 +1384,29 @@ impl Browser {
     /// The listed mods the Content Browser shows (Library: the ones added here), in its order.
     fn browser_list(&self)->Vec<crate::community_mods::Listed>{
         use crate::community_mods as cm;
-        let Some(Ok(l))=&self.extra.listing else{return Vec::new()};
-        let shown=cm::view(l,&self.extra.cb_query,self.extra.listing_sort);
-        if self.extra.cb_library{let added:HashSet<String>=cm::list(&self.root).into_iter().map(|d|d.code).collect();
-            shown.into_iter().filter(|m|added.contains(&m.id)).cloned().collect()}else{shown.into_iter().cloned().collect()}
+        let listing=self.extra.listing.as_ref().and_then(|r|r.as_ref().ok());
+        if !self.extra.cb_library {
+            return listing.map(|l|cm::view(l,&self.extra.cb_query,self.extra.listing_sort).into_iter().cloned().collect()).unwrap_or_default();
+        }
+        // Installed mods can be outside the currently loaded index or absent from it.
+        let mut by_code=self.extra.favourites.mods.clone();
+        for local in cm::list(&self.root) {
+            by_code.entry(local.code.clone()).or_insert_with(||cm::Listed {
+                id:local.code,name:local.name,game_version:local.game_version,..Default::default()
+            });
+        }
+        for (code,m) in &mut by_code {
+            if let Some(current)=listing.and_then(|l|l.find(code)){*m=current.clone();}
+        }
+        let local=cm::Listing{community_version:1,mods:by_code.into_values().collect(),listed:None,known:vec![],updated:None,total:None};
+        cm::view(&local,&self.extra.cb_query,self.extra.listing_sort).into_iter().cloned().collect()
+    }
+    fn save_heart(&mut self,node:&mut Node,result:std::io::Result<()>) {
+        if let Err(e)=result {
+            self.extra.favourites=favourites::Favourites::load(&self.root);
+            self.notice=Some(format!("Could not save favourite ({e})"));
+        }
+        self.refresh_browser(node);
     }
     fn refresh_browser(&mut self,node:&mut Node){
         use crate::community_mods as cm;
@@ -1425,9 +1468,9 @@ impl Browser {
             card.set_active(&format!("{b}/MapGroup/ModInfo/UpdateAvailablePip"),false);
             card.set_active(&format!("{b}/MapGroup/ModInfo/InstalledIcon"),added.contains(&m.id));
             // (The maker's name from the published listing; no avatars, banners or follows offline.)
-            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),&m.author);
+            card.set_text(&format!("{b}/CreatorGroup/AuthorNameTxt"),if m.author.is_empty(){&m.id}else{&m.author});
             for part in ["CreatorGroup/CustomBanner","CreatorGroup/AvatarImg","CreatorGroup/AvatarFrame"]{card.set_active(&format!("{b}/{part}"),false);}
-            card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);card.set_active(&format!("{b}/SecondaryActions/FavouriteToggle/Background/Checkmark"),false);
+            card.set_active(&format!("{b}/SecondaryActions/LikeToggle/Background/Checkmark"),false);card.set_active(&format!("{b}/SecondaryActions/FavouriteToggle/Background/Checkmark"),self.extra.favourites.mods.contains_key(&m.id));
             card.set_text(&format!("{b}/SecondaryActions/RatingTxt"),&cm::count(m.upvotes));
             cards.push(card);
         }
@@ -1437,6 +1480,7 @@ impl Browser {
         node.set_active(&format!("{vl}/ScrollArea/SearchingImg"),loading);
         let nothing=match &self.extra.listing{
             _ if self.extra.cb_library&&list.is_empty()=>Some("No mods added yet. Pick one in Content Browser, or type its code.".to_owned()),
+            _ if self.extra.cb_library=>None,
             Some(Err(e))=>Some(format!("The community list couldn't be loaded ({e}). A mod's code still adds it.")),
             Some(Ok(_)) if list.is_empty()&&!loading=>Some(if self.extra.cb_library{"No mods added yet. Pick one in Content Browser, or type its code.".to_owned()}else{"No data found.".to_owned()}),
             // (A page past what loaded, whose chunk failed.)
@@ -1492,6 +1536,11 @@ impl Browser {
             // (A card's Play starts it; the rest of the card opens its rules: ChallengePanel.)
             for (k,m) in self.chal_list().iter().enumerate().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE){
                 let card=format!("{vl}/ScrollArea/Viewport/GridLayoutGroup/Card{k}");
+                if hit(node,&format!("{card}/Background/SecondaryActions/FavouriteToggle")){
+                    let result=self.extra.favourites.toggle_item(&self.root,self.extra.cb_maps,m);
+                    self.save_heart(node,result);
+                    return true;
+                }
                 // (A map's card, anywhere, plays it: its details are the game's own map select.)
                 if self.extra.cb_maps{
                     if hit(node,&card){self.play_map(&m.id);self.refresh_browser(node);return true;}
@@ -1505,7 +1554,13 @@ impl Browser {
         }
         let list=self.browser_list();
         for (k,m) in list.iter().enumerate().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE){
-            if hit(node,&format!("{vl}/ScrollArea/Viewport/GridLayoutGroup/Card{k}")){
+            let card=format!("{vl}/ScrollArea/Viewport/GridLayoutGroup/Card{k}");
+            if hit(node,&format!("{card}/Background/SecondaryActions/FavouriteToggle")){
+                let result=self.extra.favourites.toggle_mod(&self.root,m);
+                self.save_heart(node,result);
+                return true;
+            }
+            if hit(node,&card){
                 // (The game's mod page over the browser: ModPanel.OnOpenClicked.)
                 if self.extra.mod_page{self.extra.cb_page_of=Some(m.id.clone());self.refresh_browser(node);return true;}
                 self.extra.cb=false;node.set_active(&format!("{BASE}/ContentBrowser"),false);
@@ -2954,7 +3009,7 @@ mod tests {
             n("CenterGroup",vec![vl]),n("FlavorDropdown",vec![t("Text")]),n("RefreshBtn",vec![]),
             n("Pagination",vec![n("PreviousPageBtn",vec![]),t("PageTxt"),n("NextPageBtn",vec![])]),n("ButtonsGroup",vec![n("CreateBtn",vec![])])])])])]);
         let card=n("ModTemplate",vec![n("Background",vec![t("ChalNameTxt"),n("MapGroup",vec![n("MapMask",vec![n("MapImg",vec![]),n("MapLoadingSpinner",vec![])]),
-            n("ModInfo",vec![n("InstalledIcon",vec![])])]),n("SecondaryActions",vec![t("RatingTxt")])])]);
+            n("ModInfo",vec![n("InstalledIcon",vec![])])]),n("SecondaryActions",vec![t("RatingTxt"),n("FavouriteToggle",vec![n("Background",vec![n("Checkmark",vec![])])])])])]);
         std::fs::write(root.join("ui/prefabs/ContentBrowserUI.json"),scene.to_string()).unwrap();
         std::fs::write(root.join("ui/prefabs/ContentBrowserModPanel.json"),card.to_string()).unwrap();
         let (mut browser,mut node)=fixture(Vec::new(),HashSet::new());
@@ -2975,6 +3030,19 @@ mod tests {
         let name=|node:&Node,k:usize|node.find(&format!("{grid}/Card{k}/Background/ChalNameTxt")).and_then(|n|n.txt.as_ref().map(|t|t.text.clone()));
         assert_eq!(name(&node,0).as_deref(),Some("Mod 0"));assert!(name(&node,8).is_none());
         assert_eq!(node.find(&format!("{cb}/Pagination/PageTxt")).unwrap().txt.as_ref().unwrap().text,"Page: 1 of 3");
+        // A heart is its own action and favourites survive offline paging.
+        let heart=format!("{grid}/Card0/Background/SecondaryActions/FavouriteToggle");
+        click(&mut browser,&mut node,&heart);
+        assert!(browser.extra.cb_page_of.is_none());
+        assert!(node.find(&format!("{heart}/Background/Checkmark")).unwrap().active);
+        let online=browser.extra.listing.take();
+        click(&mut browser,&mut node,&format!("{cb}/TopTabs/LibraryTab"));
+        assert_eq!(name(&node,0).as_deref(),Some("Mod 0"));
+        assert!(name(&node,1).is_none());
+        click(&mut browser,&mut node,&heart);
+        assert!(name(&node,0).is_none());
+        browser.extra.listing=online;
+        click(&mut browser,&mut node,&format!("{cb}/TopTabs/ContentBrowserTab"));
         click(&mut browser,&mut node,&format!("{cb}/Pagination/NextPageBtn"));
         assert_eq!(name(&node,8).as_deref(),Some("Mod 8"));
         // The sort dropdown steps to the next order; search narrows the list.
@@ -3036,8 +3104,8 @@ mod tests {
         assert!(browser.extra.cb_chal);
         let txt=|node:&Node,path:&str|node.find(path).and_then(|n|n.txt.as_ref().map(|t|t.text.clone()));
         assert_eq!(txt(&node,&format!("{grid}/Card0/Background/ChalNameTxt")).as_deref(),Some("Challenge 0"));
-        // (No creator name until Ninja Kiwi has answered for the card: the empty placeholder.)
-        assert_eq!(txt(&node,&format!("{grid}/Card0/Background/CreatorGroup/AuthorNameTxt")).as_deref(),Some(""));
+        // Use the playable code until the creator name arrives.
+        assert_eq!(txt(&node,&format!("{grid}/Card0/Background/CreatorGroup/AuthorNameTxt")).as_deref(),Some("CHALAAB"));
         assert_eq!(txt(&node,&format!("{grid}/Card0/Background/SecondaryActions/RatingTxt")).as_deref(),Some("100"));
         assert_eq!(node.find(&format!("{grid}/Card0/Background/MapGroup/MapMask/MapImg")).and_then(|n|n.img.as_ref()).and_then(|i|i.sprite.clone()).as_deref(),Some("MapSelectMonkeyMeadowButton"));
         assert!(!node.find(&format!("{cb}/ButtonsGroup")).unwrap().active);
@@ -3362,7 +3430,10 @@ mod tests {
         assert!(browser.pending_settings.is_none(),"15 is the highest");
         click(&mut browser,&mut node,&format!("{DETAILS}/max_tiers/Minus"));
         let saved=browser.pending_settings.take().unwrap();
-        assert_eq!(saved["ultimate-crosspathing"],json!({"max_tiers":14.0}));
+        assert_eq!(saved["ultimate-crosspathing"],json!({"max_tiers":14.0,"scrap_mode":0.0}));
+        click(&mut browser,&mut node,&format!("{DETAILS}/scrap_mode/Plus"));
+        let saved=browser.pending_settings.take().unwrap();
+        assert_eq!(saved["ultimate-crosspathing"]["scrap_mode"],json!(1.0));
         assert_eq!(manifest.resolved(&saved).unwrap().values["max_tiers"],14.0);
         // Typed: checked against the setting's range.
         browser.begin_edit(&mut node,"max_tiers");browser.edit_text(&mut node,"3",false,false);
@@ -3372,6 +3443,7 @@ mod tests {
         click(&mut browser,&mut node,&format!("{DETAILS}/Header/ResetSettings"));
         assert!(browser.pending_settings.take().unwrap().is_empty());
         assert_eq!(browser.rows[0].rules.values["max_tiers"],15.0);
+        assert_eq!(browser.rows[0].rules.values["scrap_mode"],0.0);
         assert!(browser.selected.is_empty(),"changing settings doesn't enable the mod");
     }
     #[test]

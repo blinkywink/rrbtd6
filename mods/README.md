@@ -70,7 +70,13 @@ Operations run in written order; enabled manifests compile in sorted ID order.
   Dynamic UI bindings can replace a load-time edit. No arbitrary UI code executes.
 - `upgrade_rules`: `{op,max_paths?,above_tier?,max_above?,max_total?,power_pro?,towers?}` changes
   which upgrade combinations towers may buy. See Upgrade rules and crosspaths below.
-- `generate_tiers`: `{op,towers?,max_total?,path_priority?,merge?,fixes?}` builds the upgrade states a
+- Local games with only tier generation and upgrade rule edits prepare the models once
+  and save them under `local_extracted/cache/mod-tiers`. The compressed files stay local.
+  Game data (including Monkey Knowledge), resolved edits in load order and compiler
+  changes select a new file. A missing or damaged file rebuilds automatically.
+  Matches in the same session reuse immutable tier models unless cosmetic swaps need
+  the full JSON. Other content edits and room packages use the regular compiler.
+- `generate_tiers`: `{op,towers?,max_total?,path_priority?,attack_displays?,merge?,fixes?}` builds the upgrade states a
   game doesn't have (such as `553`) by merging the states it does. See below.
 
 Inspect your local `local_extracted/game/game.json` and `ui/prefabs` for supported fields.
@@ -107,12 +113,21 @@ other's numbers are added on top.
 
 - `path_priority`: per tower ID, the order the three paths rank in, e.g. `{"BombShooter": [2,1,0],
   "default": [0,2,1]}` (`default` covers the rest; without it, `[0,2,1]`).
+- `attack_displays` optionally groups existing tiers by tower ID and shared attack visuals.
+  For example, `{"Example":[{"tiers":["030","031"],"first":0,"count":2}]}` gives each of
+  the first two slots a distinct identity shared across those tiers. The first tier supplies
+  the model and offset. Set `first` to -1 and `count` to 1 for an ability display.
+  If a display moves between tiers, `"source":["030",1]` aliases a single slot to that
+  tier and index. Attacks with different display identities stay separate. Their displays
+  follow the final attack order after fixes.
 - `merge` (all optional; defaults shown):
   - `keep: ["is_power_tower","is_power_pro"]` and `keep_containing: ["anim","offset","eject","rate"]`:
     number fields named, or whose names contain these, keep the left state's value.
   - `scale: ["rate"]` and `scale_containing: ["pierce","range"]`: these are scaled by the right
     state's change instead of added. An exact `scale` name wins over everything; then `keep`
     and `keep_containing`; then `scale_containing`. Names are matched in lower case.
+    Scaled weapon rates compound even if both changed to the same value. Tower and
+    attack ranges round to single precision before the next merge.
   - `list_keys: ["model_name","name","id","tag"]`: two objects are the same part when the first of
     these fields either has is equal in both. In a list, each of left's parts merges with the
     first same part of right's, and right's parts that match none of left's are added. Two parts
@@ -126,14 +141,17 @@ other's numbers are added on top.
     Other flags and strings take right's value only when left still has the ancestor's.
   - `shared_abilities: ["Super Monkey Beacon","Monkey Boost Pro"]`: abilities whose names both
     start with one of these are the same ability.
+  - `linked_emission_damage` (default false) keeps a radius-linked projectile's left emission when kinds differ and scales damage by the right shot count divided by the ancestor count, rounded to nearest even.
   - `left_state_fields: ["portrait","tsm_theme","set"]`: copied whole from the left state.
   - `new_attacks_reach_range: true`: with the merged range above the right state's, every attack
     (abilities' too) gets at least the merged range.
   - `attacks_reach_tower_range: true`: the state's own attacks get at least its range.
+- Generation includes tier tables under `power_towers`. A bank with `auto` and `collect_on_full` enabled collects on deposits and production as well as at round end.
 - `fixes`: changes made to the new states once every state is made (as the BTD6 mod runs its
   post-merge fixes when the made towers load, so states are merged from unfixed parents), as
-  `{towers?, when?, below?, actions}`. `when: [0,4,0]` applies it only to states with at least
-  those tiers and `below: [6,3,6]` only to those under them (a middle path below 3). A fixed state
+  `{towers?, when?, below?, if_zero?, actions}`. `when: [0,4,0]` applies it only to states with at least
+  those tiers and `below: [6,3,6]` only to those under them (a middle path below 3). An optional numeric
+  `if_zero` (including a resolved setting) runs the fix only at zero. A fixed state
   the game can't read stays unfixed. Each action names `do` and paths like
   `/attacks/0/weapons/0/projectile`: `*` is every part of a list, a number one part, `**` the value
   and every object inside it, `[name=Bomb Blitz]` the parts (after `**`, the objects) with that
@@ -153,7 +171,14 @@ other's numbers are added on top.
     `where` value is `equals`, they are taken out and the first is put back at the end.
   - `{"do":"remove","path"}` takes out what the last part picks (a field, list parts).
   - `{"do":"set_max","path"}` sets every number at the path to the largest of them.
-  - `{"do":"scale","path","by"}` multiplies every number at the path.
+  - `{"do":"scale","path","by"}` multiplies every number at the path. Optional
+    `"indices":[4,5]` selects the fifth and sixth matches across the whole path.
+    Use array wildcards such as `/attacks/*/weapons/*/rate` for stable ordering.
+  - `rebase_attack` replaces a named `source` attack with its `target` variant from
+    `base_path` (0-2). It replays vanilla crosspaths through `cross_limit`, then applies
+    higher-tier weapon changes for matching names and updates attack filters.
+    `copy_changed` optionally propagates a changed weapon field at a selector.
+    If the variant first appears later, its firing geometry is used with the source weapon.
   - `{"do":"gather","from":[...],"to"}` sets each value at `to` to a list of the first value at
     each `from` path.
 

@@ -4967,11 +4967,25 @@ def build_json(root, decoded, name):
         os.remove(path)
 
 
+def decoded_path(path):
+    """Setup packs decoded files after extraction. Prefer any newer loose export."""
+    return path if os.path.isfile(path) or not os.path.isfile(path + ".zst") else path + ".zst"
+
+
+def open_decoded(path, mode="rt"):
+    path = decoded_path(path)
+    opener = open
+    if path.endswith(".zst"):
+        import zstandard
+        opener = zstandard.open
+    return opener(path, mode, encoding=None if "b" in mode else "utf-8")
+
+
 def data_key(root):
     """Changes when the decoded model, the guid table or this importer changes."""
     h = hashlib.sha256()
     for p in ("decoded/named/objects.jsonl", "decoded/values.json", "game_model/sim_guids.bytes"):
-        st = os.stat(os.path.join(root, p))
+        st = os.stat(decoded_path(os.path.join(root, p)) if p.startswith("decoded/") else os.path.join(root, p))
         h.update(f"{p}:{st.st_size}:{int(st.st_mtime)};".encode())
     with open(os.path.abspath(__file__), "rb") as f:
         h.update(f.read())
@@ -5032,11 +5046,11 @@ class Importer:
         if self._model is None:
             dec = os.path.join(self.root, "decoded")
             objs = {}
-            with open(os.path.join(dec, "named", "objects.jsonl"), encoding="utf-8") as f:
+            with open_decoded(os.path.join(dec, "named", "objects.jsonl")) as f:
                 for line in f:
                     r = json.loads(line)
                     objs[r["i"]] = r
-            with open(os.path.join(dec, "values.json"), encoding="utf-8") as f:
+            with open_decoded(os.path.join(dec, "values.json")) as f:
                 values = {int(k): v for k, v in json.load(f).items()}
             # The dumps setup wrote beside this data (<install>/research/dumps), else the repo's.
             dumps = ensure_dumps(os.path.dirname(os.path.abspath(self.root)))
@@ -5153,7 +5167,9 @@ class Importer:
                 with open(os.path.join(tmp, "values.json"), "w", encoding="utf-8") as f:
                     json.dump(model.values, f)
             else:
-                shutil.copyfile(os.path.join(self.root, "decoded", "values.json"), os.path.join(tmp, "values.json"))
+                with open_decoded(os.path.join(self.root, "decoded", "values.json"), "rb") as src:
+                    with open(os.path.join(tmp, "values.json"), "wb") as dst:
+                        shutil.copyfileobj(src, dst)
             old = os.environ.get("RRBTD6_EXTRA_TOWERS")  # build_game_data exports a family mod's copies too
             os.environ["RRBTD6_EXTRA_TOWERS"] = ",".join(b for b, _ in model.family_bases.values())
             old_heroes = os.environ.get("RRBTD6_EXTRA_HEROES")  # ...and which of them copy a hero

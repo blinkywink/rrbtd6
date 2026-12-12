@@ -66,7 +66,7 @@ impl Kind {
 }
 
 /// One listed mod or challenge (the indexer's minimal record).
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq)]
 pub struct Item {
     pub id: String,
     pub name: String,

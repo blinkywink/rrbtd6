@@ -82,7 +82,11 @@ fn preview_file(dir: &Path, code: &str) -> PathBuf { image_file(dir, &format!("m
 /// driver, not allowed to hold up the rest).
 fn needs(dir: &Path, code: &str, maps: bool) -> Vec<Need> {
     let Some((body, _)) = cached(&kept_dir(dir, maps), code) else {
-        return vec![if maps { Need::MapBody(code.to_owned()) } else { Need::Challenge(code.to_owned()) }];
+        if !maps { return vec![Need::Challenge(code.to_owned())]; }
+        let mut out = Vec::new();
+        if !preview_file(dir, code).exists() { out.push(Need::MapPreview(code.to_owned())); }
+        out.push(Need::MapBody(code.to_owned()));
+        return out;
     };
     let mut out = Vec::new();
     if !maps && body["map"].as_str() == Some(crate::custom_maps::EDITOR_MAP) && !body["_custom_map"].is_string() && !body["_custom_map_error"].is_string() {
@@ -115,7 +119,10 @@ fn next_need(dir: &Path, code: &str, maps: bool) -> Option<Need> { needs(dir, co
 /// What the cards can show now, from what is kept.
 pub fn info(root: &Path, code: &str, maps: bool) -> Info {
     let dir = challenge_folder(root);
-    let Some((body, _)) = cached(&kept_dir(&dir, maps), code) else { return Info::default() };
+    let Some((body, _)) = cached(&kept_dir(&dir, maps), code) else {
+        let map_image = maps.then(|| preview_file(&dir, code)).filter(|p| p.exists());
+        return Info { map_image, ..Info::default() };
+    };
     let n = |k: &str| body[k].as_u64().unwrap_or(0);
     let mut out = Info { plays: n("plays"), wins: n("wins"), upvotes: n("upvotes"), ..Info::default() };
     if maps { out.map_image = Some(preview_file(&dir, code)).filter(|p| p.exists()); }
@@ -165,10 +172,9 @@ impl Cards {
         }
         if cfg!(test) || self.busy || blocked || self.last.is_some_and(|t| t.elapsed() < GAP) { return landed; }
         let dir = challenge_folder(root);
-        // Every shown card's challenge answer first (the creator's id, the win rate), then the
-        // creators, then the pictures: a page fills in quickly, name and rate before the faces.
+        // Map previews need only the code. Keep them independent of metadata failures.
         let needs: Vec<Need> = codes.iter().flat_map(|c| needs(&dir, c, maps)).collect();
-        let rank = |n: &Need| match n { Need::Challenge(_) | Need::MapBody(_) => 0, Need::MapPreview(_) => 1, Need::User(_) => 2, Need::Image(_) => 3 };
+        let rank = |n: &Need| match n { Need::Challenge(_) | Need::MapPreview(_) => 0, Need::MapBody(_) => 1, Need::User(_) => 2, Need::Image(_) => 3 };
         let mut pick: Option<(String, Need)> = None;
         for need in needs {
             let key = match &need { Need::Challenge(c) => format!("c:{c}"), Need::User(u) => format!("u:{u}"), Need::Image(i) => format!("i:{i}"), Need::MapBody(c) => format!("m:{c}"), Need::MapPreview(c) => format!("p:{c}") };
@@ -265,9 +271,17 @@ mod tests {
     use super::*;
     #[test]
     fn needs_come_in_order_and_info_reads_what_is_kept() {
-        let dir = std::env::temp_dir().join(format!("rusttd6-cardinfo-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rusttd6-cardinfo-{}", std::process::id())).join("extract");
+        let dir = challenge_folder(&root);
+        assert!(dir.starts_with(root.parent().unwrap()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("users")).unwrap();
+        assert!(matches!(needs(&dir, "ABCDEFG", true).as_slice(), [Need::MapPreview(_), Need::MapBody(_)]));
+        let preview = preview_file(&dir, "ABCDEFG");
+        std::fs::create_dir_all(preview.parent().unwrap()).unwrap();
+        std::fs::write(&preview, b"cached").unwrap();
+        assert_eq!(info(&root, "ABCDEFG", true).map_image, Some(preview));
+        assert!(matches!(next_need(&dir, "ABCDEFG", true), Some(Need::MapBody(_))));
         assert!(matches!(next_need(&dir, "ABCDEFG", false), Some(Need::Challenge(_))));
         let id = "9fee1789d697f0ac4c178b1e0d73b774cb041eef9842dc3c";
         let body = serde_json::json!({"map": "Cubism", "creator": format!("{NK_USER}{id}"), "plays": 8, "wins": 3});
