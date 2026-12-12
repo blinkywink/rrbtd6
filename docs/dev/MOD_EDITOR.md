@@ -1,5 +1,14 @@
 # RustTD6's Mod Editor
 
+Windows checks (2026-12-11). The manifest's change tiles open the edited target.
+Tower upgrades use icons where available. Weapons and Abilities group their own
+selectors and expose boolean parameters. Check a multi-weapon tower by changing
+one weapon, switching tabs, reopening that weapon and resetting only its value.
+The importer reads compressed decoded tables. A draft with no changes stays
+editable but cannot be enabled. The content browser stores local favourites in
+`community_favourites.json`. Hearts do not update a Ninja Kiwi account.
+
+
 BTD6 58.0's Creator Hub has a Mod Editor (docs/dev/OFFICIAL_MODS.md has its file format and how
 RustTD6 imports what it saves). RustTD6 has the same editor, built from the game's own screens, so
 a player can make a mod inside RustTD6: Mods page > **Create Mod**, or **Edit Mod** on a mod made

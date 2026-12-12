@@ -115,8 +115,8 @@ places the clone is meant to differ, by the owner's request.
   the BTD6 mod import reads, so a mod lists, switches on and goes to co-op as any other. Phase 1
   differs from the game's editor: towers, bloons, Powers and Monkey Knowledge only (no round sets,
   quests or Advanced editor); bloons, Powers and Knowledge use the tower view's layout (portrait
-  and parameters) rather than their own views; a tab per weapon and ability instead of the
-  Weapons / Abilities tabs with a weapon list, no sub-tower or support tabs; the value editor has
+  and parameters) rather than their own views; Weapons and Abilities have selectable lists
+  but no sub-tower or support tabs; the value editor has
   Set / Add / Mul and Cascade All / Direct / Isolate but no linked-changes inspector, cascade
   filter, clamps or priority; Effects offer the ready-made seeds of each weapon's projectile,
   weapon and emission (no display, knowledge-link, added weapon / attack seeds); no Icon Studio
@@ -862,5 +862,5 @@ claimed from the single final capture (concurrent asset work affects timings).
   display references does not verify animation timing, attachment transforms, target
   providers, display text or exact carrier angles. The upstream cannon fix itself
   leaves carrier attack angles as a TODO. There is no Elite Sniper target supplier
-  to remove. The optional alternate scrap-mode switch is unavailable. See
+  to remove. Scrap Mode now selects holding (0) or collection (1). See
   `docs/dev/TO_TEST.md` for the scope of the model comparison and in-game checks.
