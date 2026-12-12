@@ -5,9 +5,42 @@ two mirrored wavy tracks (track 0 the top lane, track 1 the bottom one, both run
 10 units wide, with an unplaceable stone strip between them. Each player's side is the one nearer
 their lane. Nothing in the map comes from the game.
 
+## The match
+
+Each player defends one lane and attacks the other. Both start with 100 lives of their own; the first
+to run out loses, and if both run out in the same second the one with more lives left wins (level: no
+one does). Round buttons are off: the mod runs the match itself.
+
+- **Waves.** Every 20 seconds the same wave goes down both lanes, and the panel names the next one and
+  counts down to it. There are 16 set waves (one camo, one regrow), then Ceramic and MOAB waves that
+  keep growing.
+- **Income.** Every 6 seconds each player is paid their income, which starts at $60.
+- **Sends.** A button sends bloons down the other player's lane for a price and raises the sender's
+  income for the rest of the match (the MOAB send raises nothing). Sends unlock as waves pass:
+
+  | Send | Price | Income | From |
+  |---|---|---|---|
+  | 8 Red | $25 | +$1 | start |
+  | 6 Blue | $40 | +$2 | start |
+  | 6 Green | $60 | +$3 | wave 1 |
+  | 6 Yellow | $100 | +$5 | wave 2 |
+  | 6 Pink | $150 | +$7 | wave 3 |
+  | 4 Lead | $220 | +$8 | wave 5 |
+  | 5 Rainbow | $450 | +$12 | wave 7 |
+  | 4 Ceramic | $900 | +$15 | wave 9 |
+  | 1 MOAB | $1500 | none | wave 11 |
+
+- **Sides.** A tower can only go on its owner's side of the map, and only fires at its owner's lane.
+
+The numbers are first guesses: nobody has played a real match with them yet.
+
 ## Build
 
-    RTD6_WASM_TOOLCHAIN=<dir with rustup/ and cargo/> sh tools/mod_examples/build_all.sh versus-lanes
+    sh tools/mod_examples/build_all.sh versus-lanes
+    powershell -ExecutionPolicy Bypass -File tools\mod_examples\build_all.ps1 versus-lanes    (Windows)
+
+(needs `rustup target add wasm32-unknown-unknown`; `RTD6_WASM_TOOLCHAIN=<dir with rustup/ and cargo/>`
+picks another toolchain.)
 
 `map/make_map.py` (Python standard library only, deterministic) writes `map/twin-lanes.json` (the map's
 `data`) and `assets/twin-lanes/` (`meta.json`, `verts.bin`, `idx.bin`: one ground quad;
@@ -28,5 +61,8 @@ Enable "Versus Lanes" on the Mods screen, open a private co-op room and pick **T
 list (under Beginner), then start with a second player. For a quick local room:
 `RRBTD6_COOP_HOST=1 RRBTD6_COOP_MODS=versus-lanes RRBTD6_COOP_MAP=versus-lanes-twin-lanes` before launching.
 
-Verified by host tests only (`cargo test --bin btd6-game -- twin_lanes`: the map is in the catalogue, its
-placement and a whole match on it). Nobody has seen the map rendered in a window yet.
+Verified by host tests only. `cargo test --bin btd6-game -- stand_in` plays whole matches with both
+versions of the script on made-up bloons (no game data needed: the rules, the panel's lines, locked
+sends, late waves, a tie); `-- twin_lanes` and `-- mod_versus_lanes` do the same on the real game data
+(the map is in the catalogue, its placement, a whole match). Nobody has seen the match or the map in a
+window yet: the panel's layout, the popup and the ground picture are unchecked by eye.

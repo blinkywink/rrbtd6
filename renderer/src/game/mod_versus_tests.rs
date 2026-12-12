@@ -690,10 +690,11 @@ fn lane_spot(g: &Game, path: usize, reach: f32) -> [f32; 2] {
 /// native rounds held, placing only on your side, sends onto the other lane, faked lives and
 /// `end_match` for the player whose lives run out; the peers agree throughout.
 fn versus_lanes(script: Definition) {
-    versus_lanes_on(script, infernal);
+    versus_lanes_on(script, infernal, true);
 }
-/// `arena(scripts)`: a two-player game on the map under test with those scripts.
-fn versus_lanes_on(script: Definition, arena: impl Fn(Vec<Definition>) -> (Game, Replica)) {
+/// `arena(scripts)`: a two-player game on the map under test with those scripts. `real`: the
+/// game's own towers are there (the stand-in data's dart has no attack).
+fn versus_lanes_on(script: Definition, arena: impl Fn(Vec<Definition>) -> (Game, Replica), real: bool) {
     let make = || arena(vec![script.clone()]);
     let ((mut ga, mut ra), (mut gb, mut rb)) = (make(), make());
     let mut f = Frames::new();
@@ -718,10 +719,16 @@ fn versus_lanes_on(script: Definition, arena: impl Fn(Vec<Definition>) -> (Game,
         "rounds held; player 0 places on their own side only");
     assert!(!ga.round_active);
     let before = wallets(&ga);
-    assert_eq!(run(&mut ga, &mut gb, vec![(0, send("send_pink")), (0, send("send_pink")), (0, send("send_pink")), (0, send("send_pink")), (1, send("send_red"))]),
-        vec![true; 5]);
-    assert_eq!(wallets(&ga)[0], before[0] - 600.0);
-    assert_eq!(wallets(&ga)[1], before[1] - 25.0);
+    // Pinks are locked until three waves have gone (the press is accepted and does nothing);
+    // 13 sends of 8 Reds are more than player 1's 100 lives.
+    let mut sends = vec![(0, send("send_pink"))];
+    sends.extend((0..13).map(|_| (0, send("send_red"))));
+    sends.push((1, send("send_blue")));
+    assert_eq!(run(&mut ga, &mut gb, sends), vec![true; 15]);
+    assert_eq!(wallets(&ga)[0], before[0] - 13.0 * 25.0);
+    assert_eq!(wallets(&ga)[1], before[1] - 40.0);
+    assert!(ga.mod_runtime.popup_for(0).is_some_and(|p| p.1.contains("Top lane")) && ga.mod_runtime.popup_for(1).is_some_and(|p| p.1.contains("Bottom lane")),
+        "each player is told their lane");
     let mut on_track = [false; 2];
     for _ in 0..6000 {
         run(&mut ga, &mut gb, vec![]);
@@ -731,7 +738,7 @@ fn versus_lanes_on(script: Definition, arena: impl Fn(Vec<Definition>) -> (Game,
     assert_eq!(ga.match_result, Some(0b01), "player 1's lives ran out: {}", state(&ga, &script.id));
     assert_eq!(ga.lives, lives, "the shared lives aren't used (before_leak cancels)");
     assert!(on_track[0] && on_track[1]);
-    assert!(ga.towers.iter().any(|t| t.pops > 0), "player 0's dart pops on its lane (no round running)");
+    if real { assert!(ga.towers.iter().any(|t| t.pops > 0), "player 0's dart pops on its lane (no round running)"); }
     assert_eq!(ra.digest(&ga), rb.digest(&gb));
 }
 #[test]
@@ -842,5 +849,154 @@ fn twin_lanes_plays_the_versus_match() {
     let script = twin_data(&root, true).mod_scripts.remove(0);
     assert_eq!(script.id, "versus-lanes:lanes");
     assert!(!script.bytes.is_empty(), "the module loaded from the mods folder");
-    versus_lanes_on(script, |scripts| two_players(twin_data(&root, false), scripts));
+    versus_lanes_on(script, |scripts| two_players(twin_data(&root, false), scripts), true);
+}
+
+// ---- The example without the game's data: made-up bloons and a dart on Twin Lanes ----
+
+/// Stand-in game data (nothing from the game): the bloons the example spawns, each popping into
+/// the next, a Dart Monkey that can be placed and does nothing, and the Twin Lanes map.
+fn stand_in() -> crate::data::GameData { stand_in_leaking(1.0) }
+/// `leak`: each bloon's leak damage is its rank times this (0: no one ever loses a life).
+fn stand_in_leaking(leak: f32) -> crate::data::GameData {
+    let chain = ["Red", "Blue", "Green", "Yellow", "Pink", "Black", "White", "Zebra", "Lead", "Rainbow", "Ceramic", "Moab"];
+    let mut bloons = serde_json::Map::new();
+    for (i, name) in chain.iter().enumerate() {
+        let children: Vec<&str> = if i == 0 { vec![] } else { vec![chain[i - 1]] };
+        let def = serde_json::json!({"speed": 25.0, "maxHealth": 1, "radius": 4.0, "leakDamage": (i + 1) as f32 * leak, "children": children});
+        for suffix in ["", "Camo", "Regrow"] { bloons.insert(format!("{name}{suffix}"), def.clone()); }
+    }
+    let map: serde_json::Value = serde_json::from_str(include_str!("../../../tools/mod_examples/versus-lanes/map/twin-lanes.json")).unwrap();
+    let d = serde_json::json!({"start": {"cash": 650.0, "lives": 150.0}, "bloons": bloons,
+        "towers": {"DartMonkey": {"cost": 200.0, "range": 32.0, "radius": 6.0, "icon": ""}},
+        "shop": [{"id": "DartMonkey", "cost": 200.0, "set": 1, "hero": false, "icon": null}],
+        "rounds": [[{"bloon": "Red", "count": 1, "start": 0.0, "duration": 0.0}]], "map": map});
+    let mut d: crate::data::GameData = serde_json::from_value(d).unwrap();
+    d.mode = String::new();
+    d
+}
+fn stand_in_pair(scripts: Vec<Definition>) -> (Game, Replica) { two_players(stand_in(), scripts) }
+fn lanes_rhai() -> Definition {
+    Definition { id: "versus-lanes:lanes".into(), tick_interval: 60, ..rhai(include_str!("../../../tools/mod_examples/versus-lanes/lanes.rhai")) }
+}
+/// The built Wasm twin (`tools/mod_examples/build_all` versus-lanes first).
+fn lanes_wasm() -> Definition {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/versus-lanes/out/assets/scripts/lanes.wasm");
+    let module = std::fs::read(file).expect("build tools/mod_examples/versus-lanes first (tools/mod_examples/build_all versus-lanes)");
+    Definition { present: Default::default(), api: 2, id: "versus-lanes:lanes".into(), source: String::new(), tick_interval: 60, module: String::new(),
+        digest: String::new(), bytes: std::sync::Arc::new(module) }
+}
+/// The same match as with the game's data (panels, own-side placing, sends, faked lives,
+/// `end_match`), on the stand-in data, so it runs where the game's data isn't.
+#[test]
+fn versus_lanes_match_on_stand_in_data_rhai() { versus_lanes_on(lanes_rhai(), stand_in_pair, false); }
+#[test]
+fn versus_lanes_match_on_stand_in_data_wasm() { versus_lanes_on(lanes_wasm(), stand_in_pair, false); }
+
+/// What a player's panel says (every text in its tree).
+fn panel_text(g: &Game, player: u8) -> String {
+    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(m) => { if let Some(t) = m.get("m_text").and_then(|t| t.as_str()) { out.push(t.to_owned()); } m.values().for_each(|c| walk(c, out)); }
+            serde_json::Value::Array(a) => a.iter().for_each(|c| walk(c, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(&g.mod_runtime.widgets.iter().find(|w| w.widget.player == Some(player)).expect("a panel").widget.tree, &mut out);
+    out.join(" | ")
+}
+/// A longer match on the stand-in data: the panel's lines, the note after a refused placement,
+/// sends unlocking with the waves, income raised by a send, and the end. Returns what the two
+/// twins must agree on: the wallets and lives along the way and how it ended.
+fn versus_lanes_rules(script: Definition) -> Vec<String> {
+    let (mut g, mut r) = stand_in_pair(vec![script.clone()]);
+    let mut f = Frames::new();
+    let mut log = Vec::new();
+    let send = |e: &str| Action::ModEvent { owner: script.id.clone(), event: e.into() };
+    let frames = std::cell::Cell::new(0u64);
+    let mut run = |g: &mut Game, acts: Vec<(u8, Action)>| { frames.set(frames.get() + 1); r.apply(g, &f.of(acts)).unwrap() };
+    // One second in (ten frames): the panel.
+    for _ in 0..10 { run(&mut g, vec![]); }
+    let (top, bottom) = (panel_text(&g, 0), panel_text(&g, 1));
+    for part in ["Top lane   Lives 100   Foe 100", "Income $60 every 6 s", "Wave 1 in 19 s: 12 Red", "8 Red $25 +$1", "Pink after wave 3", "MOAB after wave 11", "Sending bloons raises your income"] {
+        assert!(top.contains(part), "{part} in {top}");
+    }
+    assert!(bottom.contains("Bottom lane   Lives 100   Foe 100"), "{bottom}");
+    // A placement on the other side is refused and the panel says why, for a few seconds.
+    let theirs = lane_spot(&g, 1, 30.0);
+    assert_eq!(run(&mut g, vec![(0, Action::Place { kind: "DartMonkey".into(), at: theirs })]), vec![false]);
+    for _ in 0..10 { run(&mut g, vec![]); }
+    assert!(panel_text(&g, 0).contains("Build on your own side") && !panel_text(&g, 1).contains("Build on your own side"));
+    for _ in 0..50 { run(&mut g, vec![]); }
+    assert!(panel_text(&g, 0).contains("Sending bloons raises your income"), "the note goes away");
+    // Income: $60 each at 6 s (the wallets start with half the 4000 each).
+    log.push(format!("{:?}", wallets(&g)));
+    assert_eq!(wallets(&g), [2060.0, 2060.0, 0.0, 0.0]);
+    // Locked until three waves have gone (60 s): the press does nothing.
+    let before = wallets(&g);
+    assert_eq!(run(&mut g, vec![(0, send("send_pink")), (1, send("send_moab"))]), vec![true, true]);
+    assert_eq!(wallets(&g), before);
+    while g.mod_runtime.widgets.is_empty() || !panel_text(&g, 0).contains("Wave 4 in 19 s: 12 Yellow") { run(&mut g, vec![]); assert!(frames.get() < 4000, "{}", panel_text(&g, 0)); }
+    let open = panel_text(&g, 0);
+    assert!(open.contains("6 Pink $150 +$7") && open.contains("Lead after wave 5"), "{open}");
+    let before = wallets(&g);
+    assert_eq!(run(&mut g, vec![(0, send("send_pink"))]), vec![true]);
+    assert_eq!(wallets(&g)[0], before[0] - 150.0);
+    assert!(panel_text(&g, 0).contains("Income $67 every 6 s") && panel_text(&g, 1).contains("Income $60 every 6 s"));
+    log.push(format!("{:?}", wallets(&g)));
+    // No one defends: the waves leak on both lanes, the Pinks only on player 1's, who loses.
+    while g.match_result.is_none() { run(&mut g, vec![]); assert!(frames.get() < 8000, "{}", state(&g, &script.id)); }
+    assert_eq!(g.match_result, Some(0b01));
+    assert_eq!(g.lives, 150.0, "the shared lives aren't used");
+    let end = panel_text(&g, 1);
+    assert!(end.contains("Bottom lane   Lives 0   Foe"), "a lost player's lives show as 0: {end}");
+    log.push(format!("{} {:?} {end}", frames.get(), wallets(&g)));
+    log
+}
+#[test]
+fn versus_lanes_rules_on_stand_in_data() {
+    let (rhai, wasm) = (versus_lanes_rules(lanes_rhai()), versus_lanes_rules(lanes_wasm()));
+    assert_eq!(rhai, wasm, "the twins play the same match");
+}
+/// Everyone out in the same second: the most lives left wins; level, no one does.
+#[test]
+fn versus_lanes_waves_and_a_tie_on_stand_in_data() {
+    for script in [lanes_rhai(), lanes_wasm()] {
+        let (mut g, mut r) = stand_in_pair(vec![script.clone()]);
+        let mut f = Frames::new();
+        while g.match_result.is_none() { r.apply(&mut g, &f.of(vec![])).unwrap(); assert!(f.n < 8000, "{}", state(&g, &script.id)); }
+        assert_eq!(g.match_result, Some(0), "no one defends, no one sends: a draw");
+    }
+}
+
+/// With harmless bloons the match goes on: every wave of the list and past it (the regrow and
+/// camo waves spawn, the endless ones grow), every send unlocks, a MOAB send goes through, and
+/// neither twin is stopped for its budget on the way.
+#[test]
+fn versus_lanes_late_waves_on_stand_in_data() {
+    let play = |script: Definition| {
+        let (mut g, mut r) = two_players(stand_in_leaking(0.0), vec![script.clone()]);
+        let mut f = Frames::new();
+        let mut waves: Vec<String> = Vec::new();
+        let (mut camo, mut regrow) = (false, false);
+        for _ in 0..4050 {
+            r.apply(&mut g, &f.of(vec![])).unwrap();
+            let line = panel_text(&g, 0).split(" | ").nth(2).unwrap().split(": ").nth(1).unwrap().to_owned();
+            if waves.last() != Some(&line) { waves.push(line); }
+            camo |= g.bloons.iter().any(|b| b.kind == g.by_name["PinkCamo"]);
+            regrow |= g.bloons.iter().any(|b| b.kind == g.by_name["RainbowRegrow"]);
+        }
+        assert!(camo && regrow, "the camo and regrow waves spawned their variants");
+        assert_eq!(waves[11..20], ["1 MOAB", "16 Regrow Rainbow", "10 Camo Pink", "14 Ceramic", "2 MOAB", "16 Ceramic", "3 MOAB", "20 Ceramic", "4 MOAB"]);
+        let panel = panel_text(&g, 0);
+        assert!(panel.contains("Wave 21 in") && panel.contains("1 MOAB $1500") && !panel.contains("after wave"), "{panel}");
+        let before = wallets(&g);
+        assert_eq!(r.apply(&mut g, &f.of(vec![(1, Action::ModEvent { owner: script.id.clone(), event: "send_moab".into() })])).unwrap(), vec![true]);
+        assert_eq!(wallets(&g)[1], before[1] - 1500.0);
+        assert!(g.bloons.iter().any(|b| b.kind == g.by_name["Moab"] && b.path == 0), "player 1's MOAB is on player 0's lane");
+        assert!(g.match_result.is_none());
+        (waves, wallets(&g))
+    };
+    assert_eq!(play(lanes_rhai()), play(lanes_wasm()));
 }

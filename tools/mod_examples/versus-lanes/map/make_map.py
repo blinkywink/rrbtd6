@@ -107,21 +107,54 @@ EDGE = (92, 70, 48)
 STONE, STONE_LINE = (150, 154, 160), (110, 114, 122)
 
 
+CHEVRON = (188, 158, 104)
+GATE_IN, GATE_OUT = (92, 170, 96), (196, 84, 72)
+BUSH, BUSH_DARK, BLOOM = (58, 112, 54), (44, 90, 44), (236, 222, 150)
+
+
 def pixel(x, y):
     """The colour at sim point (x, y) (mirror-symmetric in y)."""
     ay = abs(y)
-    g = mix(GRASS, GRASS_DARK, cell_noise(int(x // 5), int(ay // 5)) * 0.8)
-    # (darker grass beside the causeway)
+    # Grass: mown bands along the lanes, fine speckle, darker toward the causeway and the map's edge.
+    band = 0.5 + 0.5 * math.sin((x + ay * 0.6) * math.pi / 18)
+    g = mix(GRASS, GRASS_DARK, 0.25 + 0.5 * smooth(0.35, 0.65, band))
+    g = mix(g, GRASS_DARK, (cell_noise(int(x * 1.5), int(ay * 1.5)) - 0.5) * 0.35)
     g = mix(g, (70, 120, 60), smooth(STRIP_HALF + 9, STRIP_HALF, ay) * 0.35)
-    # The track: distance to the lane's curve, along the normal.
+    # Distance to the lane's curve, along the normal.
     d = abs(ay - lane_y(x)) / math.sqrt(1 + lane_slope(x) ** 2)
+    # Bushes and small blooms on a jittered grid, kept clear of the lane and the causeway.
+    cx, cy = int(x // 22), int(ay // 22)
+    if cell_noise(cx, cy + 31) < 0.42:
+        bx = cx * 22 + 5 + cell_noise(cx + 11, cy) * 12
+        by = cy * 22 + 5 + cell_noise(cx, cy + 17) * 12
+        clear = abs(by - lane_y(bx)) > TRACK_HALF + 7 and by > STRIP_HALF + 7 and by < HALF_Y - 4 and abs(bx) < HALF_X - 4
+        if clear:
+            r = math.hypot(x - bx, ay - by)
+            if cell_noise(cx + 5, cy + 3) < 0.6:
+                size = 2.2 + cell_noise(cx, cy) * 1.6
+                g = mix(g, (60, 104, 54), smooth(size + 1.6, size, math.hypot(x - bx - 0.8, ay - by + 0.8)) * 0.45)   # its shadow
+                g = mix(g, mix(BUSH_DARK, BUSH, smooth(size, 0.0, r)), smooth(size, size - 0.7, r))
+            else:
+                g = mix(g, BLOOM, smooth(1.1, 0.5, r))
     sand = mix(SAND, SAND_DARK, cell_noise(int(x // 3), int(ay // 3)) * 0.7)
+    sand = mix(sand, SAND_DARK, smooth(TRACK_HALF - 2.6, TRACK_HALF - 0.8, d) * 0.5)   # worn toward its edges
+    # Chevrons along the lane, pointing the way the bloons travel (left to right).
+    along = (x + abs(ay - lane_y(x)) * 0.9) % 20
+    sand = mix(sand, CHEVRON, (1.0 if along < 1.3 else 0.0) * smooth(TRACK_HALF - 1.4, TRACK_HALF - 2.4, d) * 0.8)
+    # A green gate where the lane enters and a red one where it leaves.
+    sand = mix(sand, GATE_IN, smooth(-HALF_X + 5, -HALF_X + 2, x) * 0.75)
+    sand = mix(sand, GATE_OUT, smooth(HALF_X - 5, HALF_X - 2, x) * 0.75)
     c = mix(g, EDGE, smooth(TRACK_HALF + 1.4, TRACK_HALF + 0.4, d))        # the lane's border
     c = mix(c, sand, smooth(TRACK_HALF - 0.6, TRACK_HALF - 1.6, d))        # the lane itself
-    # The causeway: stone slabs, with a dark joint every 12 units.
+    # The causeway: stone slabs with a dark joint every 12 units, a centre line and a lit upper edge.
     s = mix(STONE, STONE_LINE, 1.0 if (x + HALF_X) % 12 < 0.6 else cell_noise(int(x // 12), 7) * 0.25)
+    s = mix(s, STONE_LINE, (cell_noise(int(x * 2), int(ay * 2) + 90) - 0.5) * 0.18)
+    s = mix(s, STONE_LINE, smooth(0.5, 0.15, ay) * 0.7)
     s = mix(s, STONE_LINE, smooth(STRIP_HALF - 1.2, STRIP_HALF - 0.2, ay))
-    return mix(c, s, smooth(STRIP_HALF + 0.3, STRIP_HALF - 0.3, ay))
+    c = mix(c, s, smooth(STRIP_HALF + 0.3, STRIP_HALF - 0.3, ay))
+    # A soft dark rim round the arena.
+    rim = max(smooth(HALF_X - 10, HALF_X, abs(x)), smooth(HALF_Y - 10, HALF_Y, ay))
+    return tuple(min(max(v, 0.0), 255.0) for v in mix(c, (40, 60, 40), rim * 0.3))
 
 
 def png(width, height, rows):

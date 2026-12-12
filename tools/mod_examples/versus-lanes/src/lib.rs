@@ -2,28 +2,62 @@
 //! Play it on its own map, Twin Lanes (or on Infernal), in a private co-op room: track 0 is the top
 //! lane, track 1 the bottom one.
 //! - Native rounds never start (`before_round_start` cancels them): a wave goes down every lane
-//!   every 20 seconds, harder each time.
-//! - Each player gets income every 6 seconds (their "eco"); sending bloons to the other lanes
-//!   costs cash and raises it. The send panel is each player's own (widget `player`).
+//!   every 20 seconds, harder each time (`wave_of`), with a regrow and a camo wave on the way.
+//! - Each player gets income every 6 seconds; sending bloons to the other lanes costs cash and
+//!   raises it. Cheap sends pay back best, dear ones hurt most; the bigger ones unlock as the
+//!   waves go by (`SENDS`). The send panel is each player's own (widget `player`): their lane,
+//!   lives, income, the next wave and its countdown, and the sends.
 //! - Lives are the mod's: a leak costs that lane's player (`before_leak` cancels the shared
-//!   loss). At 0 the match ends (`end_match`); a player leaving hands the others the win.
+//!   loss). At 0 the match ends (`end_match`); if everyone falls in the same second the one
+//!   with the most lives left wins. A player leaving hands the others the win.
 //! - Towers shoot only at their own lane (`before_fire` skip) and go only on their own side
-//!   (`before_place`).
+//!   (`before_place`; the panel says so when a placement is refused).
 #![no_std]
 use rtd6_mod::{cmd, ctx, decide, entity, events, players, text, track, Value};
 
 const START_LIVES: i32 = 100;
-const START_ECO: i32 = 60;
+const START_INCOME: i32 = 60;
 /// on_tick calls (tick_interval 60: one a second).
-const ECO_EVERY: u32 = 6;
+const INCOME_EVERY: u32 = 6;
 const WAVE_EVERY: u32 = 20;
-/// What a player can send: button, bloon, count, cost, eco gained.
-const SENDS: [(&str, &str, u32, i32, i32); 3] = [("Red", "Red", 8, 25, 1), ("Green", "Green", 6, 60, 3), ("Pink", "Pink", 6, 150, 7)];
-const WAVES: [(&str, u32); 12] = [("Red", 12), ("Blue", 12), ("Green", 14), ("Yellow", 12), ("Pink", 14), ("Black", 10),
-    ("White", 10), ("Zebra", 10), ("Lead", 8), ("Rainbow", 10), ("Ceramic", 8), ("Moab", 1)];
+/// How long the panel says why a placement was refused (seconds).
+const WARN_FOR: u8 = 4;
 
-struct State { players: u8, lane: [i32; 4], lives: [i32; 4], eco: [i32; 4], ticks: u32, wave: u32, over: bool }
-static mut STATE: State = State { players: 0, lane: [-1; 4], lives: [0; 4], eco: [0; 4], ticks: 0, wave: 0, over: false };
+/// What a player can send: the button's node (the bloon's name), what the panel calls it, how
+/// many, the cost, the income gained, and how many waves must have gone first.
+struct Send { bloon: &'static str, label: &'static str, count: u32, cost: i32, income: i32, after: u32 }
+const fn s(bloon: &'static str, label: &'static str, count: u32, cost: i32, income: i32, after: u32) -> Send {
+    Send { bloon, label, count, cost, income, after }
+}
+const SENDS: [Send; 9] = [
+    s("Red", "Red", 8, 25, 1, 0), s("Blue", "Blue", 6, 40, 2, 0),
+    s("Green", "Green", 6, 60, 3, 1), s("Yellow", "Yellow", 6, 100, 5, 2),
+    s("Pink", "Pink", 6, 150, 7, 3), s("Lead", "Lead", 4, 220, 8, 5),
+    s("Rainbow", "Rainbow", 5, 450, 12, 7), s("Ceramic", "Ceramic", 4, 900, 15, 9),
+    s("Moab", "MOAB", 1, 1500, 0, 11),
+];
+/// The buttons' events, in `SENDS` order.
+const EVENTS: [&str; 9] = ["send_red", "send_blue", "send_green", "send_yellow", "send_pink", "send_lead", "send_rainbow", "send_ceramic", "send_moab"];
+
+/// One wave: the bloon, what the panel calls it, how many, and whether they are camo or regrow.
+#[derive(Clone, Copy)]
+struct Wave { bloon: &'static str, label: &'static str, count: u32, camo: bool, regrow: bool }
+const fn w(bloon: &'static str, count: u32) -> Wave { Wave { bloon, label: bloon, count, camo: false, regrow: false } }
+const fn moabs(count: u32) -> Wave { Wave { bloon: "Moab", label: "MOAB", count, camo: false, regrow: false } }
+const WAVES: [Wave; 16] = [
+    w("Red", 12), w("Blue", 12), w("Green", 14), w("Yellow", 12), w("Pink", 14), w("Black", 10), w("White", 10), w("Zebra", 10),
+    w("Lead", 8), w("Rainbow", 10), w("Ceramic", 8), moabs(1),
+    Wave { regrow: true, ..w("Rainbow", 16) }, Wave { camo: true, ..w("Pink", 10) }, w("Ceramic", 14), moabs(2),
+];
+/// Wave `k` (from 0). Past the list: Ceramics and MOABs in turn, more each time.
+fn wave_of(k: u32) -> Wave {
+    if let Some(wave) = WAVES.get(k as usize) { return *wave; }
+    let n = k - WAVES.len() as u32;
+    if n % 2 == 0 { w("Ceramic", (16 + 2 * n).min(120)) } else { moabs((3 + n / 2).min(30)) }
+}
+
+struct State { players: u8, lane: [i32; 4], lives: [i32; 4], income: [i32; 4], warn: [u8; 4], ticks: u32, wave: u32, over: bool }
+static mut STATE: State = State { players: 0, lane: [-1; 4], lives: [0; 4], income: [0; 4], warn: [0; 4], ticks: 0, wave: 0, over: false };
 fn st() -> &'static mut State {
     // SAFETY: a mod runs on one thread, one hook at a time.
     unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
@@ -31,42 +65,63 @@ fn st() -> &'static mut State {
 fn slots(mask: u8) -> impl Iterator<Item = usize> { (0..4).filter(move |s| mask & (1 << s) != 0) }
 
 // ---- The send panel (the widget tree format of `mods/README.md`, "Custom UI") ----
+// 900 x 860 at the screen's left edge, centred: between the two lanes on Twin Lanes.
+type Line = rtd6_mod::Text<64>;
+const WHITE: [f64; 4] = [1.0; 4];
+const DIM: [f64; 4] = [0.55, 0.55, 0.55, 0.9];
 fn rect(c: Value, x: f64, y: f64, w: f64, h: f64, anchor: f64) -> Value {
     c.map("rect").nums("anchor_min", &[anchor, 0.5]).nums("anchor_max", &[anchor, 0.5]).nums("pos", &[x, y])
         .nums("size", &[w, h]).nums("pivot", &[0.5, 0.5]).nums("scale", &[1.0, 1.0]).num("rot_z", 0.0).end()
 }
-fn label(c: Value, name: &str, text: &str, y: f64, anchor: f64) -> Value {
-    let c = rect(c.map("").str("name", name).bool("active", true), 0.0, y, 640.0, 90.0, anchor);
-    c.list("comps").map("").str("type", "TextMeshProUGUI").bool("enabled", true).str("m_text", text).num("m_fontSize", 52.0)
-        .nums("color", &[1.0; 4]).end().end().list("children").end().end()
+fn label(c: Value, name: &str, text: &str, y: f64, w: f64, size: f64) -> Value {
+    let c = rect(c.map("").str("name", name).bool("active", true), 0.0, y, w, 80.0, 0.5);
+    c.list("comps").map("").str("type", "TextMeshProUGUI").bool("enabled", true).str("m_text", text).num("m_fontSize", size)
+        .nums("color", &WHITE).end().end().list("children").end().end()
 }
-fn button(c: Value, i: usize, y: f64) -> Value {
-    let (name, bloon, count, cost, _) = SENDS[i];
-    let c = rect(c.map("").str("name", name).bool("active", true), 0.0, y, 600.0, 130.0, 0.5);
+/// Send `i`'s button: what it sends and costs, or the wave that unlocks it.
+fn button(c: Value, i: usize, x: f64, y: f64, w: f64) -> Value {
+    let (send, open) = (&SENDS[i], st().wave >= SENDS[i].after);
+    let caption: Line = if !open { text(format_args!("{} after wave {}", send.label, send.after)) }
+        else if send.income > 0 { text(format_args!("{} {} ${} +${}", send.count, send.label, send.cost, send.income)) }
+        else { text(format_args!("{} {} ${}", send.count, send.label, send.cost)) };
+    let c = rect(c.map("").str("name", send.bloon).bool("active", true), x, y, w, 100.0, 0.5);
     let c = c.list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "GreenBtnLong").int("m_Type", 1)
-        .nums("color", &[1.0; 4]).end().map("").str("type", "Button").bool("enabled", true).end().end();
-    label(c.list("children"), "Caption", text::<48>(format_args!("{count} {bloon}: ${cost}")).as_str(), 0.0, 0.5).end().end()
+        .nums("color", if open { &WHITE } else { &DIM }).end().map("").str("type", "Button").bool("enabled", open).end().end();
+    label(c.list("children"), "Caption", caption.as_str(), 0.0, w - 20.0, 40.0).end().end()
+}
+fn lane_name(lane: i32) -> Line {
+    match lane { 0 => text(format_args!("Top lane")), 1 => text(format_args!("Bottom lane")), n => text(format_args!("Lane {}", n + 1)) }
 }
 fn panel(p: usize) {
     let s = st();
-    let mut foes = text::<48>(format_args!("Lives: {}  Foe:", s.lives[p]));
-    for q in slots(s.players).filter(|&q| q != p) { let _ = core::fmt::Write::write_fmt(&mut foes, format_args!(" {}", s.lives[q])); }
-    let (id, eco) = (text::<8>(format_args!("send{p}")), text::<48>(format_args!("Eco: ${} every 6 s", s.eco[p])));
+    let mut top: Line = text(format_args!("{}   Lives {}   Foe", lane_name(s.lane[p]).as_str(), s.lives[p].max(0)));
+    for q in slots(s.players).filter(|&q| q != p) { let _ = core::fmt::Write::write_fmt(&mut top, format_args!(" {}", s.lives[q].max(0))); }
+    let income: Line = text(format_args!("Income ${} every {} s", s.income[p], INCOME_EVERY));
+    let next = wave_of(s.wave);
+    let wave: Line = text(format_args!("Wave {} in {} s: {} {}{}{}", s.wave + 1, WAVE_EVERY - s.ticks % WAVE_EVERY, next.count,
+        if next.camo { "Camo " } else { "" }, if next.regrow { "Regrow " } else { "" }, next.label));
+    let note = if s.warn[p] > 0 { "Build on your own side of the map" } else { "Sending bloons raises your income" };
+    let id = text::<8>(format_args!("send{p}"));
     cmd::ui(|w| {
         let w = w.str("id", id.as_str()).int("player", p as i64).map("tree").str("name", "Send").bool("active", true);
-        let w = rect(w, 380.0, 0.0, 700.0, 900.0, 0.0)
-            .list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "MainBGPanelBlue").int("m_Type", 1).nums("color", &[1.0; 4]).end().end()
+        let w = rect(w, 480.0, 0.0, 900.0, 860.0, 0.0)
+            .list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "MainBGPanelBlue").int("m_Type", 1).nums("color", &WHITE).end().end()
             .list("children");
-        let w = label(w, "Eco", eco.as_str(), 300.0, 0.5);
-        let w = label(w, "Lives", foes.as_str(), 210.0, 0.5);
-        let w = button(button(button(w, 0, 80.0), 1, -70.0), 2, -220.0);
-        w.end().end().map("actions").str("Red", "send_red").str("Green", "send_green").str("Pink", "send_pink").end()
+        let w = label(w, "Lives", top.as_str(), 370.0, 860.0, 46.0);
+        let w = label(w, "Income", income.as_str(), 300.0, 860.0, 42.0);
+        let mut w = label(w, "Wave", wave.as_str(), 230.0, 860.0, 42.0);
+        for i in 0..8 { w = button(w, i, if i % 2 == 0 { -215.0 } else { 215.0 }, 130.0 - 110.0 * (i / 2) as f64, 410.0); }
+        let w = button(w, 8, 0.0, -310.0, 840.0);
+        let w = label(w, "Note", note, -390.0, 860.0, 36.0);
+        let mut w = w.end().end().map("actions");
+        for (send, event) in SENDS.iter().zip(EVENTS) { w = w.str(send.bloon, event); }
+        w.end()
     }).send();
 }
 fn panels() { for p in slots(st().players) { panel(p); } }
 
-fn spawn(name: &str, count: u32, spacing: f64, path: i32) {
-    cmd::spawn(name, count, spacing).path(path as u8).send();
+fn spawn(wave: Wave, spacing: f64, path: i32) {
+    cmd::spawn(wave.bloon, wave.count, spacing).path(path as u8).camo(wave.camo).regrow(wave.regrow).send();
 }
 
 #[unsafe(no_mangle)]
@@ -77,9 +132,17 @@ pub extern "C" fn on_match_start() {
     for (i, p) in slots(s.players).enumerate() {
         s.lane[p] = i as i32 % tracks;
         s.lives[p] = START_LIVES;
-        s.eco[p] = START_ECO;
+        s.income[p] = START_INCOME;
     }
     panels();
+    // How to play, to each player (their own OK popup).
+    for p in slots(s.players) {
+        let body = text::<640>(format_args!("You defend the {}. Build on your side of the map: your monkeys only pop bloons in your own lane.\n\n\
+            A wave comes down every lane every {WAVE_EVERY} seconds, and you get income every {INCOME_EVERY} seconds. The panel on the left \
+            sends bloons to the other lane, which costs cash and raises your income. Bigger bloons unlock as the waves go by.\n\n\
+            You have {START_LIVES} lives. The first player to run out loses.", lane_name(s.lane[p]).as_str()));
+        cmd::popup("Versus Lanes", body.as_str()).player(p as u8).send();
+    }
 }
 
 /// Native rounds never start: the waves are this mod's.
@@ -91,19 +154,26 @@ pub extern "C" fn on_tick() {
     let s = st();
     if s.over { return; }
     s.ticks += 1;
-    if s.ticks % ECO_EVERY == 0 {
-        for p in slots(s.players) { cmd::cash(s.eco[p] as f64).player(p as u8).send(); }
-        panels();
+    if s.ticks % INCOME_EVERY == 0 {
+        for p in slots(s.players) { cmd::cash(s.income[p] as f64).player(p as u8).send(); }
     }
     if s.ticks % WAVE_EVERY == 0 {
-        let k = s.wave as usize;
-        let (name, count) = WAVES.get(k).copied().unwrap_or(("Ceramic", 8 + 4 * (k - WAVES.len()) as u32));
+        let wave = wave_of(s.wave);
         s.wave += 1;
-        for p in slots(s.players) { spawn(name, count, 0.4, s.lane[p]); }
+        for p in slots(s.players) { spawn(wave, 0.4, s.lane[p]); }
     }
-    // Lives at 0 (before_leak can't send commands): those players lose.
-    let losers = slots(s.players).filter(|&p| s.lives[p] <= 0).fold(0u8, |m, p| m | 1 << p);
+    for p in slots(s.players) { s.warn[p] = s.warn[p].saturating_sub(1); }
+    // (The countdown, the lives and the unlocked sends: the panels follow every second.)
+    panels();
+    // Lives at 0 (before_leak can't send commands): those players lose. Everyone at once: the
+    // most lives left wins (a tie: no one does).
+    let mut losers = slots(s.players).filter(|&p| s.lives[p] <= 0).fold(0u8, |m, p| m | 1 << p);
     if losers != 0 {
+        if losers == s.players {
+            let best = slots(s.players).map(|p| s.lives[p]).max().unwrap_or(0);
+            let top = slots(s.players).filter(|&p| s.lives[p] == best).fold(0u8, |m, p| m | 1 << p);
+            if top != s.players { losers &= !top; }
+        }
         s.over = true;
         players::end_match(s.players & !losers);
     }
@@ -112,20 +182,32 @@ pub extern "C" fn on_tick() {
 fn send(i: usize) {
     let s = st();
     let p = ctx::player();
-    let (_, bloon, count, cost, eco) = SENDS[i];
-    if s.over || !(0..4).contains(&p) || players::cash_of(p as u8).is_none_or(|c| c < cost as f64) { return; }
+    let send = &SENDS[i];
+    if s.over || !(0..4).contains(&p) || s.wave < send.after || players::cash_of(p as u8).is_none_or(|c| c < send.cost as f64) { return; }
     let p = p as usize;
-    s.eco[p] += eco;
-    cmd::cash(-cost as f64).player(p as u8).send();
-    for q in slots(s.players).filter(|&q| q != p) { spawn(bloon, count, 0.25, s.lane[q]); }
+    s.income[p] += send.income;
+    cmd::cash(-send.cost as f64).player(p as u8).send();
+    for q in slots(s.players).filter(|&q| q != p) { spawn(w(send.bloon, send.count), 0.25, s.lane[q]); }
     panel(p);
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn send_red() { send(0); }
 #[unsafe(no_mangle)]
-pub extern "C" fn send_green() { send(1); }
+pub extern "C" fn send_blue() { send(1); }
 #[unsafe(no_mangle)]
-pub extern "C" fn send_pink() { send(2); }
+pub extern "C" fn send_green() { send(2); }
+#[unsafe(no_mangle)]
+pub extern "C" fn send_yellow() { send(3); }
+#[unsafe(no_mangle)]
+pub extern "C" fn send_pink() { send(4); }
+#[unsafe(no_mangle)]
+pub extern "C" fn send_lead() { send(5); }
+#[unsafe(no_mangle)]
+pub extern "C" fn send_rainbow() { send(6); }
+#[unsafe(no_mangle)]
+pub extern "C" fn send_ceramic() { send(7); }
+#[unsafe(no_mangle)]
+pub extern "C" fn send_moab() { send(8); }
 
 /// A leak costs the lane's player.
 #[unsafe(no_mangle)]
@@ -149,7 +231,10 @@ pub extern "C" fn before_place() {
     let p = events::player();
     let (x, y) = (rtd6_mod::event::x(), rtd6_mod::event::y());
     let mine = (0..4).contains(&p) && track::closest(x, y).is_some_and(|c| c.path == st().lane[p as usize]);
-    if !mine { decide::cancel(); }
+    if !mine {
+        if (0..4).contains(&p) { st().warn[p as usize] = WARN_FOR; }
+        decide::cancel();
+    }
 }
 
 /// The one left wins.
