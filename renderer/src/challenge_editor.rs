@@ -443,9 +443,6 @@ impl ChallengeEditor {
             tower_sets, tower_upgrades, upgrade_icons, upgrade_abilities }
     }
 
-    pub fn available(&self) -> bool {
-        self.node.is_some()
-    }
     pub fn is_open(&self) -> bool {
         self.open
     }

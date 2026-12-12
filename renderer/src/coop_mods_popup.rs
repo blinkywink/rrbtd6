@@ -299,8 +299,6 @@ mod tests {
 
 #[cfg(test)]
 mod trust_tests {
-    use super::*;
-
     #[test]
     fn trusted_list_is_well_formed_and_a_changed_file_breaks_trust() {
         let v: serde_json::Value = serde_json::from_str(include_str!("../../mods/trusted.json")).unwrap();
@@ -321,7 +319,7 @@ mod trust_tests {
         let dir = crate::modding::directory(root);
         for e in std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.path().join("mod.json").is_file()) {
             let id = e.file_name().to_string_lossy().to_string();
-            if let Ok(p) = crate::modding::room_packages(root, &[id.clone()]) {
+            if let Ok(p) = crate::modding::room_packages(root, std::slice::from_ref(&id)) {
                 for m in p {
                     println!("{{\"id\": \"{}\", \"version\": \"{}\", \"key\": \"{}\"}}", m.id, m.version, m.trust_key());
                 }
