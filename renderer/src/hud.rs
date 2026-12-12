@@ -816,31 +816,6 @@ impl Hud {
         }
     }
 
-    /// Large centred title text over the map (e.g. "Game Over"), OutlineBlack style.
-    pub fn banner(&self, text: &str, color: Color) {
-        let style = TmpStyle {
-            outline_width: 0.25,
-            face_dilate: 0.2,
-            ratio_a: 0.8333,
-            ratio_c: 0.5104,
-            underlay: Some((Color::new(0.0, 0.0, 0.0, 0.5), vec2(0.0, -0.4), 0.4, 0.0)),
-            ..Default::default()
-        };
-        let l = Self::layout();
-        let s = l.scale;
-        self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: None,
-            text,
-            rect: l.map,
-            size: 260.0 * s,
-            color,
-            h_align: 2,
-            v_align: 512,
-            style: &style,
-            bold: false,
-            spacing: 0.0,
-        });
-    }
-
     /// BuffManager.prefab over the selected tower at screen `at`: 100-unit icons in rows of up to
     /// four (GridLayoutGroup: cell 100, spacing 12 x 30, lower-centre, filling upward) whose
     /// bottom sits 200 units above the tower, with "x2"... for stacked buffs.

@@ -63,9 +63,11 @@ pub struct BossGame {
 /// `tier.behaviors`, its tags, and the armour left (+0x20; +0x24 the max).
 #[derive(Clone)]
 pub struct ArmourLayer {
+    #[expect(dead_code, reason = "mirrors the game's state; not read yet")]
     pub model: usize,
     pub tags: Vec<String>,
     pub hp: i32,
+    #[expect(dead_code, reason = "mirrors the game's state; not read yet")]
     pub max: i32,
     /// The layer's bloon properties (+0x28): what PreCheckDamageOutcome tests in place of the model's.
     pub props: u32,

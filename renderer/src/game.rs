@@ -1255,6 +1255,7 @@ pub enum EffectKind {
     /// until off the map, then destroyed for `tower`.
     OutOfBounds { dir: [f32; 2], speed: f32 },
     /// No effect: blocks the effect id `id` minus "Cooldown" until it runs out.
+    #[expect(dead_code, reason = "no effect makes one yet; co-op hashing already lists it")]
     Cooldown,
     /// AddTagToBloon's mutator: `id`'s tag on the bloon's model while it lasts (`tag`).
     Tag { tag: std::sync::Arc<str> },
@@ -2023,6 +2024,7 @@ pub struct WeaponState {
     pub cycle_cur: i32,
     /// GreatWhiteLimitProjectile: travelingProjectile (the bite in flight, by uid),
     /// attachedProjectile, limitUntil (Simulation.time) and whether a GreatWhiteEffect is current.
+    #[expect(dead_code, reason = "mirrors the game's state; not read yet")]
     pub gw_travel: Option<u64>,
     pub gw_attached: Option<u64>,
     pub gw_until: i64,
@@ -2807,6 +2809,7 @@ pub struct Tower {
     /// tower's own (ActivateAbilityAfterInterval comes first in its behaviours).
     pub temp_early: u64,
     /// RBE spent on undead this second (maxRbeSpawnedPerSecond) and the step that second began.
+    #[expect(dead_code, reason = "mirrors the game's state; not read yet")]
     pub grave_spent: (f32, u64),
     /// NecromancerTargetTrackWithinRange: currentPathIndex, pathIndexToSet (copied over at
     /// SetUpAttack), the player's selectedPathSegments (track, segment), and the segment its
@@ -2917,7 +2920,7 @@ pub struct ActiveTurbo {
 pub enum GyrTarget {
     #[default]
     None,
-    Bloon(u64, u64),
+    Bloon(u64, #[expect(dead_code, reason = "mirrors the game's state; not read yet")] u64),
     Seg(u8, usize),
     /// Target(tower): flying back to that handler.
     Tower(u64),
@@ -3310,7 +3313,7 @@ impl Tower {
 }
 
 /// Stack-only spelling of the existing model key, including multi-digit hero levels.
-/// Called throughout the simulation; formatting a String here allocates on every lookup.
+#[cfg(test)]
 fn tier_model_key(tiers:[u8;3],buf:&mut [u8;9])->&str{
     let mut len=0;
     for n in tiers{
@@ -5485,6 +5488,7 @@ pub struct Game {
     pub reverse_rounds: bool,
     /// GoldenBloonManager.spawnOnRounds (GameModel.goldenBloonActive: the player's Golden Bloon
     /// map for this difficulty).
+    #[cfg_attr(not(test), expect(dead_code, reason = "mirrors the game's state; not read yet"))]
     pub golden_rounds: Vec<i32>,
     /// Spawner.spawnedRound: the round whose emissions run (Apopalypse: ahead of `round`, the
     /// current round, which ends only when its bloons are gone).
@@ -6491,7 +6495,6 @@ macro_rules! collide_pass {
             let (bp, pp) = if pr.spec.instant || pr.target_moved || (pr.target.is_some() && !pr.spec.only_target) { (b.pos, pr.pos) } else { (b.prev, pr.prev) };
             // (Where an instant shot is when it meets its own Target: on it; see below.)
             let inst_pp = if pr.spec.instant && pr.target == Some(b.id) { [bp[0] + pr.inst_off[0], bp[1] + pr.inst_off[1]] } else { pp };
-            let rr = pr.spec.radius + d.radius;
             // (An instant shot on a bloon meets the bloons where the BloonGrid has them, as the others do:
             // the CollisionChecker goes before the bloons move. Recording sniper_030 rt 2876: a bullet
             // bounced onto a Blue in the next cell doesn't hit it till the grid has the Blue in its own.
@@ -7574,7 +7577,6 @@ macro_rules! collide_pass {
                         let Some(j) = bloon_idx(&$s.bloons, &$s.bidx, kid) else { continue };
                         let tags = &$s.defs[$s.bloons[j].kind].tags;
                         let has = |t: &str| tags.iter().any(|x| x == t);
-                        let m = if has("Moabs") { kb.moab } else if has("Lead") || has("Ceramic") || has("Fortified") { kb.heavy } else { kb.light };
                         // Bloon.IsBloonValidForPushback (VERIFIED-DISASM @0xfd2d50): on the map, not
                         // behind spawnDist - 1.25 x radius, and at least 10 past the centre of the
                         // first segment whose point is on the map (distance as the frame began).
@@ -11102,7 +11104,7 @@ impl Game {
             if only.is_some_and(|u| pr.uid != u) {
                 continue;
             }
-            let Some(sk) = pr.spec.seek.as_ref() else { continue };
+            let Some(_) = pr.spec.seek.as_ref() else { continue };
             if pr.spec.path.is_some() || pr.born >= now {
                 continue;
             }
@@ -18513,6 +18515,7 @@ impl Game {
     /// EnergisingTotemBehavior.PerformCustomUIAction (VERIFIED-DECOMP @0x1810504b0), the TSM recharge:
     /// roundsRemaining back to the model's rounds; CanRecharge (@0x18104ff50) while it is below
     /// them. The Monkey Money price (monkeyMoneyCost) is the UI's. False when it can't.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests call it so far"))]
     pub fn recharge_totem(&mut self, t: usize) -> bool {
         let Some(tw) = self.towers.get(t) else { return false };
         let Some(&(_, td)) = self.totem_defs.iter().find(|x| x.0 == tw.def) else { return false };
@@ -18906,8 +18909,7 @@ impl Game {
                 self.towers[t].pos = p;
             }
             self.sound(&a.sounds, None);
-            return true;
-        false
+            true
     }
 
     /// Ability.Activate's bookkeeping for an ability whose behaviour the caller ran: the round's
@@ -19161,8 +19163,7 @@ impl Game {
                 self.place_fx.push((p, fx, oc.fx_scale));
             }
             self.sound(&a.sounds, None);
-            return true;
-        false
+            true
     }
 
     /// One of the Spawner's emissions for this frame (see step_native).
@@ -19333,8 +19334,7 @@ impl Game {
             *self.towers[t].ability_round.entry(name.to_string()).or_insert(0) += 1;
             self.towers[t].ability_cd.insert(name.to_string(), a.cooldown * FPS);
             self.use_ability(t, &a);
-            return true;
-        false
+            true
     }
 
     /// ClearHitBloonsWhenNoLongerCollidingModel: projectiles forget bloons (gone, or) no longer
@@ -20499,8 +20499,7 @@ impl Game {
         if let Some((_, t)) = &tw.temple {
             return Some(t);
         }
-        let tiers=&self.tower_tiers[tw.def].as_ref()?.tiers;
-        #[cfg(test)] if self.reference_targeting{return tiers.get(&tw.tier_key()).map(|a| &**a);}
+        #[cfg(test)] if self.reference_targeting{return self.tower_tiers[tw.def].as_ref()?.tiers.get(&tw.tier_key()).map(|a| &**a);}
         self.tower_tiers[tw.def].as_ref()?.by_tiers(tw.tiers).map(|a| &**a)
     }
 
@@ -20509,8 +20508,7 @@ impl Game {
     pub fn tier_arc(&self, t: usize) -> Option<std::sync::Arc<Tier>> {
         let tw = &self.towers[t];
         if tw.sub.is_none() && tw.paragon.is_none() && tw.morph.is_none() && tw.temple.is_none() {
-            let tiers = &self.tower_tiers[tw.def].as_ref()?.tiers;
-            #[cfg(test)] if self.reference_targeting { return tiers.get(&tw.tier_key()).cloned(); }
+            #[cfg(test)] if self.reference_targeting { return self.tower_tiers[tw.def].as_ref()?.tiers.get(&tw.tier_key()).cloned(); }
             return self.tower_tiers[tw.def].as_ref()?.by_tiers(tw.tiers).cloned();
         }
         // (Shared handles for every model kept as one: no per-frame deep copy.)
@@ -20817,6 +20815,7 @@ impl Game {
         self.paragon_degree_ex(&all, pdef.cost, extra)
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests call it so far"))]
     pub fn paragon_degree(&self, sacrificed: &[usize], cost: f64) -> u32 {
         self.paragon_degree_ex(sacrificed, cost, 0.0)
     }
@@ -21333,6 +21332,7 @@ impl Game {
     /// {1, 2, 4, 8: 40001} on the 5xx model's tier-two groups.
     /// SetTempleSacrificeValuesFromModel (@0x180d42d60) applies a group when its set is in the
     /// selected towers and worth >= (int)cost.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests call it so far"))]
     fn temple_created(&mut self, t: usize) {
         const PRESET: f32 = 40001.0;
         let (id, def, tiers) = (self.towers[t].id, self.towers[t].def, self.towers[t].tiers);
@@ -21808,6 +21808,7 @@ impl Game {
     /// (@0x180a43b60) only shows the ones whose FullName the tower's buffs name (allBuffIcons
     /// TryGetValue), so they sit in that list's order whatever the tower's mutator order, and a
     /// FullName missing from it isn't shown.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests call it so far"))]
     pub fn buff_icons(&self, t: usize) -> Vec<(String, u32)> {
         self.buff_icons_shown(t).into_iter().map(|(i, n, _, _)| (i, n)).collect()
     }
@@ -24378,7 +24379,7 @@ impl Game {
             }
             self.track_supply_refresh_one(t, k);
         }
-        let (pts, cur, _) = self.towers[t].track_sets[k].supply.as_ref().unwrap();
+        let (pts, _, _) = self.towers[t].track_sets[k].supply.as_ref().unwrap();
         if pts.is_empty() {
             return None;
         }
@@ -27104,7 +27105,7 @@ impl Game {
                 #[cfg(test)] let target_start=std::time::Instant::now();
                 // Geometry is constant during this attack's search. Reuse each segment's
                 // range/visibility result without reordering bloons or caching between attacks.
-                let use_segment_cache=true;
+                #[cfg(not(test))] let use_segment_cache=true;
                 #[cfg(test)] let use_segment_cache=!self.reference_targeting;
                 let mut segment_cache:Vec<Vec<Option<(bool,bool,bool)>>> = if use_segment_cache {
                     self.track_segs.iter().map(|sg|vec![None;sg.len()]).collect()
@@ -27330,8 +27331,6 @@ impl Game {
                         continue;
                     }
                     let d = &self.defs[b.kind];
-                    let p = b.pos;
-                    let dd = (p[0] - pos[0]).powi(2) + (p[1] - pos[1]).powi(2);
                     // Attack targets the bloons on its in-range path segments (PathSegment.IsInRange:
                     // the segment's point within range; Path.AddBloon: a bloon is on segment
                     // (int)(distance / 7)), not by the bloon's own distance.
@@ -27968,7 +27967,7 @@ impl Game {
                         }
                     }
                 } else if let Some([lo, hi]) = attack.random_position {
-                    best = if (self.sandbox || self.round_active || !self.bloons.is_empty()) {
+                    best = if self.sandbox || self.round_active || !self.bloons.is_empty() {
                         // HYPOTHESIS P-RANDLAND: RandomPositionModel (areaType Land) redraws
                         // until the spot is placeable land clear by targetRadius; no shot if 20
                         // draws all fail.
@@ -28812,8 +28811,6 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         let st = &mut tw.weapons[w];
                         st.empty_chk = (clock, weapon.burst.as_ref().is_some_and(|b| st.burst_left != b.count) && st.ready(clock));
                     }
-                    let tw = &mut self.towers[t];
-                    let st = &mut tw.weapons[w];
                     if spawns == 0 {
                         continue;
                     }
@@ -28825,7 +28822,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     {
                         let now = self.sim_elapsed;
                         let tw = &mut self.towers[t];
-                        let mut set = |tw: &mut Tower, n: i32| {
+                        let set = |tw: &mut Tower, n: i32| {
                             if attack.independent_display {
                                 tw.display_animations.set(tw.tiers, ai, now, n);
                             } else if n >= 1 && (tw.anim_frame != now || tw.anim_state < 1 || tw.anim_state <= n) {
@@ -32645,6 +32642,7 @@ impl Game {
     /// GoldenBloonManager.Init (VERIFIED-DECOMP @0x180f4f410, from Spawner.Init when
     /// GameModel.goldenBloonActive): one synced Next(10k + 20, 10k + 30) per band up to 100, the
     /// sim's first draws (recording map_bazaar_ninja_204_std: RES r 20 30 .. r 90 100).
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the recording replays call it so far"))]
     pub fn golden_init(&mut self) {
         self.golden_rounds = (2..10).map(|k| self.synced_range(k * 10, k * 10 + 10)).collect();
     }
@@ -36375,7 +36373,6 @@ impl Game {
         let pos = pr.pos;
         let no_moab = pr.spec.exclude_tags.iter().any(|t| t == "Moabs");
         let reach = range + if no_moab { 0.0 } else { 40.0 };
-        let now4 = self.sim_elapsed * 4;
         let takes = |b: &Bloon| b.hp > 0 && !b.hit_by(&pr.hit) && pr.spec.cant_hit & b.properties(&self.defs[b.kind]) == 0;
         let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
         for (pi, sg) in self.track_segs.iter().enumerate() {
@@ -38360,7 +38357,6 @@ impl Game {
                 // once, one whose lastTick is now doesn't (recording druid_050 rt 153: the
                 // Spirit's Middle zone pops the MOAB, its Close one then hits the Ceramic it
                 // became; glue / alch, with a lastTick, don't).)
-                let eid = dots[k].5.clone();
                 if let Some(i) = bloon_idx(&self.bloons, &self.bidx, id) {
                     let tags = self.defs[self.bloons[i].kind].tags.clone();
                     let b = &mut self.bloons[i];

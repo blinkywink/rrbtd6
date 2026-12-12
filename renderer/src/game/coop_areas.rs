@@ -17,6 +17,7 @@ use super::*;
 /// (None: anyone, the game's -1).
 #[derive(Clone, Debug)]
 pub struct CoopArea {
+    #[expect(dead_code, reason = "mirrors the game's state; not read yet")]
     pub index: u8,
     pub polygons: Vec<Vec<[f32; 2]>>,
     pub owner: Option<u8>,
