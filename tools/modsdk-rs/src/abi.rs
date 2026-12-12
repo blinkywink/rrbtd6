@@ -426,6 +426,9 @@ pub(crate) const CMD_HIDE: u8 = 3;
 pub(crate) const CMD_FLOAT: u8 = 4;
 pub(crate) const CMD_CAMERA_RESET: u8 = 5;
 pub(crate) const CMD_POINTER_LOCK: u8 = 6;
+pub(crate) const CMD_SPAWN_EFFECT: u8 = 7;
+pub(crate) const CMD_PROP: u8 = 8;
+pub(crate) const CMD_REMOVE_PROP: u8 = 9;
 
 /// `frame` fields: the frame's seconds, this machine's clock (seconds), the look (degrees; NaN
 /// without look mode), this player's co-op slot (0 alone), the step the published buffer is

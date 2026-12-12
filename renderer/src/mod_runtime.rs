@@ -625,6 +625,17 @@ impl Widget {
     }
 }
 fn valid_player(p:Option<u8>)->bool{p.is_none_or(|p|(p as usize)<rrbtd6_coop::MAX_PLAYERS)}
+/// A prop id (1-64 bytes; `strict`: also only letters, digits and `._-:`, as `prop` takes it).
+pub fn valid_prop_id(id:&str,strict:bool)->bool{!id.is_empty()&&id.len()<=64&&(!strict||id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b)))}
+/// What `prop` takes, for the sim command and the presentation layer's counterpart alike.
+pub fn valid_prop(id:&str,asset:&str,pos:&[f32;3],rot:f32,scale:f32,anim:&str)->bool{
+    valid_prop_id(id,true)&&crate::mod_assets::segments(asset).is_some()&&pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)
+        &&rot.is_finite()&&rot.abs()<=1e5&&scale.is_finite()&&(0.0..=50.0).contains(&scale)&&anim.len()<=64
+}
+/// What `spawn_effect` takes (sim and presentation).
+pub fn valid_effect(pos:&[f32;2],fx:&str,scale:f32)->bool{pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&!fx.is_empty()&&fx.len()<=96&&scale.is_finite()&&(0.01..=20.0).contains(&scale)}
+/// Active props in all, sim and presentation.
+pub const MAX_PROPS:usize=256;
 fn event_name(s:&str)->bool{!s.is_empty()&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')}
 #[derive(Clone,Debug,PartialEq)]
 pub struct ModProp {
@@ -662,14 +673,11 @@ impl Command {
             Self::EntityPatch{patch}=>return patch.validate(),
             Self::DamageBloon{id,amount,..}=>*id>0&&(0..=1_000_000_000).contains(amount),
             Self::TransformBloon{id,bloon,..}=>*id>0&&g.mod_has_bloon(bloon),
-            Self::Prop{id,asset,pos,rot,scale,anim,..}=>!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))
-                &&crate::mod_assets::segments(asset).is_some()
-                &&pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)
-                &&rot.is_finite()&&rot.abs()<=1e5&&scale.is_finite()&&(0.0..=50.0).contains(scale)&&anim.len()<=64,
-            Self::RemoveProp{id}=>!id.is_empty()&&id.len()<=64,
+            Self::Prop{id,asset,pos,rot,scale,anim,..}=>valid_prop(id,asset,pos,*rot,*scale,anim),
+            Self::RemoveProp{id}=>valid_prop_id(id,false),
             Self::PickMap{tag,prompt,player}=>!tag.is_empty()&&tag.len()<=128&&tag.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-:".contains(&b))&&prompt.len()<=160&&valid_player(*player),
             Self::CancelPick{player}=>valid_player(*player),
-            Self::SpawnEffect{pos,fx,scale}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&!fx.is_empty()&&fx.len()<=96&&scale.is_finite()&&(0.01..=20.0).contains(scale),
+            Self::SpawnEffect{pos,fx,scale}=>valid_effect(pos,fx,*scale),
             Self::Cash{amount,player}=>amount.is_finite()&&amount.abs()<=1e9&&player.is_none_or(|p|(p as usize)<rrbtd6_coop::MAX_PLAYERS),
             Self::Lives{value}=>value.is_finite()&&(0.0..=1e9).contains(value),
             Self::Spawn{name,count,spacing,path,..}=>*count<=256&&spacing.is_finite()&&(0.0..=60.0).contains(spacing)&&g.mod_has_bloon(name)
@@ -1008,7 +1016,7 @@ impl Runtime {
                         Command::Prop{id,..}=>{pkeys.insert((script.id.clone(),id.clone()));},
                         Command::RemoveProp{id}=>{pkeys.remove(&(script.id.clone(),id.clone()));},_=>{},
                     }}
-                    if pkeys.len()>256{return Err("At most 256 active mod props".into());}
+                    if pkeys.len()>MAX_PROPS{return Err("At most 256 active mod props".into());}
                 }
                 if commands.iter().any(|c|matches!(c,Command::Ui{..}|Command::RemoveUi{..})){
                     let mut ids:BTreeSet<_>=self.widgets.iter().map(|w|(w.owner.clone(),w.widget.id.clone())).collect();

@@ -12,6 +12,7 @@ mod = Mod("first-person-rhai", "First Person (Rhai)", api_version=2,
                       "1-8 or the wheel pick a block; blocks on the track are road spikes worth their price; E frees the mouse; F the normal camera.")
 for block in ("grass", "dirt", "stone", "planks", "log", "brick", "glass", "gold"):
     mod.model(f"block_{block}")
+mod.model("select")
 for stage in (1, 2):
     mod.model(f"crack_{stage}")
 for n in range(4):

@@ -104,4 +104,14 @@ for stage in (1, 2):
             if 0 <= x < 16 and 0 <= y < 16: img.putpixel((half + x, y), (40, 32, 28, 255))
     bake(f"crack_{stage}.png", img, f"crack_{stage}", outline=False)
     variants += 1
+# The selection outline (assets/select): a cube drawn over a block, clear but for a white frame on
+# every edge of every face. The presentation module marks the block in sight with it (a presentation
+# prop: this machine only). Clear texels carry alpha 26, which assets/shaders/glass.glsl discards.
+img = Image.new("RGBA", (32, 16), (0, 0, 0, 26))
+for half in (0, 16):
+    for x in range(16):
+        for y in range(16):
+            if x in (0, 15) or y in (0, 15): img.putpixel((half + x, y), (255, 255, 255, 255))
+bake("select.png", img, "select", outline=False)
+variants += 1
 print("baked", variants)

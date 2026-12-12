@@ -297,6 +297,9 @@ pub fn grid(b: &[u8]) -> &[u8] { &b[GRID_AT..GRID_AT + GRID_BYTES] }
 /// The sim's `to_present` messages: kind, player, code.
 pub const TO_RELOCK: u8 = 1;
 pub const TO_FEEDBACK: u8 = 2;
+/// A block was placed or taken out, for every machine's effect (not about one player): kind, 1 placed or 0 gone,
+/// column, row, level.
+pub const TO_BLOCK: u8 = 3;
 /// Feedback codes: what a click did not do.
 pub const NO_CASH: u8 = 1;
 pub const NO_ROOM: u8 = 2;

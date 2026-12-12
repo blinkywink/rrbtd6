@@ -9,7 +9,9 @@
 //! - this frame (`frame` FRAME_*), this player's live keys (`key_held`) and look,
 //! - the last buffer its sim script `publish`ed (`published`),
 //! - presentation output that applies this frame: the mod camera's eye (`eye`), the mod's shader
-//!   data (`shader_*`, the same staging copies the sim writes) and screen text (`overlay_text`),
+//!   data (`shader_*`, the same staging copies the sim writes), screen text (`overlay_text`) and this
+//!   machine's own props and native particle effects (`prop`, `remove_prop`, `spawn_effect`: the
+//!   `Layer`'s props and `Drawn::effects`, never `Runtime::props` or `game.place_fx`),
 //! - `send`: bytes for its sim script, which go out with this player's next input batch
 //!   (`rrbtd6_coop::ModMessage`, in `Action::ModInput`) and reach the script's `on_message` on
 //!   every player at the same step.
@@ -88,7 +90,17 @@ pub struct Frame {
 /// looks and floating texts on entities (`mod_visual`), `camera`: its camera calls.
 #[derive(Clone, Debug, Default)]
 pub struct FrameOut { pub eye: Option<[f64; 3]>, pub texts: Vec<Text>, pub sent: Vec<Vec<u8>>, pub dropped: u32,
-    pub visuals: Vec<crate::mod_visual::Op>, pub camera: Vec<CameraCall> }
+    pub visuals: Vec<crate::mod_visual::Op>, pub camera: Vec<CameraCall>,
+    /// Props set / removed and native effects played, on this machine only (`Layer::props`, `Drawn::effects`).
+    pub props: Vec<PropOp>, pub effects: Vec<Effect> }
+/// A prop call of a presentation module, in order (`prop`, `remove_prop`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PropOp { Set(crate::mod_runtime::ModProp), Remove(String) }
+/// A native particle effect to play here (`spawn_effect`): ground position, effect name, scale.
+pub type Effect = ([f32; 2], String, f32);
+/// Prop calls and effects a frame (the rest are `FULL`).
+pub const MAX_PROP_OPS: usize = 64;
+pub const MAX_EFFECTS: usize = 32;
 
 /// The block the module shares with the host (`rtd6_present()` returns its address; abi.rs `PB_*`
 /// and the SDK's `PresentBlock`): byte offsets, little endian, only u32 and f64 so it is the same
@@ -148,6 +160,11 @@ pub mod blk {
     pub const CMD_FLOAT: u8 = 4;
     pub const CMD_CAMERA_RESET: u8 = 5;
     pub const CMD_POINTER_LOCK: u8 = 6;
+    /// SPAWN_EFFECT: x f32, z f32, scale f32, then the effect name. REMOVE_PROP: the id.
+    /// PROP: pos 3 x f32, rot f32, scale f32, visible u32, id length u16, asset length u16, anim length u16, 2 bytes 0, then id, asset, anim.
+    pub const CMD_SPAWN_EFFECT: u8 = 7;
+    pub const CMD_PROP: u8 = 8;
+    pub const CMD_REMOVE_PROP: u8 = 9;
     /// Most bytes of outbox or commands a frame.
     pub const BUFFER_MAX: usize = 64 * 1024;
     /// (name, offset) for the abi.rs check (`abi_header_matches_host_imports`).
@@ -397,6 +414,25 @@ impl Module {
                     blk::CMD_FLOAT if n >= 12 => {
                         if let (Some(api), Ok(text)) = (&api, std::str::from_utf8(&p[12..])) { if text.len() <= TEXT_BYTES { api.float_text(f64_ref(p), text, rgb(u32_at(p, 8))); } }
                     }
+                    blk::CMD_SPAWN_EFFECT if n >= 12 => {
+                        let (pos, scale) = ([f32_at(p, 0), f32_at(p, 4)], f32_at(p, 8));
+                        let Ok(fx) = std::str::from_utf8(&p[12..]) else { continue };
+                        if crate::mod_runtime::valid_effect(&pos, fx, scale) && out.effects.len() < MAX_EFFECTS { out.effects.push((pos, fx.to_owned(), scale)); }
+                    }
+                    blk::CMD_PROP if n >= 32 => {
+                        let (il, al, nl) = (u16::from_le_bytes([p[24], p[25]]) as usize, u16::from_le_bytes([p[26], p[27]]) as usize, u16::from_le_bytes([p[28], p[29]]) as usize);
+                        if 32 + il + al + nl != n { continue; }
+                        let text = |a: usize, l: usize| std::str::from_utf8(&p[a..a + l]).ok();
+                        let (Some(id), Some(asset), Some(anim)) = (text(32, il), text(32 + il, al), text(32 + il + al, nl)) else { continue };
+                        let pos = [f32_at(p, 0), f32_at(p, 4), f32_at(p, 8)];
+                        let (rot, scale) = (f32_at(p, 12), f32_at(p, 16));
+                        if crate::mod_runtime::valid_prop(id, asset, &pos, rot, scale, anim) && out.props.len() < MAX_PROP_OPS {
+                            out.props.push(PropOp::Set(crate::mod_runtime::ModProp { owner: self.store.data().owner.clone(), id: id.to_owned(), asset: asset.to_owned(), pos, rot, scale, anim: anim.to_owned(), visible: u32_at(p, 20) != 0 }));
+                        }
+                    }
+                    blk::CMD_REMOVE_PROP => {
+                        if let Ok(id) = std::str::from_utf8(p) { if crate::mod_runtime::valid_prop_id(id, false) && out.props.len() < MAX_PROP_OPS { out.props.push(PropOp::Remove(id.to_owned())); } }
+                    }
                     blk::CMD_CAMERA_RESET => { if out.camera.len() < MAX_CAMERA_CALLS { out.camera.push(CameraCall::Reset); } }
                     blk::CMD_POINTER_LOCK if n >= 1 => { if out.camera.len() < MAX_CAMERA_CALLS { out.camera.push(CameraCall::Lock(p[0] != 0)); } }
                     _ => return Err(format!("Presentation module wrote command {op} ({n} bytes) that this game does not know")),
@@ -556,6 +592,26 @@ fn rhai_engine(ops: Arc<std::sync::atomic::AtomicU64>) -> rhai::Engine {
             OK as i64
         })
     });
+    // Effects and props on this machine only: `spawn_effect(x, z, fx, scale)`, `prop(id, asset, x, y, z, rot, scale, anim, visible)`, `remove_prop(id)`;
+    // 0 done, 2 refused, 3 too many this frame.
+    e.register_fn("spawn_effect", |x: Dynamic, z: Dynamic, fx: &str, scale: Dynamic| -> i64 {
+        let (pos, scale) = ([num(&x) as f32, num(&z) as f32], num(&scale) as f32);
+        if !crate::mod_runtime::valid_effect(&pos, fx, scale) { return INVALID as i64; }
+        with_state(INVALID as i64, |s| if s.out.effects.len() >= MAX_EFFECTS { FULL as i64 } else { s.out.effects.push((pos, fx.to_owned(), scale)); OK as i64 })
+    });
+    e.register_fn("prop", |id: &str, asset: &str, x: Dynamic, y: Dynamic, z: Dynamic, rot: Dynamic, scale: Dynamic, anim: &str, visible: bool| -> i64 {
+        let (pos, rot, scale) = ([num(&x) as f32, num(&y) as f32, num(&z) as f32], num(&rot) as f32, num(&scale) as f32);
+        if !crate::mod_runtime::valid_prop(id, asset, &pos, rot, scale, anim) { return INVALID as i64; }
+        with_state(INVALID as i64, |s| {
+            if s.out.props.len() >= MAX_PROP_OPS { return FULL as i64; }
+            s.out.props.push(PropOp::Set(crate::mod_runtime::ModProp { owner: s.owner.clone(), id: id.to_owned(), asset: asset.to_owned(), pos, rot, scale, anim: anim.to_owned(), visible }));
+            OK as i64
+        })
+    });
+    e.register_fn("remove_prop", |id: &str| -> i64 {
+        if !crate::mod_runtime::valid_prop_id(id, false) { return INVALID as i64; }
+        with_state(INVALID as i64, |s| if s.out.props.len() >= MAX_PROP_OPS { FULL as i64 } else { s.out.props.push(PropOp::Remove(id.to_owned())); OK as i64 })
+    });
     // This machine's camera, as `rtd6_present.camera` (yaw / pitch (): keep the current):
     e.register_fn("camera", |x: Dynamic, y: Dynamic, z: Dynamic, yaw: Dynamic, pitch: Dynamic, fov: Dynamic, look: bool| -> i64 {
         use crate::mod_camera as cam;
@@ -665,11 +721,14 @@ pub struct Layer {
     /// This machine's mod camera and pointer lock as presentation modules set them. When it has a
     /// camera for the player's slot it replaces the sim modules' (`View::update`).
     pub camera: crate::mod_camera::Store,
+    /// This machine's props of the presentation modules, by (script id, prop id): drawn beside the sim's
+    /// (`Runtime::props`), never in the game, the checksum or a snapshot. Gone with the module set.
+    pub props: std::collections::BTreeMap<(String, String), crate::mod_runtime::ModProp>,
 }
 /// What this frame's `on_frame`s asked for: the camera eye (the last script's wins), screen texts,
 /// and looks / floating texts on entities (`Visuals::apply`).
 #[derive(Default)]
-pub struct Drawn { pub eye: Option<[f32; 3]>, pub texts: Vec<Text>, pub visuals: Vec<crate::mod_visual::Op> }
+pub struct Drawn { pub eye: Option<[f32; 3]>, pub texts: Vec<Text>, pub visuals: Vec<crate::mod_visual::Op>, pub effects: Vec<Effect> }
 
 impl Layer {
     pub fn active(&self) -> bool { self.scripts.iter().any(|e| !e.disabled) }
@@ -681,6 +740,18 @@ impl Layer {
             match Kind::load(bytes, crate::mod_status::mod_of(id)) {
                 Ok(module) => self.scripts.push(Entry { id: id.clone(), module, disabled: false }),
                 Err(e) => eprintln!("Mod script {id}: presentation module not loaded: {e}"),
+            }
+        }
+    }
+    /// Applies a module's prop calls to this machine's props. Sim and presentation props share `MAX_PROPS`: a new one past it is dropped.
+    fn apply_props(props: &mut std::collections::BTreeMap<(String, String), crate::mod_runtime::ModProp>, script: &str, ops: Vec<PropOp>, sim_props: usize) {
+        for op in ops {
+            match op {
+                PropOp::Set(p) => {
+                    let key = (script.to_owned(), p.id.clone());
+                    if props.contains_key(&key) || sim_props + props.len() < crate::mod_runtime::MAX_PROPS { props.insert(key, p); }
+                }
+                PropOp::Remove(id) => { props.remove(&(script.to_owned(), id)); }
             }
         }
     }
@@ -722,6 +793,8 @@ impl Layer {
                     if let Some(v) = o.eye { drawn.eye = Some(v.map(|v| v as f32)); }
                     drawn.texts.extend(o.texts);
                     drawn.visuals.extend(o.visuals);
+                    drawn.effects.extend(o.effects);
+                    Self::apply_props(&mut self.props, &e.id, o.props, rt.props.len());
                     for call in o.camera {
                         match call {
                             CameraCall::Set(r) => self.camera.camera("present", &r),
@@ -733,7 +806,7 @@ impl Layer {
                     self.outbox.extend(o.sent.into_iter().map(|bytes| ModMessage { to: e.id.clone(), bytes }));
                 }
                 // (A frame budget passed or a trap: only this module stops; the game goes on.)
-                Err(err) => { e.disabled = true; self.camera.retain(|_| false); eprintln!("Mod script {} presentation module disabled: {err}", e.id); }
+                Err(err) => { e.disabled = true; self.camera.retain(|_| false); let id = e.id.clone(); self.props.retain(|(o, _), _| *o != id); eprintln!("Mod script {} presentation module disabled: {err}", e.id); }
             }
         }
         if std::env::var_os("RRBTD6_PRESENT_STATS").is_some() && self.stats.0 > 0 && self.stats.0 % 600 == 0 {
@@ -1208,6 +1281,81 @@ mod tests {
         let mut m = RhaiModule::new(src, "m").unwrap();
         let err = m.frame(frame(1.0 / 60.0), 16, FRAME_FUEL).0.unwrap_err();
         assert!(err.contains("needs api_version 2"), "{err}");
+    }
+    fn prop_cmd(id: &str, asset: &str, pos: [f32; 3], rot: f32, scale: f32, visible: bool, anim: &str) -> Vec<u8> {
+        let mut p: Vec<u8> = pos.iter().chain([&rot, &scale]).flat_map(|v| v.to_le_bytes()).collect();
+        p.extend((visible as u32).to_le_bytes());
+        for l in [id.len(), asset.len(), anim.len(), 0] { p.extend((l as u16).to_le_bytes()); }
+        p.extend(id.as_bytes()); p.extend(asset.as_bytes()); p.extend(anim.as_bytes());
+        cmd(blk::CMD_PROP, &p)
+    }
+    fn effect_cmd(pos: [f32; 2], fx: &str, scale: f32) -> Vec<u8> {
+        let mut p: Vec<u8> = pos.iter().chain([&scale]).flat_map(|v| v.to_le_bytes()).collect();
+        p.extend(fx.as_bytes());
+        cmd(blk::CMD_SPAWN_EFFECT, &p)
+    }
+    /// `spawn_effect`, `prop` and `remove_prop` from Wasm: decoded, checked like the sim's, capped per frame, and
+    /// their results are only in `FrameOut` (the layer applies them on this machine).
+    #[test] fn effect_and_prop_commands_decode_and_are_checked() {
+        let good = prop_cmd("p1", "mod:m/block", [1.0, 2.0, 3.0], 90.0, 2.0, false, "Idle");
+        let mut cmds = good.clone();
+        cmds.extend(effect_cmd([5.0, 6.0], "BlockBreak", 1.5));
+        cmds.extend(cmd(blk::CMD_REMOVE_PROP, b"gone"));
+        // Refused without a result: a base-game asset, a bad id, NaN, a scale out of range, an empty effect, an effect too far.
+        for bad in [prop_cmd("p", "Tower", [0.0; 3], 0.0, 1.0, true, ""), prop_cmd("", "mod:m/a", [0.0; 3], 0.0, 1.0, true, ""), prop_cmd("a b", "mod:m/a", [0.0; 3], 0.0, 1.0, true, ""),
+            prop_cmd("p", "mod:m/a", [f32::NAN, 0.0, 0.0], 0.0, 1.0, true, ""), prop_cmd("p", "mod:m/a", [0.0; 3], 0.0, 51.0, true, ""), prop_cmd("p", "mod:m/a", [3000.0, 0.0, 0.0], 0.0, 1.0, true, ""),
+            effect_cmd([0.0, 0.0], "", 1.0), effect_cmd([0.0, 0.0], "Fx", 0.0), effect_cmd([f32::INFINITY, 0.0], "Fx", 1.0), cmd(blk::CMD_REMOVE_PROP, b"")] { cmds.extend(bad); }
+        let out = Module::new(&commands_module(&cmds), "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(out.props.len(), 2, "{:?}", out.props);
+        match &out.props[0] { PropOp::Set(p) => assert_eq!((p.owner.as_str(), p.id.as_str(), p.asset.as_str(), p.pos, p.rot, p.scale, p.anim.as_str(), p.visible), ("m", "p1", "mod:m/block", [1.0, 2.0, 3.0], 90.0, 2.0, "Idle", false)), o => panic!("{o:?}") }
+        assert_eq!(out.props[1], PropOp::Remove("gone".into()));
+        assert_eq!(out.effects, vec![([5.0, 6.0], "BlockBreak".to_owned(), 1.5)]);
+        // Lengths that do not add up are dropped; they do not disable the module.
+        let mut short = good.clone(); short.truncate(short.len() - 2); short[2] -= 2;
+        let out = Module::new(&commands_module(&short), "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        assert!(out.props.is_empty());
+        // Past the frame's caps the rest are dropped.
+        let mut many = Vec::new();
+        for i in 0..MAX_PROP_OPS + 5 { many.extend(prop_cmd(&format!("p{i}"), "mod:m/a", [0.0; 3], 0.0, 1.0, true, "")); }
+        for _ in 0..MAX_EFFECTS + 5 { many.extend(effect_cmd([0.0, 0.0], "Fx", 1.0)); }
+        let out = Module::new(&commands_module(&many), "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!((out.props.len(), out.effects.len()), (MAX_PROP_OPS, MAX_EFFECTS));
+    }
+    /// The Rhai twins: `spawn_effect`, `prop`, `remove_prop`, with result codes.
+    #[test] fn rhai_effect_and_prop_calls() {
+        let src = r#"fn on_frame(dt) {
+            this.codes = [spawn_effect(1, 2.5, "BlockBreak", 1), spawn_effect(0, 0, "", 1), prop("p", "mod:m/a", 1, 2, 3, 90, 2, "Idle", false), prop("p", "Tower", 0, 0, 0, 0, 1, "", true),
+                prop("q", "mod:m/a", 0, 0, 0, 0, 99, "", true), remove_prop("p"), remove_prop("")];
+            for i in 0..80 { prop("x" + i, "mod:m/a", 0, 0, 0, 0, 1, "", true); }
+            this.full = prop("late", "mod:m/a", 0, 0, 0, 0, 1, "", true);
+        }"#;
+        let mut m = RhaiModule::new(src, "m").unwrap();
+        let out = m.frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
+        assert_eq!(out.effects, vec![([1.0, 2.5], "BlockBreak".to_owned(), 1.0)]);
+        assert_eq!(out.props.len(), MAX_PROP_OPS);
+        match &out.props[0] { PropOp::Set(p) => assert_eq!((p.owner.as_str(), p.id.as_str(), p.pos, p.rot, p.scale, p.anim.as_str(), p.visible), ("m", "p", [1.0, 2.0, 3.0], 90.0, 2.0, "Idle", false)), o => panic!("{o:?}") }
+        assert_eq!(out.props[1], PropOp::Remove("p".into()));
+        let st = m.state.clone().cast::<rhai::Map>();
+        let codes = st["codes"].clone().into_array().unwrap().into_iter().map(|c| c.as_int().unwrap()).collect::<Vec<_>>();
+        assert_eq!(codes, [0, 2, 0, 2, 2, 0, 2]);
+        assert_eq!(st["full"].as_int().unwrap(), FULL as i64);
+    }
+    /// A presentation module's props are its own (the same id as a sim prop's is another prop), are capped together
+    /// with the sim's 256, and a removal only removes its own.
+    #[test] fn presentation_props_have_their_own_namespace_and_cap() {
+        let set = |id: &str| PropOp::Set(crate::mod_runtime::ModProp { owner: "m".into(), id: id.into(), asset: "mod:m/a".into(), pos: [0.0; 3], rot: 0.0, scale: 1.0, anim: String::new(), visible: true });
+        let mut props = Default::default();
+        Layer::apply_props(&mut props, "a:s", vec![set("p"), set("p"), set("q")], 0);
+        Layer::apply_props(&mut props, "b:s", vec![set("p")], 0);
+        assert_eq!(props.len(), 3, "keyed by script and id");
+        Layer::apply_props(&mut props, "a:s", vec![PropOp::Remove("p".into()), PropOp::Remove("zz".into())], 0);
+        assert!(!props.contains_key(&("a:s".to_owned(), "p".to_owned())) && props.contains_key(&("b:s".to_owned(), "p".to_owned())));
+        // 250 sim props leave room for 6 here in all; an existing one can still be moved.
+        let mut props = Default::default();
+        Layer::apply_props(&mut props, "a:s", (0..10).map(|i| set(&format!("p{i}"))).collect(), 250);
+        assert_eq!(props.len(), 6);
+        Layer::apply_props(&mut props, "a:s", vec![set("p0")], 250);
+        assert_eq!(props.len(), 6);
     }
     /// A script's presentation file is Wasm if it starts with `\0asm`, else Rhai source; the layer runs it.
     #[test] fn layer_loads_either_kind() {

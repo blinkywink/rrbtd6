@@ -426,3 +426,59 @@ fn first_person_hud_names_the_block_in_the_crosshair() {
     assert!(shown.texts.iter().any(|t| t == "Grass: spikes 1 of 1 left. Mine: +$1"), "{:?}", shown.texts);
     assert_eq!(rig.a.cash, 999.0);
 }
+
+/// The presentation module's own effects and props (`spawn_effect`, `prop` on this machine only): a block placed
+/// or mined plays its effect once, the Wasm module frames the block in sight with a prop of its own (the sim's
+/// props and `place_fx` are untouched), and the checksum (asserted every frame) is the one of a game that never
+/// ran the module.
+fn presentation_effects_and_props(name: &str, outline: bool) {
+    let mut rig = Rig::new(name);
+    let look = [0.0, -40.0];
+    let run = |rig: &mut Rig, n: u32| -> Vec<String> {
+        let mut seen = Vec::new();
+        for _ in 0..n {
+            let input = Frame0 { slot: 0, dt: 1.0 / 60.0, now: 1.0 + rig.f as f64 / 60.0, look: Some(look), keys: 0, sps: 60.0, screen: [1920.0, 1080.0] };
+            rig.layer.pull(&mut rig.a.mod_runtime);
+            let drawn = rig.layer.frame(&rig.a, &input);
+            let m = rig.layer.take_messages();
+            if !m.is_empty() { rig.flight.push_back((rig.f + 3, m)); }
+            while rig.flight.front().is_some_and(|(at, _)| *at <= rig.f) {
+                let (_, m) = rig.flight.pop_front().unwrap();
+                for g in [&mut rig.a, &mut rig.b] { g.mod_input(0, &[], 0, Some(look), &m); }
+            }
+            seen.extend(drawn.effects.iter().map(|(p, fx, _)| format!("{fx} {p:?}")));
+            rig.a.step();
+            rig.b.step();
+            assert_eq!(rig.a.coop_digest(), rig.b.coop_digest(), "frame {}: the presentation effects or props changed the game", rig.f);
+            rig.f += 1;
+        }
+        seen
+    };
+    let first = run(&mut rig, 12);
+    assert!(first.is_empty(), "nothing yet: {first:?}");
+    let sim_props = rig.a.mod_runtime.props.len();
+    // Place a block (a click the presentation module cannot see): dust where it lands, once.
+    for g in [&mut rig.a, &mut rig.b] { g.mod_input(0, &[click(RIGHT)], 0, Some(look), &[]); }
+    let placed = run(&mut rig, 12);
+    assert_eq!(placed, ["DustPlacement [-20.0, -76.0]"], "the cell's centre, once");
+    let sel = (id(name), "sel".to_owned());
+    if outline {
+        let p = rig.layer.props.get(&sel).expect("the block in sight is framed");
+        assert_eq!((p.asset.as_str(), p.pos[0], p.pos[2], p.visible, p.scale > 1.0), ("mod:first-person/select", -20.0, -76.0, true, true), "{p:?}");
+    } else { assert!(rig.layer.props.is_empty()); }
+    // The sim's own props are the blocks; the frame is not among them, nor in the game's effects.
+    assert_eq!(rig.a.mod_runtime.props.len(), sim_props + 1);
+    assert!(!rig.a.mod_runtime.props.keys().any(|(_, i)| i == "sel"));
+    assert!(rig.a.place_fx.iter().all(|(_, fx, _)| fx != "DustPlacement" && fx != "CrateBreak"), "{:?}", rig.a.place_fx);
+    // Mine it: the break effect once, and the frame goes (there is nothing in sight).
+    for g in [&mut rig.a, &mut rig.b] { g.mod_input(0, &[click(LEFT)], 0, Some(look), &[]); }
+    let mined = run(&mut rig, 12);
+    assert_eq!(mined, ["CrateBreak [-20.0, -76.0]"]);
+    assert!(rig.layer.props.is_empty(), "{:?}", rig.layer.props.keys().collect::<Vec<_>>());
+    // Standing still, nothing more plays.
+    assert!(run(&mut rig, 30).is_empty());
+}
+#[test]
+fn first_person_presentation_effects_and_props_are_this_machine_only() { presentation_effects_and_props("first-person", true); }
+#[test]
+fn first_person_rhai_presentation_effects_are_this_machine_only() { presentation_effects_and_props("first-person-rhai", false); }

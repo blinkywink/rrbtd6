@@ -681,7 +681,8 @@ mod tests {
         use crate::mod_present::blk as h;
         for (name, v) in [("FLAG_CAMERA", h::FLAG_CAMERA as usize), ("FLAG_LOOK", h::FLAG_LOOK as usize), ("FLAG_EYE", h::FLAG_EYE as usize), ("CMD_TEXT", h::CMD_TEXT as usize),
             ("CMD_SHOW", h::CMD_SHOW as usize), ("CMD_HIDE", h::CMD_HIDE as usize), ("CMD_FLOAT", h::CMD_FLOAT as usize), ("CMD_CAMERA_RESET", h::CMD_CAMERA_RESET as usize),
-            ("CMD_POINTER_LOCK", h::CMD_POINTER_LOCK as usize)] { assert_eq!(consts.get(name), Some(&v), "abi.rs {name}"); }
+            ("CMD_POINTER_LOCK", h::CMD_POINTER_LOCK as usize), ("CMD_SPAWN_EFFECT", h::CMD_SPAWN_EFFECT as usize),
+            ("CMD_PROP", h::CMD_PROP as usize), ("CMD_REMOVE_PROP", h::CMD_REMOVE_PROP as usize)] { assert_eq!(consts.get(name), Some(&v), "abi.rs {name}"); }
     }
     /// The presentation layer: `publish` and `to_present` hand bytes out of a hook; `message` reads
     /// `on_message`'s bytes (and -1 elsewhere); the presentation imports are not the sim's.

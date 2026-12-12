@@ -1126,6 +1126,38 @@ pub mod present {
             if text.len() > 128 { return INVALID; }
             command(CMD_FLOAT, &[&r.to_le_bytes(), &rgb.to_le_bytes(), text.as_bytes()])
         }
+        /// A native particle effect (`fx`, a name the game has) at ground position `pos`, on this machine
+        /// only (the sim's `spawn_effect` plays on every machine and is in the game's state; this is not).
+        /// `scale` 0.01-20, `fx` 1-96 bytes. 0 queued, 2 refused, 3 the array is full.
+        pub fn spawn_effect(pos: [f64; 2], fx: &str, scale: f64) -> u32 {
+            if !(0.01..=20.0).contains(&scale) || fx.is_empty() || fx.len() > 96 || !pos.iter().all(|v| v.is_finite() && v.abs() <= 2000.0) { return INVALID; }
+            command(CMD_SPAWN_EFFECT, &[&(pos[0] as f32).to_le_bytes(), &(pos[1] as f32).to_le_bytes(), &(scale as f32).to_le_bytes(), fx.as_bytes()])
+        }
+        /// Places or moves this module's own 3D prop `id` (1-64 bytes of letters, digits and `._-:`; separate
+        /// from the sim's props, so it never collides with one) showing the mod asset `asset` (`mod:<mod>/<model>`),
+        /// on this machine only. Add `.rot` (degrees), `.scale` (0-50), `.anim`, `.visible`, then `.send()`.
+        /// Sim and presentation props together are capped at 256; a new one past it is dropped.
+        pub fn prop<'a>(id: &'a str, asset: &'a str, pos: [f64; 3]) -> Prop<'a> { Prop { id, asset, pos, rot: 0.0, scale: 1.0, anim: "", visible: true } }
+        /// The `prop` call being built.
+        #[must_use]
+        pub struct Prop<'a> { id: &'a str, asset: &'a str, pos: [f64; 3], rot: f64, scale: f64, anim: &'a str, visible: bool }
+        impl<'a> Prop<'a> {
+            pub fn rot(mut self, v: f64) -> Self { self.rot = v; self }
+            pub fn scale(mut self, v: f64) -> Self { self.scale = v; self }
+            pub fn anim(mut self, v: &'a str) -> Self { self.anim = v; self }
+            pub fn visible(mut self, v: bool) -> Self { self.visible = v; self }
+            /// Queues it: 0, 2 refused (bad id, asset, number or an animation name over 64 bytes), 3 the array is full.
+            pub fn send(self) -> u32 {
+                if !(1..=64).contains(&self.id.len()) || self.asset.len() > 133 || self.anim.len() > 64 || !self.pos.iter().all(|v| v.is_finite()) { return INVALID; }
+                let f = |v: f64| (v as f32).to_le_bytes();
+                let (i, a, n) = ((self.id.len() as u16).to_le_bytes(), (self.asset.len() as u16).to_le_bytes(), (self.anim.len() as u16).to_le_bytes());
+                let lens = [i[0], i[1], a[0], a[1], n[0], n[1], 0, 0];
+                command(CMD_PROP, &[&f(self.pos[0]), &f(self.pos[1]), &f(self.pos[2]), &f(self.rot), &f(self.scale), &(self.visible as u32).to_le_bytes(), &lens,
+                    self.id.as_bytes(), self.asset.as_bytes(), self.anim.as_bytes()])
+            }
+        }
+        /// Removes this module's prop `id`.
+        pub fn remove_prop(id: &str) -> u32 { if id.is_empty() || id.len() > 64 { return INVALID; } command(CMD_REMOVE_PROP, &[id.as_bytes()]) }
         /// This machine's mod camera now (degrees), the slot the host reads after the frame: the last call wins.
         /// `yaw` / `pitch` None keep the current ones; `mouse_look` makes the mouse turn them (read them back
         /// with `look()`). Supersedes the sim module's camera until `camera_reset`.
@@ -1203,6 +1235,24 @@ pub mod present {
             assert_eq!(frame::hide(7), frame::OK);
             assert_eq!(frame::float_text(7, "up", 0x00ff00), frame::OK);
             assert_eq!(b.cmd_len as usize, (4 + 16 + 2) + (4 + 8) + (4 + 12 + 2));
+            // Effect and props: the records the host decodes (renderer/src/mod_present.rs).
+            b.cmd_len = 0;
+            assert_eq!(frame::spawn_effect([1.0, 2.0], "Fx", 1.5), frame::OK);
+            assert_eq!(frame::spawn_effect([1.0, 2.0], "", 1.0), frame::INVALID);
+            assert_eq!(frame::prop("p", "mod:m/a", [1.0, 2.0, 3.0]).rot(90.0).scale(2.0).anim("Idle").visible(false).send(), frame::OK);
+            assert_eq!(frame::prop("", "mod:m/a", [0.0; 3]).send(), frame::INVALID);
+            assert_eq!(frame::remove_prop("p"), frame::OK);
+            let c = commands(b);
+            assert_eq!(&c[..4], [CMD_SPAWN_EFFECT, 0, 14, 0]);
+            assert_eq!(&c[18..22], [CMD_PROP, 0, (32 + 1 + 7 + 4) as u8, 0]);
+            assert_eq!(u32::from_le_bytes(c[22 + 20..22 + 24].try_into().unwrap()), 0, "hidden");
+            assert_eq!(&c[22 + 24..22 + 30], [1, 0, 7, 0, 4, 0]);
+            assert_eq!(&c[22 + 32..22 + 44], b"pmod:m/aIdle");
+            assert_eq!(&c[c.len() - 5..], [CMD_REMOVE_PROP, 0, 1, 0, b'p']);
+            b.cmd_len = 0;
+            assert_eq!(frame::overlay_text(8.0, 9.5, "hi", 0xff0000, 16.0), frame::OK);
+            assert_eq!(frame::hide(7), frame::OK);
+            assert_eq!(frame::float_text(7, "up", 0x00ff00), frame::OK);
             let cmds = commands(b);
             assert_eq!(&cmds[..4], [CMD_TEXT, 0, 18, 0]);
             assert_eq!(f32::from_le_bytes(cmds[4..8].try_into().unwrap()), 8.0);

@@ -16,6 +16,7 @@ mod = Mod("first-person", "First Person", api_version=2,
                       "250 blocks. Glass is see-through and gold shines.")
 for block in ("grass", "dirt", "stone", "planks", "log", "brick", "glass", "gold"):
     mod.model(f"block_{block}")   # checks the baked model is there; props use it by name
+mod.model("select")           # the frame on the block in sight (a presentation prop; blocks/make.py)
 for stage in (1, 2):
     mod.model(f"crack_{stage}")   # light and heavy cracks, drawn over a worn block
 for n in range(4):

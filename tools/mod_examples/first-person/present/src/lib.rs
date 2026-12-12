@@ -12,6 +12,11 @@
 //!   pointer is locked here.
 //! - **Screen text**: the hotbar, the crosshair, what it is on (cost, spikes left, the refund) and
 //!   why a click did nothing.
+//! - **Selection outline and break / place effects** (presentation calls `prop` and `spawn_effect`,
+//!   this machine only): the block the crosshair is on gets a white frame (a prop `sel`, the model
+//!   `assets/select`), and a block the sim places or takes out (its `TO_BLOCK` message, which
+//!   every machine gets) plays a dust or crate-break effect where it was. Cosmetic: the sim's
+//!   props are the blocks themselves.
 //! - **Shader**: the glass shader's `Look` uniform is this machine's own view, so gold shines right
 //!   for every player.
 #![no_std]
@@ -25,6 +30,12 @@ const MAX_AHEAD_TICKS: u32 = 90;
 /// A message goes about every this many ticks (15 a second), at most.
 const SEND_TICKS: u32 = 4;
 const FEEDBACK_SECONDS: f64 = 1.5;
+/// The selection frame (a bit larger than a block; `y` is lowered by half the growth) and the
+/// native particle effects of a placed and a mined block (names in the game's effects).
+const SELECT: &str = "mod:first-person/select";
+const SELECT_SCALE: f64 = 1.04;
+const PLACE_FX: &str = "DustPlacement";
+const BREAK_FX: &str = "CrateBreak";
 
 #[derive(Clone, Copy)]
 struct Sent { seq: u32, segments: [Segment; MAX_SEGMENTS], n: usize, ticks: u32, after: Body }
@@ -50,10 +61,12 @@ struct State {
     want: Option<(u8, u32)>,
     keys: u16,
     feedback: (u8, f64),
+    /// The block the selection frame is on.
+    outline: Option<(usize, usize, i32)>,
 }
 static mut STATE: State = State { started: false, body: NONE.after, yaw: 0.0, pitch: fp::START_PITCH, next: 1, log: [NONE; PENDING], log_len: 0,
     unsent: [Segment { ticks: 0, held: 0, yaw: 0.0, pitch: 0.0 }; MAX_SEGMENTS], unsent_n: 0, unsent_ticks: 0, acc: 0.0, mode: 0, announce: false, pick: 0,
-    want: None, keys: 0, feedback: (0, 0.0) };
+    want: None, keys: 0, feedback: (0, 0.0), outline: None };
 
 const E: u16 = 1;
 const F: u16 = 2;
@@ -116,6 +129,7 @@ pub extern "C" fn on_frame(dt: f64) {
 
     // What the sim tells this player: a click took the pointer back; why a click did nothing.
     for m in frame::messages() {
+        if m.len() == 5 && m[0] == fp::TO_BLOCK { block_effect(m); continue; }
         if m.len() < 3 || m[1] as usize != slot { continue; }
         match m[0] {
             fp::TO_RELOCK if st.mode == 0 => { frame::pointer_lock(true); }
@@ -188,13 +202,35 @@ pub extern "C" fn on_frame(dt: f64) {
     hud(st, &rec, grid, now);
 }
 
-fn hud(st: &State, rec: &fp::Rec, grid: &[u8], now: f64) {
+/// A block placed or taken out (the sim's `TO_BLOCK`, which every machine gets): dust or a crate
+/// break where it was. (Scanning the published grid for changes costs more than a frame's fuel.)
+fn block_effect(m: &[u8]) {
+    let (c, r) = (m[2] as usize, m[3] as usize);
+    if c >= fp::GW || r >= fp::GH { return; }
+    let (x, z) = fp::center(c, r);
+    frame::spawn_effect([x, z], if m[1] != 0 { PLACE_FX } else { BREAK_FX }, 1.0);
+}
+
+/// Puts the selection frame on the block in sight, or takes it off (the prop stays until changed).
+fn select(st: &mut State, block: Option<(usize, usize, i32)>) {
+    if st.outline == block { return; }
+    st.outline = block;
+    match block {
+        Some((c, r, l)) => {
+            let (x, z) = fp::center(c, r);
+            frame::prop("sel", SELECT, [x, (l * 8) as f64 - 4.0 * (SELECT_SCALE - 1.0), z]).rot(90.0).scale(SELECT_SCALE).send();
+        }
+        None => { frame::remove_prop("sel"); }
+    }
+}
+
+fn hud(st: &mut State, rec: &fp::Rec, grid: &[u8], now: f64) {
     let (sw, sh) = frame::screen();
     // The map view is the left 84.4% of the window (the shop takes the rest); a locked pointer clicks at its middle.
     let (cx, cy) = (sw * 0.84375 * 0.5, sh * 0.5);
     let size = (sh / 1080.0 * 28.0).clamp(14.0, 48.0);
     let centered = |y: f64, t: &str, rgb: u32, size: f64| { frame::overlay_text(cx - t.len() as f64 * size * 0.26, y, t, rgb, size); };
-    if st.mode & fp::STOCK != 0 { centered(sh - size, "F: first person", 0xFFFFFF, size); return; }
+    if st.mode & fp::STOCK != 0 { select(st, None); centered(sh - size, "F: first person", 0xFFFFFF, size); return; }
     // The hotbar: the picked block yellow (a pick shows at once).
     let picked = match st.want { Some((slot, _)) => slot, None => rec.slot } as usize;
     let step = sw * 0.84375 / 8.0;
@@ -202,10 +238,11 @@ fn hud(st: &State, rec: &fp::Rec, grid: &[u8], now: f64) {
         let label = text::<48>(format_args!("{} {} ${}", i + 1, fp::NAMES[i], fp::VALUE[i] as u32));
         frame::overlay_text(step * (i as f64 + 0.5) - label.as_str().len() as f64 * size * 0.26, sh - size * 0.8, label.as_str(), if i == picked { 0xFFE633 } else { 0xFFFFFF }, size);
     }
-    if st.mode & fp::FREE != 0 { centered(sh - size * 2.2, "Mouse free: E takes it back", 0xFFFFFF, size); return; }
+    if st.mode & fp::FREE != 0 { select(st, None); centered(sh - size * 2.2, "Mouse free: E takes it back", 0xFFFFFF, size); return; }
     // The crosshair, and what it is on.
     centered(cy + size * 0.35, "+", 0xFFFFFF, size * 1.6);
     let aim = fp::sight(grid, &st.body, st.yaw as f32 as f64, st.pitch as f32 as f64);
+    select(st, aim.block.map(|(k, _)| k));
     let line = match aim.block {
         Some(((c, r, l), _)) => {
             let i = r * fp::GW + c;

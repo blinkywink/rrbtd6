@@ -678,7 +678,11 @@ the co-op checksum and draws no random numbers.
 
 Wasm: prefer the presentation module's `frame::show` / `hide` / `float_text` (local, no lockstep
 delay); Rhai scripts and a status's `visual` stay as they are. `spawn_effect`, `prop` and `remove_prop`
-are cosmetic sim commands with no presentation counterpart.
+are sim commands (in lockstep, in the game's state); the presentation module has its own for this machine only:
+`frame::spawn_effect(pos, fx, scale)`, `frame::prop(id, asset, pos)` (then `.rot`, `.scale`, `.anim`, `.visible`,
+`.send()`) and `frame::remove_prop(id)`, in Rhai `spawn_effect(x, z, fx, scale)`, `prop(id, asset, x, y, z, rot,
+scale, anim, visible)` and `remove_prop(id)`. A presentation module's props are its own (no collision with the
+sim's, gone when it stops), count with the sim's toward the 256 cap, and the effects never touch `place_fx`.
 
 `show` replaces this mod's look on a bloon, tower or projectile; `bar` is a fill of 0-1,
 `seconds` 0 (or none) lasts until `hide` or the entity is gone. `float_text` (at most 48
@@ -1063,7 +1067,7 @@ in co-op). Shader hooks (`shaders.targets`), `shader_data` / `shader_uniform` de
 cannot fill it.
 
 Examples: `tools/mod_examples/first-person/` (Minecraft style: the sim owns blocks and bodies, the
-presentation module the eye, hotbar text and the glass shader's view; `first-person-rhai` has a Rhai
+presentation module the eye, hotbar text, the glass shader's view, a frame on the block in sight (`prop`) and place / break effects (`spawn_effect`), both this machine only; `first-person-rhai` has a Rhai
 presentation module), `tools/mod_examples/status-glow/` (shader data from a presentation module),
 `tools/mod_examples/leak-insurance/` (screen text), and `tools/mod_examples/predict-walk/` (a sim module, a presentation module and a shared crate
 for the movement both must agree on). Design notes: `docs/dev/research/mod-presentation-layer.md`.

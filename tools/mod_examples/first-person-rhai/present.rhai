@@ -4,8 +4,9 @@
 // `to_present`). A Rhai module has 5,000 operations a frame, so this one is smaller than the Wasm
 // one: the same predicted walk (the sim's `step` ported operation for operation, so both reach the
 // same bits), the hotbar, crosshair and hints, the shader's view, E / F / digit keys, the eye and the
-// pointer lock; no line saying what the crosshair is on (that is a 560-step ray), and a body the
-// sim disagrees with is not replayed but waited for (see `hold`).
+// pointer lock, and the dust / crate-break effect where a block is placed or taken out (`spawn_effect`
+// on the sim's block message, this machine only); no line saying what the crosshair is on and no selection frame on it (that is a
+// 560-step ray), and a body the sim disagrees with is not replayed but waited for (see `hold`).
 //
 // The world the sim publishes: 4 players of 56 bytes (x, y, z, vy f64; yaw, pitch f32; the last seq
 // applied u32; cash f32; ground, mode, hotbar slot, playing: bytes), 8 bytes, then 44 x 34 columns of
@@ -179,6 +180,11 @@ fn on_frame(dt) {
     loop {
         let m = recv();
         if m == () { break; }
+        // A block placed or taken out, for every machine: dust or a crate break where it was (this machine only).
+        if m.len() == 5 && m[0] == 3 {
+            if m[2] < 44 && m[3] < 34 { spawn_effect(-176.0 + (m[2] + 0.5) * 8.0, -136.0 + (m[3] + 0.5) * 8.0, if m[1] != 0 { "DustPlacement" } else { "CrateBreak" }, 1.0); }
+            continue;
+        }
         if m.len() < 3 || m[1] != slot { continue; }
         if m[0] == 1 && this.mode == 0 { pointer_lock(true); }
         if m[0] == 2 { this.fb = m[2]; this.fb_until = now + 1.5; }
@@ -267,6 +273,7 @@ fn on_frame(dt) {
             this.announce = false;
         }
     }
+
 
     // The view: the sim module's camera, with the eye where this machine's body is.
     if stock { camera_reset(); } else { eye(this.x, this.y + 13.0, this.z); }

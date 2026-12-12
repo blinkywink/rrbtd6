@@ -88,7 +88,7 @@ fn set_block(s: &mut State, c: usize, r: usize, l: i32, block: Option<u8>) -> bo
     match block {
         Some(t) => {
             if !had && s.props >= fp::PROP_BUDGET { return false; }
-            if !had { s.props += 1; }
+            if !had { s.props += 1; present::to_present(&[fp::TO_BLOCK, 1, c as u8, r as u8, l as u8]); }
             fp::put(grid_mut(s), i, l, Some(t));
             if l == 0 && !had {
                 // Spikes that stay till they're used up (power spikes would expire).
@@ -110,6 +110,7 @@ fn set_block(s: &mut State, c: usize, r: usize, l: i32, block: Option<u8>) -> bo
         None => {
             if !had { return true; }
             s.props -= 1;
+            present::to_present(&[fp::TO_BLOCK, 0, c as u8, r as u8, l as u8]);
             fp::put(grid_mut(s), i, l, None);
             if l == 0 {
                 // Its spikes go with it.

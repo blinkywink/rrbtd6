@@ -1257,7 +1257,7 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
     ["<code>transform_bloon</code> (Rust <code>cmd::transform_bloon(id, bloon).layer(l)</code>)", "<code>id</code>, optional <code>layer</code>, <code>bloon</code>: a bloon type name", "Turns that bloon into the named type, keeping its share of health (scaled by the two types' maximum, rounded, at least 1). A missing bloon, or a layer that doesn't match, is ignored; an unknown type name makes the batch invalid"],
     ["<code>pick_map</code> (<code>cmd::pick_map(tag).prompt(p).player(n)</code>)", "<code>tag</code> (1 to 128 characters of letters, digits and <code>._-:</code>), optional <code>prompt</code> (up to 160 characters), optional <code>player</code>", "Asks a player to click a spot on the map. The answer comes to <code>on_map_pick</code> with <code>ctx.event</code> of <code>tag</code>, <code>x</code>, <code>y</code>, <code>player</code>. Without <code>player</code> it is asked of everyone and the first answer counts; Escape dismisses it on that computer. See <a href='/docs/versus/#own'>Players &amp; versus</a>"],
     ["<code>cancel_pick</code> (<code>cmd::cancel_pick()</code>)", "optional <code>player</code>", "Cancels the pending pick (with <code>player</code>, only that player's)"],
-    ["<code>prop</code>, <code>remove_prop</code>, <code>spawn_effect</code>", "", "3D props and particle effects: <a href='/docs/visuals/#effects'>Visuals</a>"],
+    ["<code>prop</code>, <code>remove_prop</code>, <code>spawn_effect</code>", "", "3D props and particle effects: <a href='/docs/visuals/#effects'>Visuals</a>; this machine only, from the presentation module: <a href='/docs/presentation/#effects'>Presentation</a>"],
     ["<code>place_tower</code>, <code>end_match</code>, <code>cash</code> with <code>player</code>", "", "<a href='/docs/versus/'>Players &amp; versus</a>"],
     ["<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>", "", "<a href='/docs/camera/'>Camera</a>"],
 ])}
@@ -1662,14 +1662,16 @@ with no lockstep delay.)</p>
 </ul>
 
 <h2 id="effects">Effects and props (sim commands)</h2>
-<p>Two cosmetic commands are sim commands only; the presentation module has no counterpart.</p>
+<p>These are sim commands. A <a href="/docs/presentation/#effects">presentation module has its own</a> <code>spawn_effect</code>,
+<code>prop</code> and <code>remove_prop</code> that do the same on this machine only.</p>
 {table(["Command", "Fields", "Does"], [
     ["<code>#{op: \"spawn_effect\", pos: [x, y], fx: \"...\", scale: 1.0}</code> (Rust <code>cmd::spawn_effect([x, y], fx).scale(s)</code>)", "<code>pos</code> on the map, <code>fx</code> the name of an existing native particle effect, <code>scale</code> (default 1)", "Plays that effect on the map"],
     ["<code>#{op: \"prop\", id, asset, pos: [x, y, z], rot: 0.0, scale: 1.0, anim: \"\", visible: true}</code> (Rust <code>cmd::prop(id, asset, pos)</code>)", "<code>id</code> your name for it, <code>asset</code> a <a href=\"/docs/models/\">custom model</a> (<code>mod:my-mod/portal</code>), <code>rot</code> and <code>scale</code>, <code>anim</code> an animation name", "Places or moves a 3D prop (at most 256); the same <code>id</code> updates it"],
     ["<code>#{op: \"remove_prop\", id}</code> (Rust <code>cmd::remove_prop(id)</code>)", "<code>id</code>", "Removes it"],
 ])}
-<p>They go through the commands every other sim command does, so in co-op they happen in lockstep for everyone. Use
-<code>show</code> above for a look on an entity, which can come from the presentation module instead.</p>
+<p>They go through the commands every other sim command does, so in co-op they happen in lockstep for everyone and are part of the
+game's state (the props are in the checksum and a rejoin snapshot). For something only this player should see, use the presentation
+module's <a href="/docs/presentation/#effects">counterparts</a>; for a look on an entity, <code>show</code> above.</p>
 
 <h2 id="projectiles">Projectiles</h2>
 <p>A projectile accepts only <code>tint</code> and <code>seconds</code>. Anything it creates, such as splits or
@@ -2161,6 +2163,7 @@ in it. <code>this</code> keeps its state between frames.</p>
     ["<code>entity_get</code>, <code>status_*</code>, <code>query</code>, <code>helper</code>", "<code>get</code>, <code>status</code>, <code>query</code> and the helpers (<code>players()</code>, <code>query_bloons_near</code>, ...) as in the sim's Rhai"],
     ["<code>show</code>, <code>hide</code>, <code>float_text</code>, <code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code>", "The same names; <code>camera(x, y, z, yaw, pitch, fov, look)</code> takes <code>()</code> for a yaw or pitch to keep"],
     ["<code>overlay_text</code>", "<code>overlay_text(x, y, text, rgb, size)</code>"],
+    ["<code>frame::spawn_effect(pos, fx, scale)</code>, <code>frame::prop(id, asset, pos).rot().scale().anim().visible().send()</code>, <code>frame::remove_prop(id)</code>", "<code>spawn_effect(x, z, fx, scale)</code>, <code>prop(id, asset, x, y, z, rot, scale, anim, visible)</code>, <code>remove_prop(id)</code>"],
     ["<code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code> (the one raw import is <code>shader_id</code>)", "<code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)"],
     ["<code>frame::send</code>, <code>frame::recv</code>, <code>frame::published</code>", "<code>send(blob)</code>, <code>recv()</code>, <code>published()</code>: a blob, or <code>()</code> if there is none"],
 ])}
@@ -2186,6 +2189,7 @@ time of 40 to 260 instructions. Only reading the game is still a call.</p>
     ["<code>frame::send(bytes)</code>, <code>send_with(n, |buf| ...)</code>", "Messages for the sim (below)", "Reserve, write in place, commit: about a dozen instructions"],
     ["<code>frame::overlay_text(x, y, text, rgb, size)</code>", "Screen text this frame (64 a frame)", "A record in the command array"],
     ["<code>frame::show</code>, <code>hide</code>, <code>float_text</code>", "<a href=\"/docs/visuals/\">Looks</a> and floating text on entities; fire and forget", "A record"],
+    ["<code>frame::spawn_effect</code>, <code>prop</code>, <code>remove_prop</code>", "A <a href=\"#effects\">native particle effect and 3D props</a> on this machine only (the cosmetic twins of the sim's commands of the same names)", "A record"],
     ["<code>frame::camera</code>, <code>eye</code>", "This machine's <a href=\"/docs/camera/\">camera</a>, the last call wins; while it is set it replaces the sim module's for this player", "Its stores"],
     ["<code>frame::camera_reset</code>, <code>pointer_lock</code>", "End the camera, grab the pointer", "A record"],
     ["<code>shader::Data::texel / flush</code>, <code>shader::uniform</code>", "The mod's <a href=\"/docs/shaders/#data\">shader data</a>, written only here, in place; the host copies the dirty texel range after the frame", "A store a texel, the range in about ten stores"],
@@ -2198,6 +2202,22 @@ time of 40 to 260 instructions. Only reading the game is still a call.</p>
 <p>What it reads is not what the sim agrees on (another player's machine may be a step ahead), so nothing it reads may
 decide anything. Whatever the game should do goes to the sim module as a message. Entity writes, commands, timers, statuses,
 damage and spawns stay the sim module's.</p>
+
+<h2 id="effects">Effects and props, this machine only</h2>
+<p>The sim's <code>spawn_effect</code>, <code>prop</code> and <code>remove_prop</code> (<a href="/docs/visuals/#effects">Visuals</a>) change the game and happen for every
+player a batch late. A presentation module has the same three, for what only this player should see (a placement puff where a block
+goes, a frame on the block the crosshair is on): they play or draw on this machine at once and are never in the checksum, a snapshot or
+<code>game.place_fx</code>.</p>
+{table(["Rust", "Rhai", "Does"], [
+    ["<code>frame::spawn_effect([x, z], fx, scale)</code>", "<code>spawn_effect(x, z, fx, scale)</code>", "Plays the native particle effect <code>fx</code> (an existing effect's name, 1 to 96 bytes) on the ground at <code>x, z</code>, scale 0.01 to 20. One-shot: it plays once, here"],
+    ["<code>frame::prop(id, asset, [x, y, z])</code> then <code>.rot(deg)</code>, <code>.scale(s)</code>, <code>.anim(name)</code>, <code>.visible(b)</code> and <code>.send()</code>", "<code>prop(id, asset, x, y, z, rot, scale, anim, visible)</code>", "Places or moves this module's own 3D prop <code>id</code> (1 to 64 bytes of letters, digits and <code>._-:</code>). <code>asset</code> must be a mod model (<code>mod:my-mod/frame</code>, <a href=\"/docs/models/\">Models</a>); position within 2000, scale 0 to 50. It stays until removed"],
+    ["<code>frame::remove_prop(id)</code>", "<code>remove_prop(id)</code>", "Removes it"],
+])}
+<p>A presentation module's props are its own: <code>sel</code> here and <code>sel</code> in the sim module are two props and never collide. They are removed when the module
+stops (it is unloaded, or it trapped). The sim's props and these share one cap of <strong>256</strong>; a new prop past it is dropped (an existing one can still be moved).
+A frame takes at most 64 prop calls and 32 effects (a Rhai call past that returns 3, <code>FULL</code>); a call that breaks a rule (an asset that is not a mod model,
+a bad id, a non-finite number, a scale out of range, an empty effect name) is refused with 2 and skipped, as the sim's would be refused. Only
+the effect's ground position is used: an effect at a height is not available.</p>
 
 <h2 id="messages">Messages between the two modules</h2>
 <p>There is no direct call. Both directions wait for a step, and in co-op for the players' input to reconcile.</p>
@@ -2214,6 +2234,7 @@ damage and spawns stay the sim module's.</p>
     ["Work a frame", "Wasm: 200,000 fuel. Rhai: 5,000 operations. Loading a Wasm module (data segments and a start function): 1,000,000 fuel. Past it, only that module stops"],
     ["Screen text (<code>overlay_text</code>)", "64 a frame (<code>FULL</code> past that); at most 128 bytes each, no control characters, size 4 to 200, finite position; a refused text is skipped"],
     ["Floating text (<code>float_text</code>)", "At most 48 characters, no control characters, not empty; longer text is dropped"],
+    ["Effects and props (<code>spawn_effect</code>, <code>prop</code>, <code>remove_prop</code>)", "32 effects and 64 prop calls a frame (<code>FULL</code> past that); sim and presentation props together at most 256; refused like the sim's (see <a href=\"#effects\">above</a>)"],
     ["Camera calls (<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>)", "16 a frame together; past that <code>FULL</code>. The eye stays within the <a href=\"/docs/camera/\">camera's</a> box"],
     ["Messages to the sim (<code>send</code>)", "256 bytes each, 16 a batch; <code>frame::dropped()</code> (Rust) is how many of the last frame's did not fit"],
     ["Messages from the sim (<code>to_present</code>)", "A module's inbox holds 64 unread ones; the oldest are dropped"],
@@ -2234,8 +2255,10 @@ the position, so the camera never snaps. Design notes: <code>docs/dev/research/m
 Minecraft-style first person. The sim module owns the game state: the players' bodies, the blocks (props), road spikes under ground
 blocks, cash and each player's camera settings. The presentation module predicts the player's own walk with the sim's own
 <code>step</code> and sets the eye, sends the walk as messages, locks the pointer, draws the hotbar, crosshair and what the crosshair
-is on, and sets the glass shader's <code>Look</code> uniform to this machine's own view. Clicks and the wheel stay the sim's input
-events: a presentation module sees keys, not mouse buttons.</p>
+is on, and sets the glass shader's <code>Look</code> uniform to this machine's own view. It also uses <code>prop</code> (a white frame on
+the block in sight; the Rhai twin has no frame, its ray does not fit 5,000 operations) and <code>spawn_effect</code> (dust where a block is
+placed, a crate break where one is mined, on the sim's <code>to_present</code> message that every machine gets), both for this machine only.
+Clicks and the wheel stay the sim's input events: a presentation module sees keys, not mouse buttons.</p>
 """)
 
 

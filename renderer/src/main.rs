@@ -1546,6 +1546,7 @@ const VINE_END_FRAMES: i32 = 23;
     let mut present_from: Option<u32> = None;
     let mut present_keys: u128;
     let mut present_texts: Vec<mod_present::Text>;
+    let mut present_effects: Vec<mod_present::Effect>;
     let mut coop_test_stage=0u8;
     let mut coop_test_position=None;
     let mut sprite_batch = render3d::SpriteBatch::new();
@@ -3320,15 +3321,16 @@ const VINE_END_FRAMES: i32 = 23;
         mod_present.sync(&game.mod_runtime);
         // (SPIKE debug: RRBTD6_PRESENT_OFF skips `on_frame`, to time the layer against no layer.)
         mod_present.pull(&mut game.mod_runtime);
-        let (present_eye, texts) = if mod_present.active() && std::env::var_os("RRBTD6_PRESENT_OFF").is_none() {
+        let (present_eye, texts, effects) = if mod_present.active() && std::env::var_os("RRBTD6_PRESENT_OFF").is_none() {
             let sps = if coop_runtime.is_some() { FPS as f64 } else { FPS as f64 * speed as f64 };
             let input = mod_present::Input { slot: mod_slot, dt: get_frame_time() as f64, now: get_time(), look: mod_view.look.map(|l| [l.yaw, l.pitch]), keys: present_keys, sps, screen: [screen_width(), screen_height()] };
             let drawn = mod_present.frame(&game, &input);
             // (Its looks and floating texts: the game's look store, which only the renderer reads.)
             game.mod_runtime.visuals.apply(drawn.visuals);
-            (drawn.eye, drawn.texts)
-        } else { (None, Vec::new()) };
+            (drawn.eye, drawn.texts, drawn.effects)
+        } else { (None, Vec::new(), Vec::new()) };
         present_texts = texts;
+        present_effects = effects;
         let mod_pose = if mod_cams || game.mod_runtime.camera.cameras.iter().chain(&mod_present.camera.cameras).any(Option::is_some) {
             let t = mod_view.render_time(game.sim_elapsed, coop_runtime.is_none().then_some(acc * FPS), get_time());
             mod_view.update(mod_present.camera.cameras.get(mod_slot).and_then(Option::as_ref).or(game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref)), game.sim_elapsed, t)
@@ -4321,7 +4323,8 @@ const VINE_END_FRAMES: i32 = 23;
                 m.draw(&shaders, clip, t, [gw.pos[0], 0.0, gw.pos[1]], std::f32::consts::FRAC_PI_2 - heading, outline_scale, false, None);
                 m.tilt = None;
             }
-            for prop in game.mod_runtime.props.values() {
+            // (The sim's props, then this machine's presentation ones.)
+            for prop in game.mod_runtime.props.values().chain(mod_present.props.values()) {
                 if !prop.visible || prop.scale <= 0.0 {
                     continue;
                 }
@@ -4727,6 +4730,13 @@ const VINE_END_FRAMES: i32 = 23;
                 match power_fullscreen.get(&fx) {
                     Some(&life) => particles.spawn_fullscreen(&fx, [p[0], 0.0, p[1]], k, life),
                     None => particles.spawn(&swapped(&game, p, &fx), [p[0], 0.0, p[1]], k),
+                };
+            }
+            // A presentation module's `spawn_effect`: this machine only, never in `game.place_fx`.
+            for (p, fx, k) in std::mem::take(&mut present_effects) {
+                match power_fullscreen.get(&fx) {
+                    Some(&life) => particles.spawn_fullscreen(&fx, [p[0], 0.0, p[1]], k, life),
+                    None => particles.spawn(&fx, [p[0], 0.0, p[1]], k),
                 };
             }
             // FreezeNearbyWater (ZoneEnter / ZoneExit): a land tower on water in an Ice Monkey's
