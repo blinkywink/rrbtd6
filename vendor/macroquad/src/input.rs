@@ -42,6 +42,13 @@ pub fn set_cursor_grab(grab: bool) {
     miniquad::window::set_cursor_grab(grab);
 }
 
+/// RustTD6: moves the pointer macroquad reports (logical pixels) without moving the OS cursor; a
+/// mod's pointer lock pins it to the map's centre each frame (the grab adds raw motion to it).
+pub fn set_mouse_position(x: f32, y: f32) {
+    let context = get_context();
+    context.mouse_position = Vec2::new(x, y) * miniquad::window::dpi_scale();
+}
+
 /// Set mouse cursor visibility
 pub fn show_mouse(shown: bool) {
     miniquad::window::show_mouse(shown);

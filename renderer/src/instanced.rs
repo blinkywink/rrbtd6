@@ -26,6 +26,7 @@ vec3 turn(vec3 g) {
 vec3 place(vec3 g) { return turn(g) + vec3(inst.x, inst.y, -inst.z); }
 "#;
 
+/// The instanced body program with its mod-shader markers (`models`, fragment hooks only).
 const BODY_VS: &str = r#"
 attribute vec3 position;
 attribute vec2 texcoord;
@@ -36,12 +37,16 @@ varying lowp vec4 color;
 varying mediump vec3 n;
 uniform mat4 Model;
 uniform mat4 Projection;
+// @rtd6-hook decl
 void main() {
     gl_Position = Projection * Model * vec4(place(position), 1);
     color = color0 / 255.0;
     uv = texcoord;
     n = normal.xyz;
+    // @rtd6-hook vertex_out
 }"#;
+/// The whole marked body vertex program (as `Program::new` compiles it).
+pub(crate) fn body_vs() -> String { format!("#version 100\n{PLACE}{BODY_VS}") }
 
 const OUTLINE_VS: &str = r#"
 attribute vec3 position;
@@ -77,15 +82,15 @@ struct Program {
 }
 
 impl Program {
-    fn new(body: &str, fragment: &str, outline: bool, cull: CullFace) -> Option<Self> {
+    /// `vertex`: the whole vertex program (`#version 100`, PLACE and the body).
+    fn new(vertex: &str, fragment: &str, outline: bool, cull: CullFace) -> Option<Self> {
         let mut uniforms = vec![mq::UniformDesc::new("Model", mq::UniformType::Mat4), mq::UniformDesc::new("Projection", mq::UniformType::Mat4)];
         if outline {
             uniforms.push(mq::UniformDesc::new("Forward", mq::UniformType::Float3));
         }
-        let vertex = format!("#version 100\n{PLACE}{body}");
         let ctx = unsafe { get_internal_gl() }.quad_context;
         let shader = ctx
-            .new_shader(mq::ShaderSource::Glsl { vertex: &vertex, fragment }, mq::ShaderMeta { images: vec!["Texture".into()], uniforms: mq::UniformBlockLayout { uniforms } })
+            .new_shader(mq::ShaderSource::Glsl { vertex, fragment }, mq::ShaderMeta { images: vec!["Texture".into()], uniforms: mq::UniformBlockLayout { uniforms } })
             .map_err(|e| eprintln!("instanced bloon shader: {e:?}"))
             .ok()?;
         // As anim::Shaders: the body writes depth, the outline doesn't (the body covers it after).
@@ -170,7 +175,8 @@ impl Instancer {
         }
         let mut programs = Vec::new();
         for cull in CULLS {
-            programs.push((Program::new(BODY_VS, crate::anim::TOON_FS, false, cull)?, Program::new(OUTLINE_VS, crate::anim::OUTLINE_FS, true, cull)?));
+            let body = crate::mod_shaders::stock(&body_vs(), crate::mod_shaders::Stage::Vertex);
+            programs.push((Program::new(&body, crate::anim::toon_fs(), false, cull)?, Program::new(&format!("#version 100\n{PLACE}{OUTLINE_VS}"), crate::anim::OUTLINE_FS, true, cull)?));
         }
         Some(Self { programs, vertices: Vec::new(), instances: Vec::new(), indices: HashMap::new(), run: Vec::new(), seen: Default::default(), posed: HashMap::new() })
     }

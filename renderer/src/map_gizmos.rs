@@ -372,7 +372,7 @@ impl Game {
         let saved = (self.emit_rot, self.emit_z);
         self.emit_rot = None;
         self.emit_z = first[1];
-        self.emit([first[0], first[2]], 0.0, &mp.emission, &spec, None, [0; 3], 0);
+        self.emit(&crate::game::Origin::Tower, [first[0], first[2]], 0.0, &mp.emission, &spec, None, [0; 3], 0);
         (self.emit_rot, self.emit_z) = saved;
         for pr in &mut self.projectiles[start..] {
             pr.origin = [0.0, 0.0];

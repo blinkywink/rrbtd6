@@ -8,14 +8,25 @@ pub mod codes;
 pub use mods::{ModPackage,AssetFile,AssetStore};
 mod match_flow;
 pub mod economy;
-pub use match_flow::{Action,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT};
+pub use match_flow::{Action,InputEvent,ModMessage,Spot,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT};
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
 /// 24: lobby profiles carry Monkey Knowledge (a match runs with every player's).
 /// 25: join requests carry the player's versions (Build) and the identity is hashed from the
 /// simulation data canonically (identity.rs), so a refusal can say what differs.
-pub const VERSION:u32=25;
+/// 26: Action::ModInput (mods' key and mouse events).
+/// 27: ModInput carries the mod-camera look, InputEvent::Move the pointer's delta.
+/// 29: (28 is taken by another branch) mod scripts' versus API: commands with new fields (cash
+/// `player`, spawn `path`) and new hooks, which an older build runs differently (it refuses the
+/// fields and disables the script), so mixed builds would desync. No wire change.
+/// 30: mod actions (`ModEvent`, `ModTowerEvent`, `ModPick`) take a script ID with its colon
+/// (`<mod id>:<script>`; refused before, so mod buttons and map picks never reached a match), and
+/// versus stage 2: widgets, popups and picks for one player, `end_match`, `place_tower` for a
+/// player.
+/// 31: `ModInput` carries presentation messages (`ModMessage`) from a mod's presentation module to the
+/// script's `on_message`, ordered with the other inputs; an older build can't decode it.
+pub const VERSION:u32=31;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";

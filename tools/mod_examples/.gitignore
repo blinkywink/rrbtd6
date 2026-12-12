@@ -1,0 +1,6 @@
+# Build output of tools/mod_examples/build_all.sh
+*/out/
+*/target/
+*/target-*/
+*/__pycache__/
+*/assets/scripts/

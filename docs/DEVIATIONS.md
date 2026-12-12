@@ -249,6 +249,11 @@ places the clone is meant to differ, by the owner's request.
   (renderer/src/mod_icon.rs, a port of ModIconRenderer); text styles use the dumped TMP materials,
   and StickerArt's large-sprite downscale and the exact fade radius are not modelled
   (docs/dev/COMMUNITY_MODS.md).
+- A mod (api 2) can set the world camera, a mouse look and a pointer lock (mods/README.md,
+  "Camera"; 2026-12-10). While one is active the pause menu shows a plain **Reset camera** button
+  in its top-left corner (not in BTD6's PauseScreen): it shows the stock camera until the mod sets
+  the camera again. While a mod holds the pointer lock the hand cursor isn't drawn and the
+  pointer is the map view's centre.
 
 ## 8. RustTD6 branding
 
@@ -367,7 +372,10 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
 - Co-op rooms send mods' data, event scripts and model art (assets/, by hash, fetched in
   chunks on Download); custom maps are future work.
 - Current implementation: upgrade_patch edits cost/tier stats/primary weapon/projectile
-  and per-tier model/muzzle across later and crosspath states. Three paths remain the
+  and per-tier model/muzzle across later and crosspath states, and a hero's levels (all of
+  them, xp per level); `ability` adds / changes / removes abilities by name; `crosspath` sets a
+  tower's crosspath rule (its new combinations copy their nearest state's effects and model).
+  Three paths, five tiers and the hero's existing levels (no new ones past its last) remain the
   current limit. Arbitrary custom UI and custom maps are still pending.
 
 ## 14. Simplified co-op entry (2026-10-29)

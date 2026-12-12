@@ -26,8 +26,16 @@ zstd = { version = "0.13.3", default-features = false }
 symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 
 
+# `deterministic`: the Wasm 3.0 deterministic profile (every NaN a float op makes is canonical, so
+# x86 and ARM players compute the same bits). Co-op lockstep needs it.
+wasmi = { version = "2.0", features = ["deterministic"] }
+# wasmi's own parser version: the load-time check of a mod's module (`mod_wasm::check`).
+wasmparser = { version = "0.228", default-features = false, features = ["std"] }
 rhai = { version = "1.23", features = ["sync", "serde", "no_time"] }
 libm = "0.2.16"
+
+[dev-dependencies]
+wat = "1"
 
 # The sim makes and drops many small objects per pop (bloons, their effect lists); mimalloc's
 # thread-local free lists are much faster at that than the Windows heap.

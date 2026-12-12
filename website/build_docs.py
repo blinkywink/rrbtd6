@@ -1,11 +1,13 @@
 """Writes the mod API docs site (public/docs/) from the page list below.
 
-The output is plain static HTML, committed as-is: the site has no build step or JavaScript.
+The output is plain static HTML, committed as-is: the site has no build step. A little JavaScript (docs-opts.js)
+adds the Language and API selectors; without it every page shows everything.
 Edit a page here, then run:
 
     python website/build_docs.py
 """
 import html
+from doc_snippets import *
 import os
 import re
 
@@ -18,9 +20,20 @@ GH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5
 DC_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg>'
 
 
-def code(src, lang=""):
-    """A code block (escaped)."""
-    return f'<pre class="code" data-lang="{lang}"><code>{html.escape(src.strip(chr(10)))}</code></pre>'
+DOC_LANG = {"rhai": "rhai", "rust": "wasm", "toml": "wasm"}  # code language -> docs language choice
+
+
+RUST_BLOCKS = []  # every Rust sample on the docs pages, compiled by tools/check_doc_snippets.sh
+
+
+def code(src, lang="", doc=None):
+    """A code block (escaped). Rhai and Rust blocks belong to one choice of the docs' language selector
+    (`doc` sets it for others, such as the Python build file of a Wasm script)."""
+    doc = doc or DOC_LANG.get(lang)
+    tag = f' data-doc-lang="{doc}"' if doc else ""
+    if lang == "rust":
+        RUST_BLOCKS.append(src.strip(chr(10)))
+    return f'<pre class="code" data-lang="{lang}"{tag}><code>{html.escape(src.strip(chr(10)))}</code></pre>'
 
 
 def note(text, kind="note"):
@@ -28,17 +41,240 @@ def note(text, kind="note"):
     return f'<div class="callout {kind}"><strong>{label}</strong><p>{text}</p></div>'
 
 
-def table(head, rows):
-    th = "".join(f"<th>{h}</th>" for h in head)
-    tr = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+MARK = re.compile(r"^@(rhai|wasm|api2) ")
+ATTR = {"rhai": ' data-doc-lang="rhai"', "wasm": ' data-doc-lang="wasm"', "api2": ' data-doc-api="2"'}
+
+
+def table(head, rows, cols=()):
+    """`cols`: the docs language ("rhai"/"wasm"/None) each column belongs to. A row whose first cell starts with
+    "@rhai ", "@wasm " or "@api2 " is shown only for that choice, and so is a row whose last cell, under an
+    "API" heading, is "2"; that column then goes (the selector says which API)."""
+    api = bool(head) and head[-1] == "API"
+    def cell(tag, i, c, th=False):
+        a = ATTR[cols[i]] if i < len(cols) and cols[i] else ""
+        if api and i == len(head) - 1:
+            a += ' class="api-col"'
+        return f"<{tag}{a}>{c}</{tag}>"
+    th = "".join(cell("th", i, h) for i, h in enumerate(head))
+    out = []
+    for r in rows:
+        r = list(r)
+        m = MARK.match(r[0])
+        attrs = ""
+        if m:
+            attrs = ATTR[m.group(1)]
+            r[0] = r[0][m.end():]
+        if api and r[-1] == "2":
+            attrs += ATTR["api2"]
+        out.append(f"<tr{attrs}>" + "".join(cell("td", i, c) for i, c in enumerate(r)) + "</tr>")
+    tr = "".join(out)
     return f'<div class="table"><table><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table></div>'
+
+# Sample code, from tools/mod_examples/ (Rust and manifests) or checked in the engine (Rhai).
+WASM_SHIELD = '''
+#![no_std]
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use rtd6_mod::{decide, cmd};
+
+static CHARGES: AtomicU32 = AtomicU32::new(5);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn before_damage() {
+    let left = CHARGES.load(Relaxed);
+    if left == 0 { return; }
+    CHARGES.store(left - 1, Relaxed);
+    decide::cancel();
+    if left == 1 { decide::unsubscribe(); }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_end() {
+    cmd::cash(100.0).send();
+}
+'''
+CARGO_TOML = '''
+[package]
+name = "wasm-shield"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rtd6-mod = { path = "../../modsdk-rs" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]
+'''
+SHIELD_PY = '''
+mod = Mod("wasm-shield", "Wasm Shield", api_version=2)
+mod.wasm_script("shield",
+    file="target/wasm32-unknown-unknown/release/wasm_shield.wasm")
+'''
+POISON_PY = '''
+mod = Mod("poison-hits", "Poison Hits", api_version=2)
+mod.status("poison", on="bloon", duration=3.0,
+           max_stacks=5, reapply="add_refresh",
+           tick=0.5, tick_damage_per_stack=1, inherit=True, immune=["lead"],
+           visual={"tint": "#90ff70", "bar": "stacks", "color": "#5ad93a"})
+mod.script("poison", file="poison.rhai")
+'''
+POISON_RHAI = '''
+fn on_hit(ctx) {
+    let cause = ctx.event.source.cause;
+    // Not the poison's own ticks.
+    if cause == "attack" || cause == "ability" {
+        apply(ctx.event.ref, "poison", 1, 0.0, ctx.event.source.tower);
+    }
+    ()  // on_hit returns nothing
+}
+'''
+TIMER_RHAI = '''
+// Damage each new bloon once, two seconds after it appears.
+fn on_bloon_spawn(ctx) {
+    timer(ctx.event.ref, "fuse", 120);
+    []
+}
+fn on_timer(ctx) {
+    damage(ctx.event.ref, 1, "fuse", 0);
+    []
+}
+'''
+LEAK_RHAI = '''
+// A leak never costs more than 10 lives.
+fn before_leak(ctx) {
+    if ctx.event.lives > 10 { return #{lives: 10}; }
+}
+// Each leaked bloon pays $25.
+fn on_bloon_gone(ctx) {
+    if ctx.event.reason == "leaked" { return [#{op: "cash", amount: 25}]; }
+    []
+}
+'''
+DRUMS_RS = '''
+#![no_std]
+use rtd6_mod::entity::{self, Query, Ref};
+use rtd6_mod::{field, status};
+
+const RADIUS: f64 = 60.0;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_tick() {
+    let (fx, fy) = (field("tower.x"), field("tower.y"));
+    let mut villages = [0 as Ref; 16];
+    let Some(n) = Query::towers().name("MonkeyVillage")
+        .run(&mut villages) else { return };
+    for &v in &villages[..n.min(villages.len())] {
+        let (Some(x), Some(y)) =
+            (entity::get(v, fx), entity::get(v, fy)) else { continue };
+        let mut near = [0 as Ref; 64];
+        let Some(m) = Query::towers().circle(x, y, RADIUS).exclude(v)
+            .run(&mut near) else { continue };
+        for &t in &near[..m.min(near.len())] {
+            status::apply(t, "drums", 1, 0.0, v);
+        }
+    }
+}
+'''
+LEAK_RS = '''
+use rtd6_mod::{decide, events};
+
+const MAX_LIVES: f64 = 10.0;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn before_leak() {
+    let lives = events::lives();
+    if lives > MAX_LIVES { decide::lives(MAX_LIVES); }
+}
+'''
+PROJ_PY = '''
+mod = Mod("my-mod", "My Mod", api_version=2)
+mod.spawn_template("spikes", "RoadSpikes", pierce=5)
+mod.spawn_template(
+    "bomb",
+    "/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0"
+    "/projectile/on_contact/0/projectile")
+'''
+TRAP_RS = '''
+use rtd6_mod::{event, event_text, events, fields::id, projectile};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_bloon_gone() {
+    if events::reason() != events::POPPED { return; }
+    let mut buf = [0u8; 48];
+    let template = match event_text(id::EVENT_BLOON, &mut buf) {
+        Some("trap-bloons-SpikeBloon") => "spikes",
+        Some("trap-bloons-BombBloon") => "bomb",
+        _ => return,
+    };
+    projectile::spawn(template, event::x(), event::y(), 0.0);
+}
+'''
+INPUT_PY = '''
+mod = Mod("spike-drop", "Spike Drop", api_version=2)
+mod.spawn_template("spikes", "RoadSpikes", pierce=10)
+mod.input(claim_keys=["B"], mouse_move=True)
+'''
+INPUT_RHAI = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "spike-drop", "drop.rhai"), encoding="utf-8").read()
+INPUT_RS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "spike-drop", "src", "lib.rs"), encoding="utf-8").read().replace("#![no_std]\n", "")
+CAMERA_RHAI = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "orbit-camera", "orbit.rhai"), encoding="utf-8").read()
+CAMERA_RS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "orbit-camera", "src", "lib.rs"), encoding="utf-8").read().replace("#![no_std]\n", "")
+CAMERA_CMD_RHAI = '''
+// A camera 60 above the map's south edge, looking up the map and 30 degrees down,
+// blended in over half a second (30 steps).
+[#{op: "camera", eye: [0, 60, -150], yaw: 0, pitch: -30, fov: 70, blend_ticks: 30}]
+'''
+CAMERA_CMD_RS = '''
+use rtd6_mod::camera::{self, Camera};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_open() {
+    // A camera 60 above the map's south edge, looking up the map and 30 degrees down,
+    // blended in over half a second (30 steps).
+    Camera::new([0.0, 60.0, -150.0]).yaw(0.0).pitch(-30.0).fov(70.0).blend_ticks(30).send();
+    // Mouse look for player 0, with the pointer locked.
+    Camera::new([0.0, 12.0, -140.0]).look(0.15, -80.0, 60.0).player(0).send();
+    camera::pointer_lock(true, Some(0));
+}
+'''
+
+STATUS_PY = '''
+mod = Mod("my-mod", "My Mod", api_version=2)
+mod.status("poison", on="bloon", duration=5.0,
+           max_stacks=8, reapply="add_refresh",
+           tick=1.0, tick_damage_per_stack=1, inherit=True, immune=["lead"],
+           modify={"speed": 0.9})
+'''
 
 
 PAGES = []
 
 
+def versioned(head, rows, two=()):
+    """A table with an API column: 2 for rows whose first cell names one of `two`, else 1."""
+    return table(head + ["API"], [r + ["2" if any(t in r[0] for t in two) else "1"] for r in rows])
+
+
+# Markers in a page body open a block shown only for one choice of the docs selectors: [[rhai]], [[wasm]],
+# [[api2]] (needs API 2); [[/]] closes it. A block hidden by the selection leaves no trace in the page.
+BLOCK = re.compile(r"\[\[(rhai|wasm|api2|/)\]\]")
+
+
+def blocks(body):
+    def one(m):
+        k = m.group(1)
+        return "</div>" if k == "/" else f"<div{ATTR[k]}>"
+    return BLOCK.sub(one, body)
+
+
 def page(slug, group, title, summary, body):
-    PAGES.append({"slug": slug, "group": group, "title": title, "summary": summary, "body": body})
+    PAGES.append({"slug": slug, "group": group, "title": title, "summary": summary, "body": blocks(body)})
 
 
 # ---------------------------------------------------------------- Getting started
@@ -48,7 +284,7 @@ page("", "Getting started", "Overview",
      f"""
 <p class="lead">Mods are authored in files, not an in-game editor. You describe what you want in a Python
 script (or any language that writes JSON), build it once into a <code>mod.json</code> manifest, and RustTD6
-compiles that into its native simulation. Optional event scripts written in Rhai add real running code and
+compiles that into its native simulation. Optional event scripts, written in Rhai or Rust, add real running code and
 custom in-match UI.</p>
 
 <div class="cards">
@@ -61,6 +297,15 @@ custom in-match UI.</p>
   <a class="card" href="/docs/models/"><strong>Custom models</strong><span>Import OBJ meshes or bake rigged Blender animation.</span></a>
   <a class="card" href="/docs/cheat-sheet/"><strong>Cheat sheet</strong><span>Every call, hook and command on one page.</span></a>
 </div>
+
+<h2 id="steps">Start simple, go further when you need to</h2>
+<ol class="flow">
+  <li><strong>Change the game's data.</strong> New towers, bloons and modes with a few lines of Python: <a href="/docs/quick-start/">Quick start</a>.</li>
+  <li><strong>Add a script.</strong> React to rounds and pops, give cash, build panels: <a href="/docs/first-script/">Your first script</a>.</li>
+  <li><strong>Work with single entities.</strong> <a href="/docs/api2/">API 2</a> adds per-bloon data, timers, queries, hit events and statuses like poison.</li>
+  <li><strong>Write the script in Rust.</strong> <a href="/docs/wasm/">WebAssembly scripts</a> do the same job as Rhai in a compiled language.</li>
+</ol>
+<p>Each step is optional. Most mods never need the last two.</p>
 
 <h2 id="how">How a mod runs</h2>
 <ol class="flow">
@@ -77,6 +322,8 @@ custom in-match UI.</p>
   <li>Any existing native field through JSON Pointer paths (<code>set</code>, <code>copy</code>, <code>insert</code>, <code>remove</code>)</li>
   <li>Text and visibility of existing menu nodes</li>
   <li>Event scripts: cash, lives, spawning, popups, custom UI, entity queries and behaviour interceptors</li>
+  <li>With <a href="/docs/api2/">API 2</a>: per-entity data and timers, hit and leak events, statuses, and tints, icons and bars</li>
+  <li>With API 2: <a href="/docs/camera/">cameras</a>, <a href="/docs/input/">keys and mouse</a>, <a href="/docs/shaders/">shaders</a> and a <a href="/docs/presentation/">presentation layer</a> that runs on each player's machine every frame</li>
 </ul>
 
 {note("This is not a MelonLoader compatibility layer: BTD6 MelonLoader mods do not run in RustTD6, and no DLLs are injected. Never bundle or redistribute extracted BTD6 content in a mod.")}
@@ -98,7 +345,8 @@ page("quick-start", "Getting started", "Quick start",
 <h2 id="write">1. Write the mod</h2>
 <p>Save this as <code>mods/quickstart/mod.py</code>, next to your game. <a href="/mods/quickstart.py" download>Download it</a>.</p>
 {code('''# The SDK supplies Mod when it builds this script.
-mod = Mod("quickstart", "Quick Start", description="A custom dart, bloon and mode.")
+mod = Mod("quickstart", "Quick Start",
+          description="A custom dart, bloon and mode.")
 
 dart = mod.tower("dart", base="DartMonkey", cost=100)
 dart.projectile(damage=3, pierce=4)
@@ -136,17 +384,28 @@ page("first-script", "Getting started", "Your first script",
 tutorial builds a small script mod from an empty folder.</p>
 
 <h2 id="folder">1. Make the folder</h2>
-<p>Create <code>mods/round-bonus/</code> next to your game, with two files in it.</p>
+<p data-doc-lang="rhai">Create <code>mods/round-bonus/</code> next to your game, with two files in it.</p>
+<p data-doc-lang="wasm">Create a Rust crate <code>tools/mod_examples/round-bonus/</code> in the
+<a href="{GH}">RustTD6 repository</a> (see <a href="/docs/wasm/#needs">what you need</a>), with a
+<code>Cargo.toml</code>, a <code>src/lib.rs</code> and a <code>mod.py</code>.</p>
 
 <h2 id="mod">2. Write mod.py</h2>
 {code('''mod = Mod("round-bonus", "Round Bonus", description="Extra cash every round.")
 mod.script("bonus", file="bonus.rhai")''', "python")}
+{code(BONUS_PY_RS, "python", "wasm")}
 <p>The mod has no content edits, just one script. <code>file</code> is read from the same folder when you build.</p>
 
-<h2 id="script">3. Write bonus.rhai</h2>
+[[wasm]]
+<h2 id="cargo">Write Cargo.toml</h2>
+{code(cargo_toml("round-bonus"), "toml")}
+[[/]]
+
+<h2 id="script" data-doc-lang="rhai">3. Write bonus.rhai</h2>
+<h2 id="script-rust" data-doc-lang="wasm">3. Write src/lib.rs</h2>
 {code('''fn on_new_game(ctx) {
     this.bonus = 50;
-    [#{op: "popup", title: "Round Bonus", body: "You get extra cash after every round."}]
+    [#{op: "popup", title: "Round Bonus",
+      body: "You get extra cash after every round."}]
 }
 
 fn on_round_end(ctx) {
@@ -155,32 +414,179 @@ fn on_round_end(ctx) {
     this.bonus += 25;
     [#{op: "cash", amount: paid}]
 }''', "rhai")}
+{code(BONUS_RS, "rust")}
 <ul>
-  <li><code>on_new_game</code> runs once when the match starts. It stores the first bonus in <code>this</code> and shows a popup.</li>
+  <li><code>on_new_game</code> runs once when the match starts. It stores the first bonus in <code data-doc-lang="rhai">this</code><span data-doc-lang="wasm">a static</span> and shows a popup.</li>
   <li><code>on_round_end</code> runs after every round. It skips Sandbox, pays the bonus, and raises it by 25 for next time.</li>
-  <li>Each callback returns a list of commands. An empty list, <code>[]</code>, means "do nothing".</li>
+  <li data-doc-lang="rhai">Each callback returns a list of commands. An empty list, <code>[]</code>, means "do nothing".</li>
+  <li data-doc-lang="wasm">A hook is an exported <code>extern "C" fn()</code> named like the Rhai callback, with no argument and no
+  return value. It reads the match with calls such as <code>ctx::sandbox()</code> and sends each command with
+  the typed builders in <code>cmd</code> (<code>cmd::cash(50.0).send()</code>), which write it, by number, into the module's own
+  command buffer: no JSON, and no host call.</li>
 </ul>
 
 <h2 id="build">4. Build and play</h2>
-{code("python tools/modsdk.py build mods/round-bonus/mod.py", "shell")}
+{code("python tools/modsdk.py build mods/round-bonus/mod.py", "shell", "rhai")}
+{code("""cd tools/mod_examples/round-bonus
+cargo build --release --target wasm32-unknown-unknown
+cd ../../..
+python tools/modsdk.py build tools/mod_examples/round-bonus/mod.py \\
+    --out mods/round-bonus/mod.json""", "shell", "wasm")}
 <p>Open <strong>Mods</strong>, press <strong>Reload Mods</strong>, switch on <em>Round Bonus</em> and start a new
 game. The popup appears, and your cash jumps after each round: 50, then 75, then 100.</p>
 
 <h2 id="next">Take it further</h2>
 <ul>
-  <li>Scale with progress instead: <code>[#{{op: "cash", amount: 50 + ctx.round * 10}}]</code>.</li>
+  <li data-doc-lang="rhai">Scale with progress instead: <code>[#{{op: "cash", amount: 50 + ctx.round * 10}}]</code>.</li>
+  <li data-doc-lang="wasm">Scale with progress instead: pay <code>50 + ctx::round() as i64 * 10</code>.</li>
   <li>Send extra bloons at the start of each round with <code>on_round_start</code> and a <code>spawn</code> command.</li>
   <li>Add a button and a panel with <a href="/docs/ui/">Custom UI</a>.</li>
+  <li>React to single hits or poison bloons with <a href="/docs/api2/">API 2</a>.</li>
 </ul>
 {note("If a callback errors or returns a bad command, that script is switched off for the rest of the match. See <a href='/docs/troubleshooting/'>Troubleshooting</a>.", "tip")}
 <p>Every hook, field and command is listed in <a href="/docs/scripts/">Event scripts</a>.</p>
+""")
+
+page("api2", "Getting started", "About Mod API versions",
+     "What API 1 and API 2 each cover, how to pick one with api_version, and what API 2 adds: scripts that act on single bloons, towers and projectiles.",
+     f"""
+<p class="lead">API 1 scripts mostly react to the match. API 2 lets a script follow individual entities: remember
+something about this bloon, wake up later for that tower, hear about each hit, or put a status on a target and let
+the game run it.</p>
+
+<h2 id="adds">What it adds</h2>
+<ul class="checks">
+  <li><a href="/docs/entity-api/">References, data and timers</a>: read and change one entity, keep your own data on it, wake up for it later, and search for others</li>
+  <li><a href="/docs/events/">Events</a>: hits, leaks, spawns and ends, and who dealt the damage</li>
+  <li><a href="/docs/statuses/">Statuses</a>: poison, slows and auras that the game counts down for you</li>
+  <li><a href="/docs/visuals/">Visuals</a>: tints, icons, bars, effects and floating text</li>
+  <li><a href="/docs/projectiles/">Projectiles</a>: put road spikes, mines, explosions or your own projectile on the map</li>
+  <li><a href="/docs/input/">Keys &amp; mouse</a>: players' key presses, clicks, moves and scrolling, the same in co-op</li>
+  <li><a href="/docs/camera/">Camera</a>: your own world camera, a mouse look and a pointer lock</li>
+  <li><a href="/docs/shaders/">Shaders</a>: GLSL fragment hooks for sprites, particles, the map, the post pass and models, with data textures and uniforms your script fills</li>
+  <li><a href="/docs/presentation/">Presentation layer</a>: a second module that runs on each player's machine every frame, for a camera, screen text and shader data that must not wait for co-op</li>
+  <li><a href="/docs/versus/">Players &amp; versus</a>: who did what in co-op, cash per player, lanes, holding back abilities and rounds</li>
+</ul>
+<p>All of it except the presentation layer and shader data is available from Rhai and from <a href="/docs/wasm/">WebAssembly</a>, with the same timing.
+Those two belong to a Wasm script's presentation module (Rust, or Rhai source).</p>
+
+<h2 id="versions">API 1 and API 2</h2>
+<p>A mod picks its version with <code>api_version</code> in the manifest. API 2 includes everything in API 1, so
+there is one reference, and it marks which version each feature needs. Rhai mods that don't use anything new can
+stay on 1; Rust (Wasm) scripts need 2.</p>
+
+<h2 id="on">Turn it on</h2>
+{code('mod = Mod("my-mod", "My Mod", api_version=2)', "python")}
+<p>Everything API 1 has keeps working. Without <code>api_version=2</code> the new calls are errors (which switch the
+script off) and the new hooks never run.</p>
+
+<h2 id="example">Example: poison on every hit</h2>
+<p>Declare the status in <code>mods/poison-hits/mod.py</code>:</p>
+{code(POISON_PY, "python", "rhai")}
+{code(POISON_PY_RS, "python", "wasm")}
+<p data-doc-lang="rhai">Apply it from <code>mods/poison-hits/poison.rhai</code>:</p>
+<p data-doc-lang="wasm">Apply it from the Rust module <code>src/lib.rs</code>:</p>
+{code(POISON_RHAI, "rhai")}
+{code(POISON_RS, "rust")}
+<p>That is the whole mod. Each hit from a tower adds a stack, up to 5. The game counts the three seconds down, deals
+1 damage per stack every half second, credits the pops to the tower, and tints the bloon and draws a bar. Your
+script only runs when something is hit.</p>
+{code("python tools/modsdk.py build mods/poison-hits/mod.py", "shell", "rhai")}
+<p data-doc-lang="wasm">Build the module and the manifest as in <a href="/docs/wasm/#build">WebAssembly mods</a>, with the crate named <code>poison-hits</code>.</p>
+
+<h2 id="next">Next</h2>
+<p>Start with <a href="/docs/entity-api/">References, data &amp; timers</a>, or read a working mod under
+<a href="/docs/examples/#api2">Examples</a>.</p>
+""")
+
+page("wasm", "Getting started", "WebAssembly mods",
+     "Write your mod's scripts in Rust, compiled to sandboxed WebAssembly modules.",
+     f"""
+<p class="lead">A script can be a WebAssembly module instead of Rhai source. Rhai and Wasm scripts have the same hooks
+and can run side by side, even in one mod. Start with <a href="/docs/first-script/">Rhai</a> unless you already know
+Rust or your script does a lot of work every step.</p>
+
+<h2 id="needs">You need</h2>
+<ul>
+  <li><code>api_version=2</code> in the mod (<code>Mod(..., api_version=2)</code>): Wasm scripts start at <a href="/docs/api2/">API 2</a>.</li>
+  <li>Rust 1.85 or newer, with the Wasm target: <code>rustup target add wasm32-unknown-unknown</code></li>
+  <li>Python 3.10 or newer, to build the manifest</li>
+  <li>The <a href="{GH}">RustTD6 repository</a>: the Rust SDK is <a href="{GH}/tree/main/tools/modsdk-rs"><code>tools/modsdk-rs</code></a></li>
+</ul>
+
+<h2 id="first">A first module</h2>
+<p>This is the <a href="{GH}/tree/main/tools/mod_examples/wasm-shield">Wasm Shield</a> example: it absorbs the first
+five hits on any bloon and pays $100 each round.</p>
+{code(WASM_SHIELD, "rust")}
+<p>A hook is an exported <code>extern "C" fn()</code> with the same name as the Rhai callback. There is no
+<code>this</code>: keep state in statics. A script must be <code>#![no_std]</code>.</p>
+<p>Its <code>Cargo.toml</code> (the path assumes your folder sits in <code>tools/mod_examples/</code>):</p>
+{code(CARGO_TOML, "toml")}
+<p>And its <code>mod.py</code>:</p>
+{code(SHIELD_PY, "python")}
+
+<h2 id="build">Build it</h2>
+{code("""cd tools/mod_examples/wasm-shield
+cargo build --release --target wasm32-unknown-unknown
+cd ../../..
+python tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \\
+    --out mods/wasm-shield/mod.json""", "shell")}
+<p>Point <code>--out</code> at your game's <code>mods/</code> folder if the repository is somewhere else. The SDK copies
+the module into the mod's <code>assets/scripts/</code> and records its SHA-256 in the manifest. A mod with a module
+<strong>must be in a folder named after its ID</strong>. Then reload, enable and start a new match as usual.</p>
+
+<h2 id="read">Reading and answering</h2>
+{table(["Rust", "What it does"], [
+    ["<code>ctx::cash()</code>, <code>lives()</code>, <code>round()</code>, <code>tick()</code>, <code>popped()</code>, <code>tower_count()</code>, <code>bloon_count()</code>, <code>sandbox()</code>", "The match, as numbers, in any hook"],
+    ["<code>bloon::hp()</code>, <code>layer()</code>, <code>x()</code>, <code>distance()</code>, …", "The hit bloon, in <code>before_damage</code>"],
+    ["<code>event::damage()</code>, <code>pierce()</code>, <code>speed()</code>, …", "<code>before_damage</code> has <code>damage</code>; <code>before_fire</code> has them all"],
+    ["<code>bloon_is(\"Red\")</code>, <code>bloon_has_tag(tag)</code>", "Tests on the hit bloon"],
+    ["<code>num(id)</code>, <code>event_text(id, &amp;mut buf)</code>", "Any field by number (<code>fields::id::EVENT_COST</code>; the <a href='{GH}/blob/main/mods/FIELDS.md'>field list</a>); text fields such as <code>EVENT_TOWER</code> with <code>event_text</code>"],
+    ["<code>helpers::track_count()</code>, <code>track_info(path)</code>, <code>point_at(path, distance)</code>, <code>closest_point(x, y)</code>, <code>ability(tower, index)</code>, <code>hero_level_xp(tower, level)</code>, <code>next_upgrade(tower, path)</code>, <code>players()</code>, <code>cash_of(slot)</code>", "Read helpers: numbers in, numbers out, <code>None</code> when the answer isn't there. Signatures and what they return are under <a href='/docs/entities/#helpers'>Read helpers</a>"],
+    ["<code>Query::bloons()…rows(&amp;[fields], &amp;mut out)</code>", "Entities and their fields in one call: a row per match"],
+    ["<code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code>", "An interceptor's decision (<code>before_*</code> only)"],
+    ["<code>cmd::cash(amount)</code> … <code>.send()</code>", "Any <a href='/docs/scripts/#commands'>command</a>: required fields are arguments, optional ones methods (<code>.player(1)</code>); a nested value (a widget, a query) is built in a closure with <code>str</code>, <code>num</code>, <code>map(key)</code> … <code>end()</code>. Not from <code>before_*</code> hooks"],
+])}
+<p>Every module of the Rust SDK; the API 2 ones need <code>api_version=2</code> (<a href="/docs/api2/">About Mod API versions</a>).</p>
+{versioned(["Module", "What it is for"], [
+    ["<code>ctx</code>, <code>bloon</code>, <code>event</code>", "The match, the hit bloon and the hook's event, as numbers (above)"],
+    ["<code>cmd</code>, <code>helpers</code>, <code>fields</code>", "Typed command builders, read helpers and the field ids, generated from the engine's tables"],
+    ["<code>decide</code>", "An interceptor's decision (cancel, change damage, count, speed...)"],
+    ["<code>entity</code>", "<a href='/docs/entity-api/'>Bloons, towers and projectiles by reference</a>: get, set, damage, data and timers"],
+    ["<code>events</code>", "What the <a href='/docs/events/'>hit, bloon, projectile and status hooks</a> were about: the hit, the source, the bloon's track"],
+    ["<code>status</code>", "<a href='/docs/statuses/'>Statuses</a>: apply, remove and read stacks"],
+    ["<code>visual</code>", "<a href='/docs/visuals/'>Looks on entities</a>: tint, icon, bar, effect, floating text"],
+    ["<code>projectile</code>", "<a href='/docs/projectiles/'>Projectiles</a> from your templates"],
+    ["<code>players</code>, <code>track</code>", "<a href='/docs/versus/'>Co-op players</a> (mask, count, cash, ending the match) and the map's tracks (count, the nearest point)"],
+    ["<code>input</code>", "<a href='/docs/input/'>Keys and mouse</a> in <code>on_key</code> and <code>on_mouse</code>, stamped with the player"],
+    ["<code>camera</code>", "<a href='/docs/camera/'>The world camera</a>: set, reset, look mode, pointer lock"],
+    ["<code>present</code> (with <code>present::frame</code>)", "The <a href='/docs/presentation/'>presentation module</a>'s side and its link to the sim module: publish, queues, messages, per-frame calls"],
+    ["<code>shader</code>", "<a href='/docs/shaders/'>Shader data</a>: textures and uniforms, written from a presentation module only"],
+], ("entity", "events", "status", "visual", "projectile", "players", "track", "input", "camera", "present", "shader"))}
+
+<h2 id="limits">Limits</h2>
+<p>Wasm is metered in <em>fuel</em>, roughly a count of instructions run.</p>
+{table(["Limit", "Value"], [
+    ["Module size", "1 MiB"],
+    ["Memory", "4 MiB"],
+    ["Fuel per call", "1,000,000. Going over disables the script for the match."],
+    ["Fuel per script per simulation step", "20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (always enough for one full-limit call). A call that might not get its full allowance is skipped for that step."],
+    ["Commands per callback", "512; the SDK's command buffer holds 64 KiB (the host takes up to 256 KiB)"],
+    ["<code>tick_interval</code>", "1–3600 simulation steps"],
+])}
+<ul>
+  <li>Only the SDK's imports are available: no files, network or clock.</li>
+  <li>Modules that change tables at run time (<code>table.set</code>, <code>grow</code>, <code>fill</code>, <code>copy</code>, <code>init</code>, <code>elem.drop</code>) or have mutable reference globals are refused.</li>
+  <li>Floating point is deterministic, so co-op players compute the same results. A room sends the module to every player like model art.</li>
+</ul>
 """)
 
 page("recipes", "Getting started", "Recipes",
      "Short, complete answers to common modding tasks.",
      f"""
 <p>Each recipe uses only the documented API. Put the Python lines in your <code>mod.py</code> after
-<code>mod = Mod(...)</code>, and the Rhai in a script embedded with <code>mod.script(...)</code>.</p>
+<code>mod = Mod(...)</code><span data-doc-lang="rhai">, and the Rhai in a script embedded with <code>mod.script(...)</code></span><span data-doc-lang="wasm">, and the Rust in the <code>src/lib.rs</code> of a
+<a href="/docs/wasm/">Wasm script</a> crate (add <code>#![no_std]</code> at the top, and <code>mod.wasm_script(...)</code> to <code>mod.py</code>)</span>.</p>
 
 <h2 id="price">Change a tower's price</h2>
 {code('mod.set("/towers/DartMonkey/cost", 100)', "python")}
@@ -209,6 +615,7 @@ fn on_round_end(ctx) {
     this.bonus += 25;
     [#{op: "cash", amount: this.bonus}]
 }""", "rhai")}
+{code(R_BONUS_RS, "rust")}
 
 <h2 id="shield">A shield that absorbs the first 10 health hits</h2>
 {code("""fn on_new_game(ctx) { this.charges = 10; [] }
@@ -216,13 +623,16 @@ fn before_damage(ctx) {
     this.charges -= 1;
     #{cancel: true, unsubscribe: this.charges <= 0}
 }""", "rhai")}
+{code(R_SHIELD_RS, "rust")}
 <p>The last charge applies its decision and then mutes the hook, so later hits cost nothing.</p>
 
 <h2 id="no-sell">Stop a tower type being sold</h2>
 {code('fn before_sell(ctx) { #{cancel: ctx.event.tower == "DartMonkey"} }', "rhai")}
+{code(R_NOSELL_RS, "rust")}
 
 <h2 id="double">Double every projectile's damage</h2>
 {code("fn before_fire(ctx) { #{damage: ctx.event.damage * 2} }", "rhai")}
+{code(R_DOUBLE_RS, "rust")}
 
 <h2 id="wave">Send an extra wave every fifth round</h2>
 {code("""fn on_round_start(ctx) {
@@ -230,12 +640,14 @@ fn before_damage(ctx) {
     [#{op: "spawn", name: "Pink", count: 20, spacing: 0.15},
      #{op: "popup", title: "Bonus wave", body: "20 Pinks incoming!"}]
 }""", "rhai")}
+{code(R_WAVE_RS, "rust")}
 
 <h2 id="heal">Top up lives when they get low</h2>
 {code("""fn on_round_end(ctx) {
     if ctx.lives < 20 { return [#{op: "lives", value: 20}]; }
     []
 }""", "rhai")}
+{code(R_HEAL_RS, "rust")}
 {note("Commands from one callback are validated together; if any is invalid, none apply and the script stops for that match.", "tip")}
 """)
 
@@ -259,7 +671,7 @@ viewing; its switch controls whether it's enabled. Filtering never changes activ
   <li>The list and details view use the same icon and keep its aspect ratio.</li>
   <li>Missing or invalid images fall back to the standard mod icon.</li>
 </ul>
-<p>Press Reload Mods after changing artwork. Icons are local presentation assets and aren't sent to co-op rooms.</p>
+<p>Press Reload Mods after changing artwork. Co-op rooms send the icon and gallery with the mod's <code>assets/</code> files, so players who download the mod see the same page.</p>
 """)
 
 # ---------------------------------------------------------------- Content API
@@ -278,15 +690,23 @@ page("manifest", "Content API", "The manifest",
 }''', "json")}
 
 <h2 id="fields">Fields</h2>
-{table(["Field", "Required", "Rules"], [
-    ["<code>api_version</code>", "yes", "<code>1</code>"],
+{versioned(["Field", "Required", "Rules"], [
+    ["<code>api_version</code>", "yes", "<code>1</code>, or <code>2</code> for <a href='/docs/api2/'>API 2</a>"],
     ["<code>id</code>", "yes", "Unique, lowercase, 1–64 ASCII letters, digits or <code>._-</code>, starting alphanumeric. Keep it stable between releases."],
     ["<code>name</code>", "yes", "Nonempty, at most 80 UTF-8 bytes"],
     ["<code>version</code>", "yes", "At most 32 bytes"],
     ["<code>description</code>", "no", "At most 1024 bytes"],
     ["<code>content</code>", "no", "List of content operations (see <a href='/docs/content/'>Content operations</a>)"],
+    ["<code>author</code>, <code>icon</code>, <code>gallery</code>", "no", "Shown on the mod's page: the author (64 bytes), an icon PNG and up to 8 gallery screenshots (<a href='/docs/mods-menu/'>The Mods menu</a>)"],
+    ["<code>accent</code>", "no", "Colours the mod page's title and headings: one of <code>blue</code>, <code>green</code>, <code>red</code>, <code>orange</code>, <code>yellow</code>, <code>purple</code>, <code>pink</code>, <code>teal</code>"],
+    ["<code>utility</code>", "no", "On/off switches the mod offers, with their defaults, shown as buttons on the Mods screen: <code>infinite_monkey_money</code>, <code>infinite_powers</code>, <code>all_knowledge</code>, <code>unlimited_knowledge</code>, <code>free_continues</code>, <code>infinite_cash</code>, <code>infinite_lives</code>. Local single-player only: never in co-op rooms or official events"],
+    ["<code>statuses</code>", "no", "API 2 only: <a href='/docs/statuses/'>status</a> declarations, at most 32"],
+    ["<code>shaders</code>", "no", "API 2 only: <a href='/docs/shaders/'>GLSL fragment hooks</a> (<code>targets</code>, <code>about</code>) and the data textures and uniforms they read (<code>data</code>, <code>uniforms</code>); hooks are at most 16 KiB each and 64 KiB in all. The SDK writes it: <code>shader_hook</code>, <code>shader_data</code>, <code>shader_uniform</code>"],
+    ["<code>icons</code>", "no", "API 2 only: <a href='/docs/visuals/#icons'>icon PNGs</a> under <code>assets/</code>, at most 32"],
+    ["<code>projectiles</code>", "no", "API 2 only: <a href='/docs/projectiles/'>projectile templates</a> scripts spawn, at most 64"],
+    ["<code>input</code>", "no", "API 2 only: <a href='/docs/input/#claims'>keys and buttons</a> the mod claims, and whether it gets mouse moves"],
     ["<code>on_new_sandbox</code>, <code>settings</code>", "no", "Optional Sandbox starting values (<a href='#sandbox'>below</a>)"],
-])}
+], ('statuses', 'icons', 'projectiles', 'input', 'shaders'))}
 <p>Text metadata can't contain control characters. Duplicate IDs are invalid.</p>
 
 <h2 id="order">Order and conflicts</h2>
@@ -301,7 +721,7 @@ page("manifest", "Content API", "The manifest",
 <p>Unknown operations, duplicate IDs, missing or misspelled fields, bloon child cycles and conflicting writes are
 rejected. Definitions are deserialized before use; an invalid content transaction leaves the base data unchanged
 and reports its error in the client log.</p>
-{note("A manifest is limited to 64 KiB and 256 operations.", "warn")}
+{note("A manifest is limited to 4 MiB and 100,000 content edits.", "warn")}
 <h2 id="sandbox">Optional: Sandbox starting values</h2>
 <p>A mod can also set the cash and lives a new local Sandbox starts with, and let players adjust them from the mod's settings:</p>
 {code('''"on_new_sandbox": { "starting_cash": 100000 },
@@ -317,17 +737,21 @@ page("content", "Content API", "Content operations",
 <p>The <code>content</code> list is the heart of a mod. Each entry is one operation, applied in order.</p>
 
 <h2 id="tower"><code>tower</code></h2>
-{code('{"op": "tower", "id": "quickstart.dart", "base": "DartMonkey", "patch": {"cost": 100}}', "json")}
+{code('''{"op": "tower", "id": "quickstart.dart", "base": "DartMonkey",
+ "patch": {"cost": 100}}''', "json")}
 <p>Clones a non-hero tower: its upgrade tiers, shop entry and shared visual references. <code>patch</code> changes existing
-base fields such as cost, range or icon. No game assets are copied or distributed. Heroes can't be clone bases.</p>
+base fields such as cost, range or icon. No game assets are copied or distributed. A cloned hero joins the hero list, not the
+shop; see <a href="/docs/heroes/">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="bloon"><code>bloon</code></h2>
-{code('{"op": "bloon", "id": "quickstart.durable-red", "base": "Red", "patch": {"maxHealth": 5}}', "json")}
+{code('''{"op": "bloon", "id": "quickstart.durable-red", "base": "Red",
+ "patch": {"maxHealth": 5}}''', "json")}
 <p>Clones a bloon and adds it to the Sandbox list. Native camel-case fields include <code>maxHealth</code>,
 <code>isCamo</code>, <code>speed</code>, <code>radius</code> and <code>children</code>. Children must exist and can't form cycles.</p>
 
 <h2 id="mode"><code>mode</code> and <code>all_modes</code></h2>
-{code('''{"op": "mode", "id": "quickstart.training", "base": "Medium", "patch": {"cash": 2000}}
+{code('''{"op": "mode", "id": "quickstart.training", "base": "Medium",
+ "patch": {"cash": 2000}}
 {"op": "all_modes", "patch": {"lives": 500}}''', "json")}
 <p><code>mode</code> clones a mode; new IDs appear in the mode screen's custom selector (IDs are stable names, not indices).
 <code>all_modes</code> patches every mode present at that point in the list.</p>
@@ -344,8 +768,31 @@ base fields such as cost, range or icon. No game assets are copied or distribute
     ["<code>start</code>", "Starting values"],
     ["<code>rounds</code>, <code>round_sets</code>", "Round groups and round sets"],
     ["<code>freeplay</code>", "Freeplay round groups"],
+    ["<code>heroes</code>, <code>power_towers</code>, <code>power_projectiles</code>", "Hero and power-tower definitions, and power projectiles"],
 ])}
 <p>Inspect your own <code>local_extracted/game/game.json</code> for native field names and supported behaviours.</p>
+
+<h2 id="upgrade-patch"><code>upgrade_patch</code></h2>
+{code('''{"op": "upgrade_patch", "tower": "quickstart.dart", "path": 0, "tier": 2,
+ "cost": 250, "name": "Sharper Darts", "stats": {"range": 40}}''', "json")}
+<p>Edits an upgrade and every tower state that includes it (later tiers and crosspaths). The SDK's
+<a href="/docs/upgrades/"><code>tower.upgrade</code></a> writes it. On a hero, <code>path</code> is 0, <code>tier</code> is the
+level, and <code>xp</code> replaces <code>cost</code>.</p>
+
+<h2 id="ability"><code>ability</code></h2>
+{code('''{"op": "ability", "tower": "quickstart.quincy", "tier": 12, "name": "Volley",
+ "patch": {"cooldown": 50.0, "custom_tag": "volley"}}
+{"op": "ability", "tower": "quickstart.quincy", "tier": 15, "name": "Storm of Arrows", "remove": true}''', "json")}
+<p>Adds, changes or removes an ability by name in every state that includes the upgrade (<code>tier</code> 0: every state;
+on a hero, <code>tier</code> is the level). <code>from</code> copies an existing ability; <code>custom_tag</code> makes it a
+scripted ability that calls <code>on_ability</code>. See <a href="/docs/heroes/#abilities">Heroes &amp; crosspaths</a>.</p>
+
+<h2 id="crosspath"><code>crosspath</code></h2>
+{code('''{"op": "crosspath", "tower": "quickstart.dart", "high": 2}
+{"op": "crosspath", "tower": "quickstart.dart", "paths": 3, "high": 3, "above": 2,
+ "states": {"550": "500"}}''', "json")}
+<p>Sets a tower's crosspath rule (the game's is 2 paths, 1 of them above tier 2) and fills in the states the rule newly allows.
+See <a href="/docs/heroes/#crosspaths">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="copy"><code>copy</code></h2>
 <p><code>{{"op": "copy", "from": &lt;pointer&gt;, "path": &lt;pointer&gt;}}</code> copies an existing native definition to another
@@ -356,10 +803,60 @@ existing path. The SDK's <a href="/docs/python-sdk/#templates">projectile templa
 array entry doesn't create a new native behaviour type.</p>
 
 <h2 id="menu"><code>menu</code></h2>
-{code('{"op": "menu", "page": "MainMenuUI", "path": "<node path from ui/prefabs/MainMenuUI.json>", "text": "Hello"}', "json")}
+{code('''{"op": "menu", "page": "MainMenuUI",
+ "path": "<node path from ui/prefabs/MainMenuUI.json>", "text": "Hello"}''', "json")}
 <p>Changes an existing frontend node's <code>text</code> or <code>visible</code> state when that scene loads. <code>page</code>
 is the prefab filename without <code>.json</code>; paths are relative to the node hierarchy in your local
 <code>ui/prefabs</code> export. Values the game updates dynamically may overwrite a load-time edit.</p>
+
+<h2 id="text"><code>text</code></h2>
+{code('''{"op": "text", "entries": {"Sharper Darts Description": "Darts fly farther and hit harder."}}''', "json")}
+<p>Adds or overrides localization text keys that the game's menus and HUD look up (names, and
+<code>&lt;Name&gt; Description</code> for upgrade descriptions). Later entries replace earlier ones for the same key. At most
+512 entries; a key is up to 128 characters, a value up to 1024, neither with control characters. The SDK writes it with
+<code>mod.text({{...}})</code>, and <a href="/docs/upgrades/"><code>tower.upgrade(description=...)</code></a> adds the
+description key for you.</p>
+
+<h2 id="round-set"><code>round_set</code></h2>
+{code('''{"op": "round_set", "id": "quickstart.rounds", "base": "DefaultRoundSet"}
+{"op": "set", "path": "/round_sets/quickstart.rounds/0/0/count", "value": 30}
+{"op": "mode", "id": "quickstart.long", "base": "Medium", "patch": {"round_set": "quickstart.rounds"}}''', "json")}
+<p>Clones a round set under a new <code>id</code> (letters, digits and <code>._-</code>, at most 96 characters; not
+<code>DefaultRoundSet</code>, and not one that already exists). <code>base</code> is <code>DefaultRoundSet</code>, the
+plain <code>rounds</code> list, or another round set. The copy is independent: <code>set</code> edits at
+<code>/round_sets/&lt;id&gt;/...</code> change only it. A mode picks a set by name with its <code>round_set</code> field,
+and a challenge by its round sets. There is no SDK helper yet: append the op by hand with
+<code>mod.manifest["content"].append(dict(op="round_set", id=..., base=...))</code>. At most 256 round sets in all.</p>
+
+<h2 id="map"><code>map</code></h2>
+{code('''{"op": "map", "id": "my-mod-arena",
+ "definition": {"name": "Arena", "difficulty": 0, "model": "mod:my-mod/arena",
+   "data": {"path": [[-150, 0], [150, 0]],
+            "areas": [{"type": 2, "points": [[-150, -116], [150, -116], [150, 116], [-150, 116]]}],
+            "terrain": {"min": [-150, -116], "max": [150, 116]}}}}''', "json")}
+<p>Registers a playable map. It joins the map list of the game's map selection (under the difficulty group
+<code>difficulty</code>, 0 to 3) while the mod is enabled. Fields of <code>definition</code>:</p>
+{table(["Field", "Meaning"], [
+    ["<code>id</code> (on the op)", "Must start with your mod's id and a hyphen (<code>my-mod-arena</code>); a map with another prefix is ignored. Duplicate ids are refused"],
+    ["<code>name</code>", "Display name, 1 to 80 characters, no control characters"],
+    ["<code>difficulty</code>", "0 to 3, the map's group in the selection"],
+    ["<code>model</code>", "A <a href='/docs/models/'>custom model</a> asset (<code>mod:my-mod/arena</code>) that draws the map. It must be a baked model with a <code>meta.json</code>, and a <code>preview.png</code> next to it, which is also the terrain picture; without both the map is left out (a note is printed)"],
+    ["<code>data</code>", "The map's geometry, in the shape of the game's own map data: <code>path</code> (2 to 2048 points, at most 20,000 units long), <code>areas</code> (1 to 128 placement polygons: <code>type</code> 0 to 5 with 0 track, 1 water, 2 land, 3 unplaceable, <code>points</code> of 3 to 512 vertices, optional <code>holes</code> (up to 32), <code>height</code>, <code>blockers</code> as [x, y, radius]), <code>terrain</code> (<code>min</code> / <code>max</code>, required, inside the 300 by 232 arena: x within -150 to 150, y within -116 to 116), and optionally <code>paths</code> (up to 32 tracks, each with <code>id</code>, <code>active</code>, <code>points</code>, optional <code>points_z</code>, <code>speeds</code>, <code>entry</code> / <code>exit</code> ids, with at least one active)"],
+])}
+<p>Every coordinate must be finite and within 1000 units, and a map has at most 8192 polygon vertices. The checks run when the
+mod loads, and a map that fails is refused with the reason. A bad map that slips through falls back to the normal map data.
+In the Python SDK, <code>mod.map(id, name, difficulty, model, data)</code> writes it (the op's ID is <code>&lt;mod id&gt;-&lt;id&gt;</code>; <code>model</code> is the folder name under <code>assets/</code>). The native quick caches
+(<code>quick</code>, <code>quick_rot</code>) can't be supplied: give control points. There is no map editor or import of
+game map files in the mod API, and the baked model that draws the map is yours to make (see
+<a href="/docs/models/">Custom models</a>).</p>
+<p>A worked map: <a href="{GH}/tree/main/tools/mod_examples/versus-lanes">versus-lanes</a> ships <strong>Twin Lanes</strong>, two
+mirrored tracks (ids 1 and 2, both active, bloons entering at the left) with an unplaceable strip between them.
+<code>map/make_map.py</code> (Python standard library only) writes <code>map/twin-lanes.json</code> (the <code>data</code>) and
+<code>assets/twin-lanes/</code> (a ground quad's <code>meta.json</code>, <code>verts.bin</code>, <code>idx.bin</code> and a drawn
+<code>preview.png</code> that is both its texture and the terrain picture); <code>mod.py</code> adds it with <code>mod.map(...)</code>.
+Notes from building it: leave out a full-arena land polygon (the game puts its own base land under every map, and the first area over a
+point decides, so a land polygon listed first would win over your unplaceable areas); the tracks' polygons keep towers off the lanes.
+Play it by enabling the mod and opening a private co-op room on <em>Twin Lanes</em>.</p>
 """)
 
 page("python-sdk", "Content API", "Python SDK",
@@ -368,14 +865,20 @@ page("python-sdk", "Content API", "Python SDK",
 <p>The SDK runner supplies <code>Mod</code> to your script; keep your instance named <code>mod</code>. Every helper just
 emits content operations, so anything here can also be written as raw JSON.</p>
 
-{table(["Helper", "Does"], [
-    ["<code>Mod(id, name, description=…)</code>", "Starts a mod"],
+{versioned(["Helper", "Does"], [
+    ["<code>Mod(id, name, version=\"1.0.0\", description=\"\", api_version=1)</code>", "Starts a mod; pass <code>api_version=2</code> for <a href='/docs/api2/'>API 2</a>"],
     ["<code>mod.tower(name, base, **patch)</code>", "Clones a tower; returns a handle"],
     ["<code>mod.existing_tower(id)</code>", "Handle for a native tower (for <code>.shop</code>, <code>.stats</code>, <code>.upgrade</code>)"],
     ["<code>tower.projectile(**fields)</code>", "Edits a weapon's projectile (or takes a template)"],
     ["<code>tower.weapon(rate=…)</code>", "Edits a weapon; <code>rate</code> is seconds between shots"],
     ["<code>tower.stats(**fields)</code>", "Edits the tower definition"],
-    ["<code>tower.upgrade(path, tier, …)</code>", "Edits one upgrade and its later states"],
+    ["<code>tower.upgrade(path, tier, …)</code>", "Edits one upgrade and its later states (a hero: <code>xp=</code> too)"],
+    ["<code>tower.hero_level(level, …)</code>", "Edits a <a href='/docs/heroes/#levels'>hero's level</a> and every later one"],
+    ["<code>tower.xp_scale(scale)</code>", "A hero's xp curve speed"],
+    ["<code>tower.edit_ability(name, tier=, path=, copy_from=, …)</code>", "Adds or changes an <a href='/docs/heroes/#abilities'>ability</a>"],
+    ["<code>tower.remove_ability(name, tier=, path=)</code>", "Removes an ability"],
+    ["<code>tower.ability(tiers=, name=, cooldown=30.0, custom_tag=None, icon=None, upgrade=None, between_rounds=False, ready=False)</code>", "Adds a scripted or native ability entry to each upgrade tier key in <code>tiers</code> (such as <code>['040', '050']</code>)"],
+    ["<code>tower.crosspath(paths=, high=, above=, states=)</code>", "Sets the tower's <a href='/docs/heroes/#crosspaths'>crosspath rule</a>"],
     ["<code>tower.shop(before|after|index, category, visible)</code>", "Places the tower in the shop"],
     ["<code>tower.model(name)</code>", "Uses a custom baked model"],
     ["<code>mod.projectile(name, base_tower, **fields)</code>", "Reusable projectile template"],
@@ -385,16 +888,28 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.set(path, value)</code>", "Raw JSON Pointer write"],
     ["<code>mod.insert(path, index, value)</code> / <code>mod.remove(path, index)</code>", "Array edits"],
     ["<code>mod.menu(page, path, text=…, visible=…)</code>", "Menu node edit"],
+    ["<code>mod.map(id, name, difficulty, model, data)</code>", "A playable <a href='/docs/content/#map'>map</a> (ID <code>&lt;mod id&gt;-&lt;id&gt;</code>); <code>model</code> is a baked folder under <code>assets/</code> with a <code>preview.png</code>"],
     ["<code>mod.model(name)</code>", "Reference to a baked model in your assets"],
-    ["<code>mod.script(name, file=…, tick_interval=…)</code>", "Embeds a Rhai event script"],
-])}
+    ["<code>mod.asset_png(rel)</code>", "Reference (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>) to a PNG under <code>assets/</code>, such as <code>icons/portal.png</code>; an error if it is missing"],
+    ["<code>mod.text({key: text, …})</code>", "Adds or overrides text keys (tower names, upgrade titles, <code>&lt;Name&gt; Description</code>): a <a href='/docs/content/#text'><code>text</code> operation</a>"],
+    ["@rhai <code>mod.script(name, file=…, tick_interval=…, present=None)</code>", "<code>present=</code> adds a <a href='/docs/presentation/#rhai'>presentation module</a> (a <code>.rhai</code> file with <code>on_frame(dt)</code>, run on each player's machine every frame; API 2). The script feeds it with <code>publish(blob)</code> and <code>to_present(blob)</code>"],
+    ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=60, present=None)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a> (API 2). <code>present=</code> is its <a href='/docs/presentation/'>presentation module</a>: a second <code>.wasm</code> build with <code>on_frame</code>, or Rhai source (<code>.rhai</code>, at most 32 KiB) defining <code>on_frame(dt)</code>"],
+    ["<code>mod.shader_hook(target, fragment, about=None)</code>", "A <a href='/docs/shaders/'>GLSL fragment hook</a> for <code>sprites</code>, <code>particles</code>, <code>map</code>, <code>post</code> or <code>models</code> (API 2)"],
+    ["<code>mod.shader_data(name, width, height=1, filter=None)</code>", "Declares a <a href='/docs/shaders/#data'>data texture</a> the hooks read and the script's presentation module fills; needs a <code>shader_hook</code> first (API 2)"],
+    ["<code>mod.shader_uniform(name)</code>", "Declares a vec4 uniform the hooks read and the presentation module sets; at most 8 (API 2)"],
+    ["<code>mod.status(id, on=…, duration=…, …)</code>", "Declares a <a href='/docs/statuses/'>status</a> (API 2)"],
+    ["<code>mod.spawn_template(name, from_, **overrides)</code>", "Declares a <a href='/docs/projectiles/'>projectile template</a> (API 2)"],
+    ["<code>mod.input(claim_keys=(), claim_mouse=(), mouse_move=False)</code>", "<a href='/docs/input/#claims'>Claims keys and buttons</a>, and asks for mouse moves (API 2)"],
+    ["<code>mod.icon_file(rel, source=None)</code>", "Lists an <a href='/docs/visuals/#icons'>icon PNG</a> (API 2)"],
+], ('mod.status', 'icon_file', 'wasm_script', 'shader_', 'spawn_template', 'mod.input'))}
 
 <h2 id="defaults">Tiers, attacks and weapons</h2>
 <p>Projectile and weapon helpers default to tier <code>000</code>, attack 0 and weapon 0. Pass <code>tier="100"</code>,
 <code>attack=</code> or <code>weapon=</code> to edit others. Upgraded tiers keep their inherited values unless you edit them too.</p>
 {code('''dart = mod.tower("dart", base="DartMonkey", cost=100)
 dart.projectile(damage=3, pierce=4)               # base tier
-dart.projectile(tier="100", damage=4)             # after the first top-path upgrade
+# after the first top-path upgrade
+dart.projectile(tier="100", damage=4)
 dart.weapon(rate=0.5)''', "python")}
 
 <h2 id="templates">Projectile templates</h2>
@@ -415,7 +930,8 @@ page("upgrades", "Content API", "Upgrades",
 
 <h2 id="rules">How upgrade edits apply</h2>
 <ul>
-  <li>Paths are 0–2 and tiers 1–5.</li>
+  <li>Paths are 0–2 and tiers 1–5. A hero has one path: its levels (1–20 for the game's heroes) are tiers of path 0; see
+  <a href="/docs/heroes/#levels">Heroes &amp; crosspaths</a>.</li>
   <li>The edit sets the purchase price and the resulting tier states, including later tiers and crosspaths.</li>
   <li>Values are absolute replacements: write lower tiers first, then higher tiers to override them.</li>
   <li><code>stats</code> edits native tower-tier fields, <code>weapon</code> the primary weapon, and <code>projectile</code> that weapon's projectile.</li>
@@ -430,7 +946,96 @@ tower.upgrade(0, 2, projectile=bomb)''', "python")}
 A plain dict keeps any behaviours you don't mention.</p>
 <p>Secondary weapons and other attacks can be edited through explicit <code>set</code>/<code>copy</code> paths or per-tier
 <code>tower.weapon</code>/<code>tower.projectile</code> calls.</p>
+<p>Which combinations a tower may buy is its <a href="/docs/heroes/#crosspaths">crosspath rule</a>, which a mod can change.</p>
 {note("Fourth upgrade paths aren't supported: the engine and upgrade screen store exactly three paths.", "warn")}
+""")
+page("heroes", "Content API", "Heroes & crosspaths",
+     "Hero levels, xp curves and abilities; crosspath rules; and the commands that level and upgrade towers.",
+     f"""
+<p>Heroes are towers whose upgrades are levels: one path, level 1 to the hero's last (20 for the game's heroes). Everything
+below works on a hero you cloned with <code>mod.tower("my-hero", base="Quincy")</code>, or on a native one. A clone joins the hero
+list rather than the shop.</p>
+
+<h2 id="levels">Levels and the xp curve</h2>
+{code('''quincy = mod.tower("quincy-plus", base="Quincy")
+quincy.hero_level(10, xp=4000, name="Veteran", stats={"range": 60})   # level 10 and every later one
+quincy.hero_level(1, stats={"range": 50})                             # level 1 = every level
+quincy.xp_scale(1.5)                                                  # xp gained x 1.5''', "python")}
+<ul>
+  <li><code>tower.hero_level(level, …)</code> is <code>tower.upgrade(0, level, …)</code>: the edit applies to that level's state and
+  every later one, levels 10–20 included. It takes the same <code>stats</code>, <code>weapon</code> and <code>projectile</code>
+  edits as an <a href="/docs/upgrades/">upgrade</a>.</li>
+  <li>A level is priced by its xp, not a cash cost: pass <code>xp=</code> (a hero's <code>cost</code> is refused). The price in cash is
+  the xp still needed times the hero's <code>cost_per_xp</code> (<code>/tower_tiers/&lt;hero&gt;/hero/cost_per_xp</code>), at least 11.</li>
+  <li><code>name</code> renames both the level and its upgrade.</li>
+  <li><code>xp_scale</code> is the game's own xp multiplier for that hero. Monkey Knowledge's bonus stacks with it.</li>
+</ul>
+
+<h2 id="abilities">Abilities</h2>
+{code('''quincy.edit_ability("Rapid Shot", cooldown=30.0)                         # every state that has it
+quincy.remove_ability("Storm of Arrows", tier=15)                         # from level 15 on
+quincy.edit_ability("Volley", tier=12, cooldown=50.0, custom_tag="volley")  # new, scripted''', "python")}
+<ul>
+  <li>An ability is found by <code>name</code> in each state from (<code>path</code>, <code>tier</code>) on; <code>tier=0</code> is every
+  state. On a hero <code>tier</code> is the level.</li>
+  <li>A change touches only the states that already have the ability; nested objects are merged. A new ability (or one made with
+  <code>copy_from</code>, a JSON pointer to any ability) goes into every state that lacks it, so it can also be copied from another tower.</li>
+  <li>Fields are the game's ability fields; an unknown one fails the build. <code>custom_tag</code> makes the ability scripted:
+  using it calls your script's <code>on_ability</code>, with <code>ctx.event.tower</code>, <code>ability</code> (its name), <code>tag</code> and <code>player</code>.</li>
+  <li>Towers other than heroes take the same edit, with <code>path</code> and <code>tier</code> naming the upgrade that grants it.</li>
+</ul>
+
+<h2 id="read">Reading a hero</h2>
+{table(["Field / helper", "Gives"], [
+    ["<code>tower.tier.top</code>", "The hero's level (path 0's tier)"],
+    ["<code>tower.hero.xp</code>, <code>tower.hero.next_xp</code>", "Xp toward the next level; the xp it costs (0 at the last level)"],
+    ["<code>tower.hero.max_level</code>, <code>tower.hero.xp_scale</code>", "The last level (0 for other towers); the curve's multiplier"],
+    ["<code>tower.hero.xp_rate</code>", "Writable, 0–100: this hero's xp gains are multiplied by it (default 1)"],
+    ["<code>tower.abilities</code>", "How many abilities the tower has now"],
+    ["<code>ability(tower, index)</code>", "<code>#{cooldown_left, cooldown, ready, uses}</code>: seconds; <code>uses</code> this round"],
+    ["<code>hero_level_xp(tower, level)</code>", "The xp that level needs (nothing for a level the hero lacks)"],
+])}
+<p>Fields are read with <code>get(tower_ref(id), "tower.hero.xp")</code> (<a href="/docs/entity-api/">API 2</a>); the helpers are plain calls.</p>
+{code(HERO_RS, "rust")}
+
+<h2 id="commands">Commands</h2>
+{code('''#{op: "hero_xp", tower: id, amount: 500}                 // as if it earned 500 xp
+#{op: "upgrade_tower", tower: id, path: 1}               // the acting player buys the middle path's next tier
+#{op: "upgrade_tower", tower: id, path: 1, player: 1}    // player 1's cash, player 1's own tower only''', "rhai")}
+<ul>
+  <li><code>hero_xp</code> adds xp the way the game does (the hero's <code>xp_scale</code>, Monkey Knowledge and <code>xp_rate</code>
+  apply) and levels it up with the level-up's own effects: abilities, sounds, new stats. Not a hero, or gone: nothing happens.</li>
+  <li><code>upgrade_tower</code> buys the tower's next upgrade on <code>path</code> (0 top, 1 middle, 2 bottom; a hero's next
+  level: 0) as a player would: their cash and discounts, and the tower's crosspath rule. With <code>player</code> it is paid from
+  that player's cash and only works on their own tower; without it, from the acting player's. If it can't be bought, nothing happens;
+  the <code>next_upgrade(tower, path)</code> helper tells you the cost first (nothing if it can't be bought).</li>
+  <li><code>before_upgrade</code> isn't asked for an upgrade your script commanded.</li>
+  <li><code>on_tower_upgraded</code> comes once for each upgrade a command makes (and each level a hero gains from xp: path 0,
+  cost 0, its owner as the player), right after the callback that sent the command and after its other commands applied.
+  The command doesn't return the new level; read it from the event, or from <code>tower.tier.top</code> afterwards.</li>
+</ul>
+
+<h2 id="crosspaths">Crosspath rules</h2>
+{code('''dart = mod.tower("dart-plus", base="DartMonkey")
+dart.crosspath(high=2)                               # two paths may go above tier 2: 5-5-0 is allowed
+dart.crosspath(high=2, states={"550": "500"})        # the same, but 5-5-0 copies 5-0-0 instead of 5-2-0''', "python")}
+<p>The game lets a tower use two of its paths, and only one of them above tier 2 (so 5-2-0 but not 5-3-0). The rule is
+<code>paths</code> (1–3 paths used), <code>high</code> (0–3 of them above <code>above</code>) and <code>above</code> (0–5). A
+<code>crosspath</code> edit sets the ones you pass and keeps the rest.</p>
+<ul>
+  <li>A combination also needs a tier state, which the game pre-bakes. Every combination a new rule allows that has no state
+  gets one, copied from <code>states</code> (<code>{{"550": "500"}}</code>: new key → the state it copies) or, if left out, from
+  its nearest state: its highest path, the next capped at tier 2 (5-5-0 copies 5-2-0).</li>
+  <li>A copy has only its source's effects and draws its source's model. A 5-5-0 copied from 5-2-0 lacks the middle path's tier
+  3–5 effects; add them with <code>upgrade</code> or <code>edit_ability</code> calls written after the <code>crosspath</code> call
+  (they reach states by their digits, so a 5-5-0 includes the middle path's tier 3–5 upgrades).</li>
+  <li>Heroes are refused: their levels are one path.</li>
+</ul>
+<p>A placed tower can carry its own rule through three writable fields, <code>tower.crosspath.paths</code> (1–3),
+<code>tower.crosspath.high</code> (0–3) and <code>tower.crosspath.above</code> (0–5). They override the tower's definition for that
+tower, and a hero ignores writes. Since a combination still needs a state, outside a <code>crosspath</code> edit's tower they can only
+make the rule stricter.</p>
+{note("Three paths and five tiers stay the limit: the engine stores exactly [u8; 3] tiers. A hero can't get levels past its last either.", "warn")}
 """)
 
 page("bloons-rounds-modes", "Content API", "Bloons, rounds & modes",
@@ -473,7 +1078,8 @@ mod.existing_tower("BananaFarm").shop(visible=False)''', "python")}
 page("menus", "Content API", "Menus",
      "Changing text and visibility of existing frontend nodes.",
      f"""
-{code('mod.menu("MainMenuUI", "<node path>", visible=False)  # path from your ui/prefabs/MainMenuUI.json', "python")}
+{code('''# the path is from your ui/prefabs/MainMenuUI.json
+mod.menu("MainMenuUI", "<node path>", visible=False)''', "python")}
 <ul>
   <li><code>page</code> matches an exported prefab filename, such as <code>MainMenuUI</code>.</li>
   <li><code>path</code> matches the node hierarchy in your local <code>ui/prefabs</code> export.</li>
@@ -505,7 +1111,8 @@ tower.projectile(display=mod.model("bolt"), damage=3, pierce=4)''', "python")}
 Secondary weapons keep their original sockets.</p>
 
 <h2 id="obj">Import an OBJ mesh</h2>
-{code("python tools/mod_model.py import robot.obj --texture atlas.png --out mods/my-mod/assets/robot --muzzle 4 8 6 --release 0.15", "shell")}
+{code("""python tools/mod_model.py import robot.obj --texture atlas.png \\
+    --out mods/my-mod/assets/robot --muzzle 4 8 6 --release 0.15""", "shell")}
 <ul>
   <li>Y up, +Z forward, feet at the origin, in game units (the starter is about 14 units tall).</li>
   <li><code>--muzzle X HEIGHT FORWARD</code> is the hand/barrel release point; <code>--release</code> is seconds into Attack.</li>
@@ -514,7 +1121,9 @@ Secondary weapons keep their original sockets.</p>
 </ul>
 
 <h2 id="blender">Bake a rigged Blender animation</h2>
-{code("blender --background robot.blend --python tools/blender_mod_model.py -- --out mods/my-mod/assets/robot --idle 1 60 --attack 61 90 --release 70 --texture atlas.png", "shell")}
+{code("""blender --background robot.blend --python tools/blender_mod_model.py -- \\
+    --out mods/my-mod/assets/robot --idle 1 60 --attack 61 90 \\
+    --release 70 --texture atlas.png""", "shell")}
 <ul>
   <li>Blender is Z up, −Y forward.</li>
   <li>Add an Empty named <code>Muzzle</code>, parented to the throwing hand or barrel.</li>
@@ -534,9 +1143,24 @@ share a mod's art, name its folder after its ID.</p>
 page("scripts", "Scripting", "Event scripts",
      "Real running code: Rhai callbacks that react to the match and return commands.",
      f"""
+[[rhai]]
 <p>Rhai is a small embedded language with functions, loops, conditions, arrays and maps. Embed a script from your
-build script, and it compiles once when a match loads.</p>
+build script, and it compiles once when a match loads. Scripts can also be <a href="/docs/wasm/">written in Rust</a>.</p>
 {code('mod.script("mechanics", file="mechanics.rhai", tick_interval=60)', "python")}
+<p>Screen text, a camera, looks and shader data are written by a per-machine <a href="/docs/presentation/">presentation
+module</a>, which can be a Rhai file too: <code>mod.script("name", file="mechanics.rhai", present="present.rhai")</code> (API 2).
+Your script sends it numbers with <code>publish(blob)</code> (the latest one wins) and <code>to_present(blob)</code> (messages, after the step),
+and it sends yours back as <code>on_message</code> events. A Wasm script can have one too.</p>
+[[/]]
+[[wasm]]
+<p>A script can be a compiled WebAssembly module, written in Rust and added from your build script with
+<code>mod.wasm_script</code>. It has the same hooks, commands and limits as a Rhai script; see
+<a href="/docs/wasm/">WebAssembly mods</a> for the tools.</p>
+{code('''mod.wasm_script(
+    "mechanics",
+    file="target/wasm32-unknown-unknown/release/mechanics.wasm",
+    tick_interval=60)''', "python")}
+[[/]]
 
 <h2 id="first">Your first script</h2>
 {code('''fn on_new_game(ctx) { this.reward = 100; [] }
@@ -545,12 +1169,22 @@ fn on_round_end(ctx) {
     this.reward += 10;
     [#{op: "cash", amount: this.reward}]
 }''', "rhai")}
+{code(SCRIPT_FIRST_RS, "rust")}
+[[rhai]]
 <p>Define only the callbacks you need. Each receives <code>ctx</code> and returns an array of commands.
 <code>this</code> is a per-script, per-match map for your state (not a save file). Top-level statements don't run;
 put helpers in functions, and call ones that use state as <code>this.helper(ctx)</code> so <code>this</code> stays bound.</p>
+[[/]]
+[[wasm]]
+<p>Define only the hooks you need, each an exported <code>extern "C" fn()</code> with the same name as the Rhai callback and
+no <code>ctx</code> argument. State lives in <code>static</code> atomics, not <code>this</code>, and helpers are ordinary
+Rust functions. A hook reads the match with <code>ctx::cash()</code>, <code>ctx::round()</code> and the like, or any
+field by number with <code>num</code> and <code>event_text</code>, and sends commands with
+<code>cmd::…().send()</code> (see <a href="/docs/wasm/#read">Reading and answering</a>).</p>
+[[/]]
 
 <h2 id="hooks">Hooks</h2>
-{table(["Callback", "Runs"], [
+{versioned(["Callback", "Runs"], [
     ["<code>on_new_game</code>", "When the match starts"],
     ["<code>on_round_start</code> / <code>on_round_end</code>", "At each round boundary"],
     ["<code>on_tower_placed</code>", "After a placement; <code>ctx.event</code> is the tower snapshot"],
@@ -559,10 +1193,27 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
     ["<code>on_pop</code>", "Once per simulation step, aggregating that step's pops"],
     ["<code>on_tick</code>", "Every <code>tick_interval</code> simulation steps (60 per simulated second)"],
     ["<code>on_query</code>", "When an <a href='/docs/entities/'>inspect</a> request is answered"],
-])}
-<p>No callbacks run while paused, except explicit UI actions.</p>
+    ["<code>on_hit</code>, <code>before_leak</code>", "On <a href='/docs/events/'>each hit, and before a leak</a>"],
+    ["<code>on_bloon_spawn</code>, <code>on_bloon_layer</code>, <code>on_bloon_gone</code>", "<a href='/docs/events/'>Bloon lifecycle</a>"],
+    ["<code>on_projectile_spawn</code>, <code>on_projectile_end</code>", "<a href='/docs/events/'>Projectile lifecycle</a>"],
+    ["<code>on_timer</code>", "When a <a href='/docs/entity-api/#data'>timer</a> is due"],
+    ["<code>on_status_tick</code>, <code>on_status_end</code>", "<a href='/docs/statuses/#events'>Statuses</a>"],
+    ["<code>on_key</code>, <code>on_mouse</code>", "A player's <a href='/docs/input/'>key and mouse events</a>, at the next step"],
+    ["<code>on_tower_upgraded</code>, <code>on_set_point</code>, <code>on_ability</code>", "After an upgrade (also each hero level from xp, and your <code>upgrade_tower</code>s), a target-point change, and an <a href='/docs/heroes/#abilities'>ability</a> use"],
+    ["<code>on_map_pick</code>", "A player answered a <a href='#more-commands'><code>pick_map</code></a>: <code>ctx.event</code> is <code>tag</code>, <code>x</code>, <code>y</code>, <code>player</code>"],
+    ["<code>on_match_start</code>", "Once, before the first step (<a href='/docs/versus/#players'>Players &amp; versus</a>)"],
+    ["<code>on_player_left</code>", "After a co-op player has left (<a href='/docs/versus/#players'>Players &amp; versus</a>)"],
+    ["<code>on_message</code>", "A message sent by a player's <a href='/docs/presentation/'>presentation module</a> (<code>frame::send</code>), in order, at the same step for every player; untrusted bytes, so check them"],
+    ["<code>before_fire</code>, <code>before_place</code>, <code>before_upgrade</code>, <code>before_sell</code>, <code>before_ability</code>, <code>before_round_start</code>, <code>before_player_left</code>", "<a href='/docs/entities/'>Interceptors</a> that can cancel or change what is about to happen (the last three: <a href='/docs/versus/'>Players &amp; versus</a>)"],
+], ('on_hit', 'before_leak', 'on_bloon', 'on_projectile', 'on_timer', 'on_status', 'on_key', 'on_match_start', 'on_player_left', 'on_message', 'before_ability'))}
+
+<p>Hooks from <code>on_timer</code> down need API 2: an API 1 script keeps a function of that name uncalled. No callbacks run while paused, except explicit UI actions.</p>
 
 <h2 id="ctx">The <code>ctx</code> snapshot</h2>
+<p data-doc-lang="wasm">In Rust these are <code>ctx::cash()</code>, <code>ctx::lives()</code>, <code>ctx::round()</code>,
+<code>ctx::tick()</code>, <code>ctx::popped()</code>, <code>ctx::tower_count()</code>, <code>ctx::bloon_count()</code> and
+<code>ctx::sandbox()</code>, all returning numbers (a boolean is 0 or 1).
+<code>event</code> fields are read by number, such as <code>event::x()</code> or <code>num(fields::id::EVENT_COST)</code>.</p>
 {table(["Field", "Meaning"], [
     ["<code>cash</code>", "Current cash"],
     ["<code>lives</code>", "Current lives"],
@@ -575,30 +1226,58 @@ put helpers in functions, and call ones that use state as <code>this.helper(ctx)
 ])}
 
 <h2 id="commands">Commands</h2>
+<p>All of these work from API 1.<span data-doc-api="2"> API 2 also has <a href="/docs/entity-api/">direct calls</a>.</span></p>
+<p data-doc-lang="wasm">In Rust each command has a typed builder in <code>cmd</code>, queued with <code>send</code>; it goes by number, not
+by name (<a href="{GH}/blob/main/mods/FIELDS.md#commands">the ids</a>). Numbers go
+as their bytes (a whole number also fills an integer field); <code>map</code> / <code>list</code> open nested values and
+<code>end</code> closes them. The same commands:</p>
+{code(COMMANDS_RS, "rust")}
 {code('''#{op: "cash", amount: 100}                       // add (negative subtracts)
-#{op: "lives", value: 200}                       // set; doesn't revive an ended game
+// set; doesn't revive an ended game
+#{op: "lives", value: 200}
 #{op: "spawn", name: "Blue", count: 30, spacing: 0.2}
 #{op: "clear_bloons"}
 #{op: "reset_cooldowns"}
 #{op: "popup", title: "Hello", body: "Your message"}
-#{op: "ui", widget: #{id: "panel", tree: node, actions: #{"Button": "on_click"}, modal: true}}
+#{op: "ui", widget: #{id: "panel", tree: node,
+                     actions: #{"Button": "on_click"}, modal: true}}
 #{op: "remove_ui", id: "panel"}
 #{op: "inspect", query: #{kind: "towers", offset: 0, limit: 8, tag: "list"}}
-#{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer, fields: #{hp: 50}}}
+#{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer,
+                              fields: #{hp: 50}}}
 #{op: "damage_bloon", id: b.id, layer: b.layer, amount: 5}
-#{op: "listen", event: "before_fire", enabled: true}''', "rhai")}
+#{op: "listen", event: "before_fire", enabled: true}
+#{op: "hero_xp", tower: id, amount: 500}
+#{op: "upgrade_tower", tower: id, path: 1, player: 1}''', "rhai")}
+<p><code>hero_xp</code> and <code>upgrade_tower</code> are described under <a href="/docs/heroes/#commands">Heroes &amp; crosspaths</a>.</p>
+
+<h2 id="more-commands">More commands</h2>
+<p>The rest of the command list:</p>
+{table(["Command", "Fields", "Does"], [
+    ["<code>transform_bloon</code> (Rust <code>cmd::transform_bloon(id, bloon).layer(l)</code>)", "<code>id</code>, optional <code>layer</code>, <code>bloon</code>: a bloon type name", "Turns that bloon into the named type, keeping its share of health (scaled by the two types' maximum, rounded, at least 1). A missing bloon, or a layer that doesn't match, is ignored; an unknown type name makes the batch invalid"],
+    ["<code>pick_map</code> (<code>cmd::pick_map(tag).prompt(p).player(n)</code>)", "<code>tag</code> (1 to 128 characters of letters, digits and <code>._-:</code>), optional <code>prompt</code> (up to 160 characters), optional <code>player</code>", "Asks a player to click a spot on the map. The answer comes to <code>on_map_pick</code> with <code>ctx.event</code> of <code>tag</code>, <code>x</code>, <code>y</code>, <code>player</code>. Without <code>player</code> it is asked of everyone and the first answer counts; Escape dismisses it on that computer. See <a href='/docs/versus/#own'>Players &amp; versus</a>"],
+    ["<code>cancel_pick</code> (<code>cmd::cancel_pick()</code>)", "optional <code>player</code>", "Cancels the pending pick (with <code>player</code>, only that player's)"],
+    ["<code>prop</code>, <code>remove_prop</code>, <code>spawn_effect</code>", "", "3D props and particle effects: <a href='/docs/visuals/#effects'>Visuals</a>; this machine only, from the presentation module: <a href='/docs/presentation/#effects'>Presentation</a>"],
+    ["<code>place_tower</code>, <code>end_match</code>, <code>cash</code> with <code>player</code>", "", "<a href='/docs/versus/'>Players &amp; versus</a>"],
+    ["<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>", "", "<a href='/docs/camera/'>Camera</a>"],
+])}
+{code('''#{op: "transform_bloon", id: b.id, layer: b.layer, bloon: "Red"}
+#{op: "pick_map", tag: "place_portal", prompt: "Click on a track"}
+// the answer, later:
+fn on_map_pick(ctx) { [#{op: "popup", title: "Picked", body: ctx.event.tag}] }''', "rhai")}
 <p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables
 that script for the match.</p>
 
 <h2 id="limits">Limits</h2>
 {table(["Limit", "Value"], [
-    ["Operations per callback", "30,000"],
-    ["Operations per simulation tick (all scripts)", "100,000"],
-    ["Call depth", "16"],
-    ["Commands per callback", "32"],
+    ["@rhai Operations per callback", "30,000"],
+    ["@rhai Operations per simulation tick (all scripts)", "100,000"],
+    ["@rhai Call depth", "16"],
+    ["Commands per callback", "512"],
     ["Persistent <code>this</code> state", "64 KiB"],
-    ["Script source", "32 KiB (inside the 64 KiB manifest)"],
+    ["Script source", "32 KiB (inside the manifest)"],
     ["Callback output", "256 KiB"],
+    ["@wasm Wasm module, memory, fuel", "See <a href='/docs/wasm/#limits'>WebAssembly mods</a>"],
 ])}
 {note("Scripts have no filesystem, network, process or clock APIs. In co-op they run inside the shared simulation on every player, and a widget button runs its event for everyone on behalf of the player who pressed it.", "warn")}
 <p>A complete example is <a href="/docs/examples/#workshop">Mechanics Workshop</a>.</p>
@@ -619,6 +1298,7 @@ page("ui", "Scripting", "Custom UI",
 fn on_click(ctx) {
     [#{op: "cash", amount: 500}, #{op: "remove_ui", id: "panel"}]
 }''', "rhai")}
+{code(UI_RS, "rust")}
 
 <h2 id="tree">The tree format</h2>
 <p>Widgets use the same <code>name</code> / <code>active</code> / <code>rect</code> / <code>comps</code> / <code>children</code>
@@ -626,8 +1306,9 @@ shape as the game's exported UI. Text, images, buttons, masks, anchoring and lay
 UI renderer.</p>
 <ul>
   <li>Rect coordinates are in a 3840 × 2160 reference canvas with Y up; anchors adapt to the viewport.</li>
-  <li>Bind paths <strong>relative to the widget root</strong> to your own one-argument functions. An empty path binds the root itself.</li>
-  <li>Your action callback receives <code>ctx</code>, can change <code>this</code>, update its UI and return game commands.</li>
+  <li>Bind paths <strong>relative to the widget root</strong> to your own <span data-doc-lang="rhai">one-argument functions</span><span data-doc-lang="wasm">exported <code>extern "C" fn()</code> hooks</span>. An empty path binds the root itself.</li>
+  <li data-doc-lang="rhai">Your action callback receives <code>ctx</code>, can change <code>this</code>, update its UI and return game commands.</li>
+  <li data-doc-lang="wasm">Your action hook can change its statics, update its UI and send game commands with <code>command</code>.</li>
   <li>Send the same widget <code>id</code> again to replace it; <code>remove_ui</code> removes it.</li>
   <li>The topmost modal widget owns input. Native OK popups block the UI and map underneath.</li>
   <li>Trees rebuild only when they change.</li>
@@ -645,12 +1326,15 @@ UI renderer.</p>
 page("entities", "Scripting", "Entities & hooks",
      "Inspect live towers, bloons and projectiles, edit them by ID, and intercept native behaviour.",
      f"""
-<p>These interfaces are local-only, like the rest of the script runtime. When nothing listens, the native path is
+<p>These work with <code>api_version</code> 1 and 2. When nothing listens, the native path is
 unchanged: no entity snapshots or script calls are made.</p>
+<p data-doc-api="2"><a href="/docs/entity-api/">API 2</a> adds a more direct way: read and change one entity by reference, keep your
+own data on it, and get query results at once.</p>
 
 <h2 id="inspect">Inspect live entities</h2>
 {code('''fn on_new_game(ctx) {
-    [#{op: "inspect", query: #{kind: "towers", offset: 0, limit: 8, tag: "my-list"}}]
+    [#{op: "inspect",
+       query: #{kind: "towers", offset: 0, limit: 8, tag: "my-list"}}]
 }
 fn on_query(ctx) {
     for tower in ctx.event.items {
@@ -658,6 +1342,7 @@ fn on_query(ctx) {
     }
     []
 }''', "rhai")}
+{code(INSPECT_RS, "rust")}
 <ul>
   <li>Kinds: <code>towers</code>, <code>bloons</code>, <code>projectiles</code>.</li>
   <li>Responses arrive through the requesting script's <code>on_query</code> at a simulation boundary, with <code>kind</code>, <code>tag</code>, <code>offset</code>, <code>total</code> and <code>items</code>.</li>
@@ -674,11 +1359,33 @@ fn on_query(ctx) {
 <p>Positions are native world coordinates. Projectile velocity is world units per step; <code>remaining</code> is seconds.
 Position and remaining can be null for native infinities.</p>
 
+<h2 id="helpers">Read helpers</h2>
+<p>Calls that answer at once inside a callback, with no round trip. They never change the match.
+A missing entity, a bad argument or a path the map lacks gives <code>()</code> in Rhai and <code>None</code> in Rust.</p>
+{table(["Rhai", "Rust (<code>helpers</code>)", "Returns"], cols=("rhai", "wasm", None), rows=[
+    ["<code>track_count()</code>", "<code>track::count()</code> or <code>helpers::track_count()</code>", "How many tracks the map has"],
+    ["<code>track_info(path)</code>", "<code>helpers::track_info(path: u32)</code>", "<code>#{path, length, spawn_dist, leak_dist}</code>: the track's length, and where bloons come on and leave"],
+    ["<code>point_at(path, distance)</code>", "<code>helpers::point_at(path: u32, distance: f64) -&gt; Option&lt;PointAt&gt;</code>", "<code>#{x, y, heading}</code>: the point <code>distance</code> along that track (clamped to its length) and its heading"],
+    ["<code>closest_point(x, y)</code>", "<code>track::closest(x, y)</code> or <code>helpers::closest_point(x, y)</code>", "<code>#{path, distance, x, y, heading, dist_to_track}</code>: the nearest track point"],
+    ["<code>query_bloons_near(x, y, radius, limit)</code>", "(<code>Query</code>, below)", "Up to <code>limit</code> (at most 256) bloon snapshots within <code>radius</code>"],
+    ["<code>query_bloons(offset, limit)</code>, <code>query_towers(offset, limit)</code>", "(<code>Query</code>)", "A page of snapshots at once, at most 256 (the order of the match's list, as in <code>inspect</code>)"],
+    ["<code>query_tower(id)</code>", "(<code>Query</code>)", "One tower's snapshot, or <code>()</code> if it is gone"],
+    ["<code>has_mod_tag(bloon_id, tag)</code>", "(no Rust helper; <code>bloon_has_tag</code> tests the game's own tags, not these)", "Whether the bloon (by its <code>id</code>, any layer) carries a timed tag your mod added with <code>tag_add</code> that has not run out"],
+    ["<code>ability(tower, index)</code>", "<code>helpers::ability(tower: f64, index: u32) -&gt; Option&lt;Ability&gt;</code>", "<code>#{cooldown_left, cooldown, ready, uses}</code>: seconds left, the full cooldown, whether it can be used now, and its uses this round"],
+    ["<code>hero_level_xp(tower, level)</code>", "<code>helpers::hero_level_xp(tower: f64, level: u8) -&gt; Option&lt;f64&gt;</code>", "The xp that hero needs for that level; nothing for a level it lacks"],
+    ["<code>next_upgrade(tower, path)</code>", "<code>helpers::next_upgrade(tower: f64, path: u32) -&gt; Option&lt;f64&gt;</code>", "What the tower's next upgrade on <code>path</code> (0 to 2) costs now; nothing if it has none or the crosspath rule forbids it"],
+    ["<code>players()</code>, <code>player_count()</code>, <code>cash_of(slot)</code>", "<code>players::mask()</code>, <code>count()</code>, <code>cash_of(slot)</code>", "<a href='/docs/versus/#players'>Players &amp; versus</a>"],
+])}
+
 <h2 id="patch">Edit by ID</h2>
-{code('''#{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer, fields: #{hp: 50}}}
-#{op: "entity_patch", patch: #{kind: "projectiles", id: p.id, fields: #{damage: 10, pierce: 20, remaining: 2.0, velocity: [1.0, 0.0]}}}
-#{op: "entity_patch", patch: #{kind: "towers", id: t.id, fields: #{target: "Strong"}}}
+{code('''#{op: "entity_patch", patch: #{kind: "bloons", id: b.id, layer: b.layer,
+                              fields: #{hp: 50}}}
+#{op: "entity_patch", patch: #{kind: "projectiles", id: p.id,
+    fields: #{damage: 10, pierce: 20, remaining: 2.0, velocity: [1.0, 0.0]}}}
+#{op: "entity_patch", patch: #{kind: "towers", id: t.id,
+                              fields: #{target: "Strong"}}}
 #{op: "damage_bloon", id: b.id, layer: b.layer, amount: 5}''', "rhai")}
+{code(PATCH_RS, "rust")}
 <ul>
   <li>HP edits set positive current HP directly. Use <code>damage_bloon</code> for real damage: child spawning, cash, pops and damage hooks. It runs at the next simulation boundary and doesn't credit a tower.</li>
   <li><code>layer</code> is optional but recommended: a first child can reuse its parent's object ID with a new layer ID.</li>
@@ -688,7 +1395,9 @@ Position and remaining can be null for native infinities.</p>
 </ul>
 
 <h2 id="intercept">Change or cancel native behaviour</h2>
-<p>Interceptors return a <strong>map</strong> (event callbacks return arrays):</p>
+<p data-doc-lang="rhai">Interceptors return a <strong>map</strong> (event callbacks return arrays):</p>
+<p data-doc-lang="wasm">An interceptor sets its decision with <code>decide::cancel()</code>, <code>decide::damage(v)</code>,
+<code>decide::count(n)</code> and the like (event hooks send commands instead):</p>
 {code('''fn before_damage(ctx) {
     if ctx.event.bloon.bloon == "Red" { return #{cancel: true}; }
     #{damage: ctx.event.damage * 2}
@@ -697,6 +1406,7 @@ fn before_fire(ctx) { #{damage: ctx.event.damage * 2, count: 3} }
 fn before_place(ctx) { #{cancel: ctx.event.tower == "BananaFarm"} }
 fn before_sell(ctx) { #{cancel: ctx.event.tower == "DartMonkey"} }
 fn before_upgrade(ctx) { #{cancel: ctx.event.paragon} }''', "rhai")}
+{code(INTERCEPT_RS, "rust")}
 {table(["Interceptor", "Event", "Can return"], [
     ["<code>before_damage</code>", "<code>bloon</code> snapshot, <code>damage</code>", "<code>damage</code> (rounded to native integer), <code>cancel</code>"],
     ["<code>before_fire</code>", "<code>owner</code>, <code>position</code>, <code>direction</code> (radians), <code>count</code>, <code>damage</code>, <code>speed</code>, <code>pierce</code>, <code>tiers</code>", "any of those, or <code>cancel</code>"],
@@ -705,7 +1415,7 @@ fn before_upgrade(ctx) { #{cancel: ctx.event.paragon} }''', "rhai")}
     ["<code>before_upgrade</code>", "<code>tower</code>, <code>paragon</code>, <code>path</code>/<code>cost</code> or <code>extra</code>", "<code>cancel</code>"],
 ])}
 <ul>
-  <li>An empty map <code>#{{}}</code> keeps native behaviour. <code>cancel: true</code> stops later scripts for that action.</li>
+  <li><span data-doc-lang="rhai">An empty map <code>#{{}}</code> keeps native behaviour. <code>cancel: true</code></span><span data-doc-lang="wasm">Making no decision keeps native behaviour. <code>decide::cancel()</code></span> stops later scripts for that action.</li>
   <li>Scripts compose in stable order; later scripts see earlier overrides.</li>
   <li>Interceptors can read <code>ctx</code> and update <code>this</code>, but can't return game commands.</li>
   <li><code>before_damage</code> runs once per top-level health hit, not for child overflow. Cancelling prevents health loss only, not other hit effects or pierce use. Whole-bloon destruction that bypasses health damage doesn't enter it.</li>
@@ -720,13 +1430,1051 @@ fn before_upgrade(ctx) { #{cancel: ctx.event.paragon} }''', "rhai")}
 }
 // Apply the last shield charge, then stop receiving damage callbacks:
 fn before_damage(ctx) { #{cancel: true, unsubscribe: true} }''', "rhai")}
+{code(LISTEN_RS, "rust")}
 <p>All declared callbacks start subscribed. <code>listen</code> pauses or resumes one of your own callbacks after the
 current one, keeping state and widgets. An interceptor can return <code>unsubscribe: true</code> to mute only itself
 after its decision. When nobody listens, the native hook skips script execution and snapshots entirely.</p>
 <p>See <a href="/docs/examples/#entity-lab">Entity Lab</a> for a complete example.</p>
 """)
 
+page("entity-api", "Scripting", "References, data & timers",
+     "References to bloons, towers and projectiles, your own data and timers on them, and queries.",
+     f"""
+<p>A <strong>reference</strong> is a number naming one bloon, tower or projectile; <code>0</code> means none. Events
+hand you one as <code>ctx.event.ref</code>, queries return them, and <code>bloon_ref(id)</code>,
+<code>tower_ref(id)</code> and <code>projectile_ref(id)</code> make them from IDs (<code>ref_id(r)</code> and
+<code>ref_kind(r)</code> go back). A bloon is gone once its health is 0.</p>
+
+<h2 id="calls">Calls</h2>
+{table(["Rhai", "Rust (<code>entity::</code>)", "Takes effect"], cols=("rhai", "wasm"), rows=[
+    ["<code>get(r, \"bloon.hp\")</code>: a number, or <code>()</code>", "<code>get(r, field)</code>: <code>Option&lt;f64&gt;</code>", "Reads now"],
+    ["<code>set(r, \"bloon.hp\", 5)</code>, or with a <code>layer</code>", "<code>set(r, field, v)</code>, <code>set_on_layer</code>", "Queued"],
+    ["<code>damage(r, amount, \"tag\", credit)</code>, or with a <code>layer</code>", "<code>damage</code>, <code>damage_on_layer</code>", "Queued"],
+    ["<code>data(r)</code>: a blob, or <code>()</code>", "<code>data(r, &amp;mut buf)</code>: <code>Option&lt;usize&gt;</code>", "Now"],
+    ["<code>set_data(r, blob)</code>", "<code>set_data(r, &amp;bytes)</code>", "Now"],
+    ["<code>timer(r, \"name\", ticks)</code>", "<code>timer(r, name, ticks)</code>", "Now"],
+    ["<code>query(#{…})</code>: array of references, or <code>()</code>", "<code>Query::bloons()….run(&amp;mut out)</code>", "Now"],
+])}
+<p>The writing calls return <code>0</code> (done or queued), <code>1</code> (the entity is gone) or <code>2</code>
+(refused: unknown field, value out of range, too many timers). Queued calls apply in call order at the next
+simulation boundary: right after <code>on_tick</code>, or at the start of the next step for calls made during a step.
+<code>layer</code> refuses the change if the bloon has since moved to another layer.</p>
+
+<h2 id="fields">Fields</h2>
+{table(["Kind", "Read only", "Can also be set"], [
+    ["Bloon (<code>bloon.</code>)", "<code>id</code>, <code>layer</code>, <code>fortified</code>, <code>regrow</code>, <code>is_moab</code>, <code>ref</code>, <code>properties</code> (the bits native immunity checks, as a query's <code>has</code>), <code>lead</code>, <code>black</code>, <code>white</code>, <code>zebra</code>, <code>purple</code>, <code>frozen</code> (0 or 1)", "<code>hp</code>, <code>x</code>, <code>y</code>, <code>distance</code>, <code>path</code>, <code>hold</code> (0 or 1), <code>camo</code> (only to 0, removing camo from its children too)"],
+    ["Tower (<code>tower.</code>)", "<code>id</code>, <code>x</code>, <code>y</code>, <code>tier.top</code>, <code>tier.middle</code>, <code>tier.bottom</code>, <code>pops</code>", "<code>target</code> (0 First, 1 Last, 2 Close, 3 Strong, 4 Point; reads -1 for other modes), <code>point.x</code>, <code>point.y</code>"],
+    ["Projectile (<code>projectile.</code>)", "<code>id</code>, <code>owner</code>, <code>x</code>, <code>y</code>", "<code>velocity.x</code>, <code>velocity.y</code>, <code>damage</code>, <code>pierce</code>, <code>remaining</code> (seconds)"],
+])}
+<p data-doc-lang="wasm">In Rust, turn a name into an ID once with the <code>fields!</code> macro, as the <a href="#example">example</a> does.</p>
+
+<h2 id="data">Data and timers</h2>
+<ul>
+  <li><strong>Data:</strong> up to 512 bytes per entity per mod. Writing nothing removes it.</li>
+  <li><strong>Timers:</strong> up to 8 names (32 bytes each) per entity per mod, 1–10,000,000 simulation steps ahead (60 per second). <code>0</code> cancels; setting a name again moves it.</li>
+  <li>A due timer runs <code>on_timer(ctx)</code> at the start of a step, with <code>ctx.event</code> holding <code>ref</code>, <code>kind</code>, <code>id</code> and <code>name</code>. It fires once.</li>
+  <li>A bloon's children copy its data and timers. A tower keeps them through upgrades. Projectiles made by a projectile copy them.</li>
+  <li>Your mod only sees its own data and timers.</li>
+</ul>
+{code(TIMER_RHAI, "rhai")}
+{code(TIMER_RS, "rust")}
+
+<h2 id="queries">Queries</h2>
+{code('let near = query(#{kind: "bloon", circle: [x, y, 40.0], limit: 8});', "rhai")}
+{code(QUERY_RS, "rust")}
+{table(["Key", "Meaning"], [
+    ["<code>kind</code>", "<code>\"bloon\"</code>, <code>\"tower\"</code> or <code>\"projectile\"</code> (required)"],
+    ["<code>limit</code>", "1–256 (required in Rhai; Rust defaults to the size of your array)"],
+    ["<code>circle</code>", "<code>[x, y, radius]</code>"],
+    ["<code>path</code>", "Bloons only: <code>[path, from, to]</code> along a track. Give at most one of <code>circle</code> and <code>path</code>."],
+    ["<code>has</code>, <code>lacks</code>", "Bloons only, as bits: 1 lead, 2 black, 4 white, 8 purple, 16 frozen, 32 camo, 64 fortified, 128 regrow, 256 MOAB-class"],
+    ["<code>name</code>", "Bloon or tower type, such as <code>\"Red\"</code> or <code>\"MonkeyVillage\"</code>"],
+    ["<code>tag</code>", "Bloons only: a game or mod tag"],
+    ["<code>status</code>", "Bloons or towers with a <a href='/docs/statuses/'>status</a>"],
+    ["<code>exclude</code>", "A reference to leave out"],
+])}
+<p>With a circle, results are nearest first. Otherwise bloons furthest along the track come first, and towers and
+projectiles are ordered by ID.</p>
+
+<h2 id="example">Example: war drums</h2>
+<p>Twice a second, every Monkey Village gives the towers around it a status (the Rust version is the
+<a href="{GH}/tree/main/tools/mod_examples/war-drums">War Drums</a> example mod).</p>
+{code(DRUMS_RHAI, "rhai")}
+{code(DRUMS_RS, "rust")}
+
+<h2 id="limits">Limits</h2>
+<ul>
+  <li><code>damage</code> takes 0–1,000,000,000 and goes through the normal damage path (children, cash, hooks). <code>credit</code> is a tower reference (or 0) that gets the pops; <code>before_damage</code> sees the tag as <code>ctx.event.tag</code>.</li>
+  <li>At most 4096 queued calls per step, shared by all mods; the rest are dropped, the same way for every co-op player.</li>
+  <li>Searching costs budget: each lookup or query candidate is 10 fuel in Wasm, and one operation per 16 in Rhai. See <a href="/docs/scripts/#limits">script limits</a>.</li>
+  <li>A Rust <code>Query</code> is built in a 192-byte buffer; if long names overflow it, <code>run</code> returns <code>None</code>.</li>
+</ul>
+""")
+
+page("events", "Scripting", "Events & damage",
+     "Hits, leaks, spawns and ends, and the source of damage.",
+     f"""
+<p>To receive an event, define a function with its name (in Rust, export it). Events nobody listens to cost next to
+nothing.</p>
+
+<h2 id="list">Events</h2>
+{table(["Event", "When", "<code>ctx.event</code>"], [
+    ["<code>on_hit</code>", "Every hit that lands (immune bloons excluded), after <code>before_damage</code> and before the damage", "<code>ref</code>, <code>bloon</code>, <code>damage</code>, <code>status_only</code>, <code>tag</code>, <code>source</code>"],
+    ["<code>before_leak</code>", "A bloon is about to cost lives", "<code>ref</code>, <code>bloon</code>, <code>lives</code>"],
+    ["<code>on_bloon_spawn</code>", "A bloon was made, children included", "<code>ref</code>, <code>id</code>, <code>layer</code>, <code>bloon</code>, <code>x</code>, <code>y</code>"],
+    ["<code>on_bloon_layer</code>", "The same bloon dropped a layer or regrew", "<code>ref</code>, <code>id</code>, <code>layer</code>, <code>from_layer</code>, <code>bloon</code>, <code>from_bloon</code>"],
+    ["<code>on_bloon_gone</code>", "Popped, leaked or removed", "<code>ref</code>, <code>id</code>, <code>layer</code>, <code>bloon</code>, <code>x</code>, <code>y</code>, <code>reason</code>, <code>source</code> (popped only)"],
+    ["<code>on_projectile_spawn</code>", "A projectile was made", "<code>ref</code>, <code>id</code>, <code>x</code>, <code>y</code>, <code>source</code> (if known)"],
+    ["<code>on_projectile_end</code>", "A projectile left the game", "<code>ref</code>, <code>id</code>, <code>reason</code>: <code>pierce</code>, <code>expired</code> or <code>removed</code>"],
+])}
+<p>Also: <code>on_timer</code> (<a href="/docs/entity-api/#data">timers</a>), and <code>on_status_tick</code> and
+<code>on_status_end</code> (<a href="/docs/statuses/#events">statuses</a>).</p>
+
+<h2 id="return">What to return</h2>
+<ul>
+  <li><code>on_hit</code> returns nothing. A Rhai function gives back its last value even after a semicolon, so end it with <code>()</code>; returning a call's result switches the script off. It can't change the damage; use <code>before_damage</code> for that. It runs once per hit, even when the damage is cancelled or 0 (<code>damage</code> is what the bloon will take).</li>
+  <li><code>before_leak</code> may return <code>#{{lives: n}}</code> or <code>#{{cancel: true}}</code> (no lives lost), or nothing.</li>
+  <li>The spawn, layer, gone and end events return a list of <a href="/docs/scripts/#commands">commands</a>, like other event callbacks.</li>
+  <li>Hit hooks return no commands. To spawn bloons or effects (<code>spawn</code>, <code>spawn_effect</code>) or pay cash because of a hit, note it (script state, <code>set_data</code> or a 1-tick <code>timer</code>) and send the commands from <code>on_tick</code>, <code>on_timer</code> or a lifecycle event: they apply at the next tick boundary, never mid-pass. Visual calls (<code>show</code>, <code>float_text</code>) from a hit hook show at once.</li>
+</ul>
+{code(LEAK_RHAI, "rhai")}
+{code(LEAK_RS, "rust")}
+<p data-doc-lang="wasm">This is the <a href="{GH}/tree/main/tools/mod_examples/leak-insurance">Leak Insurance</a> example.</p>
+<p><code>on_hit</code> and <code>before_leak</code> run where they happen, in the middle of a step. The spawn, layer,
+gone and end events run together at the end of the step. If a step's script budget is nearly spent, events are
+skipped, not saved for later.</p>
+
+<h2 id="source">Who did it: the source</h2>
+<p><code>ctx.event.source</code> (also in <code>before_damage</code>):</p>
+{table(["Field", "Meaning"], [
+    ["<code>attacker</code>", "The tower that made the attack (a sub-tower is itself)"],
+    ["<code>tower</code>", "The tower that gets the credit"],
+    ["<code>definition</code>, <code>tiers</code>, <code>paragon</code>", "That tower's type and upgrades when the attack was made, so they survive it being sold"],
+    ["<code>cause</code>", "<code>attack</code>, <code>ability</code>, <code>damage_over_time</code>, <code>status</code> or <code>mod</code>"],
+    ["<code>projectile</code>", "The projectile, as a reference"],
+])}
+<p data-doc-lang="wasm">Rust reads these with <code>events::cause()</code>, <code>attacker()</code>, <code>tower()</code>,
+<code>projectile()</code>, <code>tiers()</code> and <code>paragon()</code>, and the entity with
+<code>entity::event_ref()</code>.</p>
+
+<h2 id="leaks">Leaks</h2>
+<p>A leak goes <code>before_leak</code> (change the lives it costs, or cancel it), then the game's own Mana Shield
+(Monkey Knowledge; scripts can't change it), then lives. A leak the Mana Shield holds costs no lives but is still
+leak damage; one <code>before_leak</code> cancels is not.</p>
+
+""")
+
+page("statuses", "Scripting", "Statuses",
+     "Poison, slows and auras you declare once and the game counts down for you.",
+     f"""
+<p>A status goes on bloons or towers. You declare it in your build script; a script only puts it on. The game handles
+duration, stacks, tick damage and stat changes without running your code.</p>
+
+<h2 id="declare">Declare it</h2>
+{code(STATUS_PY, "python")}
+{table(["Setting", "Rules"], [
+    ["id", "1–32 of <code>a-z 0-9 _ -</code>; at most 32 statuses per mod"],
+    ["<code>on</code>", "<code>\"bloon\"</code> or <code>\"tower\"</code>"],
+    ["<code>duration</code>", "Seconds, above 0 and at most 3600"],
+    ["<code>max_stacks</code>", "1–1000 (default 1)"],
+    ["<code>reapply</code>", "What happens if it is already on (<a href='#reapply'>below</a>)"],
+    ["<code>tick</code>", "Seconds between ticks: 0 for none (default), else 1/60–3600"],
+    ["<code>tick_damage_per_stack</code>", "Bloons: 0–1,000,000 damage per tick, times the stacks"],
+    ["<code>inherit</code>", "Bloons: children keep it, with the time left"],
+    ["<code>immune</code>", "Bloons that never take it: <code>lead</code>, <code>black</code>, <code>white</code>, <code>purple</code>, <code>frozen</code>, <code>camo</code>, <code>fortified</code>, <code>regrow</code>, <code>moab</code>"],
+    ["<code>modify</code>, <code>per_stack</code>", "Stat changes (<a href='#modify'>below</a>)"],
+    ["<code>visual</code>", "How it looks (<a href='/docs/visuals/'>Visuals</a>)"],
+])}
+
+<h2 id="reapply">Applying it again</h2>
+{table(["<code>reapply</code>", "Stacks", "Time left"], [
+    ["<code>refresh</code> (default)", "The larger of old and new", "The new duration"],
+    ["<code>add_refresh</code>", "Added, up to <code>max_stacks</code>", "The new duration"],
+    ["<code>longest</code>", "The larger", "The longer"],
+    ["<code>ignore</code>", "Unchanged", "Unchanged"],
+])}
+<p>Applying again never moves the next tick.</p>
+
+<h2 id="modify">Stat changes</h2>
+{table(["On", "Key", "Effect"], [
+    ["Bloon", "<code>speed</code>", "Multiplier, 0–10"],
+    ["Bloon", "<code>damage_taken_add</code>, <code>damage_taken_mult</code>", "A hit that does damage becomes (damage + add) × mult, rounded"],
+    ["Tower", "<code>range</code>", "Multiplier, 0.01–10"],
+    ["Tower", "<code>rate</code>", "Multiplies every weapon's cooldown, 0.01–100: below 1 attacks faster"],
+    ["Tower", "<code>damage</code>, <code>pierce</code>", "Multipliers, 0–100, for the projectiles it fires"],
+])}
+<p>Several statuses multiply together, and tower changes apply after the game's own buffs. Normally
+<code>modify</code> counts once however many stacks there are; with <code>per_stack=True</code> each multiplier
+compounds (0.9 at 3 stacks is 0.729) and <code>damage_taken_add</code> is multiplied by the stacks.</p>
+{note("Tower statuses don't change damage-over-time ticks, powers or cash, and don't pass to sub-towers or pets (give them the status themselves).", "warn")}
+
+<h2 id="use">Use it from a script</h2>
+{table(["Rhai", "Rust (<code>status::</code>)"], cols=("rhai", "wasm"), rows=[
+    ["<code>apply(r, \"poison\", stacks)</code>", "<code>apply(r, id, stacks, 0.0, 0)</code>"],
+    ["<code>apply(r, \"poison\", stacks, seconds, source)</code>", "<code>apply(r, id, stacks, secs, source)</code>"],
+    ["<code>remove(r, \"poison\")</code>", "<code>remove(r, id)</code>"],
+    ["<code>status(r, \"poison\")</code>: <code>#{stacks, time, source}</code> or <code>()</code>", "<code>stacks</code>, <code>time_left</code>, <code>source</code>"],
+])}
+<p>These take effect at once. <code>seconds</code> 0 means the declared duration (3600 at most), and
+<code>source</code> is the tower credited with its damage, or 0. <code>apply</code> returns <code>0</code> done,
+<code>1</code> gone, <code>2</code> refused, <code>3</code> immune or <code>4</code> full (an entity holds 16 of your
+statuses). You can read another mod's status as <code>"othermod:poison"</code>, but not change it.</p>
+
+<h2 id="events">Ticks and ends</h2>
+<p>Optionally, <code>on_status_tick</code> and <code>on_status_end</code> tell your mod about its own statuses.
+<code>ctx.event</code> has <code>ref</code>, <code>kind</code>, <code>id</code>, <code>status</code>,
+<code>stacks</code> and <code>source</code>, plus <code>damage</code> for ticks and <code>reason</code>
+(<code>expired</code> or <code>removed</code>) for ends. Statuses on a popped bloon or sold tower just disappear,
+with no event. A tower keeps its statuses through upgrades.</p>
+<p>Complete examples: <a href="{GH}/tree/main/tools/mod_examples/stacking-poison">Stacking Poison</a> and
+<a href="{GH}/tree/main/tools/mod_examples/war-drums">War Drums</a>.</p>
+""")
+
+page("visuals", "Scripting", "Visuals",
+     "Tints, icons, bars, effects and floating text. They never change how the game plays.",
+     f"""
+<h2 id="status">On a status</h2>
+<p>Give a status a <code>visual</code> and it is drawn for as long as the status is on:</p>
+{table(["Key", "Value"], [
+    ["<code>tint</code>", "<code>\"#rrggbb\"</code>, multiplied into the bloon's or tower's colours"],
+    ["<code>icon</code>", "One of your <a href='#icons'>icons</a>, shown above it"],
+    ["<code>bar</code>", "<code>\"stacks\"</code> (out of <code>max_stacks</code>) or <code>\"time\"</code> (left of the duration)"],
+    ["<code>color</code>", "Colour of the bar and effect"],
+    ["<code>effect</code>", "<code>\"ring\"</code> (a pulsing circle) or <code>\"sparkle\"</code> (orbiting dots)"],
+])}
+
+<h2 id="script">From a script</h2>
+<p data-doc-lang="wasm"><strong>Wasm:</strong> prefer the <a href="/docs/presentation/">presentation module</a>:
+<code>frame::show</code>, <code>hide</code> and <code>float_text</code> run on this machine each frame, with no lockstep delay (and a shader's
+<code>slot</code> stays in step with the data the same module writes). The sim calls below still work. <strong>Rhai</strong> sim scripts, and a status's
+<code>visual</code> above, stay as they are: they have no presentation module.</p>
+<p data-doc-lang="rhai">A Rhai sim script shows looks with these calls. (Its <a href="/docs/presentation/">presentation module</a> can do it instead,
+with no lockstep delay.)</p>
+{table(["Rhai", "Rust (<code>visual::</code>)"], cols=("rhai", "wasm"), rows=[
+    ["<code>show(r, #{tint, icon, bar, color, effect, seconds})</code>", "<code>Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)</code>"],
+    ["<code>hide(r)</code>", "<code>hide(r)</code>"],
+    ["<code>float_text(r, \"text\", \"#ff4040\")</code>", "<code>float_text(r, \"text\", 0xff4040)</code>"],
+])}
+<ul>
+  <li><code>show</code> replaces your mod's previous look on that entity. Here <code>bar</code> is a fill from 0 to 1. With no <code>seconds</code>, or 0, it lasts until <code>hide</code> or the entity is gone.</li>
+  <li><code>float_text</code> (48 characters at most) rises from the entity for a second.</li>
+  <li>With several looks at once, tints are averaged and up to 4 icons and 3 bars are drawn. The 4096 looks and 128 texts at once are shared equally by the loaded mods: past its share, a mod's new looks aren't kept and its new text replaces its oldest, never another mod's.</li>
+</ul>
+
+<h2 id="effects">Effects and props (sim commands)</h2>
+<p>These are sim commands. A <a href="/docs/presentation/#effects">presentation module has its own</a> <code>spawn_effect</code>,
+<code>prop</code> and <code>remove_prop</code> that do the same on this machine only.</p>
+{table(["Command", "Fields", "Does"], [
+    ["<code>#{op: \"spawn_effect\", pos: [x, y], fx: \"...\", scale: 1.0}</code> (Rust <code>cmd::spawn_effect([x, y], fx).scale(s)</code>)", "<code>pos</code> on the map, <code>fx</code> the name of an existing native particle effect, <code>scale</code> (default 1)", "Plays that effect on the map"],
+    ["<code>#{op: \"prop\", id, asset, pos: [x, y, z], rot: 0.0, scale: 1.0, anim: \"\", visible: true}</code> (Rust <code>cmd::prop(id, asset, pos)</code>)", "<code>id</code> your name for it, <code>asset</code> a <a href=\"/docs/models/\">custom model</a> (<code>mod:my-mod/portal</code>), <code>rot</code> and <code>scale</code>, <code>anim</code> an animation name", "Places or moves a 3D prop (at most 256); the same <code>id</code> updates it"],
+    ["<code>#{op: \"remove_prop\", id}</code> (Rust <code>cmd::remove_prop(id)</code>)", "<code>id</code>", "Removes it"],
+])}
+<p>They go through the commands every other sim command does, so in co-op they happen in lockstep for everyone and are part of the
+game's state (the props are in the checksum and a rejoin snapshot). For something only this player should see, use the presentation
+module's <a href="/docs/presentation/#effects">counterparts</a>; for a look on an entity, <code>show</code> above.</p>
+
+<h2 id="projectiles">Projectiles</h2>
+<p>A projectile accepts only <code>tint</code> and <code>seconds</code>. Anything it creates, such as splits or
+explosions, isn't tinted; tint those in <code>on_projectile_spawn</code>.</p>
+{note("Particle effects (trails, glows), parts drawn with the game's own effect shaders, model outlines, lightning, beams and orbiting glaives are not tinted.", "warn")}
+
+<h2 id="icons">Icons</h2>
+<p>Icons are your own PNGs, at most 256 × 256 pixels and 256 KiB, 32 per mod. Put them at
+<code>assets/&lt;folder&gt;/&lt;name&gt;.png</code> in a mod folder named after its ID:</p>
+{code('mod.icon_file("icons/poison.png")   # assets/icons/poison.png', "python")}
+<p>A mod with a missing or unreadable icon doesn't load. Co-op rooms send icons with the mod.</p>
+""")
+
 # ---------------------------------------------------------------- Playing
+
+page("projectiles", "Scripting", "Projectiles",
+     "Road spikes, mines, explosions or your own projectile, wherever a script puts them.",
+     f"""
+<p>A script can put a projectile anywhere on the map. Each one comes from a template in your manifest, which starts from
+one of the game's projectiles and may change its fields.</p>
+
+<h2 id="templates">Templates</h2>
+{code(PROJ_PY, "python")}
+{table(["Setting", "Rules"], [
+    ["name", "1–64 of <code>A-Z a-z 0-9 _ - .</code>; at most 64 templates per mod"],
+    ["<code>from_</code>", "A Power's projectile (<code>RoadSpikes</code>, <code>GlueTrap</code>, <code>MoabMine</code>, <code>CamoTrap</code>, <code>CashDrop</code>) or a JSON pointer to a projectile under <code>/tower_tiers/</code>, <code>/heroes/</code> or <code>/power_projectiles/</code>"],
+    ["overrides", "Fields merged into it. Each must already exist on it: a misspelt one stops the mod loading, as does a wrong type"],
+])}
+<p>There are no templates written from scratch: a projectile has over a hundred fields, so you always start from the game's own.</p>
+
+<h2 id="spawn">Spawn one</h2>
+{table(["Rhai", "Rust", "Does"], cols=("rhai", "wasm"), rows=[
+    ["<code>spawn_projectile(name, x, y, dir)</code>", "<code>projectile::spawn(name, x, y, dir)</code>", "Your template at (x, y), facing <code>dir</code> radians. Pops are credited to no one."],
+    ["<code>spawn_projectile(name, x, y, dir, tower)</code>", "<code>projectile::spawn_for(name, x, y, dir, tower)</code>", "The same, its pops credited to that tower (a reference)."],
+])}
+<p>It returns the projectile's reference, or 0 if refused. It is made as soon as your event has run, before anything else
+happens, so the reference is exact and you can use it straight away: <code>set</code>, <code>set_data</code>, <code>timer</code>,
+<code>show</code> and <code>float_text</code> work in the same hook, and <code>get</code> answers its id, owner and position
+(its other fields from the next hook). The damage it does has cause <code>mod</code>, as does what it makes (an explosion, children).</p>
+<ul>
+  <li><strong>Not from hit hooks</strong> (<code>before_damage</code>, <code>on_hit</code>, <code>before_fire</code>,
+  <code>before_leak</code>): they run in the middle of the game's update, where nothing can be made, so they return 0. Note the
+  hit (script state or a 1-tick <code>timer</code>) and spawn from <code>on_timer</code>, <code>on_tick</code> or a lifecycle event.</li>
+  <li>A mod's projectile doesn't go through <code>before_fire</code>. Afterwards it is a normal projectile:
+  <code>on_projectile_spawn</code>, <code>on_projectile_end</code>, children, timers.</li>
+  <li>Limits, all mods together and the same for every player: 64 spawns per step, 512 mod-made projectiles alive.</li>
+  <li>Positions are map units (|x|, |y| at most 2000; the map is about 300 x 235 around 0, 0). Only your own mod's templates.</li>
+</ul>
+
+<h2 id="example">Example: trap bloons</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/trap-bloons">Trap Bloons</a> adds a Spike Bloon that leaves road spikes where it
+pops and a Bomb Bloon that explodes like a bomb (the Rust version is the example mod; the Rhai one does the same):</p>
+{code(TRAP_RHAI, "rhai")}
+{code(TRAP_RS, "rust")}
+""")
+
+page("input", "Scripting", "Keys & mouse",
+     "A player's key presses, clicks, mouse moves and scrolling, in every player's copy of your script.",
+     f"""
+<p>Export <code>on_key</code> or <code>on_mouse</code> and your script gets the player's keyboard and mouse during a match.
+Scripts change the game, so the events go through the same path as any other player action: in co-op every player's copy
+of your script gets every player's events, in the same order, at the same simulation step, each stamped with its player.
+Nothing is captured while no loaded script has either hook.</p>
+
+<h2 id="events">The events</h2>
+{table(["Field", "on_key", "on_mouse"], [
+    ["<code>player</code>", "yes", "yes: the co-op slot (0 in single player)"],
+    ["<code>action</code>", "<code>down</code>, <code>up</code>, <code>repeat</code> (held)", "<code>down</code>, <code>up</code>, <code>move</code>, <code>wheel</code>"],
+    ["<code>key</code>, <code>code</code>", "the key's name and number (<a href='#keys'>below</a>)", "-"],
+    ["<code>button</code>", "-", "<code>left</code>, <code>right</code>, <code>middle</code> (down / up; empty for move and wheel)"],
+    ["<code>shift</code>, <code>ctrl</code>, <code>alt</code>, <code>meta</code>, <code>mods</code>", "held modifiers (and as bits 1, 2, 4, 8)", "the same (not on moves)"],
+    ["<code>x</code>, <code>y</code>", "-", "map position (0, 0 when not over the map)"],
+    ["<code>over_map</code>", "-", "true over the map, false over the game's HUD or off the ground"],
+    ["<code>screen_x</code>, <code>screen_y</code>", "-", "window position in pixels"],
+    ["<code>wheel_x</code>, <code>wheel_y</code>", "-", "the scroll (wheel only)"],
+    ["<code>dx</code>, <code>dy</code>", "-", "moves: the pointer's movement since the last move, in pixels (raw while the <a href='/docs/camera/#lock'>pointer is locked</a>)"],
+    ["<code>look_yaw</code>, <code>look_pitch</code>", "the player's <a href='/docs/camera/#look'>camera look</a> (0 without one)", "the same"],
+    ["<code>dropped</code>", "events of this player's batch dropped past the limits", "the same"],
+])}
+{table(["Rhai", "Rust"], cols=("rhai", "wasm"), rows=[
+    ["<code>ctx.event.key</code>, <code>ctx.event.action</code>…", "<code>input::key()</code> (a <code>KEY_*</code> code), <code>input::action()</code> (<code>DOWN</code>, <code>UP</code>, <code>REPEAT</code>, <code>MOVE</code>, <code>WHEEL</code>)"],
+    ["<code>ctx.event.button</code>", "<code>input::button()</code>: <code>Some(LEFT / RIGHT / MIDDLE)</code>, <code>None</code> for moves and the wheel"],
+    ["<code>ctx.event.x</code>, <code>ctx.event.over_map</code>", "<code>input::mouse_x()</code>, <code>mouse_y()</code>, <code>over_map()</code>, <code>screen_x()</code>, <code>screen_y()</code>"],
+    ["<code>ctx.event.shift</code>…", "<code>input::shift()</code>, <code>ctrl()</code>, <code>alt()</code>, <code>meta()</code>, <code>mods()</code>"],
+    ["<code>ctx.event.player</code>, <code>ctx.event.dropped</code>", "<code>input::player()</code>, <code>input::dropped()</code>, <code>wheel_x()</code>, <code>wheel_y()</code>"],
+    ["<code>ctx.event.dx</code>, <code>ctx.event.look_yaw</code>…", "<code>input::dx()</code>, <code>dy()</code>, <code>look_yaw()</code>, <code>look_pitch()</code>"],
+])}
+
+<h2 id="timing">When they arrive</h2>
+<ul>
+  <li>A player's events since their last send are one batch: key and button events in the order they happened, then one
+  <code>move</code> with the last position, then one <code>wheel</code> with the scrolling added up.</li>
+  <li>The batch reaches your hooks at the next simulation step boundary: in single player before the frame's steps, in
+  co-op when the batch's frame starts (a player sends at most 10 a second). So a hook can't stop the game's own handling
+  of that key or click: <a href='#claims'>claim</a> it instead.</li>
+  <li>Mouse moves go only to mods whose manifest asks for them (<code>mouse_move</code>).</li>
+  <li>Only while the game window has focus, during a match, with no menu, popup or text field open. There is no text input
+  and no clipboard: keys only.</li>
+  <li>Each event is one call of your hook (Wasm fuel or the Rhai operation budget, as any hook).</li>
+</ul>
+
+<h2 id="claims">Claiming keys and buttons</h2>
+{code(INPUT_PY, "python")}
+<p>A claimed key isn't the game's during a match (B no longer picks up a Heli Pilot), and its events go to your mod only.
+A claimed <code>right</code> or <code>middle</code> button is yours while the mouse is over the map. Never claimable:
+Escape, Enter, Num Enter, F1–F6, F11, the modifier keys, the left button (placing and selecting towers); a player's own
+pause key still pauses. If two enabled mods claim the same key, the one higher in the Mods list has it, and the other's
+card says so.</p>
+
+<h2 id="held">Keys held, in the presentation module</h2>
+<p>A script's <a href="/docs/presentation/">presentation module</a> reads which keys this machine holds <em>now</em>, every rendered frame:
+Rust <code>frame::key_held(code)</code>, Rhai <code>key_held(code)</code> (codes as in <a href="#keys">Keys</a>). It needs no claim and sends nothing
+to the game or the other players, so it is for cosmetic input only (a local camera, a held-key effect); anything that must change the game still goes
+through <code>on_key</code> in the sim module. It reads the 75 keys the game lets a mod claim; the 18 reserved keys (Escape, Enter, F1–F6, F11, the
+modifiers) always read as not held. It reads nothing while a menu is open, the window is out of focus, or the game is over.</p>
+<p><strong>Reading a key does not take it from the game.</strong> An unclaimed key still triggers the game's own hotkey; only a
+<a href="#claims">claimed</a> key stops being the game's. To use a key as your own, claim it, even if you only poll it.</p>
+
+<h2 id="keys">Keys</h2>
+<p>Physical keys, named for a US layout. Rust: <code>input::KEY_A</code>, <code>KEY_0</code>, <code>KEY_F1</code>,
+<code>KEY_PAGE_UP</code>, <code>KEY_NUM5</code>, <code>KEY_LEFT_SHIFT</code>…</p>
+{table(["Names", "Codes"], [
+    ["<code>A</code>–<code>Z</code>", "1–26"],
+    ["<code>0</code>–<code>9</code>", "30–39"],
+    ["<code>F1</code>–<code>F12</code>", "41–52"],
+    ["<code>Space</code> <code>Enter</code> <code>Tab</code> <code>Backspace</code> <code>Escape</code> <code>Insert</code> <code>Delete</code> <code>Home</code> <code>End</code> <code>PageUp</code> <code>PageDown</code>", "60–70"],
+    ["<code>Up</code> <code>Down</code> <code>Left</code> <code>Right</code>", "71–74"],
+    ["<code>Minus</code> <code>Equal</code> <code>Comma</code> <code>Period</code> <code>Slash</code> <code>Semicolon</code> <code>Apostrophe</code> <code>LeftBracket</code> <code>RightBracket</code> <code>Backslash</code> <code>Grave</code>", "80–90"],
+    ["<code>Num0</code>–<code>Num9</code>, <code>NumEnter</code>", "100–110"],
+    ["<code>LeftShift</code> <code>RightShift</code> <code>LeftCtrl</code> <code>RightCtrl</code> <code>LeftAlt</code> <code>RightAlt</code> <code>LeftMeta</code> <code>RightMeta</code>", "120–127"],
+])}
+<p>Other keys aren't delivered. The window system reports no extra mouse buttons.</p>
+
+<h2 id="example">Example: spike drop</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/spike-drop">Spike Drop</a>: press B over the map to drop road spikes under the
+mouse, once a second per player (the Rust version is the example mod; the Rhai one does the same).</p>
+{code(INPUT_RHAI, "rhai")}
+{code(INPUT_RS, "rust")}
+""")
+
+SHADER_ERRORS = """
+sprites shader not used: shaders/tint.glsl:12: while loops are not allowed
+sprites shader not used: graphics driver: ERROR: 0:2: Use of undeclared identifier 'glow'
+"""
+
+GLOW_MANIFEST = """
+"shaders": {
+  "targets": { "sprites": { "fragment": "shaders/glow.glsl" } },
+  "data": [{ "name": "glow", "size": [256, 1] }],
+  "uniforms": ["Glow"]
+}
+"""
+GLOW_GLSL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "assets", "shaders", "glow.glsl"), encoding="utf-8").read()
+GLOW_SIM = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "sim", "src", "lib.rs"), encoding="utf-8").read()
+CAMERA_PRESENT_RS = """
+#![no_std]
+use rtd6_mod::{input, present::frame};
+
+static mut ON: bool = false;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_frame(_dt: f64) {
+    let on = unsafe { &mut *core::ptr::addr_of_mut!(ON) };
+    let held = frame::key_held(input::KEY_C);
+    if held && !*on { frame::pointer_lock(true); }
+    if held { frame::camera([0.0, 40.0, 0.0], None, None, 70.0, true); }
+    else if *on { frame::camera_reset(); frame::pointer_lock(false); }
+    *on = held;
+}
+"""
+
+GLOW_PRESENT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "mod_examples", "status-glow", "present", "src", "lib.rs"), encoding="utf-8").read()
+
+SHADER_SAMPLES = {t: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "shader_samples", f"{t}.glsl"), encoding="utf-8").read()
+                  for t in ("sprites", "particles", "map", "models", "post")}  # checked by mod_shaders' website_shader_samples_pass_the_check
+
+SHADER_GLSL = """
+// assets/shaders/tint.glsl
+vec4 rtd6_fragment(vec4 stock) {
+    vec3 warm = stock.rgb * vec3(1.10, 0.96, 0.82);
+    float edge = length(rtd6_world.xz / vec2(150.0, 115.0));
+    float shade = 1.0 - 0.4 * smoothstep(0.45, 1.1, edge);
+    return vec4(warm * shade, stock.a);
+}
+"""
+
+VERSUS_RHAI = """
+// Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
+// and track 1. Lives are the mod's own.
+fn on_match_start(ctx) { this.lives = [100, 100]; [] }
+fn before_place(ctx) { #{cancel: (ctx.event.position[0] < 0.0) != (ctx.event.player == 0)} }
+fn before_fire(ctx) {
+    if ctx.event.target != () && ctx.event.path != ctx.event.player { return #{skip: true}; }
+    #{}
+}
+fn before_leak(ctx) {
+    if ctx.event.path < 2 { this.lives[ctx.event.path] -= 1; }
+    #{cancel: true}
+}
+fn on_round_end(ctx) { [#{op: "cash", amount: 200}] }
+"""
+
+VERSUS_END_RHAI = """
+// Each player's own send button; the match ends when someone's lives run out.
+fn on_match_start(ctx) {
+    let out = [];
+    for p in ctx.event.players {
+        out.push(#{op: "ui", widget: #{id: `send${p}`, player: p, actions: #{"": "send"},
+            tree: #{name: "Send", active: true, children: []}}});
+    }
+    out
+}
+fn send(ctx) {   // only the panel's player can press it: ctx.player is that player
+    [#{op: "cash", amount: -25, player: ctx.player}, #{op: "spawn", name: "Red", count: 8, spacing: 0.3, path: 1 - ctx.player}]
+}
+fn before_leak(ctx) { this.loser = ctx.event.path; #{cancel: true} }   // a leak on your lane (track = slot) loses
+fn on_tick(ctx) {
+    if this.loser != () && !this.ended { this.ended = true; return [#{op: "end_match", losers: [this.loser]}]; }
+    []
+}
+fn on_player_left(ctx) { [#{op: "end_match", winners: ctx.event.players}] }
+"""
+
+VERSUS_END_RS = """
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use rtd6_mod::{ctx, decide, events, players, cmd};
+static LOSER: AtomicI32 = AtomicI32::new(-1);
+static ENDED: AtomicBool = AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn send() {
+    let p = ctx::player();
+    cmd::cash(-25.0).player(p as u8).send();
+    cmd::spawn("Red", 8, 0.3).path(1 - p as u8).send();
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn before_leak() { LOSER.store(events::path(), Relaxed); decide::cancel(); }
+#[unsafe(no_mangle)]
+pub extern "C" fn on_tick() {
+    let loser = LOSER.load(Relaxed);
+    if loser >= 0 && !ENDED.swap(true, Relaxed) { players::end_match(players::mask() & !(1 << loser)); }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn on_player_left() { players::end_match(players::mask()); }
+"""
+
+VERSUS_RS = """
+// Two players, two lanes: player 0 builds on the left and defends track 0, player 1 the right
+// and track 1. Lives are the mod's own.
+use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use rtd6_mod::{decide, entity, event, events, cmd};
+
+static LIVES: [AtomicI32; 2] = [AtomicI32::new(100), AtomicI32::new(100)];
+
+#[unsafe(no_mangle)]
+pub extern "C" fn before_place() {
+    let left = event::x() < 0.0;
+    if left != (events::player() == 0) { decide::cancel(); }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn before_fire() {
+    if entity::event_ref() != 0 && events::path() != events::player() { decide::skip(); }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn before_leak() {
+    if let Some(l) = LIVES.get(events::path() as usize) { l.fetch_sub(1, Relaxed); }
+    decide::cancel();
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_end() { cmd::cash(200.0).send(); }
+"""
+
+page("versus", "Scripting", "Players & versus",
+     "Who did what in co-op, each player's cash, sending bloons down a lane, holding back abilities and rounds, each player's own panel, and ending the match.",
+     f"""
+<p>For mods where co-op players play against each other: a Battles-style versus on one map, each player defending
+a lane. Everything here runs in the shared simulation, so every player's copy of your script sees the same values;
+a script never knows which player is the local one. A player is a co-op slot, 0 to 3; in single player always 0.</p>
+
+<h2 id="who">Who did it</h2>
+<p><code>ctx.player</code> (every hook; Rust <code>ctx::player()</code>) is the player whose action is running: placing,
+upgrading, selling, an ability, a widget button, a map pick, starting a round, input. Work the step does on its own
+(<code>on_tick</code>, timers, round end, pops, leaks, auto start) has -1 in co-op.</p>
+{table(["Event", "ctx.event.player"], [
+    ["<code>on_round_start</code>, <code>on_round_end</code>, <code>on_pop</code>, <code>on_towers_changed</code>, widget buttons", "the same as <code>ctx.player</code>"],
+    ["<code>before_place</code>, <code>before_upgrade</code>, <code>on_tower_upgraded</code>, <code>on_set_point</code>, <code>on_ability</code>, <code>on_map_pick</code>, tower widgets", "the acting player (for a hero's xp levels and the upgrades of <code>hero_xp</code> / <code>upgrade_tower</code> commands: the tower's owner, or the command's <code>player</code>)"],
+    ["<code>on_tower_placed</code>, <code>on_tower_sold</code>, <code>before_sell</code>, tower queries", "the tower's owner (the snapshot's <code>player</code>)"],
+    ["<code>before_fire</code>, <code>on_status_tick</code>, <code>on_status_end</code>", "the tower's owner"],
+    ["<code>on_key</code>, <code>on_mouse</code>", "the player whose input it is"],
+])}
+<p>A tower's owner is <code>get(r, "tower.player")</code>; a hit's <code>source.player</code> is its tower's owner (Rust
+<code>events::source_player()</code>). Bloon events carry the bloon's track as <code>path</code> (<code>before_leak</code>,
+<code>on_bloon_spawn</code>, <code>on_bloon_layer</code>, <code>on_bloon_gone</code>; Rust <code>events::path()</code>).</p>
+
+<h2 id="players">Players and leaving</h2>
+{table(["Rhai", "Rust"], cols=("rhai", "wasm"), rows=[
+    ["<code>players()</code>: the filled slots", "<code>players::mask()</code>: a bit per slot"],
+    ["<code>player_count()</code>", "<code>players::count()</code>"],
+    ["<code>cash_of(slot)</code>: <code>()</code> for a slot not in the match", "<code>players::cash_of(slot)</code>: <code>None</code> then"],
+])}
+{table(["Event", "When", "ctx.event", "May return"], [
+    ["<code>on_match_start</code>", "once, before the first step (in co-op the players are known by then)", "<code>player</code>, <code>players</code>", "commands"],
+    ["<code>before_player_left</code>", "a player is leaving (quit, timed out, desync)", "<code>player</code>, <code>players</code> (those left)", "<code>#{cancel: true}</code>"],
+    ["<code>on_player_left</code>", "after", "<code>player</code>, <code>players</code>", "commands"],
+])}
+<p>By default the leaver's towers are dealt out to the others and their cash split among them, as in the game.
+Cancelling <code>before_player_left</code> stops that: their towers stay theirs (still attacking, nobody can sell or upgrade
+them) and their cash goes with them.</p>
+
+<h2 id="cash">Cash per player</h2>
+<p><code>#{{op: "cash", amount: 100, player: 1}}</code> pays that player (negative takes, down to 0). Without
+<code>player</code> the acting player gets it; with no action running in co-op (<code>on_tick</code>, <code>on_round_end</code>,
+timers) it's split evenly among the players.</p>
+
+<h2 id="spawn">Sending bloons down a lane</h2>
+<p><code>#{{op: "spawn", name: "Red", count: 10, spacing: 0.5, path: 1}}</code> puts them on track 1 (see
+<code>track_count()</code>); <code>camo</code>, <code>regrow</code> and <code>fortified</code> pick the variant. Native rounds keep
+alternating over the map's spawn tracks; for the same waves on every lane, change the rounds (an empty round set, or hold
+them with <code>before_round_start</code> as the example below does) and spawn each wave on each lane's track.</p>
+<p><code>#{{op: "place_tower", tower: "DartMonkey", pos: [x, y], player: 1}}</code> buys a tower for that player, as they
+would: from their cash (refused if they can't pay, or can't build there), and it's theirs. Refund it with
+<code>cash</code> to make it free. A mod's own placement doesn't go through <code>before_place</code> or
+<code>on_tower_placed</code>.</p>
+
+<h2 id="lanes">Lanes: before_fire</h2>
+<p><code>before_fire</code> also has <code>player</code>, <code>target</code> (the aimed bloon's reference, <code>()</code> for none;
+Rust <code>entity::event_ref()</code>) and <code>path</code> (its track). Return <code>#{{skip: true}}</code> (Rust
+<code>decide::skip()</code>) to pass over that bloon: no emission, the cooldown comes back, and the tower's targeting leaves the
+bloon out while it lives, so it takes its next candidate a step later. Up to 32 skipped bloons per tower; skipping one
+again (targeting that doesn't use the list) or past 32 costs the cooldown like <code>cancel</code>.
+<code>#{{target: r}}</code> (Rust <code>decide::target(r)</code>) aims the emission at bloon <code>r</code> instead.</p>
+{note("Splash, auras and other area effects still hit every lane: keep a versus map's lanes apart.", "warn")}
+
+<h2 id="hold">Holding back abilities and rounds</h2>
+{table(["Interceptor", "When", "ctx.event"], [
+    ["<code>before_ability</code>", "a player uses a ready ability (not abilities that go off by themselves)", "<code>player</code>, <code>tower</code>, <code>ability</code>, <code>index</code>, <code>x</code>/<code>y</code>, <code>target</code>"],
+    ["<code>before_round_start</code>", "a round is about to start, by hand or auto start", "<code>player</code> (-1 for auto start in co-op), <code>round</code>"],
+])}
+<p>Both take <code>#{{cancel: true}}</code>. A cancelled round start also holds auto start until a round is started by hand.</p>
+
+<h2 id="own">Each player's own panel, popup and pick</h2>
+<p>A widget (<code>ui</code>), <code>popup</code> or <code>pick_map</code> with <code>player: 1</code> shows only to that player.
+The list of widgets is still the same for everyone (the script is shared); only what each player sees differs. Only
+that player can press its buttons, so <code>ctx.player</code> in its handler is always them, and only they can answer the
+pick. A modal widget blocks only its player. Without <code>player</code>, everyone sees it, as before.
+<code>#{{op: "cancel_pick", player: 1}}</code> cancels just that player's pick.</p>
+
+<h2 id="end">Ending the match</h2>
+<p><code>#{{op: "end_match", winners: [1]}}</code> ends the match: those players see their Victory screen, every other player
+their Defeat screen. Or <code>winner: 1</code>, or <code>losers: [0]</code> (everyone else wins); with none of them everyone
+loses. Single player: <code>winners: [0]</code> is a win. Only the first one counts. The game stops (no Continue, Freeplay
+or Restart), and a match a mod ended records no result on the player's profile and pays no Monkey Money. Rust:
+<code>players::end_match(mask)</code> (winners as bits). Hit hooks (<code>before_leak</code>) can't send commands: note the loss
+there and end the match from <code>on_tick</code> or <code>on_bloon_gone</code>.</p>
+<p>When a player leaves, <code>on_player_left</code> is the place to hand the others the win. That covers a host quitting
+on purpose too: another player takes over the match and the old host's leave reaches the script (within about ten
+seconds).</p>
+{code(VERSUS_END_RHAI, "rhai")}
+{code(VERSUS_END_RS, "rust")}
+
+<h2 id="example">Example: two lanes</h2>
+{code(VERSUS_RHAI, "rhai")}
+{code(VERSUS_RS, "rust")}
+<p>A whole versus mod is <code>tools/mod_examples/versus-lanes</code> (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>;
+play it on its own map, Twin Lanes, in a private co-op room): the mod's own waves down both lanes every 20 seconds, income every 6,
+a send panel for each player, 100 lives each, towers only on your side and shooting only at your lane. Twin Lanes is a
+<a href="/docs/content/#map"><code>map</code> operation</a> too: <code>map/make_map.py</code> writes its geometry (two mirrored tracks,
+a neutral unplaceable strip between them) and its baked ground model from a script.</p>
+""")
+
+page("camera", "Scripting", "Camera",
+     "Your own world camera: anywhere, any direction, a mouse look and a pointer lock.",
+     f"""
+<p>A script can replace the game's camera with its own: a perspective view from any point, in any direction, smoothly
+moved each step or snapped. In look mode the game turns the view with the mouse every frame and hands the result back to
+your script as input; a pointer lock hides and grabs the mouse for first-person controls. The camera is never part of
+the game state, so each co-op player can have their own. Two things set it:</p>
+<ul>
+  <li><strong>The presentation module</strong> (<a href="/docs/presentation/">presentation module</a>, with a Rhai or Wasm sim): <code>frame::camera</code>, <code>eye</code>,
+  <code>camera_reset</code> and <code>pointer_lock</code> set <em>this machine's</em> camera every rendered frame. No lockstep, no blend, no
+  co-op delay. While it is set it replaces the sim camera for that player. <strong>Prefer it</strong> for a camera one player drives.</li>
+  <li><strong>The sim module or a Rhai script</strong>: the <code>camera</code> command below, once per step, in lockstep. Use it for a camera
+  shared by every player (a cutscene: <code>player</code> left out). The mouse look it uses comes back as <code>look_yaw</code> / <code>look_pitch</code> input, for a script that
+  must stay in step in co-op.</li>
+</ul>
+
+<h2 id="present">From the presentation module</h2>
+<p>Local to the player: <code>frame::camera(eye, yaw, pitch, fov, mouse_look)</code> (degrees; <code>None</code> keeps the current yaw or pitch;
+<code>mouse_look</code> lets the mouse turn it, read back with <code>frame::look()</code>) sets the camera, <code>frame::eye(x, y, z)</code> moves only the eye for
+this frame, <code>camera_reset()</code> ends it, <code>pointer_lock(on)</code> grabs the mouse (Escape frees it). The last call in a frame wins.
+Eye and angles are as in the table below. Hold C for a mouse-look camera above the map's centre:</p>
+{code(CAMERA_PRESENT_RS, "rust")}
+
+<h2 id="command">The camera command (sim)</h2>
+{code(CAMERA_CMD_RHAI, "rhai")}
+{code(CAMERA_CMD_RS, "rust")}
+{table(["Field", "Default", "Meaning"], [
+    ["<code>eye</code>", "required", "<code>[x, height, y]</code>: the map position (the <code>x</code> / <code>y</code> every other position uses) and the height above the ground"],
+    ["<code>yaw</code>", "the view's", "degrees: 0 looks up the map (toward +y, up the screen in the normal view), 90 to the right (+x), -90 to the left"],
+    ["<code>pitch</code>", "the view's", "degrees, positive looks up; -89 to 89"],
+    ["<code>fov</code>", "60", "vertical field of view, 20 to 120 degrees"],
+    ["<code>near</code>, <code>far</code>", "1, 5000", "clip distances (near 0.01 to 100, far up to 20000)"],
+    ["<code>player</code>", "everyone", "a co-op slot: only that player's view"],
+    ["<code>blend_ticks</code>", "1", "steps to move from the current view to this one; 0 snaps. One command a step with 1 is smooth (a step behind)"],
+    ["<code>mode</code>", "<code>fixed</code>", "<code>look</code>: <a href='#look'>mouse look</a>"],
+    ["<code>sensitivity</code>, <code>pitch_min</code>, <code>pitch_max</code>", "0.15, -89, 89", "look mode: degrees a pixel, and the pitch's range"],
+])}
+<p>The forward direction is (sin yaw · cos pitch, sin pitch, cos yaw · cos pitch) in (x, height, y). The eye is kept within
+1000 of the map's centre and -100 to 2000 high; other numbers are clamped to their ranges, but a NaN or infinite one, or a
+player past 3, is an invalid command (the script is disabled, as for any). <code>#{{op: "camera_reset"}}</code>
+(<code>camera::reset(None)</code>) brings back the normal camera; so does disabling the script or a new match. While a mod camera
+is active the pause menu has a <strong>Reset camera</strong> button: the normal view until your next <code>camera</code>.</p>
+
+<h2 id="look">Mouse look</h2>
+<p>With <code>mode: "look"</code> the game turns the view by the mouse every frame (right turns right, up looks up), whatever
+the game speed, even paused; not while a menu, popup or text field is open. A <code>camera</code> command with
+<code>yaw</code> / <code>pitch</code> snaps the look; leave them out to move only the eye (send the eye every step, not the
+look). The player's look also comes back to every player's copy of the script as input, so scripts can use it and stay
+in step in co-op:</p>
+{table(["Hook", "Rhai", "Rust"], cols=(None, "rhai", "wasm"), rows=[
+    ["<code>on_key</code>, <code>on_mouse</code>", "<code>ctx.event.look_yaw</code>, <code>look_pitch</code>: the event's player's", "<code>input::look_yaw()</code>, <code>look_pitch()</code>"],
+    ["<code>on_tick</code>", "<code>ctx.event.looks[player]</code> (<code>[yaw, pitch]</code>), <code>ctx.event.look_yaw</code>: player 0's (single player: the player)", "<code>input::look(player)</code>, <code>input::look_yaw()</code>"],
+])}
+<p>The look arrives like key events: with the player's next input batch (single player: each frame; co-op: at most 10 a
+second), applied before that batch's events. <code>on_tick</code>'s event has the looks once any player has sent one
+(before that it is empty, as without a camera).</p>
+
+<h2 id="lock">Pointer lock</h2>
+<p><code>#{{op: "pointer_lock", on: true}}</code> (<code>camera::pointer_lock(true, None)</code>) grabs and hides the mouse
+during the match: moves then carry the raw movement (<code>dx</code>, <code>dy</code>) and clicks land at the centre of the
+map view (placing a tower, selecting, picking). It is let go whenever a menu, popup, text field or modal UI opens, or the
+window loses focus, and taken again after. <strong>Escape always lets it go</strong>, until your script sends
+<code>pointer_lock</code> on again (for example on a click). <code>player</code> picks one co-op player, as for the camera.</p>
+<p>Platforms: macOS hides the cursor and detaches it from the mouse; Windows keeps it inside the window and reads raw
+input; Linux (X11) grabs the pointer with raw motion; Wayland locks it where the compositor offers pointer constraints and
+relative motion (without them there is no movement while locked).</p>
+
+<h2 id="drawing">What changes on screen</h2>
+<ul>
+  <li>The map, towers, bloons and effects are drawn from your camera. Bloon and pop sprites face the camera; projectile
+  sprites turn about their direction to face it; MOABs and props stand on their real spot.</li>
+  <li>Clicking, placing towers, range circles and the input events' map positions follow your camera. A click on the sky
+  (or past the edge of the world) is not on the map.</li>
+  <li>The HUD stays as it is.</li>
+</ul>
+
+<h2 id="example">Example: orbit camera</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/orbit-camera">Orbit Camera</a>: press C for an orbit around the map, again
+for a mouse look from the map's edge with the pointer locked, again for the normal view; each co-op player has their own
+(the Rust version is the example mod; the Rhai one does the same). It uses the per-step <code>camera</code> command, so its view
+is a lockstep batch behind your mouse in co-op; with a presentation module the same camera would be local
+(<a href="{GH}/tree/main/tools/mod_examples/first-person">First Person</a> does that).</p>
+{code(CAMERA_RHAI, "rhai")}
+{code(CAMERA_RS, "rust")}
+""")
+
+page("presentation", "Scripting", "Presentation layer",
+     "A second module per script, Rust (Wasm) or Rhai, that runs on each player's machine every frame, for what must not lag co-op.",
+     f"""
+<p class="lead">A script can have a separate <strong>presentation module</strong>: Rust compiled to Wasm, or <strong>Rhai source</strong>, that runs on each
+player's own machine, every rendered frame, outside the co-op lockstep. Use it for what must not wait for the
+players' input to reconcile: a first-person camera, shader data, screen text, looks on entities. It never changes the
+game: it is not in the checksum, a rejoin snapshot or a save.</p>
+{note("API 2 only. The script it belongs to (its <em>sim</em> module) may be Rhai or Rust + Wasm, and the presentation module itself may be Rust or <a href=\"#rhai\">Rhai source</a>: any pairing works, and a Rhai presentation module needs no second Rust build.", "note")}
+<p data-doc-lang="rhai">For a Rhai script: a <em>presentation module</em> is a <code>.rhai</code> file with <code>on_frame(dt)</code>, attached with
+<code>mod.script(name, file=…, present="present.rhai")</code> (<a href="#rhai">the Rhai section</a> has the example and every call). The script
+hands it data with <code>publish(blob)</code> and <code>to_present(blob)</code>, and it answers with <code>send(blob)</code>, which arrives in the script's
+<code>on_message(ctx)</code> as <code>ctx.event.data</code>.</p>
+
+<h2 id="module">The module</h2>
+{code(PRESENT_PY, "python")}
+<ul>
+  <li>One hook, <code>on_frame(dt: f64)</code>. No <code>init</code>: set up on the first frame.</li>
+  <li>It may import <strong>only</strong> the reads below (the Wasm import module <code>rtd6_present</code>), and the sim module may
+  import none of them. The wrong import is refused when the module loads, naming it.</li>
+  <li>1 MiB file, 8 MiB memory, 200,000 fuel a frame (1,000,000 to load it: data segments and a start function). A trap or an exhausted budget stops only that module (<a href="/docs/troubleshooting/#presentation">Troubleshooting</a>). Every number is under <a href="#limits">Limits</a>.</li>
+  <li>Share the code both modules must agree on (movement, say) in a plain crate both depend on.</li>
+</ul>
+{code(PRESENT_RS, "rust")}
+
+<h2 id="rhai">Rhai instead of Wasm</h2>
+<p>The presentation module may be Rhai source (a <code>.rhai</code> file defining <code>on_frame(dt)</code>) instead of a Wasm file:
+<code>present="present.rhai"</code>. Use it for small things, such as text, a few texels or a camera nudge, without a second Rust build.
+It has its own Rhai engine with only the presentation calls, so the sim module's calls (<code>set</code>, <code>damage</code>, <code>apply</code>, ...) do not exist
+in it. <code>this</code> keeps its state between frames.</p>
+{code(PRESENT_RHAI, "rhai")}
+{table(["Rust", "Rhai"], [
+    ["<code>frame::dt / time / ...</code>, <code>key_held(code)</code>", "<code>frame(field)</code> (the number of the field, 0 = dt), <code>key_held(code)</code>"],
+    ["<code>entity_get</code>, <code>status_*</code>, <code>query</code>, <code>helper</code>", "<code>get</code>, <code>status</code>, <code>query</code> and the helpers (<code>players()</code>, <code>query_bloons_near</code>, ...) as in the sim's Rhai"],
+    ["<code>show</code>, <code>hide</code>, <code>float_text</code>, <code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code>", "The same names; <code>camera(x, y, z, yaw, pitch, fov, look)</code> takes <code>()</code> for a yaw or pitch to keep"],
+    ["<code>overlay_text</code>", "<code>overlay_text(x, y, text, rgb, size)</code>"],
+    ["<code>frame::spawn_effect(pos, fx, scale)</code>, <code>frame::prop(id, asset, pos).rot().scale().anim().visible().send()</code>, <code>frame::remove_prop(id)</code>", "<code>spawn_effect(x, z, fx, scale)</code>, <code>prop(id, asset, x, y, z, rot, scale, anim, visible)</code>, <code>remove_prop(id)</code>"],
+    ["<code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code> (the one raw import is <code>shader_id</code>)", "<code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)"],
+    ["<code>frame::send</code>, <code>frame::recv</code>, <code>frame::published</code>", "<code>send(blob)</code>, <code>recv()</code>, <code>published()</code>: a blob, or <code>()</code> if there is none"],
+])}
+<p>Each call returns 0 when done, 2 when refused and 3 when full, like the Rust ones. <code>frame(field)</code> takes the field's number:
+0 <code>dt</code>, 1 <code>time</code> (this machine's clock), 2 look yaw, 3 look pitch, 4 the player's co-op slot, 5 the tick of the last
+<code>publish</code>, 6 steps a second, 7 and 8 the screen's width and height. A field with no value (no look, nothing published) and any number outside 0 to 8
+read as NaN. <code>overlay_text</code> is refused (2) unless the position and size are finite, the size is 4 to 200, and the text is at most 128 bytes with no control characters.
+There is no <code>frame::dropped()</code> in Rhai. It is about 8 to 10 times slower than Wasm, still a fraction of a percent of a frame:
+a 33-call frame took about 9 microseconds against a 16.7 millisecond frame. The budget is <strong>5,000 operations a frame</strong>
+(reads of entities count more); past it the module stops, as a Wasm one does. 32 KiB of source at most.</p>
+
+<h2 id="api">What it can use</h2>
+<p>The test: if something is in the co-op checksum, a rejoin snapshot, or can be read back by the sim, it is the sim module's.
+Everything else is the presentation module's.</p>
+<p>The module talks to the game through a <strong>block in its own memory</strong> (<code>rtd6_present()</code>, exported by the SDK).
+Before <code>on_frame</code> the host writes the frame, the keys, the published buffer and the sim's messages there; after it the host
+takes what the module wrote there. So nearly everything below is a few loads and stores, with <strong>no host call</strong>: a call costs the
+time of 40 to 260 instructions. Only reading the game is still a call.</p>
+{table(["Calls", "What", "Cost in the module"], [
+    ["<code>frame::dt / time / look / slot / steps_per_second / screen / published_tick</code>, <code>key_held(code)</code>", "This frame, this machine's clock, live keys and look", "A load each"],
+    ["<code>frame::published_bytes()</code>, <code>published(&amp;mut buf)</code>", "The sim's last <code>publish</code>; copied in only when it changes", "A load, in place"],
+    ["<code>frame::messages()</code>, <code>recv(&amp;mut buf)</code>", "The sim's <code>to_present</code> messages since the last frame", "A load each, in place"],
+    ["<code>frame::send(bytes)</code>, <code>send_with(n, |buf| ...)</code>", "Messages for the sim (below)", "Reserve, write in place, commit: about a dozen instructions"],
+    ["<code>frame::overlay_text(x, y, text, rgb, size)</code>", "Screen text this frame (64 a frame)", "A record in the command array"],
+    ["<code>frame::show</code>, <code>hide</code>, <code>float_text</code>", "<a href=\"/docs/visuals/\">Looks</a> and floating text on entities; fire and forget", "A record"],
+    ["<code>frame::spawn_effect</code>, <code>prop</code>, <code>remove_prop</code>", "A <a href=\"#effects\">native particle effect and 3D props</a> on this machine only (the cosmetic twins of the sim's commands of the same names)", "A record"],
+    ["<code>frame::camera</code>, <code>eye</code>", "This machine's <a href=\"/docs/camera/\">camera</a>, the last call wins; while it is set it replaces the sim module's for this player", "Its stores"],
+    ["<code>frame::camera_reset</code>, <code>pointer_lock</code>", "End the camera, grab the pointer", "A record"],
+    ["<code>shader::Data::texel / flush</code>, <code>shader::uniform</code>", "The mod's <a href=\"/docs/shaders/#data\">shader data</a>, written only here, in place; the host copies the dirty texel range after the frame", "A store a texel, the range in about ten stores"],
+    ["<code>frame::field</code>, <code>entity_get</code>, <code>status_stacks</code>, <code>status_time_left</code>, <code>query</code>, <code>query_rows</code>, <code>helper</code>", "Reads of the game as this machine has it between steps (the sim's calls of those names, read only)", "A host call (10 to 30 ns): one <code>query_rows</code> beats many <code>entity_get</code>s, and the sim's <code>publish</code> beats both"],
+])}
+<p>The buffers are fixed: the published buffer 16 KiB, the inbox 8 KiB, 16 messages of 256 bytes, 16 KiB of commands a frame
+(<code>FULL</code> past that). The host checks every pointer, length and count in the block each frame; a block that lies about itself
+(a length past its buffer, an unknown command) stops the module like a trap. <code>shader_id</code> is the one other import, for setup
+(<code>Data::flush(name)</code> calls it once).</p>
+<p>What it reads is not what the sim agrees on (another player's machine may be a step ahead), so nothing it reads may
+decide anything. Whatever the game should do goes to the sim module as a message. Entity writes, commands, timers, statuses,
+damage and spawns stay the sim module's.</p>
+
+<h2 id="effects">Effects and props, this machine only</h2>
+<p>The sim's <code>spawn_effect</code>, <code>prop</code> and <code>remove_prop</code> (<a href="/docs/visuals/#effects">Visuals</a>) change the game and happen for every
+player a batch late. A presentation module has the same three, for what only this player should see (a placement puff where a block
+goes, a frame on the block the crosshair is on): they play or draw on this machine at once and are never in the checksum, a snapshot or
+<code>game.place_fx</code>.</p>
+{table(["Rust", "Rhai", "Does"], [
+    ["<code>frame::spawn_effect([x, z], fx, scale)</code>", "<code>spawn_effect(x, z, fx, scale)</code>", "Plays the native particle effect <code>fx</code> (an existing effect's name, 1 to 96 bytes) on the ground at <code>x, z</code>, scale 0.01 to 20. One-shot: it plays once, here"],
+    ["<code>frame::prop(id, asset, [x, y, z])</code> then <code>.rot(deg)</code>, <code>.scale(s)</code>, <code>.anim(name)</code>, <code>.visible(b)</code> and <code>.send()</code>", "<code>prop(id, asset, x, y, z, rot, scale, anim, visible)</code>", "Places or moves this module's own 3D prop <code>id</code> (1 to 64 bytes of letters, digits and <code>._-:</code>). <code>asset</code> must be a mod model (<code>mod:my-mod/frame</code>, <a href=\"/docs/models/\">Models</a>); position within 2000, scale 0 to 50. It stays until removed"],
+    ["<code>frame::remove_prop(id)</code>", "<code>remove_prop(id)</code>", "Removes it"],
+])}
+<p>A presentation module's props are its own: <code>sel</code> here and <code>sel</code> in the sim module are two props and never collide. They are removed when the module
+stops (it is unloaded, or it trapped). The sim's props and these share one cap of <strong>256</strong>; a new prop past it is dropped (an existing one can still be moved).
+A frame takes at most 64 prop calls and 32 effects (a Rhai call past that returns 3, <code>FULL</code>); a call that breaks a rule (an asset that is not a mod model,
+a bad id, a non-finite number, a scale out of range, an empty effect name) is refused with 2 and skipped, as the sim's would be refused. Only
+the effect's ground position is used: an effect at a height is not available.</p>
+
+<h2 id="messages">Messages between the two modules</h2>
+<p>There is no direct call. Both directions wait for a step, and in co-op for the players' input to reconcile.</p>
+{table(["Direction", "Call", "Arrives"], [
+    ["Presentation to sim", "<code>frame::send(bytes)</code>: at most 256 bytes, 16 per batch (<code>FULL</code> past that, counted as dropped)", "With this player's next input batch: every player's sim module gets it in <code>on_message</code> (<a href='/docs/scripts/#hooks'>the hook</a>), in order, at the same step (<code>present::message(&amp;mut buf)</code>, the sender <code>input::player()</code>). Untrusted bytes: check everything"],
+    ["Sim to presentation", "<code>present::publish(bytes)</code> (Rhai sim: <code>publish(blob)</code>): the latest buffer, at most 16 KiB", "Read with <code>frame::published</code> on a frame after the step"],
+    ["Sim to presentation", "<code>present::to_present(bytes)</code> (Rhai sim: <code>to_present(blob)</code>): a queue, 1 KiB each, 16 per hook call, the last 256 kept", "Read with <code>frame::recv</code> on a frame after the step that made it, never inside it"],
+])}
+{code(PRESENT_SIM_RS, "rust")}
+
+<h2 id="limits">Limits</h2>
+{table(["What", "Limit"], [
+    ["Module file / memory", "Wasm: 1 MiB / 8 MiB. Rhai source: 32 KiB"],
+    ["Work a frame", "Wasm: 200,000 fuel. Rhai: 5,000 operations. Loading a Wasm module (data segments and a start function): 1,000,000 fuel. Past it, only that module stops"],
+    ["Screen text (<code>overlay_text</code>)", "64 a frame (<code>FULL</code> past that); at most 128 bytes each, no control characters, size 4 to 200, finite position; a refused text is skipped"],
+    ["Floating text (<code>float_text</code>)", "At most 48 characters, no control characters, not empty; longer text is dropped"],
+    ["Effects and props (<code>spawn_effect</code>, <code>prop</code>, <code>remove_prop</code>)", "32 effects and 64 prop calls a frame (<code>FULL</code> past that); sim and presentation props together at most 256; refused like the sim's (see <a href=\"#effects\">above</a>)"],
+    ["Camera calls (<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>)", "16 a frame together; past that <code>FULL</code>. The eye stays within the <a href=\"/docs/camera/\">camera's</a> box"],
+    ["Messages to the sim (<code>send</code>)", "256 bytes each, 16 a batch; <code>frame::dropped()</code> (Rust) is how many of the last frame's did not fit"],
+    ["Messages from the sim (<code>to_present</code>)", "A module's inbox holds 64 unread ones; the oldest are dropped"],
+    ["Shader writes", "64 KiB of texels a frame; more are skipped (a Rhai call returns 2)"],
+])}
+
+<h2 id="shaders">Shader data has one writer</h2>
+<p>Data textures and uniforms are written by the presentation module only. The sim module and Rhai have no <code>shader_*</code>
+calls: a texture written from a sim hook arrives a lockstep batch late in co-op, which showed as lag. The manifest's
+<code>shaders</code>, the shader hooks and a look's <code>slot</code> work as before; a Rhai mod can declare and read a texture in its
+GLSL but cannot fill it. Because only one module writes a texture, there is no ownership to hand over.</p>
+
+<h2 id="example">Example</h2>
+<p><code>tools/mod_examples/predict-walk/</code>: a sim module, a presentation module and a shared crate for the movement both must
+agree on. The presentation module predicts the player's walk locally and sends it as messages; the sim applies it and publishes
+the position, so the camera never snaps. Design notes: <code>docs/dev/research/mod-presentation-layer.md</code>.</p>
+<p><code>tools/mod_examples/first-person/</code> (and its twin <code>first-person-rhai</code>, whose presentation module is Rhai): a
+Minecraft-style first person. The sim module owns the game state: the blocks (props), road spikes under ground
+blocks, cash and each player's camera settings. The presentation module predicts the player's own walk with the sim's own
+<code>step</code> and sets the eye, sends the walk as messages, locks the pointer, draws the hotbar, crosshair and what the crosshair
+is on, and sets the glass shader's <code>Look</code> uniform to this machine's own view. It also uses <code>prop</code> for the players' bodies (the other
+players' where the sim has them, and yours only in the game's own camera: the eye walks ahead of the sim, so a body the sim drew would fill the view when you walk
+backward) and a white frame on
+the block in sight (<code>prop</code> again; the Rhai twin has no frame, its ray does not fit 5,000 operations) and <code>spawn_effect</code> (dust where a block is
+placed, a crate break where one is mined, on the sim's <code>to_present</code> message that every machine gets), both for this machine only.
+Clicks and the wheel stay the sim's input events: a presentation module sees keys, not mouse buttons.</p>
+""")
+
+
+page("shaders", "Scripting", "Shaders",
+     "Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.",
+     f"""
+<p>A shader mod gives the game a GLSL function. The game keeps its own shader programs and calls your function
+where they produce a pixel's colour: <code>stock</code> is what the game would draw, and you return what to draw instead.
+Shaders are presentation only. They never change the game, its co-op checksum, saves or replays, and they need no script.</p>
+
+<h2 id="manifest">The manifest</h2>
+{code('''mod = Mod("sprite-tint", "Sprite Tint", api_version=2)
+mod.shader_hook("sprites", "shaders/tint.glsl",
+                about="Tints the game's sprites warm and darkens them towards the edges of the map.")''', "python")}
+{code('''"shaders": {
+  "about": "Tints the game's sprites warm and darkens them towards the edges of the map.",
+  "targets": { "sprites": { "fragment": "shaders/tint.glsl" } }
+}''', "json")}
+{code(SHADER_GLSL, "glsl")}
+{table(["Setting", "Rules"], [
+    ["<code>targets</code>", "<code>sprites</code>, <code>particles</code>, <code>map</code>, <code>models</code> or <code>post</code>, each <code>{\"fragment\": file}</code>. Mods supply fragment hooks only: a <code>\"vertex\"</code> entry is refused and the mod doesn't load"],
+    ["files", "<code>&lt;folder&gt;/&lt;file&gt;.glsl</code> under <code>assets/</code>, UTF-8. At most 16 KiB per hook, 64 KiB in all. They count in the mod's 10 MiB and travel to co-op players with the rest of <code>assets/</code>"],
+    ["<code>about</code>", "One line, at most 200 characters: what the shaders do"],
+])}
+<p>A bad <code>shaders</code> entry, a missing file or one over its size stops the mod loading. The mod's folder is named after its ID.</p>
+
+<h2 id="targets">Targets</h2>
+<p>A target is a <em>role</em> in the game's 3D world pass: every draw path of it (streamed and cached map, CPU-posed and instanced
+models, every particle blend) gets your hook, so one object never looks different by path. Your function only changes the colour
+of pixels the game already draws with that role; it can't move or add geometry, and it can't change the blending or depth
+of the draw (the table below). One mod per target: the first enabled mod in load order keeps it.</p>
+{table(["Target", "Draws", "Blending", "Depth", "Defines"], [
+    ["<a href='#t-sprites'><code>sprites</code></a>", "Bloons, projectile sprites, pops, beams, the map's transparent parts", "Alpha (smooth transparency), or additive with <code>RTD6_ADDITIVE</code> 1", "Tested, not written", "<code>RTD6_ADDITIVE</code>"],
+    ["<a href='#t-particles'><code>particles</code></a>", "Particle effects: particles, trails, their sprites and mesh parts", "Alpha, additive or premultiplied (<code>RTD6_BLEND</code>)", "Tested; written only by mesh parts", "<code>RTD6_BLEND</code>, <code>RTD6_PARTICLE_ADD</code>, <code>RTD6_PARTICLE_MESH</code>"],
+    ["<a href='#t-map'><code>map</code></a>", "The map's solid parts and props", "None: opaque, alpha is ignored (cut-outs with <code>discard</code>)", "Tested and written", "none"],
+    ["<a href='#t-models'><code>models</code></a>", "Towers, heroes, MOAB-class bloons", "None: opaque, alpha is ignored", "Tested and written", "none"],
+    ["<a href='#t-post'><code>post</code></a>", "The finished world view, once per frame", "None: opaque, alpha is ignored", "None (a flat copy to the screen)", "none"],
+])}
+{note("Never changed by any target: the HUD, all text, every menu and the Mods screen, the mod overlay (icons, bars, floating text), the 3D worlds behind the menus (they always draw stock), model outlines, the map's backdrop gradient, everything the game draws with its own translated effect shaders (water, waterfalls, god rays and some effect parts), and projectile models drawn as 3D meshes.", "warn")}
+
+<h3 id="inputs">Inputs</h3>
+<p>Every hook is <code>vec4 rtd6_fragment(vec4 stock)</code>: <code>stock</code> is the colour the game would draw at that pixel,
+and you return what to draw instead. A hook may also use:</p>
+{table(["Input", "What it is", "sprites", "particles", "map", "models", "post"], [
+    ["<code>Texture</code>", "The draw's texture (sampler2D), for your own <code>texture2D</code> lookups. In <code>post</code> it is the world view", "yes", "yes", "yes", "yes", "yes"],
+    ["<code>rtd6_uv</code>", "The pixel's texture coordinate (vec2). In <code>post</code>: its place in the world view, 0–1", "yes", "yes", "yes", "yes", "yes"],
+    ["<code>rtd6_color</code>", "The vertex colour (vec4), already part of <code>stock</code>. For sprites: tint, fade and a mod's tint", "yes", "yes", "yes", "yes", "no"],
+    ["<code>rtd6_world</code>", "The pixel's place on the map (vec3: x, height, z; the map is about 300 × 235 around 0, 0)", "yes", "yes", "yes", "no", "no"],
+    ["<code>rtd6_slot</code>", "The data-texture slot this bloon's look gave it, from the mod that owns the <code>sprites</code> hook (float, -1 none)", "yes", "no", "no", "no", "no"],
+    ["<code>rtd6_kind</code>", "1 for a bloon whose look set a slot, else 0 (float)", "yes", "no", "no", "no", "no"],
+    ["<code>rtd6_tint</code>", "The effect material's tint colour (vec4, the <code>Tint</code> uniform)", "no", "yes", "no", "no", "no"],
+    ["<code>rtd6_normal</code>", "The model vertex's normal (vec3), as the mesh carries it", "no", "no", "no", "yes", "no"],
+    ["<code>rtd6_texel</code>", "1 / the world view's size in pixels (vec2), for neighbouring lookups", "no", "no", "no", "no", "yes"],
+])}
+<p>In every target: the clock (<code>rtd6_clock</code>, <code>rtd6_tick()</code>, <code>rtd6_phase(period)</code>, <code>rtd6_real</code>,
+<a href="#clock">below</a>), <code>rtd6_screen</code> (pixels), <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>,
+the unpack helpers <code>rtd6_byte</code>, <code>rtd6_u16</code>, <code>rtd6_unorm16</code>, <code>rtd6_s8</code>, <code>rtd6_hsv</code>, and your mod's
+own <a href="#data">uniforms and data textures</a> by the names the manifest declares (<code>Glow</code>, <code>glow_at(ij)</code>,
+<code>glow_slot(i)</code>, <code>glow_uv(uv)</code>; the engine's storage behind them can't be named). <code>RTD6_API</code> is 1: test it with
+<code>#if RTD6_API &gt;= 2</code> when later inputs arrive. Any <code>rtd6_</code> name a target doesn't have is refused with the reason.</p>
+
+<h3 id="t-sprites"><code>sprites</code>: bloons, projectiles, pops, beams</h3>
+<ul>
+  <li><strong>Draws:</strong> bloon sprites and their overlays (glue, ice, bleed, Trophy Store decals); projectiles drawn as sprites,
+  including orbiting glaives; pop sprites; beams and glows (additive); the mortar target marker; the map's parts that have a
+  transparent standard material (alpha or additive).</li>
+  <li><strong>Doesn't draw:</strong> towers, heroes and MOAB-class 3D models (<code>models</code>), particle effects (<code>particles</code>),
+  the map's solid parts (<code>map</code>), and water, waterfalls and other parts drawn with the game's own translated shaders.</li>
+  <li><strong>Blending:</strong> alpha blended, so the alpha you return gives smooth transparency (0 hides the pixel). With
+  <code>RTD6_ADDITIVE</code> 1 (glows, beams, additive map parts) your colour is added to what's behind, scaled by its alpha.</li>
+  <li><strong>Depth:</strong> tested against what's already drawn (the map hides sprites under tunnels), never written.</li>
+  <li><strong>Slots:</strong> <code>rtd6_slot</code> / <code>rtd6_kind</code> are set only on bloons (drawn as billboards) whose look from
+  your own mod's script gave a <code>slot</code> (<a href="#data">below</a>); everything else reads -1 / 0.</li>
+</ul>
+{code(SHADER_SAMPLES["sprites"], "glsl")}
+
+<h3 id="t-particles"><code>particles</code>: particle effects</h3>
+<ul>
+  <li><strong>Draws:</strong> every effect the particle player draws with its particle material: particles (billboard, stretched,
+  horizontal, mesh), trails, and the effect's own sprites and mesh parts, for example the map's falling leaves.</li>
+  <li><strong>Doesn't draw:</strong> effect parts drawn with the game's translated shaders, and sprites drawn outside particle effects
+  (<code>sprites</code>).</li>
+  <li><strong>Blending</strong> follows the effect's material: <code>RTD6_BLEND</code> 0 alpha, 1 additive (your colour is added, scaled by its
+  alpha), 2 premultiplied (colour already multiplied by alpha: scale rgb and alpha together to fade).
+  <code>RTD6_PARTICLE_ADD</code> 1: the material adds the particle colour to its texture × tint (Unity's additive colour mode).
+  <code>RTD6_PARTICLE_MESH</code> 1: an effect's mesh part (always alpha blended).</li>
+  <li><strong>Depth:</strong> tested; mesh parts also write it, nothing else does.</li>
+</ul>
+{code(SHADER_SAMPLES["particles"], "glsl")}
+
+<h3 id="t-map"><code>map</code>: the map's solid parts</h3>
+<ul>
+  <li><strong>Draws:</strong> the ground, scenery and props drawn with the standard opaque material, whether streamed or from the
+  cached map (while a <code>map</code> hook is on the cached map streams, which costs a little).</li>
+  <li><strong>Doesn't draw:</strong> transparent map parts (<code>sprites</code>), water, waterfalls, god rays and other parts drawn with
+  the game's translated shaders, and the backdrop gradient.</li>
+  <li><strong>Blending:</strong> none. The draw is opaque, so the alpha you return is ignored: you can't make the map see-through,
+  only cut holes with <code>discard</code> (the pixel then shows whatever is behind it).</li>
+  <li><strong>Depth:</strong> tested and written: sprites behind the map stay hidden.</li>
+</ul>
+{code(SHADER_SAMPLES["map"], "glsl")}
+
+<h3 id="t-models"><code>models</code>: towers, heroes, MOAB-class bloons</h3>
+<ul>
+  <li><strong>Draws:</strong> the 3D models of towers, heroes and MOAB-class bloons, on both draw paths (while a <code>models</code> hook
+  is on, instanced models are posed on the CPU, which costs a little).</li>
+  <li><strong>Doesn't draw:</strong> outlines, model parts drawn with the game's translated shaders, and projectile models.</li>
+  <li><strong>Blending:</strong> none; <code>stock</code>'s alpha is 1 and the alpha you return is ignored (<code>discard</code> cuts holes).</li>
+  <li><strong>Depth:</strong> tested and written, with each part's face culling unchanged.</li>
+</ul>
+{code(SHADER_SAMPLES["models"], "glsl")}
+
+<h3 id="t-post"><code>post</code>: the finished world view</h3>
+<ul>
+  <li><strong>Draws:</strong> one copy of the whole finished 3D world view (everything above, after it's drawn) to its place on the
+  screen, once per frame. <code>Texture</code> is that view; read neighbouring pixels with <code>rtd6_uv ± rtd6_texel</code>.</li>
+  <li><strong>Doesn't draw:</strong> anything drawn after the world: the mod overlay, the HUD, text and menus are never post-processed.</li>
+  <li><strong>Blending:</strong> none: the copy replaces what's on screen, and the alpha you return is ignored.</li>
+  <li><strong>Depth:</strong> none. While a <code>post</code> hook is on, the world is drawn offscreen first, without MSAA.</li>
+</ul>
+{code(SHADER_SAMPLES["post"], "glsl")}
+
+<h2 id="rules">GLSL rules</h2>
+<p>Write GLSL ES 1.00 functions, the dialect every platform the game runs on compiles. The game adds
+<code>#version</code> and precision itself, and checks every file when a match loads. It refuses:</p>
+<ul>
+  <li><code>#version</code>, <code>#extension</code>, <code>#include</code>, <code>#pragma</code>, <code>#line</code>
+  (<code>#define</code>, <code>#if</code>, <code>#ifdef</code>, <code>#else</code>, <code>#endif</code> work; macros are expanded before the check)</li>
+  <li><code>uniform</code>, <code>attribute</code> and <code>varying</code> declarations; <code>while</code> and <code>do</code> loops</li>
+  <li><code>texture2DLod</code>, <code>texture2DProj</code>, <code>dFdx</code>, <code>dFdy</code>, <code>fwidth</code></li>
+  <li><code>gl_</code> names other than <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>; names starting with <code>_</code></li>
+  <li><code>rtd6_</code> names you declare (other than <code>rtd6_fragment</code>) or that your target doesn't have</li>
+  <li><code>for</code> loops other than <code>for (int i = A; i &lt; B; i++)</code> with constant bounds: at most 64 iterations,
+  256 for loops inside loops, the index not changed inside</li>
+  <li>more than 64 texture lookups (a loop body counts once per iteration)</li>
+</ul>
+
+<h2 id="switches">On with the mod; the player can turn them off</h2>
+<p>A mod's shaders draw while the mod is on. Its list entry carries a <em>Shaders</em> tag (<em>Shaders off</em> when they are off), and its
+page in the Mods screen has a <strong>Use its shaders</strong> switch: the player's own choice, kept for the mod across new versions.
+That switch is the only control. In co-op each player decides for themselves;
+one who turned them off sees the game's own shaders.</p>
+
+<h2 id="errors">When a shader fails</h2>
+<p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
+carries on. The reason is in the log, in a message at the top of the screen when the match starts, as a red line on the mod's
+list entry, and on its page under <strong>Shader problem</strong> (the source rules are checked there before any match too):</p>
+{code(SHADER_ERRORS, "")}
+<p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
+and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
+
+<h2 id="data">Script data: data textures, uniforms and slots</h2>
+<p>Scripts pass numbers to the shaders through small textures and uniforms the manifest declares:</p>
+{code(GLOW_MANIFEST, "json")}
+{table(["Declared", "Rules", "In the hooks"], [
+    ["<code>data</code>", "At most 4, RGBA8, each side 1–1024, 4096 texels (16 KiB) in all; <code>filter</code> <code>nearest</code> or <code>linear</code>", "<code>glow_at(vec2 ij)</code>, <code>glow_slot(float i)</code> (row-major), <code>glow_uv(vec2 uv)</code>"],
+    ["<code>uniforms</code>", "At most 8 vec4s, zero at start", "By name: <code>Glow.rgb</code>"],
+])}
+<p>Unpack helpers: <code>rtd6_byte</code>, <code>rtd6_u16(vec2)</code>, <code>rtd6_unorm16(vec2)</code>, <code>rtd6_s8</code>, <code>rtd6_hsv(vec3)</code>.</p>
+<p><strong>Only the script's <a href="/docs/presentation/">presentation module</a> writes them</strong> (API 2; Wasm or Rhai source). Neither the sim module
+nor a Rhai sim script has shader calls: a texture written from a sim hook would arrive a lockstep batch late in co-op. In the presentation module:</p>
+{table(["Rust (<code>shader::</code>)", "Rhai presentation module", "Does"], [
+    ["<code>Data::texel(i, [r, g, b, a])</code>", "<code>shader_texel(name, i, r, g, b, a)</code>", "Writes one texel to the staging copy"],
+    ["<code>Data::bytes_mut()</code>", "<code>shader_texels(name, first, blob)</code> (RGBA bytes from texel <code>first</code>)", "Writes bytes (all marked)"],
+    ["<code>Data::flush(\"glow\")</code>", "(each Rhai write marks its own texels)", "Writes what changed and marks it for upload on the next rendered frame"],
+    ["<code>uniform(\"Glow\", [x, y, z, w])</code>", "<code>shader_uniform(name, x, y, z, w)</code>", "Sets a uniform"],
+])}
+<ul>
+  <li>A write only stages bytes and marks the texels; marks merge into one range uploaded once per frame.
+  In Rust, <code>Data::flush</code> and <code>shader::uniform</code> return 0 (done) or 2 (refused: not a data texture or uniform of this mod); <code>Data::texel</code> and
+  <code>bytes_mut</code> return nothing, and an unknown name, out-of-range or non-finite entry, or more than 64 KiB written in one frame is skipped silently.
+  The Rhai calls return 0 or 2 for the same reasons.</li>
+  <li>Presentation only: the data never reaches the game, its co-op checksum or saves, and starts zeroed on every match load.</li>
+  <li><strong>Slots</strong> (<code>sprites</code>): <code>show(r, #{{slot: i, seconds: 0.2}})</code> / <code>Look::new().slot(i)</code> puts a bloon's
+  texel index on its vertices; the hook reads <code>rtd6_slot</code> (-1 none) and <code>rtd6_kind</code> (1 bloon).
+  Use the presentation module's <code>frame::show</code> (as the Status Glow example does): a sim <code>show</code> lands in a lockstep batch
+  after the texels the presentation module has written, so the slot can point at stale data for a moment. Floating text (<code>float_text</code>) is at most 48 characters, from either.</li>
+</ul>
+
+<h2 id="clock">The shader clock</h2>
+{table(["Name", "Value"], [
+    ["<code>rtd6_clock</code>", "x: tick mod 1800, y: tick div 1800, z: the fraction of the next tick, w: game speed (0 paused)"],
+    ["<code>rtd6_tick()</code>, <code>rtd6_phase(period)</code>", "The tick; 0–1 through a period of ticks, without losing precision"],
+    ["<code>rtd6_real</code>", "Seconds since the match loaded, mod 1800 (runs while paused)"],
+    ["<code>rtd6_screen</code>", "Width, height, 1 / width, 1 / height in pixels"],
+])}
+<p>Animations on the tick stop while paused and speed up on fast forward. Nothing reads the clock back.</p>
+
+<h2 id="glow">Example: status glow</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/status-glow">Status Glow</a>: tower hits poison bloons, and poisoned bloons glow,
+pulsing faster with more stacks. The sim module only poisons; the presentation module (the only place shader
+data is written) reads the poisoned bloons every frame and fills the data texture, the uniform and the looks' slots.</p>
+{code(GLOW_GLSL, "glsl")}
+<div data-doc-lang="wasm">
+{code(GLOW_SIM, "rust")}
+{code(GLOW_PRESENT, "rust")}
+</div>
+<p data-doc-lang="rhai">This example is written in Rust (see the Rust + Wasm variant of these docs). The same pairing works with a Rhai sim script: it poisons,
+and a Rhai presentation module fills the data with <code>shader_texel</code> and <code>shader_uniform</code>.</p>
+
+<h2 id="slow">Too slow: the stall dialog</h2>
+<p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
+<strong>Use its shaders</strong> switch is turned off at once (the match goes on with the other mods' shaders, no restart) and a dialog
+names it: <strong>Disable all mod shaders</strong> (every mod's switch off) or <strong>Keep playing</strong>. If the game stops responding
+altogether, the next launch turns every mod's shaders off and says which mod was drawing; the player turns them back on one mod at a
+time on its page.</p>
+
+<h2 id="example">Example</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
+look warmer and darker towards the map's edges.</p>
+<p><a href="{GH}/tree/main/tools/mod_examples/world-look">World Look</a> uses the other targets: an evening grade on the map and models,
+warmer effects, and a vignette on the world view.</p>
+
+""")
 
 page("coop", "Playing", "Co-op",
      "Sharing a mod set in a private room.",
@@ -734,16 +2482,17 @@ page("coop", "Playing", "Co-op",
 <p>In Co-op, choose <strong>Create Match (Mods)</strong>, tick the mods for the match and press <strong>Continue</strong>, then pick the map. Players who join see the list and choose <strong>Download</strong> to play with them (a copy is kept in their mods folder, disabled) or <strong>Leave</strong>.</p>
 <ul>
   <li>The host sends hash-checked manifests over the encrypted peer-to-peer connection, even to players who don't have those mods installed.</li>
-  <li>Received manifests stay isolated in the room; they don't replace installed mods, and author scripts or native code are never sent or run.</li>
+  <li>Event scripts (Rhai and Wasm), models and icons travel too, and both API versions are accepted. Python build scripts and native code are never sent or run.</li>
+  <li>A downloaded copy goes in the player's mods folder, left disabled.</li>
   <li>The set is fixed when the room opens; there's no mods menu in the lobby.</li>
   <li>The normal load barrier checks the compiled starting state.</li>
   <li>All players need the same client build and base game data.</li>
 </ul>
 {table(["Limit", "Value"], [
-    ["Data mods per room", "16"],
-    ["Manifest text", "24 KiB (40 KiB encoded)"],
-    ["Runtime script mods", "Not yet supported"],
-    ["Custom art", "Not yet supported (rejected with a message)"],
+    ["Mods per room", "16"],
+    ["Manifest text, all mods together (Rhai source included)", "24 KiB (40 KiB encoded)"],
+    ["Files in <code>assets/</code> (art, icons, Wasm modules) and pictures, all mods together", "128 files, 32 MiB"],
+    ["One mod, manifest plus all its files", "under 10 MiB"],
 ])}
 <p>Official-server interoperability isn't implemented. Use a private RustTD6 room.</p>
 """)
@@ -752,12 +2501,12 @@ page("sharing", "Playing", "Sharing a mod",
      "Pack a mod so someone else can install it, and what never to include.",
      f"""
 <h2 id="send">What to send</h2>
-<p>Zip your mod's folder. Only <code>mod.json</code> is needed; everything else is optional.</p>
+<p>Zip your mod's folder. A data or Rhai mod only needs <code>mod.json</code>. A mod is at most 10 MiB in all: the manifest plus everything it ships (its <code>assets/</code> files, models, sounds, Wasm modules, icon and gallery). The online catalogue, the Mods menu and co-op rooms all refuse a mod of 10 MiB or more.</p>
 {table(["File", "Needed?"], [
-    ["<code>mod.json</code>", "Yes. The built manifest is the mod; scripts are embedded in it."],
+    ["<code>mod.json</code>", "Yes. The built manifest is the mod; Rhai scripts are embedded in it."],
     ["<code>icon.png</code>", "Optional artwork for the Mods menu"],
-    ["<code>assets/</code>", "Only if the mod uses <a href='/docs/models/'>custom models</a>"],
-    ["<code>mod.py</code>, <code>.rhai</code> files", "Optional. Include them if you want others to edit and rebuild it."],
+    ["<code>assets/</code>", "If the mod uses <a href='/docs/models/'>custom models</a>, <a href='/docs/wasm/'>Wasm scripts</a> or <a href='/docs/visuals/#icons'>icons</a>"],
+    ["<code>mod.py</code>, <code>.rhai</code> files, Rust source", "Optional. Include them if you want others to edit and rebuild it."],
 ])}
 
 <h2 id="install">Installing someone else's mod</h2>
@@ -773,8 +2522,8 @@ rebuild, and send the new folder. Players replace the old folder and press Reloa
 installs as a separate mod.</p>
 
 <h2 id="coop">Playing it together</h2>
-<p>To play a data mod with friends, the host doesn't need to send files at all: a private co-op room shares its mods
-with everyone who joins. Scripts and custom art can't be shared that way yet. See <a href="/docs/coop/">Co-op</a>.</p>
+<p>To play a mod with friends, the host doesn't need to send files by hand: a private co-op room shares its mods,
+scripts and art with everyone who joins. See <a href="/docs/coop/">Co-op</a>.</p>
 
 {note("Never include files extracted from BTD6 (textures, models, sounds or data from your install), and never include DLLs. Mods are original work plus edits to the player's own copy of the game.", "warn")}
 """)
@@ -785,36 +2534,54 @@ page("cheat-sheet", "Reference", "Cheat sheet",
      "Every SDK call, script hook and command on one page.",
      f"""
 <h2 id="mod">Mod</h2>
-{table(["Call", "Does"], [
-    ["<code>Mod(id, name, version=\"1.0.0\", description=\"\")</code>", "Starts the mod. IDs are lowercase letters, digits, <code>.</code>, <code>_</code> and <code>-</code>."],
+{versioned(["Call", "Does"], [
+    ["<code>Mod(id, name, version=\"1.0.0\", description=\"\", api_version=1)</code>", "Starts the mod. IDs are lowercase letters, digits, <code>.</code>, <code>_</code> and <code>-</code>."],
     ["<code>mod.tower(name, base=\"DartMonkey\", **stats)</code>", "Clones a tower; returns a tower handle"],
     ["<code>mod.existing_tower(id)</code>", "A handle on a game tower, without cloning it"],
     ["<code>mod.bloon(name, base=\"Red\", **fields)</code>", "Clones a bloon"],
     ["<code>mod.mode(name, base=\"Medium\", **fields)</code>", "Adds a custom mode"],
     ["<code>mod.all_modes(**fields)</code>", "Changes every mode"],
     ["<code>mod.projectile(name, base_tower=, base_tier=, **fields)</code>", "A projectile template to give towers"],
-    ["<code>mod.script(name, source | file=, tick_interval=60)</code>", "Embeds an event script"],
+    ["<code>mod.script(name, source | file=, tick_interval=60, present=None)</code>", "Embeds an event script; <code>present=</code> (API 2) is its <a href='/docs/presentation/'>presentation module</a>"],
+    ["@wasm <code>mod.wasm_script(name, file=, tick_interval=60, present=None)</code>", "Adds a <a href='/docs/wasm/'>Wasm script</a>; <code>present=</code> is its <a href='/docs/presentation/'>presentation module</a> (<code>.wasm</code>, or <code>.rhai</code> source)"],
+    ["<code>mod.status(id, on=, duration=, …)</code>, <code>mod.icon_file(rel)</code>", "<a href='/docs/statuses/'>Statuses</a> and icons"],
+    ["<code>mod.spawn_template(name, from_, **overrides)</code>", "A <a href='/docs/projectiles/'>projectile template</a> scripts spawn"],
+    ["<code>mod.input(claim_keys=, claim_mouse=, mouse_move=False)</code>", "<a href='/docs/input/#claims'>Claims keys and buttons</a>"],
+    ["<code>mod.shader_hook(target, fragment, about=None)</code>", "A <a href='/docs/shaders/'>GLSL fragment hook</a>"],
+    ["<code>mod.shader_data(name, width, height=1, filter=None)</code>, <code>mod.shader_uniform(name)</code>", "A <a href='/docs/shaders/#data'>data texture</a> and a vec4 uniform the presentation module writes"],
+    ["<code>mod.text({key: text})</code>", "Adds or overrides text keys"],
+    ["<code>mod.asset_png(rel)</code>", "Reference to a PNG under <code>assets/</code> (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>)"],
     ["<code>mod.menu(page, path, text=, visible=)</code>", "Changes a menu node's text or visibility"],
+    ["<code>mod.map(id, name, difficulty, model, data)</code>", "Registers a playable map (<a href='/docs/content/#map'>docs</a>)"],
     ["<code>mod.set</code> / <code>insert</code> / <code>remove</code> / <code>copy</code>", "Raw edits by JSON Pointer path"],
-])}
+], ('mod.status', 'wasm_script', 'spawn_template', 'mod.input', 'shader_'))}
 
 <h2 id="tower">Tower handle</h2>
-{table(["Call", "Does"], [
+{versioned(["Call", "Does"], [
     ["<code>.stats(**fields)</code>", "Sets tower fields such as <code>cost</code> or <code>range</code>"],
     ["<code>.weapon(tier=\"000\", attack=0, weapon=0, **fields)</code>", "Sets weapon fields such as <code>rate</code>"],
     ["<code>.projectile(template=None, tier=\"000\", **fields)</code>", "Sets projectile fields such as <code>damage</code>, <code>pierce</code>"],
     ["<code>.upgrade(path, tier, cost=, stats=, weapon=, projectile=, model=)</code>", "Edits an upgrade (paths 0–2, tiers 1–5)"],
     ["<code>.shop(before= | after= | index=, visible=, category=)</code>", "Moves, hides or recategorises it in the shop"],
     ["<code>.model(asset, tiers=None)</code>", "Uses a baked custom model"],
-])}
+    ["<code>.ability(tiers=, name=, cooldown=30.0, custom_tag=None, icon=None, upgrade=None, between_rounds=False, ready=False)</code>", "Adds an ability entry to each tier key in <code>tiers</code> (<code>['040', '050']</code>)"],
+], ())}
 
 <h2 id="hooks">Script hooks</h2>
-<p><code>on_new_game</code>, <code>on_round_start</code>, <code>on_round_end</code>, <code>on_tower_placed</code>,
-<code>on_tower_sold</code>, <code>on_towers_changed</code>, <code>on_pop</code>, <code>on_tick</code>,
-<code>on_query</code>. Details in <a href="/docs/scripts/#hooks">Event scripts</a>.</p>
+<p data-doc-lang="rhai">In Rhai a hook is a function that takes <code>ctx</code>: <code>fn on_hit(ctx) {{ … }}</code>.</p>
+<p data-doc-lang="wasm">In Rust a hook is an exported function with no arguments: <code>#[unsafe(no_mangle)] pub extern "C" fn on_hit() {{ … }}</code>.
+Read the match with <code>ctx::…</code> and <code>num</code>, and decide with <code>decide::…</code>
+(<a href="/docs/wasm/#read">the full list</a>).</p>
+{table(["Hooks", "API"], [
+    ["<code>on_new_game</code>, <code>on_round_start</code>, <code>on_round_end</code>, <code>on_tower_placed</code>, <code>on_tower_sold</code>, <code>on_towers_changed</code>, <code>on_pop</code>, <code>on_tick</code>, <code>on_query</code> (<a href='/docs/scripts/#hooks'>details</a>)", "1"],
+    ["<code>before_damage</code>, <code>before_fire</code>, <code>before_place</code>, <code>before_sell</code>, <code>before_upgrade</code> (<a href='/docs/entities/#intercept'>details</a>)", "1"],
+    ["<code>on_hit</code>, <code>before_leak</code>, <code>on_bloon_spawn</code>, <code>on_bloon_layer</code>, <code>on_bloon_gone</code>, <code>on_projectile_spawn</code>, <code>on_projectile_end</code>, <code>on_timer</code>, <code>on_status_tick</code>, <code>on_status_end</code> (<a href='/docs/events/'>details</a>)", "2"],
+    ["<code>on_key</code>, <code>on_mouse</code> (<a href='/docs/input/'>details</a>)", "2"],
+])}
 
 <h2 id="commands">Script commands</h2>
-{table(["Command", "Does"], [
+<p data-doc-lang="wasm">Send each with its builder: <code>cmd::popup(title, body).player(1).send()</code>.</p>
+{versioned(["Command", "Does"], [
     ["<code>cash</code>", "Adds cash (negative subtracts)"],
     ["<code>lives</code>", "Sets lives"],
     ["<code>spawn</code>", "Sends bloons"],
@@ -825,11 +2592,35 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>inspect</code>", "Asks for live <a href='/docs/entities/'>entity</a> data"],
     ["<code>entity_patch</code> / <code>damage_bloon</code>", "Edits a live tower, bloon or projectile"],
     ["<code>listen</code>", "Turns a behaviour interceptor on or off"],
+    ["<code>hero_xp</code> / <code>upgrade_tower</code>", "Gives a hero xp; buys a tower's next upgrade (<a href='/docs/heroes/#commands'>details</a>)"],
+], ())}
+
+[[api2]]
+<h2 id="calls">Script calls</h2>
+{table(["Rhai calls", "Rust calls", "For", "API"], [
+    ["<code>get</code>, <code>set</code>, <code>damage</code>, <code>query</code>", "<code>entity::get</code>, <code>set</code>, <code>damage</code>, <code>Query</code>", "<a href='/docs/entity-api/'>Entities</a>", "2"],
+    ["<code>data</code>, <code>set_data</code>, <code>timer</code>", "<code>entity::data</code>, <code>set_data</code>, <code>timer</code>", "<a href='/docs/entity-api/#data'>Data and timers</a>", "2"],
+    ["<code>bloon_ref</code>, <code>tower_ref</code>, <code>projectile_ref</code>, <code>ref_id</code>, <code>ref_kind</code>", "<code>entity::bloon</code>, <code>tower</code>, <code>projectile</code>, <code>id</code>, <code>kind</code>, <code>event_ref</code>", "References", "2"],
+    ["<code>apply</code>, <code>remove</code>, <code>status</code>", "<code>status::apply</code>, <code>remove</code>, <code>stacks</code>, <code>time_left</code>, <code>source</code>", "<a href='/docs/statuses/'>Statuses</a>", "2"],
+    ["<code>spawn_projectile</code>", "<code>projectile::spawn</code>, <code>spawn_for</code>", "<a href='/docs/projectiles/'>Projectiles</a>", "2"],
+    ["<code>show</code>, <code>hide</code>, <code>float_text</code>", "<code>visual::Look::new()…show</code>, <code>hide</code>, <code>float_text</code>", "<a href='/docs/visuals/'>Visuals</a>", "2"],
+], cols=("rhai", "wasm"))}
+[[/]]
+
+<h2 id="more">Camera, input, presentation and shaders</h2>
+{table(["Call", "Does", "Page"], [
+    ["<code>#{op: &quot;camera&quot;, eye: [x, height, y], yaw:, pitch:, fov:, blend_ticks:, player:, mode:}</code>, <code>#{op: &quot;camera_reset&quot;}</code>; Rust: <code>Camera::new(eye)….send()</code>, <code>camera::reset</code>, <code>camera::pointer_lock(on, player)</code>", "A world camera from a sim script, in lockstep", "<a href='/docs/camera/'>Camera</a>"],
+    ["<code>on_key</code>, <code>on_mouse</code>, <code>mod.input(claim_keys=, claim_mouse=, mouse_move=)</code>", "Keys and mouse, stamped with the player", "<a href='/docs/input/'>Keys &amp; mouse</a>"],
+    ["<code>on_frame(dt)</code>, <code>mod.wasm_script(..., present=)</code>; Rust <code>frame::…</code>, Rhai <code>frame(field)</code>, <code>overlay_text</code>, <code>camera</code>, <code>pointer_lock</code>; <code>frame::send</code> and the sim's <code>on_message</code>", "The per-machine presentation module and its messages to the sim", "<a href='/docs/presentation/'>Presentation layer</a>"],
+    ["<code>rtd6_fragment(vec4 stock)</code>; Rust <code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code>; Rhai <code>shader_texel</code>, <code>shader_texels</code>, <code>shader_uniform</code>", "GLSL hooks, and filling their data from the presentation module", "<a href='/docs/shaders/'>Shaders</a>"],
 ])}
+<p>All of these need API 2; the presentation module and shader data need a Wasm script.</p>
 
 <h2 id="build">Build and reload</h2>
 {code('''python tools/modsdk.py build mods/<id>/mod.py
 # then in the client: Mods -> Reload Mods -> switch it on -> new game''', "shell")}
+{code('''# a Rust script first, in its crate
+cargo build --release --target wasm32-unknown-unknown''', "shell", "wasm")}
 """)
 
 page("examples", "Reference", "Examples & downloads",
@@ -854,8 +2645,32 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
 <p>An original animated robot tower with a custom projectile.</p>
 {code("python tools/mod_model.py template mods/throwbot", "shell")}
 
+<h2 id="api2">Rust and API 2 examples</h2>
+<p>These are in the repository. They need the <a href="/docs/wasm/#needs">Rust setup</a>.</p>
+{table(["Example", "Shows", "API"], [
+    [f"<a href='{GH}/tree/main/tools/mod_examples/wasm-shield'>wasm-shield</a>", "A first Rust script: absorb hits, pay each round", "1"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/ricochet'>ricochet</a>", "Projectiles turn to another bloon after a hit: queries, data, setting velocity", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/leak-insurance'>leak-insurance</a>", "Pops bank points that leaks spend; leaks are capped and pay out; a presentation module shows the points (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/leak-insurance-rhai'>leak-insurance-rhai</a>: Rhai sim and presentation)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/stacking-poison'>stacking-poison</a>", "A bloon status with ticks, a slow, an icon and a bar", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/war-drums'>war-drums</a>", "A tower aura made of a tower status", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/trap-bloons'>trap-bloons</a>", "New bloons that leave road spikes or explode when popped: projectile templates", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/sprite-tint'>sprite-tint</a>", "A shader-only mod: bloons and effects drawn warmer, darker towards the map's edges", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/world-look'>world-look</a>", "Shaders on the map, models, particles and the world view", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", "Poisoned bloons glow: a sim module poisons, a presentation module writes the shader's data texture, uniform and slots (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/status-glow-rhai'>status-glow-rhai</a>: Rhai sim and presentation, up to 24 glowing bloons)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/orbit-camera'>orbit-camera</a>", "Press C: an orbit around the map, then a mouse look with the pointer locked; each co-op player has their own view", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/spike-drop'>spike-drop</a>", "Press B over the map to drop road spikes: claimed keys, mouse moves and a projectile template", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A two-player versus on its own map, Twin Lanes: a lane each, waves, income, sending bloons and lives (with a Rhai twin)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/predict-walk'>predict-walk</a>", "A presentation module predicts a walk every frame and sends it to the sim module as messages (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/predict-walk-rhai'>predict-walk-rhai</a>: Rhai sim and presentation)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns the blocks, the presentation module the eye, the players' bodies, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
+])}
+<p>To build one, from the repository folder (shown for ricochet):</p>
+{code("""cargo build --release --target wasm32-unknown-unknown \\
+    --manifest-path tools/mod_examples/ricochet/Cargo.toml
+python tools/modsdk.py build tools/mod_examples/ricochet/mod.py \\
+    --out mods/ricochet/mod.json""", "shell")}
+
 <h2 id="sdk">SDK</h2>
-<p>The SDK ships with the client at <code>tools/modsdk.py</code>. If your copy predates event scripts, use the
+<p>The Python SDK ships with the client at <code>tools/modsdk.py</code>. If your copy lacks a helper described here, use the
 <a href="/mods/modsdk.py" download>updated SDK</a>.</p>
 <p>After building any example: Mods → Reload Mods → enable it → start a new local match.</p>
 """)
@@ -864,27 +2679,47 @@ page("limits", "Reference", "Limits & roadmap",
      "Every limit in one place, and what isn't implemented yet.",
      f"""
 <h2 id="limits">Limits</h2>
-{table(["What", "Limit"], [
-    ["Manifest size", "64 KiB"],
-    ["Operations per mod", "256"],
+{versioned(["What", "Limit"], [
+    ["A mod in all: manifest plus resources (art, models, sounds, Wasm modules, icon, gallery)", "under 10 MiB (10,485,760 bytes)"],
+    ["Manifest size (inside that)", "4 MiB"],
+    ["Content edits per mod", "100,000"],
     ["Installed mod folders", "256"],
     ["Mod ID", "1–64 characters"],
     ["Script source", "32 KiB"],
-    ["Operations per callback / per tick", "30,000 / 100,000"],
-    ["Commands per callback", "32"],
+    ["@rhai Rhai operations per callback / per tick", "30,000 / 100,000"],
+    ["Commands per callback", "512"],
+    ["@wasm <a href='/docs/wasm/#limits'>Wasm</a> module / memory", "1 MiB / 4 MiB"],
+    ["@wasm Wasm fuel per call / per script per step", "1,000,000 / 20,000,000 (+2,000,000 reserve for ticks and timers)"],
+    ["API 2 data / timers per entity per mod", "512 bytes / 8"],
+    ["API 2 query results / queued changes per step", "256 / 4096"],
+    ["Statuses per mod / per entity per mod", "32 / 16 (up to 1000 stacks)"],
+    ["Status icons", "32 per mod; 256 × 256 px, 256 KiB each"],
     ["Persistent script state", "64 KiB"],
+    ["API 2 input events per player per send (co-op: at most 10 sends a second)", "16 key + 16 button events (more are dropped and counted), 1 move, 1 wheel"],
+    ["API 2 claimed keys per mod", "16"],
     ["UI widgets / nodes / depth / bindings", "64 / 128 / 12 / 32"],
     ["Entity query page", "128 items; 8 per step; 64 pending"],
     ["Model", "60,000 vertices; 600 frames per clip; 128 MiB poses"],
     ["Mod icon", "512 × 512 px, 1 MiB"],
-    ["Co-op room", "16 mods, 24 KiB of manifests; 128 art files, 32 MiB"],
-])}
+    ["API 2 projectile templates per mod", "64"],
+    ["API 2 spawned projectiles, all mods together", "64 spawns a step; 512 alive at once (more are refused)"],
+    ["API 2 camera eye", "Within 1000 of the map's centre, -100 to 2000 high; pitch -89 to 89; co-op slots 0 to 3"],
+    ["API 2 shader hooks / data / uniforms", "16 KiB each and 64 KiB in all / 4 textures, each side 1–1024, 4096 texels in all / 8"],
+    ["API 2 presentation module file / memory", "Wasm 1 MiB / 8 MiB; Rhai source 32 KiB"],
+    ["API 2 presentation work a frame", "Wasm 200,000 fuel (1,000,000 to load); Rhai 5,000 operations"],
+    ["API 2 presentation screen text / floating text", "64 a frame, 128 bytes each, size 4–200 / 48 characters"],
+    ["API 2 presentation camera calls a frame", "16"],
+    ["API 2 presentation messages to the sim / inbox from the sim", "256 bytes each, 16 a batch / 64 unread, the oldest dropped"],
+    ["API 2 presentation shader writes", "64 KiB of texels a frame"],
+    ["Co-op room", "16 mods, 24 KiB of manifests in all (separate from the manifest limit above); 128 files, 32 MiB of art across all its mods, each mod still under 10 MiB in all"],
+], ('API 2', 'Statuses per', 'Status icons', '@wasm'))}
+<p>The <a href="/docs/presentation/#limits">Presentation layer</a> page explains its numbers.</p>
 
 <h2 id="not-yet">Not implemented yet</h2>
 <ul>
-  <li>Fourth (and further) upgrade paths</li>
+  <li>Fourth (and further) upgrade paths, tiers above 5, and hero levels past a hero's last (no edit creates new tier states; crosspath combinations only copy existing ones)</li>
   <li>Arbitrary new frontend screens (in-match overlays and menu edits work)</li>
-  <li>Custom map registration and import</li>
+  <li>A map importer or editor. The <a href="/docs/content/#map"><code>map</code> operation</a> registers a playable map from a hand-written definition and a baked model (the SDK has no helper for it), but it has not been verified end to end</li>
   <li>Arbitrary new native behaviour types and unrestricted engine writes</li>
   <li>New profile counters</li>
 </ul>
@@ -902,12 +2737,15 @@ page("units", "Reference", "Units & coordinates",
 {table(["Quantity", "Unit"], [
     ["Simulation time", "60 steps per simulated second; <code>tick_interval</code> and <code>ctx.tick</code> count steps"],
     ["Weapon <code>rate</code>", "Seconds between shots"],
+    ["@api2 API 2 <code>timer</code>", "Simulation steps"],
+    ["Status <code>duration</code>, <code>tick</code>; look <code>seconds</code>", "Seconds"],
     ["Projectile <code>velocity</code>", "World units per step"],
     ["Projectile <code>remaining</code>", "Seconds"],
     ["<code>direction</code> (<code>before_fire</code>)", "Radians"],
     ["Entity <code>position</code>", "Native world coordinates"],
     ["<code>ctx.round</code>", "Completed rounds"],
-    ["Upgrade paths / tiers", "Paths 0–2, tiers 1–5 (<code>tower.upgrade</code>); tier strings like <code>&quot;100&quot;</code> in helpers"],
+    ["Upgrade paths / tiers", "Paths 0–2, tiers 1–5 (<code>tower.upgrade</code>); tier strings like <code>&quot;100&quot;</code> in helpers. A hero: path 0, tier = level (1–20)"],
+    ["Ability <code>cooldown</code>", "Seconds (the <code>ability</code> helper reports seconds too)"],
     ["Spawn <code>spacing</code>", "Seconds between bloons"],
     ["UI rects", "3840 × 2160 reference canvas, Y up"],
     ["Models", "Game units; the starter robot is about 14 units tall"],
@@ -935,7 +2773,7 @@ page("troubleshooting", "Reference", "Troubleshooting",
 <ul>
   <li>Its folder must be inside <code>mods/</code> next to the game, with a <code>mod.json</code> (build it with the SDK first).</li>
   <li>Press <strong>Reload Mods</strong> after adding or rebuilding.</li>
-  <li>Check the manifest rules: lowercase ID, required fields, 64 KiB and 256 operations at most.</li>
+  <li>Check the manifest rules: lowercase ID, required fields, 4 MiB and 100,000 content edits at most.</li>
 </ul>
 
 <h2 id="no-button">There's no Mods button</h2>
@@ -962,8 +2800,24 @@ page("troubleshooting", "Reference", "Troubleshooting",
 command batch, returns a bad interceptor decision, or listens for a callback that doesn't exist. Its widgets are removed
 too. Fix it, rebuild, reload and start a new match.</p>
 
+<h2 id="api2">API 2 or Wasm problems</h2>
+<ul>
+  <li><strong>"This function needs api_version 2", or a new hook never runs:</strong> pass <code>api_version=2</code> to <code>Mod</code> and rebuild.</li>
+  <li><strong>A Rhai script stops at the first event:</strong> event callbacks must end with a list such as <code>[]</code>. Only <code>on_hit</code>, <code>before_leak</code> (nothing, or a map) and the <code>before_*</code> interceptors differ.</li>
+  <li><strong><code>on_hit</code> switches the script off:</strong> it must return nothing, so end it with <code>()</code>.</li>
+  <li><strong>A Wasm mod doesn't load:</strong> the folder must be named after the mod ID, the module at most 1 MiB and 4 MiB of memory, and it can only import what the Rust SDK provides.</li>
+  <li><strong>A mod with icons doesn't load:</strong> check every listed PNG exists and is within the size limits.</li>
+  <li><strong>"A mod is at most 10 MiB in all":</strong> the manifest plus its <code>assets/</code> files, icon and gallery must total less than 10 MiB (10,485,760 bytes). Build output such as <code>target/</code> isn't counted, but leave it out of the zip.</li>
+</ul>
+
+<h2 id="presentation">A presentation module doesn't work</h2>
+<ul>
+  <li><strong>"Mod script &lt;id&gt;: presentation module not loaded: …" in the client log:</strong> the module was refused when the match loaded, and the rest of the message says why. Causes: the file is over 1 MiB (Rhai source: 32 KiB); it imports something outside the <code>rtd6_present</code> list (the message names the import: sim calls are not allowed in it); it lacks <code>on_frame</code> or the <code>rtd6_present</code> block (build it with the Rust SDK); a start function used over 1,000,000 fuel; or Rhai source has no <code>on_frame(dt)</code> or isn't UTF-8. Fix it, rebuild and reload.</li>
+  <li><strong>"Presentation frame budget exceeded":</strong> a Rhai presentation module ran over 5,000 operations in one frame. A Wasm one that runs out of its 200,000 fuel, or traps, is stopped the same way. The log says "Mod script &lt;id&gt; presentation module disabled" with the error; only that module stops for the match (its camera ends), and the game goes on. Do less a frame: read with one <code>query_rows</code> instead of many <code>entity_get</code>s, or let the sim module <code>publish</code> what it needs.</li>
+</ul>
+
 <h2 id="coop">A co-op room rejects my mod</h2>
-<p>A room takes up to 16 mods with 24 KiB of manifests, and up to 128 art files totalling 32 MiB. A mod with custom
+<p>A room takes up to 16 mods with 24 KiB of manifests, and up to 128 art files totalling 32 MiB across all its mods; each mod is also under 10 MiB in all. A mod with custom
 art must sit in a folder named after its ID, and every <code>mod:</code> model it uses must be in that folder's
 <code>assets/</code>.</p>
 
@@ -978,10 +2832,11 @@ page("faq", "Reference", "Modder FAQ",
 <p>No. RustTD6 is a separate engine with its own mod format; BTD6 MelonLoader mods don't run in it.</p>
 
 <h2 id="python">Does Python run while I play?</h2>
-<p>No. Python only builds your manifest. During play the client runs native data and, optionally, sandboxed Rhai scripts.</p>
+<p>No. Python only builds your manifest. During play the client runs native data and, optionally, sandboxed Rhai or WebAssembly scripts.</p>
 
 <h2 id="language">Do I have to use Python?</h2>
-<p>No. Any tool that writes a valid <code>mod.json</code> works.</p>
+<p>No. Any tool that writes a valid <code>mod.json</code> works. Scripts are written in Rhai, or in
+<a href="/docs/wasm/">Rust compiled to WebAssembly</a>.</p>
 
 <h2 id="restart">Do I need to restart the game after changing a mod?</h2>
 <p>No. Rebuild, press Reload Mods, and start a new match.</p>
@@ -1024,17 +2879,60 @@ def sidebar(cur):
         for p in PAGES:
             if p["group"] == g:
                 active = ' aria-current="page"' if p is cur else ""
-                out.append(f'<li><a href="{href(p)}"{active}>{p["title"]}</a></li>')
+                out.append(f'<li{variant(p["slug"])}><a href="{href(p)}"{active}>{p["title"]}</a></li>')
         out.append("</ul>")
     return "".join(out)
 
 
 def toc(body):
-    heads = re.findall(r'<h2 id="([^"]+)">(.*?)</h2>', body)
+    heads = re.findall(r'<h2 id="([^"]+)"[^>]*>(.*?)</h2>', body)
     if len(heads) < 2:
         return ""
     items = "".join(f'<li><a href="#{i}">{re.sub("<[^>]+>", "", t)}</a></li>' for i, t in heads)
     return f'<aside class="toc"><p>On this page</p><ul>{items}</ul></aside>'
+
+
+# Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
+# and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
+PAGE_LANG = {"wasm": "wasm"}
+PAGE_API = {"presentation": "2", "entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2", "versus": "2"}
+# Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
+ALT_LANG = {"wasm": "/docs/scripts/"}
+
+OPTS = """<form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form>"""
+
+
+def variant(slug):
+    """The attributes that make a docs page, or its link, part of one variant only."""
+    a = ""
+    if slug in PAGE_LANG:
+        a += f' data-doc-lang="{PAGE_LANG[slug]}"'
+    if slug in PAGE_API:
+        a += f' data-doc-api="{PAGE_API[slug]}"'
+    return a
+
+
+def page_attrs(slug):
+    a = variant(slug).replace("data-doc-", "data-page-")
+    if slug in ALT_LANG:
+        a += f' data-alt="{ALT_LANG[slug]}"'
+    return a
+
+
+def cards(body):
+    """Cards and links on the start page follow the page they point to."""
+    return re.sub(r'(<a class="card")( href="/docs/([a-z0-9-]*/?)")', lambda m: m.group(1) + variant(m.group(3).strip("/")) + m.group(2), body)
+
+
+INIT_JS = '''<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
+(function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
+for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
+var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+if(v.lang=="wasm")v.api="2";/* Rust + Wasm needs API 2 */
+d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>'''
 
 
 def render(i, p):
@@ -1069,6 +2967,7 @@ def render(i, p):
 <link rel="apple-touch-icon" href="/logo.png">
 <link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/docs/docs.css">
+{INIT_JS}
 </head>
 <body>
 <header class="bar"><div class="bar-inner">
@@ -1086,12 +2985,13 @@ def render(i, p):
   </details>
 </div></header>
 <div class="layout">
-  <nav class="side" aria-label="Documentation">{nav}</nav>
-  <main class="content">
+  <nav class="side" aria-label="Documentation">{OPTS}{nav}</nav>
+  <main class="content"{page_attrs(p["slug"])}>
+    {OPTS.replace('class="doc-opts"', 'class="doc-opts doc-opts-top"')}
     <p class="crumb">{p["group"]}</p>
     <h1>{p["title"]}</h1>
     <p class="summary">{p["summary"]}</p>
-    {p["body"]}
+    {cards(p["body"])}
     {pager}
   </main>
   {toc(p["body"])}
@@ -1107,6 +3007,7 @@ def render(i, p):
   <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
 </footer>
 <script src="/docs/nav.js" defer></script>
+<script src="/docs/docs-opts.js" defer></script>
 </body>
 </html>
 """
@@ -1118,6 +3019,16 @@ def main():
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "index.html"), "w", encoding="utf-8", newline="\n") as f:
             f.write(render(i, p))
+    # The sitemap lists the home page and every docs page; the mod format reference download is mods/README.md.
+    pub = os.path.dirname(OUT)
+    urls = ["https://rusttd6.com/"] + [f"https://rusttd6.com/docs/{p['slug']}/" if p["slug"] else "https://rusttd6.com/docs/" for p in PAGES]
+    with open(os.path.join(pub, "sitemap.xml"), "w", encoding="utf-8", newline="\n") as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                + "".join(f"  <url><loc>{u}</loc></url>\n" for u in urls) + "</urlset>\n")
+    os.makedirs(os.path.join(pub, "mods"), exist_ok=True)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "README.md"), encoding="utf-8", newline="") as src, \
+            open(os.path.join(pub, "mods", "reference.md"), "w", encoding="utf-8", newline="") as dst:
+        dst.write(src.read())
     print(f"wrote {len(PAGES)} pages to {OUT}")
 
 

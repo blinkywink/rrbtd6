@@ -11,12 +11,14 @@ pub mod rules;
 #[path="mod_tiers.rs"]
 pub mod tiers;
 
-pub const API_VERSION:u32=1;
+/// The newest mod API; every one from 1 loads.
+pub const API_VERSION:u32=2;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
 const MAX_MODS:usize=256;
 /// A mod's own settings (besides starting cash and lives): at most this many.
 pub const MAX_CUSTOM_SETTINGS:usize=16;
+use rrbtd6_coop::mods::{MAX_MOD_BYTES,MOD_TOO_BIG};
 
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +46,17 @@ pub struct Manifest {
     #[serde(default)] pub utility:BTreeMap<String,bool>,
     /// Whether `content` refers to the mod's settings (`{"$setting": ...}`), worked out by `parse`.
     #[serde(skip)] uses_settings:bool,
+    /// Mod API 2: engine-tracked statuses (`mod_status`), api_version 2 only.
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub statuses:Vec<crate::mod_status::Decl>,
+    /// Mod API 2: PNGs under assets/ that statuses and scripts may draw (`mod_visual`).
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub icons:Vec<String>,
+    /// Mod API 2: projectile templates scripts may spawn (`mod_spawn`), api_version 2 only.
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub projectiles:Vec<crate::mod_spawn::Template>,
+    /// Mod API 2: GLSL hooks for the game world's shaders (`mod_shaders`), api_version 2 only.
+    /// Presentation only: never hashed, never seen by the simulation.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub shaders:Option<crate::mod_shaders::Shaders>,
+    /// Mod API 2: key and mouse claims, and whether `on_mouse` gets moves (`mod_input`), api_version 2 only.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub input:Option<crate::mod_input::Decl>,
 }
 /// The utility switches a mod may offer: (key, label, what it does).
 pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
@@ -258,7 +271,7 @@ impl Manifest {
     pub fn parse(bytes:&[u8])->Result<Self,String>{
         if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
         let m:Self=serde_json::from_slice(bytes).map_err(|e|format!("Invalid manifest: {e}"))?;
-        if m.api_version!=API_VERSION{return Err(format!("Requires mod API {}; this client supports {API_VERSION}",m.api_version));}
+        if !(1..=API_VERSION).contains(&m.api_version){return Err(format!("Requires mod API {}; this client supports 1-{API_VERSION}",m.api_version));}
         if m.id.is_empty()||m.id.len()>64||!m.id.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b"._-".contains(&b))
             ||!m.id.as_bytes()[0].is_ascii_alphanumeric(){return Err("ID must be 1-64 lowercase letters, digits, dots, hyphens or underscores; start with a letter or digit".into());}
         for (key,value,max) in [("Name",m.name.as_str(),80),("Version",m.version.as_str(),32),("Description",m.description.as_str(),1024)]{
@@ -337,6 +350,11 @@ impl Manifest {
                 for edit in &filled.content{edit.validate().map_err(|e|format!("Content with each setting at its {which} value: {e}"))?;}
             }
         }
+        crate::mod_status::validate(&m.statuses,m.api_version)?;
+        crate::mod_visual::validate(&m.icons,&m.statuses,m.api_version)?;
+        crate::mod_spawn::validate(&m.projectiles,m.api_version)?;
+        crate::mod_shaders::validate(m.shaders.as_ref(),m.api_version)?;
+        crate::mod_input::validate(m.input.as_ref(),m.api_version)?;
         Ok(m)
     }
 }
@@ -360,8 +378,12 @@ impl Catalog {
         let mut entries:Vec<_>=folders.into_iter().take(MAX_MODS).map(|folder|{
             let path=folder.join("mod.json");
             let manifest=std::fs::metadata(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|m|{
+                let m_len=m.len();
                 if m.len()>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
                 std::fs::read(&path).map_err(|e|format!("Cannot read mod.json: {}",e.kind())).and_then(|b|Manifest::parse(&b))
+                    .and_then(|m|crate::mod_visual::check_files(&folder,&m.id,&m.icons).map(|_|m))
+                    .and_then(|m|crate::mod_shaders::check_files(&folder,&m.id,m.shaders.as_ref()).map(|_|m))
+                    .and_then(|m|if mod_bytes(&folder,&m,m_len)>=MAX_MOD_BYTES{Err(MOD_TOO_BIG.into())}else{Ok(m)})
             });
             Entry{folder:folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),manifest}
         }).collect();
@@ -398,17 +420,29 @@ pub fn local_models(root:&Path,json:&str,local:bool,needs_json:bool)->Result<Opt
     let ids=enabled(root);if ids.is_empty(){return Ok(None);}
     let catalog=Catalog::scan(&directory(root));
     if ids.iter().any(|id|!catalog.entries.iter().any(|e|e.manifest.as_ref().is_ok_and(|m|m.id==*id))){return Err("An enabled mod is missing or invalid".into());}
-    let mut mods:Vec<_>=catalog.entries.iter().filter_map(|e|e.manifest.as_ref().ok()).filter(|m|ids.contains(&m.id)).collect();
-    // (The Mod Manager's list order: mods at the top are applied first, as 58.0's says; the rest by id.)
-    let order:Vec<String>=std::fs::read(directory(root).join(".mod_order.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let rank=|id:&str|order.iter().position(|k|k==id).unwrap_or(usize::MAX);
-    mods.sort_by(|a,b|rank(&a.id).cmp(&rank(&b.id)).then(a.id.cmp(&b.id)));
+    let mods=load_order(root,&catalog,&ids);
     if mods.iter().all(|m|m.content.is_empty()){return Ok(None);}
     // Each mod's own settings, as the player set them in the Mods screen.
     let overrides=overrides(root);
     let filled:Vec<Option<Manifest>>=mods.iter().map(|m|m.uses_settings().then(||m.with_settings(&m.resolved(&overrides)?.values)).transpose()).collect::<Result<_,_>>()?;
     let mods:Vec<&Manifest>=mods.iter().zip(&filled).map(|(m,f)|f.as_ref().unwrap_or(m)).collect();
     prebuilt::load(root,json,&mods,needs_json).map(Some)
+}
+/// The enabled mods in the order they apply.
+fn load_order<'a>(root:&Path,catalog:&'a Catalog,ids:&HashSet<String>)->Vec<&'a Manifest>{
+    let mut mods:Vec<_>=catalog.entries.iter().filter_map(|e|e.manifest.as_ref().ok()).filter(|m|ids.contains(&m.id)).collect();
+    // (The Mod Manager's list order: mods at the top are applied first, as 58.0's says; the rest by id.)
+    let order:Vec<String>=std::fs::read(directory(root).join(".mod_order.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let rank=|id:&str|order.iter().position(|k|k==id).unwrap_or(usize::MAX);
+    mods.sort_by(|a,b|rank(&a.id).cmp(&rank(&b.id)).then(a.id.cmp(&b.id)));
+    mods
+}
+/// The enabled local mods' shader hooks, in load order (`mod_shaders`). Read beside the game data,
+/// not through `game_json`, so a shader-only mod leaves the game data exactly as it was.
+pub fn shader_decls(root:&Path)->Vec<crate::mod_shaders::Decl>{
+    let ids=enabled(root);if ids.is_empty(){return Vec::new();}
+    let catalog=Catalog::scan(&directory(root));
+    load_order(root,&catalog,&ids).into_iter().filter_map(|m|m.shaders.as_ref().map(|s|crate::mod_shaders::Decl::of(&m.id,&m.name,s))).collect()
 }
 
 pub fn custom_mode_buttons(root:&Path,node:&mut crate::uitree::Node)->Vec<String>{
@@ -449,6 +483,21 @@ pub fn menu_edits(root:&Path,page:&str,node:&mut crate::uitree::Node){
 
 pub fn room_packages(root:&Path,ids:&[String])->Result<Vec<rrbtd6_coop::ModPackage>,String>{
     room_packages_with_assets(root,ids).map(|(packages,_)|packages)
+}
+/// What a mod folder ships, in bytes: mod.json plus every file under assets/ (art, models, sounds, Wasm
+/// modules) and the icon and gallery pictures the manifest names. Not counted: anything else in the folder
+/// (sources, build output), which the loader never reads. A mod must stay under MAX_MOD_BYTES.
+pub fn mod_bytes(folder:&Path,m:&Manifest,manifest_len:u64)->u64{
+    fn tree(dir:&Path,depth:u32)->u64{
+        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e|{
+            let Ok(t)=e.file_type() else{return 0};
+            if t.is_file(){e.metadata().map_or(0,|m|m.len())}else if t.is_dir()&&depth<8{tree(&e.path(),depth+1)}else{0}
+        }).sum()
+    }
+    let named:std::collections::BTreeSet<&str>=m.icon.as_deref().into_iter().chain(std::iter::once("icon.png")).chain(m.gallery.iter().map(String::as_str))
+        .filter(|p|art_path_ok(p)&&!p.starts_with("assets/")).collect();
+    let pictures:u64=named.iter().filter_map(|p|std::fs::symlink_metadata(folder.join(p)).ok()).filter(|m|m.is_file()).map(|m|m.len()).sum();
+    manifest_len+tree(&folder.join("assets"),0)+pictures
 }
 /// A mod's art (assets/<asset>/<file>), listed by hash for the room and kept for sending.
 fn mod_art(folder:&Path)->Result<(Vec<rrbtd6_coop::AssetFile>,rrbtd6_coop::AssetStore),String>{
@@ -535,7 +584,23 @@ pub fn room_json(json:&str,packages:&[rrbtd6_coop::ModPackage])->Result<Option<S
         serde_json::Value::Object(o)=>o.values().for_each(|v|custom_art(v,out)),_=>{},
     }}
     let sent=|key:&str|crate::mod_assets::segments(key).is_some_and(|(owner,asset)|packages.iter().any(|p|p.id==owner&&p.assets.iter().any(|f|f.path==format!("assets/{asset}/meta.json"))));
+    for (manifest,package) in manifests.iter().zip(packages){
+        if let Some(icon)=manifest.icons.iter().find(|i|!package.assets.iter().any(|f|f.path==format!("assets/{i}"))){
+            return Err(format!("{}: assets/{icon} isn't in the room's mod files",manifest.name));
+        }
+        if let Some((_,file))=manifest.shaders.iter().flat_map(|s|s.files()).find(|f|!package.assets.iter().any(|a|a.path==format!("assets/{}",f.1))){
+            return Err(format!("{}: assets/{file} isn't in the room's mod files",manifest.name));
+        }
+    }
     for manifest in &manifests {for edit in &manifest.content {
+        if let content::Edit::Script{module,present,..}=edit{
+            if !present.is_none()&&manifest.api_version<2{return Err(format!("{}: a presentation module needs api_version 2",manifest.name));}
+            for module in [module,&present.module]{
+                if !module.is_empty()&&!packages.iter().any(|p|p.id==manifest.id&&p.assets.iter().any(|f|f.path==*module)){
+                    return Err(format!("{}: {module} isn't in the room's mod files",manifest.name));
+                }
+            }
+        }
         // Event scripts run inside the simulation on every player (no wall clock: rhai no_time;
         // widget buttons go through Action::ModEvent).
         if !matches!(edit,content::Edit::Menu{..}){
@@ -708,9 +773,11 @@ mod tests{
     }
     #[test]
     fn rejects_unknown_api_fields_invalid_ids_and_rules(){
+        let mut two=manifest("practice");two["api_version"]=json!(2);
+        assert_eq!(Manifest::parse(&serde_json::to_vec(&two).unwrap()).unwrap().api_version,2);
         for key in ["api","id","negative","fractional","too_large","unknown"]{
             let mut m=manifest("practice");
-            match key{"api"=>m["api_version"]=json!(2),"id"=>m["id"]=json!("../escape"),"negative"=>m["on_new_sandbox"]["starting_cash"]=json!(-1),
+            match key{"api"=>m["api_version"]=json!(3),"id"=>m["id"]=json!("../escape"),"negative"=>m["on_new_sandbox"]["starting_cash"]=json!(-1),
                 "fractional"=>m["on_new_sandbox"]["starting_lives"]=json!(1.5),"too_large"=>m["on_new_sandbox"]["starting_cash"]=json!(1e13),_=>m["on_tick"]=json!({})}
             assert!(Manifest::parse(&serde_json::to_vec(&m).unwrap()).is_err(),"{key}");
         }
@@ -770,6 +837,46 @@ mod tests{
         }
         assert_eq!(m.settings.starting_cash.as_ref().unwrap().adjust(0.0,-1.0),0.0);
         assert_eq!(m.settings.starting_lives.as_ref().unwrap().adjust(1000.0,1.0),1000.0);
+    }
+    #[test]
+    fn a_mod_folder_is_under_10_mib_in_all(){
+        let dir=std::env::temp_dir().join(format!("rusttd6-size-test-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&dir);
+        let folder=dir.join("big");std::fs::create_dir_all(folder.join("assets/scripts")).unwrap();std::fs::create_dir_all(folder.join("target")).unwrap();
+        let manifest=serde_json::to_vec(&manifest("big")).unwrap();
+        std::fs::write(folder.join("mod.json"),&manifest).unwrap();
+        // Build output the loader never reads isn't counted.
+        std::fs::write(folder.join("target/junk.bin"),vec![0u8;(MAX_MOD_BYTES as usize)*2]).unwrap();
+        // Just under: the manifest and the resources together are MAX_MOD_BYTES - 1.
+        let room=MAX_MOD_BYTES as usize-1-manifest.len();
+        std::fs::write(folder.join("assets/scripts/a.wasm"),vec![0u8;room]).unwrap();
+        assert!(Catalog::scan(&dir).entries[0].manifest.is_ok());
+        // One more byte reaches the limit, which is refused.
+        std::fs::write(folder.join("assets/scripts/a.wasm"),vec![0u8;room+1]).unwrap();
+        assert_eq!(Catalog::scan(&dir).entries[0].manifest.as_ref().unwrap_err(),MOD_TOO_BIG);
+        let _=std::fs::remove_dir_all(&dir);
+    }
+    /// SPIKE presentation layer: a room mod's presentation module travels with it (its file is in
+    /// the package's assets beside the sim module), and a room that lacks it is refused.
+    #[test]
+    fn room_packages_carry_the_presentation_module(){
+        let out=std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),"/../tools/mod_examples/predict-walk/out"));
+        if !out.join("assets/scripts/walk.present.wasm").is_file(){eprintln!("SKIPPED: predict-walk not packaged (modsdk.py build)");return;}
+        let dir=std::env::temp_dir().join(format!("rusttd6-present-room-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&dir);
+        let folder=dir.join("mods/predict-walk/assets/scripts");std::fs::create_dir_all(&folder).unwrap();
+        std::fs::copy(out.join("mod.json"),dir.join("mods/predict-walk/mod.json")).unwrap();
+        for f in ["walk.wasm","walk.present.wasm"]{std::fs::copy(out.join("assets/scripts").join(f),folder.join(f)).unwrap();}
+        let root=dir.join("local_extracted");std::fs::create_dir_all(&root).unwrap();
+        // (Room validation reads the base game data.)
+        let game=std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted/game"));
+        if !game.join("game.json").is_file(){eprintln!("SKIPPED: no locally extracted game data");let _=std::fs::remove_dir_all(&dir);return;}
+        #[cfg(unix)] std::os::unix::fs::symlink(game,root.join("game")).unwrap();
+        #[cfg(not(unix))] {eprintln!("SKIPPED: needs a symlink");let _=std::fs::remove_dir_all(&dir);return;}
+        let (packages,_)=room_packages_with_assets(&root,&["predict-walk".into()]).unwrap();
+        let paths:Vec<&str>=packages[0].assets.iter().map(|f|f.path.as_str()).collect();
+        assert!(paths.contains(&"assets/scripts/walk.wasm")&&paths.contains(&"assets/scripts/walk.present.wasm"),"{paths:?}");
+        let _=std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn duplicate_ids_are_all_rejected(){
