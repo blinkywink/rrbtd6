@@ -153,9 +153,44 @@ tower, and a hero ignores writes. Since a combination still needs a state, outsi
 make the rule stricter.</p>
 <div class="callout warn"><strong>Limit</strong><p>Three paths and five tiers stay the limit: the engine stores exactly [u8; 3] tiers. A hero can't get levels past its last either.</p></div>
 
+<h2 id="upgrade-rules">Upgrade rules for every tower</h2>
+<p><code>crosspath</code> above changes one tower of your own. The <code>upgrade_rules</code> operation changes which upgrade
+combinations <em>every</em> non-hero tower may buy while the mod is enabled:</p>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;upgrade_rules&quot;, &quot;max_paths&quot;: 3, &quot;max_above&quot;: 3, &quot;max_total&quot;: 15,
+ &quot;towers&quot;: {&quot;BeastHandler&quot;: {&quot;max_paths&quot;: 2}}}</code></pre>
+<div class="table"><table><thead><tr><th>Field</th><th>Meaning</th><th>BTD6</th><th>Range</th></tr></thead><tbody><tr><td><code>max_paths</code></td><td>Paths with at least one upgrade</td><td>2</td><td>1–3</td></tr><tr><td><code>above_tier</code></td><td>The tier a path must pass to count as above</td><td>2</td><td>0–5</td></tr><tr><td><code>max_above</code></td><td>Paths past <code>above_tier</code></td><td>1</td><td>0–3</td></tr><tr><td><code>max_total</code></td><td>Upgrades across all paths</td><td>no limit</td><td>1–15</td></tr></tbody></table></div>
+<ul>
+  <li><code>power_pro</code> sets the same fields for Powers Pro towers, and <code>towers</code> for named towers. A tower's own
+  limits win, then <code>power_pro</code>, then the top-level fields; a field left out keeps the level below it.</li>
+  <li>Heroes keep their own levels.</li>
+  <li>Only one enabled mod may set upgrade rules; a second is reported as a conflict.</li>
+  <li>A rule only allows an upgrade the game has a state for, so a mod that opens more combinations also needs
+  <code>generate_tiers</code> (below) or its own tiers.</li>
+</ul>
+
+<h2 id="generate-tiers">Generated crosspath states</h2>
+<p>The <code>generate_tiers</code> operation builds the upgrade states the game doesn't have, such as 5-5-3, by merging the
+states it does have:</p>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;generate_tiers&quot;, &quot;max_total&quot;: 15,
+ &quot;path_priority&quot;: {&quot;BombShooter&quot;: [2, 1, 0], &quot;default&quot;: [0, 2, 1]}}</code></pre>
+<ul>
+  <li>It fills in every missing three-digit state of each tower in <code>towers</code> (default: every non-hero tower with
+  three paths), up to <code>max_total</code> upgrades in all (default 15).</li>
+  <li>Each new state is merged from the two existing states it sits between, the same way as the Ultimate Crosspathing mod
+  for BTD6: the path ranked first in <code>path_priority</code> keeps its own state, and the other's numbers are added on top.</li>
+  <li><code>merge</code> tunes how fields combine and <code>fixes</code> changes the new states afterwards; both are optional. The
+  <a href="https://github.com/blinkywink/rrbtd6/blob/main/mods/README.md#upgrade-rules-and-crosspaths">format reference</a> lists every field.</li>
+  <li>A generated state reuses an existing state's model; it gets no new art. States the game can't read after merging are
+  left out, so the rules simply don't offer them. Upgrade prices and paragons are unchanged.</li>
+</ul>
+<p><a href="https://github.com/blinkywink/rrbtd6/tree/main/mods/ultimate-crosspathing">Ultimate Crosspathing</a> in the repository is the full example: every
+path can reach tier 5 at once (up to 5-5-5), with a Max Tiers <a href="/docs/manifest/#settings">setting</a>. To install it,
+copy that folder into your Mods folder (Mods → Open Mods Folder), press Reload Mods and switch it on.</p>
+<div class="callout note"><strong>Note</strong><p>Neither operation has a Python SDK helper yet: add them to the manifest's content list as JSON.</p></div>
+
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/upgrades/"><span>Previous</span>Upgrades</a><a class="next" href="/docs/bloons-rounds-modes/"><span>Next</span>Bloons, rounds & modes</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#levels">Levels and the xp curve</a></li><li><a href="#abilities">Abilities</a></li><li><a href="#read">Reading a hero</a></li><li><a href="#commands">Commands</a></li><li><a href="#crosspaths">Crosspath rules</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#levels">Levels and the xp curve</a></li><li><a href="#abilities">Abilities</a></li><li><a href="#read">Reading a hero</a></li><li><a href="#commands">Commands</a></li><li><a href="#crosspaths">Crosspath rules</a></li><li><a href="#upgrade-rules">Upgrade rules for every tower</a></li><li><a href="#generate-tiers">Generated crosspath states</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

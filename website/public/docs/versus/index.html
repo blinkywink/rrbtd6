@@ -198,15 +198,37 @@ pub extern &quot;C&quot; fn before_leak() {
 }
 #[unsafe(no_mangle)]
 pub extern &quot;C&quot; fn on_round_end() { cmd::cash(200.0).send(); }</code></pre>
-<p>A whole versus mod is <code>tools/mod_examples/versus-lanes</code> (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>;
-play it on its own map, Twin Lanes, in a private co-op room): the mod's own waves down both lanes every 20 seconds, income every 6,
-a send panel for each player, 100 lives each, towers only on your side and shooting only at your lane. Twin Lanes is a
-<a href="/docs/content/#map"><code>map</code> operation</a> too: <code>map/make_map.py</code> writes its geometry (two mirrored tracks,
-a neutral unplaceable strip between them) and its baked ground model from a script.</p>
+<h2 id="versus-lanes">A whole mod: Versus Lanes</h2>
+<p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/versus-lanes">versus-lanes</a> is a finished two-player match built from
+everything on this page (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>, the same rules in both). Each player defends one
+lane and attacks the other, on the mod's own map, Twin Lanes. Round buttons are off: the mod runs the match itself.</p>
+<ul>
+  <li><strong>Lives.</strong> 100 each, the mod's own (<code>before_leak</code> cancels the shared ones). The first player to run out
+  loses; if both run out in the same second, the one with more lives left wins. A player who leaves hands the other the win.</li>
+  <li><strong>Waves.</strong> Every 20 seconds the same wave goes down both lanes. There are 16 set waves, one of them camo and one
+  regrow, then Ceramic and MOAB waves that keep growing and turn fortified.</li>
+  <li><strong>Income.</strong> Every 6 seconds each player is paid their income, which starts at $60.</li>
+  <li><strong>Sends.</strong> A button sends bloons down the other lane for a price and raises the sender's income for the rest of
+  the match. The other player's panel says what is coming.</li>
+  <li><strong>No-leak bonus.</strong> A wave stopped without losing a life pays $20 plus $10 per wave gone, at most $300, when the
+  next wave starts.</li>
+  <li><strong>Buying lives.</strong> Ten lives for $400, then $600, $800 and so on.</li>
+  <li><strong>Sides.</strong> A tower can only go on its owner's side (<code>before_place</code>) and only fires at its owner's lane
+  (<code>before_fire</code> with <code>skip</code>).</li>
+  <li><strong>The panel.</strong> Each player has their own: lives for both players, income, bloons sent and lives leaked, the next
+  wave and its countdown, the send buttons, and a line for what just happened. It stays up with the result when the match ends.</li>
+</ul>
+<div class="table"><table><thead><tr><th>Send</th><th>Price</th><th>Income</th><th>Unlocks</th></tr></thead><tbody><tr><td>8 Red</td><td>$25</td><td>+$1</td><td>from the start</td></tr><tr><td>6 Blue</td><td>$40</td><td>+$2</td><td>from the start</td></tr><tr><td>6 Green</td><td>$60</td><td>+$3</td><td>after wave 1</td></tr><tr><td>6 Yellow</td><td>$100</td><td>+$5</td><td>after wave 2</td></tr><tr><td>6 Pink</td><td>$150</td><td>+$7</td><td>after wave 3</td></tr><tr><td>6 Camo Green</td><td>$130</td><td>+$4</td><td>after wave 4</td></tr><tr><td>4 Lead</td><td>$220</td><td>+$8</td><td>after wave 5</td></tr><tr><td>8 Regrow Yellow</td><td>$240</td><td>+$7</td><td>after wave 6</td></tr><tr><td>5 Rainbow</td><td>$450</td><td>+$12</td><td>after wave 7</td></tr><tr><td>4 Ceramic</td><td>$900</td><td>+$15</td><td>after wave 9</td></tr><tr><td>1 MOAB</td><td>$1500</td><td>none</td><td>after wave 11</td></tr><tr><td>1 Fortified MOAB</td><td>$2800</td><td>none</td><td>after wave 14</td></tr></tbody></table></div>
+<p>To play it, build the example, enable Versus Lanes on the Mods screen, open a private co-op room, pick
+<strong>Twin Lanes</strong> in the map list (under Beginner) and start with a second player. The example's
+<a href="https://github.com/blinkywink/rrbtd6/blob/main/tools/mod_examples/versus-lanes/README.md">README</a> has the build and install steps.</p>
+<p>Twin Lanes is a <a href="/docs/content/#map"><code>map</code> operation</a> too: <code>map/make_map.py</code> writes its geometry (two
+mirrored tracks, a neutral unplaceable strip between them) and its baked ground model from a script.</p>
+<div class="callout note"><strong>Note</strong><p>The prices and waves are first guesses and the match is checked by automated tests only: nobody has played a full match with them yet.</p></div>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/input/"><span>Previous</span>Keys & mouse</a><a class="next" href="/docs/camera/"><span>Next</span>Camera</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#who">Who did it</a></li><li><a href="#players">Players and leaving</a></li><li><a href="#cash">Cash per player</a></li><li><a href="#spawn">Sending bloons down a lane</a></li><li><a href="#lanes">Lanes: before_fire</a></li><li><a href="#hold">Holding back abilities and rounds</a></li><li><a href="#own">Each player's own panel, popup and pick</a></li><li><a href="#end">Ending the match</a></li><li><a href="#example">Example: two lanes</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#who">Who did it</a></li><li><a href="#players">Players and leaving</a></li><li><a href="#cash">Cash per player</a></li><li><a href="#spawn">Sending bloons down a lane</a></li><li><a href="#lanes">Lanes: before_fire</a></li><li><a href="#hold">Holding back abilities and rounds</a></li><li><a href="#own">Each player's own panel, popup and pick</a></li><li><a href="#end">Ending the match</a></li><li><a href="#example">Example: two lanes</a></li><li><a href="#versus-lanes">A whole mod: Versus Lanes</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

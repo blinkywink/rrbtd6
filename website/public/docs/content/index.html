@@ -108,6 +108,13 @@ scripted ability that calls <code>on_ability</code>. See <a href="/docs/heroes/#
 <p>Sets a tower's crosspath rule (the game's is 2 paths, 1 of them above tier 2) and fills in the states the rule newly allows.
 See <a href="/docs/heroes/#crosspaths">Heroes &amp; crosspaths</a>.</p>
 
+<h2 id="upgrade-rules"><code>upgrade_rules</code> and <code>generate_tiers</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;upgrade_rules&quot;, &quot;max_paths&quot;: 3, &quot;max_above&quot;: 3}
+{&quot;op&quot;: &quot;generate_tiers&quot;}</code></pre>
+<p><code>upgrade_rules</code> changes which upgrade combinations every non-hero tower may buy, and <code>generate_tiers</code>
+builds the states those combinations need by merging existing ones. See
+<a href="/docs/heroes/#upgrade-rules">Heroes &amp; crosspaths</a>.</p>
+
 <h2 id="copy"><code>copy</code></h2>
 <p><code>{"op": "copy", "from": &lt;pointer&gt;, "path": &lt;pointer&gt;}</code> copies an existing native definition to another
 existing path. The SDK's <a href="/docs/python-sdk/#templates">projectile templates</a> use it, so you rarely write it by hand.</p>
@@ -168,7 +175,7 @@ Play it by enabling the mod and opening a private co-op room on <em>Twin Lanes</
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/manifest/"><span>Previous</span>The manifest</a><a class="next" href="/docs/python-sdk/"><span>Next</span>Python SDK</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#tower">tower</a></li><li><a href="#bloon">bloon</a></li><li><a href="#mode">mode and all_modes</a></li><li><a href="#set">set</a></li><li><a href="#upgrade-patch">upgrade_patch</a></li><li><a href="#ability">ability</a></li><li><a href="#crosspath">crosspath</a></li><li><a href="#copy">copy</a></li><li><a href="#arrays">insert and remove</a></li><li><a href="#menu">menu</a></li><li><a href="#text">text</a></li><li><a href="#round-set">round_set</a></li><li><a href="#map">map</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#tower">tower</a></li><li><a href="#bloon">bloon</a></li><li><a href="#mode">mode and all_modes</a></li><li><a href="#set">set</a></li><li><a href="#upgrade-patch">upgrade_patch</a></li><li><a href="#ability">ability</a></li><li><a href="#crosspath">crosspath</a></li><li><a href="#upgrade-rules">upgrade_rules and generate_tiers</a></li><li><a href="#copy">copy</a></li><li><a href="#arrays">insert and remove</a></li><li><a href="#menu">menu</a></li><li><a href="#text">text</a></li><li><a href="#round-set">round_set</a></li><li><a href="#map">map</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

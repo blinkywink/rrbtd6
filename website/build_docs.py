@@ -534,6 +534,11 @@ python tools/modsdk.py build tools/mod_examples/wasm-shield/mod.py \\
 <p>Point <code>--out</code> at your game's <code>mods/</code> folder if the repository is somewhere else. The SDK copies
 the module into the mod's <code>assets/scripts/</code> and records its SHA-256 in the manifest. A mod with a module
 <strong>must be in a folder named after its ID</strong>. Then reload, enable and start a new match as usual.</p>
+<p>To build the repository's examples in one go, run <code>sh tools/mod_examples/build_all.sh [example ...]</code>, or in a
+Windows shell <code>powershell -ExecutionPolicy Bypass -File tools\\mod_examples\\build_all.ps1 [example ...]</code>.</p>
+<p>A script that fails is off for the rest of the match, and a toast says which one and why: "ran out of fuel", or for a
+Rust panic its message and place. The SDK keeps the panic message for the game (feature <code>panic-message</code>, on by
+default, about 2 KiB in a module that can panic; <code>default-features = false</code> leaves it out).</p>
 
 <h2 id="read">Reading and answering</h2>
 {table(["Rust", "What it does"], [
@@ -705,7 +710,7 @@ page("manifest", "Content API", "The manifest",
     ["<code>icons</code>", "no", "API 2 only: <a href='/docs/visuals/#icons'>icon PNGs</a> under <code>assets/</code>, at most 32"],
     ["<code>projectiles</code>", "no", "API 2 only: <a href='/docs/projectiles/'>projectile templates</a> scripts spawn, at most 64"],
     ["<code>input</code>", "no", "API 2 only: <a href='/docs/input/#claims'>keys and buttons</a> the mod claims, and whether it gets mouse moves"],
-    ["<code>on_new_sandbox</code>, <code>settings</code>", "no", "Optional Sandbox starting values (<a href='#sandbox'>below</a>)"],
+    ["<code>on_new_sandbox</code>, <code>settings</code>", "no", "Optional Sandbox starting values (<a href='#sandbox'>below</a>); <code>settings</code> also holds the mod's <a href='#settings'>own settings</a>"],
 ], ('statuses', 'icons', 'projectiles', 'input', 'shaders'))}
 <p>Text metadata can't contain control characters. Duplicate IDs are invalid.</p>
 
@@ -727,6 +732,17 @@ and reports its error in the client log.</p>
 {code('''"on_new_sandbox": { "starting_cash": 100000 },
 "settings": { "starting_cash": { "min": 0, "max": 1000000, "step": 10000 } }''', "json")}
 <p>Values are whole numbers (cash 0–1e12, lives 1–1e9); two enabled mods setting the same value conflict.</p>
+
+<h2 id="settings">Optional: settings of your own</h2>
+<p>A mod can offer number settings of its own on the Mods screen and use them in its content. Each has a name (1–32 of
+<code>a-z</code>, <code>0-9</code> and <code>_</code>, starting with a letter), a <code>label</code> and a <code>default</code>.
+Content refers to one with <code>{{"$setting": "name"}}</code> wherever a number goes in <code>set</code> and <code>patch</code>
+values and in the numbers of <a href="/docs/heroes/#upgrade-rules"><code>upgrade_rules</code></a> and
+<a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>:</p>
+{code('''"settings": { "max_tiers": { "min": 7, "max": 15, "step": 1, "default": 15, "label": "Max Tiers" } },
+"content": [ { "op": "upgrade_rules", "max_paths": 3, "max_total": { "$setting": "max_tiers" } } ]''', "json")}
+<p>A mod may have up to 16 settings of its own. The content is checked at each setting's default, lowest and highest value
+when the mod loads, so a range the content can't take is reported then. A co-op room's host sends its own values to the room.</p>
 
 <p><a href="{GH}/blob/main/mods/mod.schema.json">JSON schema</a> · <a href="{GH}/blob/main/mods/README.md">Format reference on GitHub</a></p>
 """)
@@ -793,6 +809,13 @@ scripted ability that calls <code>on_ability</code>. See <a href="/docs/heroes/#
  "states": {"550": "500"}}''', "json")}
 <p>Sets a tower's crosspath rule (the game's is 2 paths, 1 of them above tier 2) and fills in the states the rule newly allows.
 See <a href="/docs/heroes/#crosspaths">Heroes &amp; crosspaths</a>.</p>
+
+<h2 id="upgrade-rules"><code>upgrade_rules</code> and <code>generate_tiers</code></h2>
+{code('''{"op": "upgrade_rules", "max_paths": 3, "max_above": 3}
+{"op": "generate_tiers"}''', "json")}
+<p><code>upgrade_rules</code> changes which upgrade combinations every non-hero tower may buy, and <code>generate_tiers</code>
+builds the states those combinations need by merging existing ones. See
+<a href="/docs/heroes/#upgrade-rules">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="copy"><code>copy</code></h2>
 <p><code>{{"op": "copy", "from": &lt;pointer&gt;, "path": &lt;pointer&gt;}}</code> copies an existing native definition to another
@@ -1036,6 +1059,46 @@ dart.crosspath(high=2, states={"550": "500"})        # the same, but 5-5-0 copie
 tower, and a hero ignores writes. Since a combination still needs a state, outside a <code>crosspath</code> edit's tower they can only
 make the rule stricter.</p>
 {note("Three paths and five tiers stay the limit: the engine stores exactly [u8; 3] tiers. A hero can't get levels past its last either.", "warn")}
+
+<h2 id="upgrade-rules">Upgrade rules for every tower</h2>
+<p><code>crosspath</code> above changes one tower of your own. The <code>upgrade_rules</code> operation changes which upgrade
+combinations <em>every</em> non-hero tower may buy while the mod is enabled:</p>
+{code('''{"op": "upgrade_rules", "max_paths": 3, "max_above": 3, "max_total": 15,
+ "towers": {"BeastHandler": {"max_paths": 2}}}''', "json")}
+{table(["Field", "Meaning", "BTD6", "Range"], [
+    ["<code>max_paths</code>", "Paths with at least one upgrade", "2", "1–3"],
+    ["<code>above_tier</code>", "The tier a path must pass to count as above", "2", "0–5"],
+    ["<code>max_above</code>", "Paths past <code>above_tier</code>", "1", "0–3"],
+    ["<code>max_total</code>", "Upgrades across all paths", "no limit", "1–15"],
+])}
+<ul>
+  <li><code>power_pro</code> sets the same fields for Powers Pro towers, and <code>towers</code> for named towers. A tower's own
+  limits win, then <code>power_pro</code>, then the top-level fields; a field left out keeps the level below it.</li>
+  <li>Heroes keep their own levels.</li>
+  <li>Only one enabled mod may set upgrade rules; a second is reported as a conflict.</li>
+  <li>A rule only allows an upgrade the game has a state for, so a mod that opens more combinations also needs
+  <code>generate_tiers</code> (below) or its own tiers.</li>
+</ul>
+
+<h2 id="generate-tiers">Generated crosspath states</h2>
+<p>The <code>generate_tiers</code> operation builds the upgrade states the game doesn't have, such as 5-5-3, by merging the
+states it does have:</p>
+{code('''{"op": "generate_tiers", "max_total": 15,
+ "path_priority": {"BombShooter": [2, 1, 0], "default": [0, 2, 1]}}''', "json")}
+<ul>
+  <li>It fills in every missing three-digit state of each tower in <code>towers</code> (default: every non-hero tower with
+  three paths), up to <code>max_total</code> upgrades in all (default 15).</li>
+  <li>Each new state is merged from the two existing states it sits between, the same way as the Ultimate Crosspathing mod
+  for BTD6: the path ranked first in <code>path_priority</code> keeps its own state, and the other's numbers are added on top.</li>
+  <li><code>merge</code> tunes how fields combine and <code>fixes</code> changes the new states afterwards; both are optional. The
+  <a href="{GH}/blob/main/mods/README.md#upgrade-rules-and-crosspaths">format reference</a> lists every field.</li>
+  <li>A generated state reuses an existing state's model; it gets no new art. States the game can't read after merging are
+  left out, so the rules simply don't offer them. Upgrade prices and paragons are unchanged.</li>
+</ul>
+<p><a href="{GH}/tree/main/mods/ultimate-crosspathing">Ultimate Crosspathing</a> in the repository is the full example: every
+path can reach tier 5 at once (up to 5-5-5), with a Max Tiers <a href="/docs/manifest/#settings">setting</a>. To install it,
+copy that folder into your Mods folder (Mods → Open Mods Folder), press Reload Mods and switch it on.</p>
+{note("Neither operation has a Python SDK helper yet: add them to the manifest's content list as JSON.")}
 """)
 
 page("bloons-rounds-modes", "Content API", "Bloons, rounds & modes",
@@ -2035,11 +2098,46 @@ seconds).</p>
 <h2 id="example">Example: two lanes</h2>
 {code(VERSUS_RHAI, "rhai")}
 {code(VERSUS_RS, "rust")}
-<p>A whole versus mod is <code>tools/mod_examples/versus-lanes</code> (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>;
-play it on its own map, Twin Lanes, in a private co-op room): the mod's own waves down both lanes every 20 seconds, income every 6,
-a send panel for each player, 100 lives each, towers only on your side and shooting only at your lane. Twin Lanes is a
-<a href="/docs/content/#map"><code>map</code> operation</a> too: <code>map/make_map.py</code> writes its geometry (two mirrored tracks,
-a neutral unplaceable strip between them) and its baked ground model from a script.</p>
+<h2 id="versus-lanes">A whole mod: Versus Lanes</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/versus-lanes">versus-lanes</a> is a finished two-player match built from
+everything on this page (Rhai <code>lanes.rhai</code>, Rust <code>src/lib.rs</code>, the same rules in both). Each player defends one
+lane and attacks the other, on the mod's own map, Twin Lanes. Round buttons are off: the mod runs the match itself.</p>
+<ul>
+  <li><strong>Lives.</strong> 100 each, the mod's own (<code>before_leak</code> cancels the shared ones). The first player to run out
+  loses; if both run out in the same second, the one with more lives left wins. A player who leaves hands the other the win.</li>
+  <li><strong>Waves.</strong> Every 20 seconds the same wave goes down both lanes. There are 16 set waves, one of them camo and one
+  regrow, then Ceramic and MOAB waves that keep growing and turn fortified.</li>
+  <li><strong>Income.</strong> Every 6 seconds each player is paid their income, which starts at $60.</li>
+  <li><strong>Sends.</strong> A button sends bloons down the other lane for a price and raises the sender's income for the rest of
+  the match. The other player's panel says what is coming.</li>
+  <li><strong>No-leak bonus.</strong> A wave stopped without losing a life pays $20 plus $10 per wave gone, at most $300, when the
+  next wave starts.</li>
+  <li><strong>Buying lives.</strong> Ten lives for $400, then $600, $800 and so on.</li>
+  <li><strong>Sides.</strong> A tower can only go on its owner's side (<code>before_place</code>) and only fires at its owner's lane
+  (<code>before_fire</code> with <code>skip</code>).</li>
+  <li><strong>The panel.</strong> Each player has their own: lives for both players, income, bloons sent and lives leaked, the next
+  wave and its countdown, the send buttons, and a line for what just happened. It stays up with the result when the match ends.</li>
+</ul>
+{table(["Send", "Price", "Income", "Unlocks"], [
+    ["8 Red", "$25", "+$1", "from the start"],
+    ["6 Blue", "$40", "+$2", "from the start"],
+    ["6 Green", "$60", "+$3", "after wave 1"],
+    ["6 Yellow", "$100", "+$5", "after wave 2"],
+    ["6 Pink", "$150", "+$7", "after wave 3"],
+    ["6 Camo Green", "$130", "+$4", "after wave 4"],
+    ["4 Lead", "$220", "+$8", "after wave 5"],
+    ["8 Regrow Yellow", "$240", "+$7", "after wave 6"],
+    ["5 Rainbow", "$450", "+$12", "after wave 7"],
+    ["4 Ceramic", "$900", "+$15", "after wave 9"],
+    ["1 MOAB", "$1500", "none", "after wave 11"],
+    ["1 Fortified MOAB", "$2800", "none", "after wave 14"],
+])}
+<p>To play it, build the example, enable Versus Lanes on the Mods screen, open a private co-op room, pick
+<strong>Twin Lanes</strong> in the map list (under Beginner) and start with a second player. The example's
+<a href="{GH}/blob/main/tools/mod_examples/versus-lanes/README.md">README</a> has the build and install steps.</p>
+<p>Twin Lanes is a <a href="/docs/content/#map"><code>map</code> operation</a> too: <code>map/make_map.py</code> writes its geometry (two
+mirrored tracks, a neutral unplaceable strip between them) and its baked ground model from a script.</p>
+{note("The prices and waves are first guesses and the match is checked by automated tests only: nobody has played a full match with them yet.")}
 """)
 
 page("camera", "Scripting", "Camera",
@@ -2645,6 +2743,12 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
 <p>An original animated robot tower with a custom projectile.</p>
 {code("python tools/mod_model.py template mods/throwbot", "shell")}
 
+<h2 id="ultimate-crosspathing">Ultimate Crosspathing</h2>
+<p>A manifest-only mod in the repository, <a href="{GH}/tree/main/mods/ultimate-crosspathing">mods/ultimate-crosspathing</a>:
+every path can reach tier 5 at once, up to 5-5-5, with a Max Tiers setting. It shows
+<a href="/docs/heroes/#upgrade-rules"><code>upgrade_rules</code></a>, <a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>
+and a mod's <a href="/docs/manifest/#settings">own settings</a>. Copy the folder into your Mods folder, press Reload Mods and switch it on.</p>
+
 <h2 id="api2">Rust and API 2 examples</h2>
 <p>These are in the repository. They need the <a href="/docs/wasm/#needs">Rust setup</a>.</p>
 {table(["Example", "Shows", "API"], [
@@ -2659,7 +2763,7 @@ and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/ent
     [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", "Poisoned bloons glow: a sim module poisons, a presentation module writes the shader's data texture, uniform and slots (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/status-glow-rhai'>status-glow-rhai</a>: Rhai sim and presentation, up to 24 glowing bloons)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/orbit-camera'>orbit-camera</a>", "Press C: an orbit around the map, then a mouse look with the pointer locked; each co-op player has their own view", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/spike-drop'>spike-drop</a>", "Press B over the map to drop road spikes: claimed keys, mouse moves and a projectile template", "2"],
-    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A two-player versus on its own map, Twin Lanes: a lane each, waves, income, sending bloons and lives (with a Rhai twin)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A whole two-player versus match on its own map, Twin Lanes: a lane each, 16 waves then endless ones, income, 12 sends that unlock, a no-leak bonus and lives to buy (with a Rhai twin; <a href='/docs/versus/#versus-lanes'>the rules</a>)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/predict-walk'>predict-walk</a>", "A presentation module predicts a walk every frame and sends it to the sim module as messages (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/predict-walk-rhai'>predict-walk-rhai</a>: Rhai sim and presentation)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns the blocks, the presentation module the eye, the players' bodies, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
 ])}
@@ -2686,6 +2790,9 @@ page("limits", "Reference", "Limits & roadmap",
     ["Installed mod folders", "256"],
     ["Mod ID", "1–64 characters"],
     ["Script source", "32 KiB"],
+    ["Scripts per mod", "16"],
+    ["A mod's own settings", "16"],
+    ["Mod tags per bloon / spawns waiting in the queue", "32 / 100,000"],
     ["@rhai Rhai operations per callback / per tick", "30,000 / 100,000"],
     ["Commands per callback", "512"],
     ["@wasm <a href='/docs/wasm/#limits'>Wasm</a> module / memory", "1 MiB / 4 MiB"],
@@ -2717,9 +2824,9 @@ page("limits", "Reference", "Limits & roadmap",
 
 <h2 id="not-yet">Not implemented yet</h2>
 <ul>
-  <li>Fourth (and further) upgrade paths, tiers above 5, and hero levels past a hero's last (no edit creates new tier states; crosspath combinations only copy existing ones)</li>
+  <li>Fourth (and further) upgrade paths, tiers above 5, and hero levels past a hero's last (new crosspath combinations copy or merge the game's existing states: <a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>)</li>
   <li>Arbitrary new frontend screens (in-match overlays and menu edits work)</li>
-  <li>A map importer or editor. The <a href="/docs/content/#map"><code>map</code> operation</a> registers a playable map from a hand-written definition and a baked model (the SDK has no helper for it), but it has not been verified end to end</li>
+  <li>A map importer or editor. The <a href="/docs/content/#map"><code>map</code> operation</a> registers a playable map from a hand-written definition and a baked model (<code>mod.map(...)</code> in the SDK), but it has not been verified end to end</li>
   <li>Arbitrary new native behaviour types and unrestricted engine writes</li>
   <li>New profile counters</li>
 </ul>
