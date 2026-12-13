@@ -1,0 +1,15 @@
+[package]
+name = "rtd6-mod"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+default = ["panic-message"]
+# Keeps a panic's message and file:line for the host to show (a few KiB of formatting code).
+panic-message = []
+
+[dependencies]
+
+[workspace]

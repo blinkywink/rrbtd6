@@ -785,12 +785,6 @@ pub fn tiers_of_name(name: &str) -> [i64; 3] {
 }
 
 
-/// Whether a mods/ folder is the import of a mod made in the editor: its source file.
-pub fn source_of_import(mod_folder: &Path) -> Option<PathBuf> {
-    let marker: Value = serde_json::from_slice(&std::fs::read(mod_folder.join(".btd6_official.json")).ok()?).ok()?;
-    let source = PathBuf::from(marker["source"].as_str()?);
-    is_created_source(&source).then_some(source)
-}
 pub fn is_created_source(source: &Path) -> bool {
     source.parent().and_then(Path::file_name).is_some_and(|n| n == CREATED)
 }

@@ -1,0 +1,5 @@
+[
+  {"id": "drums", "on": "tower", "duration": 1.0, "reapply": "refresh",
+   "modify": {"range": 1.25, "rate": 0.75, "damage": 2.0, "pierce": 2.0},
+   "visual": {"tint": "#ffc878", "bar": "time", "color": "#ff9f1c", "effect": "ring", "icon": "icons/drum.png"}}
+]

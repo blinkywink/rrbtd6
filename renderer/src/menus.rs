@@ -468,8 +468,6 @@ pub struct Menus {
     tower: usize,
     pick: Option<Pick>,
     upgrade_columns: usize,
-    /// UpgradeModel.xpCost by name (ui/runtime/upgrade_xp.json), for the default selection.
-    upgrade_xp: HashMap<String, f64>,
     /// UpgradeDetails beginShowPopup / popupTimer: the card under the pointer, since when, and
     /// whether its description bubble is showing.
     hover: Option<(Pick, f64, bool)>,
@@ -704,8 +702,6 @@ impl Menus {
             tower: 0,
             pick: None,
             upgrade_columns: 5,
-            upgrade_xp: std::fs::read_to_string(root.join("ui/runtime/upgrade_xp.json")).ok()
-                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             hover: None,
             upgrade_runtime,
             pick_since: (None, 0.0),
@@ -1042,7 +1038,9 @@ impl Hud {
                 if n.clicked(&format!("{VICTORY}/Container/Buttons/ReviewMapBtn")) {
                     state = ("VictoryOut", now, Some(MenuAction::ReviewMap));
                 }
-                if n.clicked(&format!("{VICTORY}/Container/Buttons/FreePlayBtn")) {
+                // (No freeplay after a mod's `end_match`.)
+                n.set_active(&format!("{VICTORY}/Container/Buttons/FreePlayBtn"), game.match_result.is_none());
+                if game.match_result.is_none() && n.clicked(&format!("{VICTORY}/Container/Buttons/FreePlayBtn")) {
                     state = ("VictoryOut", now, Some(MenuAction::Freeplay));
                 }
             }
@@ -1524,8 +1522,13 @@ impl Hud {
         // UpgradeAnimation's default state (Open: the tower info, portrait, paths and Paragon panel
         // slide in, the path lines fade in to 0.3) plays once as the screen opens and holds its last
         // frame; switching towers doesn't replay it. RRBTD6_UPGRADES_T: autotest time into it.
+        // The screenshot harness opens this menu only three frames before capture.
         let open_t = std::env::var("RRBTD6_UPGRADES_T").ok().and_then(|v| v.parse::<f32>().ok())
-            .unwrap_or((now - menus.upgrades_opened) as f32);
+            .unwrap_or_else(|| if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+                2.0
+            } else {
+                (now - menus.upgrades_opened) as f32
+            });
         // Closing: AnimationIndex 1's any-state transition to Closed (it slides everything out).
         match menus.upgrades_closing {
             Some(since) => crate::frontend::apply_animation(u, &menus.upgrade_runtime, "UpgradeAnimation", "Closed", Some((now - since) as f32)),

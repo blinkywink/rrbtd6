@@ -1,0 +1,40 @@
+{
+  "vertex_count": 36,
+  "parts": [
+    {
+      "name": "CustomModel",
+      "voff": 0,
+      "vcount": 36,
+      "ioff": 0,
+      "icount": 36,
+      "texture": "texture.png",
+      "tint": [
+        [
+          1,
+          1,
+          1,
+          1
+        ]
+      ],
+      "outline": 0
+    }
+  ],
+  "anims": [
+    {
+      "name": "CustomIdle",
+      "frames": 1,
+      "fps": 60,
+      "loop": true,
+      "offset": 0,
+      "duration": 0.016666666666666666
+    }
+  ],
+  "mod_socket": {
+    "muzzle": [
+      0,
+      8,
+      5
+    ],
+    "release": 0.15
+  }
+}

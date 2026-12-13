@@ -161,7 +161,8 @@ pub fn set_camera(cam: &Camera3D) {
     let view = Mat4::look_at_rh(cam.position, cam.target, cam.up) * flip;
     let pos = vec3(cam.position.x, cam.position.y, -cam.position.z);
     let half_h = cam.fovy / 2.0;
-    let ortho = [half_h * cam.aspect.unwrap_or(1.0), half_h, 0.0, 1.0];
+    // (unity_OrthoParams.w: 1 orthographic, 0 perspective: a mod camera's.)
+    let ortho = [half_h * cam.aspect.unwrap_or(1.0), half_h, 0.0, if matches!(cam.projection, Projection::Perspective) { 0.0 } else { 1.0 }];
     CAMERA.with(|c| c.set(CamGlobals { view, pos, ortho }));
 }
 

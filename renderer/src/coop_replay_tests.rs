@@ -46,7 +46,6 @@ fn two_replicas_replay_combat_upgrades_and_stable_tower_ids(){
             _=>None,
         };
         let actions=action.map(|(slot,action)|{sequence[slot]+=1;Input{slot:slot as u8,sequence:sequence[slot],action}}).into_iter().collect();
-        let host_dbg=format!("{:?}",actions);
         let host=Frame{number,actions};
         // Actual wire serialization, not a shared object passed to both replicas.
         let guest:Frame=serde_json::from_slice(&serde_json::to_vec(&host).unwrap()).unwrap();
@@ -169,7 +168,7 @@ fn a_long_three_player_match_never_diverges(){
             for (x,y) in ga.projectiles.iter().zip(&gb.projectiles){if x.uid!=y.uid||x.pos!=y.pos||x.pierce!=y.pierce{eprintln!("DIVERGE first diff a uid {} owner {} pid {} pos {:?} | b uid {} owner {} pid {} pos {:?}",x.uid,x.owner,x.spec.pid,x.pos,y.uid,y.owner,y.spec.pid,y.pos);break;}}
             let (oa,ob)=(observations(&ga),observations(&gb));
             if oa!=ob{for (k,(x,y)) in oa.as_array().unwrap().iter().zip(ob.as_array().unwrap()).enumerate(){if x!=y{eprintln!("DIVERGE obs field {k}: {}
-  vs {}",&x.to_string().chars().take(600).collect::<String>(),&y.to_string().chars().take(600).collect::<String>());}}}
+  vs {}",x.to_string().chars().take(600).collect::<String>(),y.to_string().chars().take(600).collect::<String>());}}}
         }
         assert_eq!(ra.digest(&ga),rb.digest(&gb),"replica divergence at frame {number} (round {})",ga.round);
         assert_eq!(observations(&ga),observations(&gb),"combat divergence at frame {number}");

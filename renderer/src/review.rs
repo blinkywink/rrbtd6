@@ -35,6 +35,7 @@ impl Review {
         }
     }
     /// Whether the end screen opens this frame: a game that just ended, or the return button.
+    #[cfg(test)]
     pub fn end_screen_due(&self, ended: bool, end_shown: bool) -> bool {
         ended && (!end_shown || self.return_pending)
     }

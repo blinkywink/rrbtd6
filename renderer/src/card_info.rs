@@ -348,7 +348,7 @@ mod tests {
                 eprintln!("{code} {label}: {:?} at {:?}", r, t.elapsed());
                 if r.is_err() { break; }
             }
-            eprintln!("{code}: {:?}", info(&dir.parent().unwrap().to_path_buf(), code, true));
+            eprintln!("{code}: {:?}", info(dir.parent().unwrap(), code, true));
         }
     }
 }

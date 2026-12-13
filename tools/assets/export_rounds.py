@@ -15,7 +15,6 @@ import bundle_index  # noqa: E402
 
 def main():
     game, out = sys.argv[1:3]
-    aa = os.path.join(game, "BloonsTD6_Data", "StreamingAssets", "aa", "StandaloneWindows64", "Full")
     env = UnityPy.load(bundle_index.game_data(game))
     os.makedirs(out, exist_ok=True)
     rounds, income, modes, mutator_data = {}, {}, {}, {}

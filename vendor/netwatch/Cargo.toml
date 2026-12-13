@@ -231,6 +231,8 @@ unused-async = "warn"
 
 [lints.rust]
 missing_debug_implementations = "warn"
+# RustTD6: upstream still calls noq_udp's deprecated `send`; quiet here, the code is upstream's.
+deprecated = "allow"
 
 [lints.rust.unexpected_cfgs]
 level = "warn"

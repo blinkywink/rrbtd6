@@ -27,6 +27,7 @@ impl Game{
     pub(crate) fn coop_ability(&mut self,t:usize,index:usize,point:Option<[f32;2]>,target:Option<usize>)->bool{
         let Some(ability)=self.tier(t).and_then(|tier|tier.abilities.get(index)).cloned()else{return false;};
         let name=ability.name.clone();
+        if self.mod_before_ability(Some(t),&name,point,target){return false;}
         if ability.overclock.is_some()||ability.tech_link.is_some()||ability.tech_unlink{
             let Some(other)=target.filter(|&i|i<self.towers.len())else{return false;};
             if point.is_some()||!self.ability_target_valid(&name,other){return false;}
@@ -49,9 +50,14 @@ impl Game{
         let (cash,debt,rate)=self.coop_wallets.as_ref().map_or((self.cash,self.debt,self.debt_rate),|w|(w.total(),w.debt(),0.0));
         self.coop_wallets.is_some().feed(h);if let Some(w)=&self.coop_wallets{feed!(h,w.players,w.balances,w.debts,w.repayment,w.actor,w.owners);}
         feed!(h,self.mode_name,cash,debt,rate,self.lives,self.round,self.round_active,self.round_frame,self.steps,
-            self.rng,self.freeplay_seed,self.next_id,self.next_uid,self.pending,self.sandbox_queue,self.popped,self.game_over,self.won,self.freeplay,
+            self.rng,self.freeplay_seed,self.next_id,self.next_uid,self.pending,self.sandbox_queue.iter().map(|q|(q.0,q.1)).collect::<Vec<_>>(),self.popped,self.game_over,self.won,self.freeplay,
             self.routs,self.danger,self.leaked,self.syphon,self.typed_made,self.bounds);
         feed!(h,self.tech_links,self.totem_rounds,self.power_expiries,self.shield_mods,self.shield_gain,self.interval_last,self.camo_farms,self.banker_loans,self.doomed_towers,self.knock_kills);
+        // (A mod's `before_fire` skips, `end_match` and `spawn` onto a track: only then, so other
+        // games hash as before.)
+        if !self.mod_skips.is_empty(){self.mod_skips.len().feed(h);for (t,l) in &self.mod_skips{feed!(h,t,l);}}
+        if let Some(m)=self.match_result{m.feed(h);}
+        if self.sandbox_queue.iter().any(|q|q.2!=ROTATE){self.sandbox_queue.iter().map(|q|q.2).collect::<Vec<u8>>().feed(h);}
         self.tracks.len().feed(h);for track in &self.tracks{feed!(h,track.pts,track.cum);}
         self.towers.len().feed(h);
         for t in &self.towers{
@@ -87,6 +93,34 @@ impl Game{
             feed!(h,p.uid,p.owner,p.pos,p.vel,p.frames_left,p.pierce,p.target,p.origin,p.wait,p.bounces,p.camo,p.fwd,p.path_d,p.on_track,p.clear_t,p.seek,p.moving,p.rounds_left,p.value,p.refresh_t,p.interval_t,
                 p.cash_base,p.spec.damage,p.spec.pierce,p.spec.radius,p.spec.immune,p.spec.speed,p.spec.lifespan,p.spec.pierce_cost);
             if p.hit.big.is_empty(){p.hit.small.feed(h);}else{let mut ids:Vec<_>=p.hit.big.iter().copied().collect();ids.sort_unstable();ids.feed(h);}
+        }
+        // Appended only with mods, so checksums without them are unchanged.
+        if self.mod_runtime.loaded()||self.bloons.iter().any(|b|b.mod_hold.is_some()||b.mod_tags.is_some()||b.mod_data.is_some())
+            ||self.towers.iter().any(|t|t.mod_data.is_some())||self.projectiles.iter().any(|p|p.mod_data.is_some()){
+            "mods".feed(h);
+            for b in &self.bloons{
+                b.mod_hold.feed(h);
+                let tags=b.mod_tags.as_deref().map_or(&[][..],|v|v);
+                tags.len().feed(h);for (tag,expires,inherit) in tags{feed!(h,tag,expires,inherit);}
+                crate::mod_refs::hash_slots(&b.mod_data,h);
+            }
+            for t in &self.towers{crate::mod_refs::hash_slots(&t.mod_data,h);}
+            for p in &self.projectiles{crate::mod_refs::hash_slots(&p.mod_data,h);}
+            self.mod_runtime.hash_state(h);
+            // (Stage C's events and sources, and the leak state `before_leak` can change: only
+            // with an api 2 script.)
+            if self.mod_runtime.has_v2(){
+                self.mod_events.hash(h);
+                self.projectiles.ends.len().feed(h);for &(u,r) in &self.projectiles.ends{feed!(h,u,r);}
+                feed!(h,self.shield.to_bits(),self.took_leak_damage);
+                // (`mod_spawn`'s caps.)
+                self.mod_runtime.spawn_live.len().feed(h);for &u in &self.mod_runtime.spawn_live{u.feed(h);}
+                feed!(h,self.mod_runtime.spawn_step.0,self.mod_runtime.spawn_step.1);
+                // (The players' mod-camera looks: input, once one has come.)
+                if let Some(looks)=&self.mod_runtime.looks{"looks".feed(h);for l in looks{feed!(h,l[0].to_bits(),l[1].to_bits());}}
+                for p in &self.projectiles{p.mod_src.feed(h);}
+                for b in &self.bloons{b.effects.len().feed(h);for e in &b.effects{e.src.feed(h);}}
+            }
         }
         *hasher.finalize().as_bytes()
     }

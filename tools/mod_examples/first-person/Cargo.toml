@@ -1,0 +1,13 @@
+# First Person (presentation layer): a sim module and a separate presentation module sharing the
+# rules both must agree on bit for bit (`shared`). Build both:
+#   cargo build --release --target wasm32-unknown-unknown
+# Native tests of the shared logic: cargo test -p first_person_shared
+[workspace]
+resolver = "3"
+members = ["shared", "sim", "present"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

@@ -51,7 +51,7 @@ mod storage_tests {
     fn custom_mp3_decodes() {
         let path=PathBuf::from(std::env::var("RRBTD6_MP3").expect("set RRBTD6_MP3 to an MP3 file"));
         let p=Prepared::read_custom(&path).expect("decodes");
-        assert!(p.samples.len()%2==0&&p.secs>0.5,"{} samples",p.samples.len());
+        assert!(p.samples.len().is_multiple_of(2)&&p.secs>0.5,"{} samples",p.samples.len());
         assert!(p.samples.iter().any(|s|s.abs()>0.01));
         eprintln!("{}: {:.2} s",path.display(),p.secs);
     }

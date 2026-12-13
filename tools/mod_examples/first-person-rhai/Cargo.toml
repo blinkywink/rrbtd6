@@ -1,0 +1,29 @@
+# The Rhai twin's sim module: the same Rust source as ../first-person/sim, built with its `twin` feature
+# (only the prop assets' mod id differs: a Rhai sim script cannot have a presentation module). Build:
+#   cargo build --release --target wasm32-unknown-unknown
+[package]
+name = "first_person_rhai_sim"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+path = "../first-person/sim/src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+rtd6-mod = { path = "../../modsdk-rs" }
+first_person_shared = { path = "../first-person/shared" }
+
+[features]
+default = ["twin"]
+twin = []
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

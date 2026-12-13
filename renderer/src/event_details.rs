@@ -76,7 +76,7 @@ impl Detail {
         // formatted, "Default" below 1, an infinity sign for lives past 999,999,998, and the
         // least cash / tiers row only when one is above 0, "No Score Set" for 99999999.)
         let community=self.key=="community";
-        let n0=|v:i64|{let s=v.abs().to_string();let mut o=String::new();for (i,c) in s.chars().enumerate(){if i>0&&(s.len()-i)%3==0{o.push(',');}o.push(c);}if v<0{format!("-{o}")}else{o}};
+        let n0=|v:i64|{let s=v.abs().to_string();let mut o=String::new();for (i,c) in s.chars().enumerate(){if i>0&&(s.len()-i).is_multiple_of(3){o.push(',');}o.push(c);}if v<0{format!("-{o}")}else{o}};
         for (row,key,native) in [("StartingCashDetail","startingCash","cash"),("StartingLivesDetails","lives","lives"),("StartRoundDetails","startRound","round"),("EndRoundDetails","endRound","endRound")] {
             let v=challenge[key].as_i64().or_else(||start[native].as_i64());
             let text=if community{match v{Some(v) if v>999_999_998&&key=="lives"=>"\u{221e}".to_owned(),Some(v) if v>0=>n0(v),_=>default_lbl.clone()}}

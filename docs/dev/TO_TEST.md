@@ -623,6 +623,28 @@ accounts for applicable runtime fixes. It exits nonzero on differences.
   and the preloaded projectile's impact. Repeat 5-5-5 in a new game with Scrap Mode 1. The 5-5-5 cash ability paid 1,500 in simulation.
 - [ ] Time Beacon follow-up and third strikes at 2 and 3 seconds and Boost durations
   at 15, 20 and 30 seconds. Check Tech Bot radius links and drone behavior.
+- [ ] Mod API 2 merge (`claude/wasm-mods`), none of it run with game data yet: run
+  `tools\mod_api_tests.ps1` (full run), and the recording comparisons, since `game.rs` changed.
+- [ ] Mod API 2 in-game: build the examples (`tools\mod_examples\build_all.ps1`), enable a Wasm example
+  (wasm-shield or ricochet) and play a few rounds; toggle it off and start a new game.
+- [ ] Ultimate Crosspathing with the Mod API 2 merge: `upgrade_rules` still decide tower upgrades (heroes
+  and towers without rules use the normal crosspath check), alone and together with a Wasm mod.
+- [ ] Co-op with a Wasm mod on both sides stays in sync; a versus example starts and scores per player.
+- [ ] Versus Lanes finished (`claude/versus-lanes-polish`): run `cargo test --bin btd6-game -- versus_lanes`
+  with game data (the real-data match tests' driver changed). In a private co-op room on Twin Lanes: the
+  how-to popup shows once per player; the left panel's text fits (lives, income, next wave and countdown,
+  twelve send buttons in three columns and the wide lives button, locked ones dimmed until their wave;
+  the last line shows "Incoming", the no-leak bonus and bought lives; "You win!" / "You lose" at the end); "Top lane" is the upper one on screen; the
+  redrawn ground (chevrons, gates, bushes) looks right in 2D and 3D; the match ends for both players.
+  Play a few matches for balance (prices, incomes and waves are untested guesses).
+- [ ] Mods browser and HUD after the merge (`mod_browser.rs`, `hud.rs`, `frontend.rs`, `menus.rs`).
+- [ ] Mod API 2 polish: a Wasm or Rhai script that fails shows a toast naming it (break a hook on
+  purpose); a pointer-lock mod (first-person) releases the mouse on Escape and stays released.
+- [ ] A modded ability whose `on_ability` upgrades another tower (a carrier to tier 5) no longer
+  crashes or acts on the wrong tower; hero level-ups with an `on_tower_upgraded` script still fire once per level.
+- [ ] Wasm panic message: make an example index past an array in a hook, rebuild it, and check the
+  toast reads "panicked: ... (src/lib.rs:N)". Copy a Wasm example's folder under another name
+  (same id) and check its script still runs.
 
 
 ### Extra tower tiers from a file-authored mod

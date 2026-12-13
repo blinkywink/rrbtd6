@@ -202,8 +202,10 @@ impl Hud {
         n.set_active(&format!("{SCREEN}/Container/FreeplayBackground/Rewards"), view.reward > 0);
         // Freeplay: pressable once the timer has filled (and not pressed already).
         let waited = sc.freeplay_at.map_or(0.0, |t| now - t);
-        let ready = waited >= FREEPLAY_TIMER && !sc.pressed;
+        // (No freeplay after a mod's `end_match`: the button goes.)
+        let ready = waited >= FREEPLAY_TIMER && !sc.pressed && game.match_result.is_none();
         let button = format!("{SCREEN}/Container/FreeplayBackground/Buttons/FreeplayButton");
+        n.set_active(&button, game.match_result.is_none());
         n.set_interactable(&button, ready);
         if let Some(i) = n.find_mut(&format!("{button}/Timer")).and_then(|t| t.img.as_mut()) {
             i.fill_amount = if waited < FREEPLAY_TIMER && !sc.pressed { (waited / FREEPLAY_TIMER) as f32 } else { 0.0 };
