@@ -542,6 +542,90 @@ script only runs when something is hit.</p>
 <a href="/docs/examples/#api2">Examples</a>.</p>
 """)
 
+page("first-wasm", "Getting started", "Your first Wasm mod on Windows",
+     "From an empty folder to a Rust mod running in the game, every command in PowerShell.",
+     f"""
+<p class="lead">This builds a small mod in Rust that pays a growing cash bonus at the end of every round. It takes about
+fifteen minutes, most of it installing Rust. Every command is for <strong>PowerShell</strong> on Windows; nothing here needs
+<code>sh</code>. <a href="/docs/wasm/">WebAssembly mods</a> is the reference this page leads into.</p>
+
+<h2 id="install">1. Install the tools</h2>
+<ol>
+  <li><strong>Rust.</strong> Get <code>rustup-init.exe</code> from <a href="https://rustup.rs/" target="_blank" rel="noopener">rustup.rs</a>
+  and accept the defaults. It needs Rust 1.85 or newer.</li>
+  <li><strong>Python</strong> 3.10 or newer, from <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">python.org</a>
+  (tick "Add python.exe to PATH").</li>
+  <li><strong>The RustTD6 repository</strong>, which holds the Rust SDK: download it from <a href="{GH}">GitHub</a> or
+  <code>git clone {GH}</code>.</li>
+</ol>
+<p>Open a new PowerShell window in the repository folder, add the WebAssembly target and check all three answer:</p>
+{code("""rustup target add wasm32-unknown-unknown
+rustc --version
+python --version""", "shell")}
+{note("If <code>python</code> opens the Microsoft Store or isn't found, use <code>py</code> in its place in every command below.", "tip")}
+
+<h2 id="folder">2. Make the mod's folder</h2>
+<p>A Rust mod is a small Rust library next to a Python build file. Put it beside the repository's examples, so the path to
+the SDK is short:</p>
+{code("""mkdir tools\\mod_examples\\first-wasm\\src
+cd tools\\mod_examples\\first-wasm""", "shell")}
+<p>Create these three files in it. <code>Cargo.toml</code>:</p>
+{code(FIRST_WASM_TOML, "toml")}
+<p><code>src\\lib.rs</code>, the script itself:</p>
+{code(FIRST_WASM_RS, "rust")}
+<p><code>mod.py</code>, which names the mod and points at the module Rust will build (dashes in the package name become
+underscores in the file name):</p>
+{code(FIRST_WASM_PY, "python", "wasm")}
+<p>A hook is an exported function named after its event, here <code>on_round_end</code>. The
+<a href="/docs/scripts/#events">event list</a> has the rest, and <a href="/docs/wasm/#read">Reading and answering</a> shows
+what a hook can read and do.</p>
+
+<h2 id="build">3. Build it</h2>
+<p>Still in the mod's folder, compile the module. Then go back to the repository folder and build the manifest into the
+game's <code>mods</code> folder:</p>
+{code("""cargo build --release --target wasm32-unknown-unknown
+cd ..\\..\\..
+python tools\\modsdk.py build tools\\mod_examples\\first-wasm\\mod.py --out mods\\first-wasm\\mod.json""", "shell")}
+<p>The first <code>cargo build</code> takes a minute or two. The second command writes <code>mods\\first-wasm\\mod.json</code>
+and copies the module beside it, under <code>assets\\scripts</code>. If your game is installed somewhere else, point
+<code>--out</code> at its <code>mods</code> folder; the last folder must be named <code>first-wasm</code>, after the mod's ID.</p>
+
+<h2 id="play">4. Turn it on and play</h2>
+<ol>
+  <li>To see the script's <code>log</code> lines in the game, set this in the PowerShell window you start the game from:
+  <code>$env:RRBTD6_MOD_LOG = "screen"</code></li>
+  <li>Start RustTD6. Turn on <strong>Settings → Advanced → UI → Show Mods Button</strong> if you haven't.</li>
+  <li>Open <strong>Mods</strong>, press <strong>Reload Mods</strong> and flip the switch beside <em>First Wasm</em>.</li>
+  <li>Start a new game and finish a round. Your cash goes up by the bonus, and a line such as
+  <code>Mod log first-wasm:bonus: round 1: paid 60</code> shows.</li>
+</ol>
+
+<h2 id="change">5. Change it</h2>
+<p>Edit <code>src\\lib.rs</code>, run the two build commands again, press <strong>Reload Mods</strong> and start a new game.
+The game doesn't need a restart. A match already under way keeps the module it started with.</p>
+
+<h2 id="wrong">If something goes wrong</h2>
+<ul>
+  <li><strong><code>can't find crate for core</code>:</strong> the WebAssembly target isn't installed. Run
+  <code>rustup target add wasm32-unknown-unknown</code> again.</li>
+  <li><strong><code>failed to read ... modsdk-rs</code>:</strong> the folder isn't two levels under <code>tools</code>. Fix the
+  <code>path</code> in <code>Cargo.toml</code> so it reaches <code>tools\\modsdk-rs</code>.</li>
+  <li><strong>The build file can't find the <code>.wasm</code>:</strong> run <code>cargo build</code> first, and check the file
+  name in <code>mod.py</code> against <code>target\\wasm32-unknown-unknown\\release</code>.</li>
+  <li><strong>The mod isn't in the list:</strong> its folder under <code>mods</code> must be named <code>first-wasm</code>.</li>
+  <li><strong>A toast says the script stopped:</strong> it names the reason, such as a panic's message and line.
+  <a href="/docs/troubleshooting/">Troubleshooting</a> has more.</li>
+</ul>
+
+<h2 id="next">Where next</h2>
+<div class="cards">
+  <a class="card" href="/docs/wasm/"><strong>WebAssembly mods</strong><span>Everything a module can read and answer, and its limits.</span></a>
+  <a class="card" href="/docs/entity-api/"><strong>Entity API</strong><span>Bloons, towers and projectiles by reference.</span></a>
+  <a class="card" href="/docs/examples/"><strong>Example mods</strong><span>Twenty finished mods to read and rebuild.</span></a>
+  <a class="card" href="/docs/recipes/"><strong>Recipes</strong><span>Short answers to common wants.</span></a>
+</div>
+""")
+
 page("wasm", "Getting started", "WebAssembly mods",
      "Write your mod's scripts in Rust, compiled to sandboxed WebAssembly modules.",
      f"""
@@ -3091,10 +3175,10 @@ def toc(body):
 
 # Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
 # and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
-PAGE_LANG = {"wasm": "wasm"}
+PAGE_LANG = {"wasm": "wasm", "first-wasm": "wasm"}
 PAGE_API = {"presentation": "2", "entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2", "versus": "2"}
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
-ALT_LANG = {"wasm": "/docs/scripts/"}
+ALT_LANG = {"wasm": "/docs/scripts/", "first-wasm": "/docs/first-script/"}
 
 SEARCH = """<form class="doc-search" role="search" onsubmit="return false">
 <input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
