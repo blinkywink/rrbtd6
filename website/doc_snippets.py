@@ -437,3 +437,13 @@ strip = true
 
 [workspace]
 '''
+
+WASM_LOG_RS = r'''#![no_std]
+use rtd6_mod::{ctx, log, text};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_end() {
+    log("round over");
+    // Whole numbers format cheaply; a formatted f64 costs thousands of instructions.
+    log(text::<64>(format_args!("round {} cash {}", ctx::round() as i64, ctx::cash() as i64)).as_str());
+}'''

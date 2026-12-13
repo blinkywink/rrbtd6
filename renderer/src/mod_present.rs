@@ -26,9 +26,11 @@ use wasmi::{Caller, Config, Engine, ExternType, Linker, Module as WasmModule, St
 /// The Wasm import module of the presentation API (`tools/modsdk-rs/src/abi.rs`).
 pub const IMPORT_MODULE: &str = "rtd6_present";
 /// Every import a presentation module may have (all functions of `IMPORT_MODULE`).
-pub const IMPORTS: [&str; 7] = ["shader_id",
+pub const IMPORTS: [&str; 8] = ["shader_id",
     // What reads the game without changing it (the sim's calls of these names, read only):
-    "field", "entity_get", "status_get", "query", "query_rows", "helper"];
+    "field", "entity_get", "status_get", "query", "query_rows", "helper",
+    // A line for the mod's author (`mod_log`):
+    "log"];
 /// A presentation module's file and memory.
 pub const MAX_BYTES: usize = 1 << 20;
 const MEMORY_BYTES: usize = 8 << 20;
@@ -304,6 +306,15 @@ impl Module {
             write(&mut c, out, &fit)?;
             Ok(k as i32)
         }).map_err(e)?;
+        // A line for the mod's author (`mod_log`); nothing reads it back.
+        linker.func_wrap("rtd6_present", "log", |mut c: Caller<'_, Host>, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+            if n as usize > crate::mod_log::LOG_BYTES { return Ok(crate::mod_refs::INVALID); }
+            let Some(b) = read(&c, p, n, crate::mod_log::LOG_BYTES) else { return Err(wasmi::Error::new("bad pointer")) };
+            let left = c.get_fuel()?.checked_sub(NAME_FUEL + b.len() as u64).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
+            c.set_fuel(left)?;
+            crate::mod_log::line(&c.data().owner, &String::from_utf8_lossy(&b));
+            Ok(0)
+        }).map_err(e)?;
         let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| e.to_string())?;
         let on_frame = instance.get_typed_func::<f64, ()>(&store, "on_frame").map_err(|_| "Presentation module has no on_frame(f64) export".to_owned())?;
         let memory = instance.get_memory(&store, "memory").ok_or("Presentation module has no memory export")?;
@@ -563,8 +574,9 @@ fn rhai_engine(ops: Arc<std::sync::atomic::AtomicU64>) -> rhai::Engine {
     e.set_module_resolver(rhai::module_resolvers::StaticModuleResolver::new());
     e.set_max_call_levels(16).set_max_expr_depths(32, 32).set_max_string_size(8192).set_max_array_size(8192).set_max_map_size(8192);
     e.disable_symbol("eval");
-    e.on_print(|_| {});
-    e.on_debug(|_, _, _| {});
+    // `print` / `debug`: lines for the mod's author (`mod_log`).
+    e.on_print(|t| with_state((), |s| crate::mod_log::line(&s.owner, t)));
+    e.on_debug(|t, _, _| with_state((), |s| crate::mod_log::line(&s.owner, t)));
     e.on_progress(move |_| (ops.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= RHAI_OPS).then(|| Dynamic::from("Presentation frame budget exceeded")));
     // Reads and looks as the sim engine has them (`get`, `status`, `query`, `show`, `hide`, `float_text`, refs, helpers):
     crate::mod_runtime::entity_reads(&mut e);

@@ -598,6 +598,12 @@ A script that fails is off for the rest of the match, and a toast says which and
 fuel", or for a Rust panic its message and place ("panicked: index out of bounds: the len is 3 but
 the index is 5 (src/lib.rs:9)"). The SDK keeps the message for the host (feature `panic-message`,
 on by default, about 2 KiB in a module that can panic; `default-features = false` leaves it out).
+Debug lines: `log(text)` in a Rust module (`present::frame::log` in a presentation module) and `print` / `debug` in
+Rhai say a line for the mod's author, printed as `Mod log <mod id>:<script id>: <text>`. Nothing reads a line back, so
+it changes nothing in a match, its checksum or a replay. Lines go to the console; with the environment variable
+`RRBTD6_MOD_LOG=screen` each is also a toast in the game, and with `RRBTD6_MOD_LOG=<file>` they are added to that file
+(a Windows build has no console). A line is cut at 200 characters, a text over 1 KiB is refused, 1 fuel a byte, and at
+most 60 lines a second are kept.
 A bloon holds at most 32 mod tags, and at most 100,000 spawns wait in the queue.
 Rhai and Wasm scripts compose. Rhai scripts run in the Rhai interpreter unless compiled.
 

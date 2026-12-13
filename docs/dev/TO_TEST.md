@@ -2,6 +2,15 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Mod debug lines (Claude, 2026-12-13)
+
+Tested in the cloud with unit tests and built example modules only; not run in the game or on Windows:
+
+- [ ] A Rhai script with `print("hi")` in a hook, game started with `$env:RRBTD6_MOD_LOG = "screen"`: a toast
+      "Mod log <mod>:<script>: hi" shows. Without the variable nothing shows in the game.
+- [ ] `$env:RRBTD6_MOD_LOG = "mod_log.txt"`: the lines are added to that file (in the folder the game was started from).
+- [ ] A Rust module that calls `rtd6_mod::log` in `on_round_end` does the same, and a co-op match with it stays in sync.
+
 ## Website (Claude, 2026-12-13)
 
 Built and link-checked from files only; nobody has looked at these in a browser:

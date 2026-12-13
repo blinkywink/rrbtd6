@@ -44,6 +44,7 @@ mod mod_icon;
 mod mod_assets;
 mod mod_runtime;
 mod mod_wasm;
+mod mod_log;
 mod mod_present;
 mod mod_refs;
 mod mod_schema;

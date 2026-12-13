@@ -511,6 +511,17 @@ impl<const N: usize> core::fmt::Write for Text<N> {
         Ok(())
     }
 }
+/// A debug line for you, the mod's author (sim modules; a presentation module has
+/// `present::frame::log`). The game prints it as `Mod log <mod id>: <text>` (see the docs' Wasm
+/// page for where) and never reads it back, so it changes nothing in a match. At most 1 KiB (cut
+/// at a character boundary); 1 fuel a byte. The game keeps at most 60 lines a second.
+/// `log(text::<64>(format_args!("round {}", ctx::round() as i64)).as_str())`.
+pub fn log(line: &str) { let line = log_cut(line); unsafe { host_log(line.as_ptr(), line.len()); } }
+pub(crate) fn log_cut(line: &str) -> &str {
+    let mut n = line.len().min(1024);
+    while !line.is_char_boundary(n) { n -= 1; }
+    &line[..n]
+}
 /// `format_args!` into a `Text`.
 pub fn text<const N: usize>(args: core::fmt::Arguments<'_>) -> Text<N> {
     let mut t = Text { bytes: core::mem::MaybeUninit::uninit(), len: 0, cut: false };
@@ -1061,6 +1072,8 @@ pub mod present {
         pub const OK: u32 = 0;
         pub const INVALID: u32 = 2;
         pub const FULL: u32 = 3;
+        /// A debug line for the mod's author, as the sim's `log` (this machine only).
+        pub fn log(line: &str) { let line = crate::log_cut(line); unsafe { present_log(line.as_ptr(), line.len()); } }
         pub fn dt() -> f64 { block().nums[FRAME_DT as usize] }
         pub fn time() -> f64 { block().nums[FRAME_TIME as usize] }
         /// The local look (degrees), None without look mode.

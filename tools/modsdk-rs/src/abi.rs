@@ -313,6 +313,10 @@ unsafe extern "C" {
     /// Needs api_version 2. Spawns manifest projectile template `name` at (x, y) facing `dir`
     /// radians, pops credited to tower `owner` (0: none). Returns its reference, 0 if refused.
     #[link_name = "spawn_projectile"] pub(crate) fn host_spawn_projectile(name: *const u8, len: usize, x: f64, y: f64, dir: f64, owner: i64) -> i64;
+    /// Needs api_version 2. A debug line for the mod's author (UTF-8, at most 1 KiB; 1 fuel a
+    /// byte): the game prints it as `Mod log <mod id>: <text>` and never reads it back. Returns 0,
+    /// 2 too long.
+    #[link_name = "log"] pub(crate) fn host_log(text: *const u8, len: usize) -> u32;
     // SPIKE presentation layer (docs/dev/research/mod-presentation-layer.md): a script may have a
     // separate presentation module (manifest `present`, the block below), run on each player's
     // machine every rendered frame, outside the lockstep.
@@ -351,6 +355,8 @@ unsafe extern "C" {
     #[link_name = "query_rows"] pub(crate) fn present_query_rows(spec: *const u8, len: usize, fields: *const u32, n: usize, out: *mut u8, cap: usize) -> i32;
     /// Presentation. Read helper `id` (`helpers`, `mods/FIELDS.md`): `n` f64 arguments; up to `cap` f64 outputs.
     #[link_name = "helper"] pub(crate) fn present_helper(id: u32, args: *const f64, n: usize, out: *mut f64, cap: usize) -> i32;
+    /// Presentation. A debug line for the mod's author, as the sim's `log`. Returns 0, 2 too long.
+    #[link_name = "log"] pub(crate) fn present_log(text: *const u8, len: usize) -> u32;
 }
 
 /// The block a presentation module shares with the host (`rtd6_present()` returns its address; the
