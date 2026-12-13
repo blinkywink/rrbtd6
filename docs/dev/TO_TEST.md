@@ -2,6 +2,19 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Website: downloads, Progress and What's new pages (Claude, 2026-12-13)
+
+Built and link-checked in the cloud; no page was opened in a browser:
+
+- [ ] Home page: the big button reads "Download / for Windows", with "Download for Mac" and "Download for Linux" under it; it
+      looks right on a phone too.
+- [ ] Pressing each of the three starts its download and opens the install steps for that system; Close, Escape and a
+      click outside the box all close it. The box is readable (white box, dark text).
+- [ ] Top menu: Download, Progress, What's new, FAQ, Mod API fit on one line from 700px up; the phone menu lists them.
+- [ ] `/progress/` and `/whats-new/` look like the home page (header, footer, blue page) and their menu link is lit.
+- [ ] The home page's Progress section is now the summary card and a "See every tower, hero and map" button.
+- [ ] `tools/publish.sh` still commits the progress update (it now adds `website/public/progress/index.html` too).
+
 ## Docs site upgrades (Claude, 2026-12-13)
 
 Generated and link-checked in the cloud; no page was opened in a browser:

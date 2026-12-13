@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://rusttd6.com/</loc></url>
+  <url><loc>https://rusttd6.com/progress/</loc></url>
+  <url><loc>https://rusttd6.com/whats-new/</loc></url>
   <url><loc>https://rusttd6.com/docs/</loc></url>
   <url><loc>https://rusttd6.com/docs/quick-start/</loc></url>
   <url><loc>https://rusttd6.com/docs/first-script/</loc></url>

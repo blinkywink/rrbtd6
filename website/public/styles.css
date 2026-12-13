@@ -280,6 +280,49 @@ main { width: min(var(--width), calc(100% - 40px)); margin: 0 auto; }
 /* The white buttons stand on a pale edge. */
 .download { box-shadow: 0 6px 0 var(--paper-shadow); }
 .download:hover { color: var(--blue-text); }
+/* The main button says which system it is for; the other two systems sit under it as smaller buttons. */
+.download-text { display: grid; justify-items: start; gap: 4px; }
+.download small { font-family: Inter, sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0; color: var(--paper-muted); }
+.other-os { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 12px; margin-top: 22px; }
+.os-link {
+  display: inline-flex; align-items: baseline; gap: 8px;
+  padding: 9px 16px; border-radius: 999px;
+  background: var(--deep); color: var(--ink); font-size: 14px; text-decoration: none;
+  box-shadow: 0 3px 0 var(--deeper);
+}
+.os-link:hover { background: var(--deeper); }
+.os-link small { color: var(--faint); font-size: 12px; font-weight: 600; }
+/* The install steps (a <dialog> site.js opens when a download button is pressed). */
+.install {
+  width: min(520px, calc(100% - 32px)); padding: 28px 28px 22px;
+  border: 0; border-radius: 20px;
+  background: var(--paper); color: var(--paper-ink); text-align: left;
+  box-shadow: 0 8px 0 var(--paper-shadow), 0 30px 80px rgba(10, 40, 100, .45);
+}
+.install::backdrop { background: rgba(10, 40, 100, .55); }
+.install h2 { font-size: 26px; color: var(--blue-text); margin: 0 70px 6px 0; }
+.install h3 { font-family: Inter, sans-serif; font-size: 16px; font-weight: 800; margin: 14px 0 8px; color: var(--paper-ink); }
+.install ol { margin: 0; padding-left: 22px; display: grid; gap: 8px; font-size: 15.5px; line-height: 1.5; }
+.install strong { color: var(--paper-ink); }
+.install-note { margin: 16px 0 0; color: var(--paper-muted); font-size: 13.5px; line-height: 1.5; }
+.install a { color: var(--blue-text); text-decoration-color: currentColor; }
+.install-close {
+  position: absolute; top: 18px; right: 18px;
+  padding: 7px 14px; border: 0; border-radius: 999px;
+  background: #eaf2ff; color: var(--blue-text); font: 700 13px Inter, sans-serif;
+}
+.install-close:hover { background: var(--paper-shadow); }
+/* Pages other than the home page (Progress, What's new) open on a section with the page's title. */
+.block h1 { font-size: clamp(34px, 5.4vw, 48px); margin-bottom: 22px; text-shadow: 0 4px 0 var(--deep); }
+.more-link { margin: 22px 0 0; }
+.more-link .pill-link { display: inline-block; }
+.news { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; max-width: 720px; }
+.news li { padding: 16px 20px; border-radius: 16px; background: var(--card); box-shadow: 0 4px 0 var(--deep); }
+.news strong { display: block; margin-bottom: 4px; font-size: 16px; }
+.news p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
+.block h2.sub { margin: 36px 0 12px; font-size: 22px; text-shadow: 0 2px 0 var(--deep); }
+/* Five links and three icons: closer together before the menu button takes over at 700px. */
+@media (max-width: 860px) { .nav-desktop { gap: 14px; } }
 .pill-link { box-shadow: 0 4px 0 var(--paper-shadow); }
 .pill-link:hover { color: var(--blue-text); }
 .fine { margin: 20px 0 0; color: var(--faint); font-size: 14px; }

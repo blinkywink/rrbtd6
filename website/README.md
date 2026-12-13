@@ -3,8 +3,8 @@
 Static home page (`public/index.html`, `public/styles.css`) and a separate mod API docs site
 (`public/docs/`, its own `docs.css`), with self-hosted Luckiest Guy (headings), Inter (text) and Comic Neue (the wordmark, where Comic Sans
 isn't installed).
-Little JavaScript, none of it needed. The Download buttons link straight to the latest release's
-`RustTD6Setup.exe`, which installs itself. `site.js` marks the header link for the section being read,
+Little JavaScript, none of it needed. The Download buttons (Windows, and Mac and Linux under it) link straight to the latest release's
+files; `site.js` also opens the install steps for that system in a `<dialog>`. `site.js` marks the header link for the section being read,
 and copies the mod example; and `docs/nav.js` keeps the docs sidebar's scroll between pages (the CSP allows same-origin
 scripts only). Menus are CSS-only `<details>`. No
 analytics, and no game art apart from the hero's silhouettes (also cut up as decorations), the cursor's shape (see Images), and
@@ -16,6 +16,13 @@ downloads stay under `public/mods/`. The fonts are WOFF2 cut down to the charact
 the full TTFs are in `fonts-src/` and `python website/build_fonts.py` rebuilds them. Font licenses: `public/fonts/LuckiestGuy-LICENSE.txt` (Apache 2.0),
 `public/fonts/Inter-OFL.txt` and `public/fonts/ComicNeue-OFL.txt` (SIL OFL).
 
+## Other pages
+
+`/progress/` and `/whats-new/` are the home page's head, header and footer around their own content
+(`site_shell.py`), so the menu is edited once, in `public/index.html`, and both builders run again.
+`python website/build_news.py` writes What's new from `news.json` (what is on the way, then each release, newest first);
+add a release there when one is published.
+
 ## Progress section
 
 The home page's Progress (the "Still to match" list, the whole-game estimates, and every tower and hero behind "Show every tower and hero") comes from `progress.json`: one block per section (Towers, Heroes, Maps, Monkey Knowledge,
@@ -23,7 +30,8 @@ Paragons & combos, Powers), each row recorded scenarios that match the real game
 other areas as rough estimates out of 10. `python website/count_progress.py` fills the sections from
 the recording folders (counts only) and `website/regression_last.txt` (the `== set: m/n match`
 lines of the last `tools/rec/compare.sh` run); then `python website/build_progress.py` rewrites the
-part of `public/index.html` between the `progress:start` and `progress:end` markers.
+part of `public/index.html` between the `progress:start` and `progress:end` markers. The home page gets the summary card and a link;
+the full lists go to `public/progress/index.html`, which the same command writes.
 
 ## Images
 
