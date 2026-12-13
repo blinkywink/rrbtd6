@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -230,10 +231,20 @@ class ModSdkTests(unittest.TestCase):
                 sdk.Mod.author_directory = Path(".")
 
     def test_status_glow_example_declares_data_and_uniforms(self):
+        # Builds a copy of the example, with stand-in Wasm modules where its two built ones go: this checks
+        # what mod.py declares, and must pass where the example's Rust has not been built (the release run).
+        example = ROOT / "tools/mod_examples/status-glow"
         with tempfile.TemporaryDirectory() as directory:
-            destination = Path(directory) / "status-glow" / "mod.json"
+            source = Path(directory) / "source" / "status-glow"
+            shutil.copytree(example / "assets", source / "assets", ignore=shutil.ignore_patterns("scripts"))
+            shutil.copy(example / "mod.py", source / "mod.py")
+            built = source / "target/wasm32-unknown-unknown/release"
+            built.mkdir(parents=True)
+            for name in ("status_glow_sim.wasm", "status_glow_present.wasm"):
+                (built / name).write_bytes(b"\0asm\1\0\0\0")
+            destination = Path(directory) / "out" / "status-glow" / "mod.json"
             subprocess.run([sys.executable, "-X", "utf8", "-I", str(ROOT / "tools/modsdk.py"), "build",
-                            str(ROOT / "tools/mod_examples/status-glow/mod.py"), "--out", str(destination)], check=True,
+                            str(source / "mod.py"), "--out", str(destination)], check=True,
                            stdout=subprocess.DEVNULL)
             m = json.loads(destination.read_text(encoding="utf-8"))
             self.assertEqual(m["shaders"]["data"], [{"name": "glow", "size": [256, 1]}])
