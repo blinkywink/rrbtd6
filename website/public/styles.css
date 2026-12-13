@@ -292,7 +292,7 @@ main { width: min(var(--width), calc(100% - 40px)); margin: 0 auto; }
 .sub { margin: 32px 0 12px; font-size: 20px; text-shadow: 0 2px 0 var(--deep); }
 .sub span { color: var(--faint); font-family: Inter, sans-serif; font-size: 13px; font-weight: 700; }
 /* Cards stand on a darker bottom edge, like the download button and the code box. */
-.list li, .faq details, .prows, .psummary {
+.faq details, .prows, .psummary {
   box-shadow: 0 4px 0 var(--deep);
 }
 /* The white badges (feature icons, step numbers) stand on the same pale edge as the white buttons;
@@ -300,14 +300,10 @@ main { width: min(var(--width), calc(100% - 40px)); margin: 0 auto; }
 .icon { box-shadow: 0 3px 0 var(--paper-shadow); }
 .aside { margin: 14px 0 0; padding: 0 4px; color: var(--faint); font-size: 14px; line-height: 1.6; }
 
-.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.list li { padding: 24px; background: var(--card); border-radius: 16px; color: var(--muted); font-size: 15px; line-height: 1.6; }
-.list li { text-align: center; padding: 28px 24px; }
-.list li strong { display: block; font-size: 17px; }
-.card-head { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-bottom: 8px; }
-.card-head .icon { margin: 0; flex: none; width: 52px; height: 52px; border-radius: 15px; }
-.card-head .icon svg { width: 26px; height: 26px; }
-.card-head strong { line-height: 1.25; }
+/* The about section is plain text: a heading and a few paragraphs, no cards. */
+.about-text { max-width: 720px; }
+.about-text p { margin: 0 0 16px; color: var(--muted); font-size: 17px; line-height: 1.7; }
+.about-text p:last-child { margin-bottom: 0; }
 .icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 14px; border-radius: 12px; background: var(--paper); }
 .icon svg { width: 22px; height: 22px; fill: none; stroke: var(--blue-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -442,7 +438,6 @@ main .block { position: relative; }
 .psummary > .pbar { display: block; height: 12px; border-radius: 6px; }
 .todo-label { margin: 22px 0 10px; color: var(--faint); font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 @media (max-width: 820px) {
-  .list { grid-template-columns: 1fr; }
   .mods { grid-template-columns: 1fr; }
 }
 @media (max-width: 700px) {
@@ -454,7 +449,6 @@ main .block { position: relative; }
   .hero { min-height: 0; padding: 64px 0 40px; }  .lede { font-size: 16px; margin-bottom: 28px; }
   .block { padding: 48px 0; }
   .block h2 { margin-bottom: 18px; }
-  .list li { padding: 20px; }
   .mods-text { padding: 0; font-size: 16px; }
   footer { margin-top: 96px; }
   .psummary { padding: 20px; }

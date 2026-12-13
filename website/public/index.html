@@ -65,21 +65,13 @@
 
   <section id="about" class="block">
     <h2>So, what is RustTD6?</h2>
-    <p class="intro">Bloons TD 6, rebuilt from scratch. It uses the art and sounds from your own copy of the game, then runs on its own engine.</p>
-    <ul class="list">
-      <li>
-        <div class="card-head"><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/></svg></span><strong>Increased performance</strong></div>
-        5× the average FPS, with more graphics options: an uncapped frame rate, VSync, texture resolution and custom aspect ratios.
-      </li>
-      <li>
-        <div class="card-head"><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.8-5 5.5-5s4.9 2 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 14.2c2.4.2 4.2 2 4.7 4.8"/></svg></span><strong>Private co-op</strong></div>
-        Play with friends over an encrypted peer-to-peer room. The host can even share their mods with everyone in it.
-      </li>
-      <li>
-        <div class="card-head"><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 7.6-1.8"/><path d="M12 15v2"/></svg></span><strong>Everything unlocked</strong></div>
-        Every tower, upgrade and hero is available from the start. Monkey XP still counts up, so you can see which towers you use most.
-      </li>
-    </ul>
+    <div class="about-text">
+      <p>RustTD6 is Bloons TD 6, rebuilt from scratch. It uses the art and sounds from your own copy of the game, then runs on its own engine, written in Rust. It's free, open source and made by fans.</p>
+      <p>The new engine is built for speed: 5× the average FPS, with more graphics options, such as an uncapped frame rate, VSync, texture resolution and custom aspect ratios.</p>
+      <p>You can play with friends in private co-op, over an encrypted peer-to-peer room, and the host can even share their mods with everyone in it. Every tower, upgrade and hero is available from the start. Monkey XP still counts up, so you can see which towers you use most.</p>
+      <p>It's also made to be changed. Mods can add towers, bloons, rounds, modes and their own UI, and the <a href="/docs/">Mod API docs</a> show how.</p>
+      <p>RustTD6 isn't finished yet. <a href="#progress">Progress</a> shows how closely it matches the real game today.</p>
+    </div>
   </section>
 
   <!-- progress:start -->
@@ -371,7 +363,7 @@ mod.mode(<span class="s">"training"</span>, base=<span class="s">"Medium"</span>
         </details>
         <details name="faq">
           <summary>Is it finished?<span class="plus" aria-hidden="true"></span></summary>
-          <p>Not yet. Nearly every tower and hero already plays exactly like the real game, but bosses, some game modes, co-op and parts of the visuals are still in progress. See <a href="#progress">Progress</a> for where things stand.</p>
+          <p>Not yet. Most recorded tower and hero runs already match the real game frame by frame, but no tower matches in every run yet, and bosses, some game modes, co-op and parts of the visuals are still in progress. See <a href="#progress">Progress</a> for where things stand.</p>
         </details>
         <details name="faq">
           <summary>Why are some modes missing?<span class="plus" aria-hidden="true"></span></summary>

@@ -2,6 +2,17 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Website (Claude, 2026-12-13)
+
+Built and link-checked from files only; nobody has looked at these in a browser:
+
+- [ ] Home page: "So, what is RustTD6?" is now plain text (no cards); it reads well on a desktop and a phone.
+- [ ] Home page Progress: the "Still to match" list and "Show all details" show readable names, no raw set names.
+- [ ] Docs: the Language (Rhai / Rust) and API (1 / 2) selectors in the sidebar switch the examples and tables, and
+      the choice is kept from page to page. With JavaScript off every page shows everything.
+- [ ] Docs: the 13 new pages (WebAssembly mods to Shaders) open from the sidebar, and the longer sidebar scrolls.
+- [ ] Docs: Players & versus, "A whole mod: Versus Lanes": the sends table fits on a phone.
+
 ## Setup and install (Claude, 2026-11-01)
 
 Checked from files and tests, not yet in a real install from a release:
