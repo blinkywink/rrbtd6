@@ -1611,8 +1611,9 @@ fn resize_upgrade_rows(tree: &mut Node, previous: usize, columns: usize) {
         let width = |count: usize| cell.x * count as f32 + spacing.x * count.saturating_sub(1) as f32;
         let old_scale = width(5) / width(previous);
         let scale = width(5) / width(columns);
-        // Scale about the row's left edge while keeping its original vertical center.
-        row.rt.pos.x += row.rt.size.x * row.rt.pivot.x * (scale - old_scale);
+        // The opening clip writes the row's X position every frame. Grow the local
+        // rect so its scaled edges stay fixed around that animated center.
+        row.rt.size.x *= old_scale / scale;
         row.rt.scale *= scale / old_scale;
         row.children.truncate(columns);
         while row.children.len() < columns {
@@ -1638,11 +1639,14 @@ fn extension_rows_fit_more_tiers_without_changing_the_original_layout() {
     let Some(crate::uitree::Layout::Grid { cell, spacing, .. }) = row.layout else { panic!("missing upgrade grid") };
     let width = |n: f32| cell.x * n + spacing.x * (n - 1.0);
     assert_eq!(row.children[8].name, "Upgrade8");
+    assert_eq!(row.rt.pos.x, original.pos.x);
+    assert!((row.rt.size.x * row.rt.scale.x - original.size.x * original.scale.x).abs() < 0.01);
     assert!((row.rt.scale.x * width(9.0) - width(5.0)).abs() < 0.01);
     assert_eq!(row.rt.scale.x, row.rt.scale.y);
     resize_upgrade_rows(&mut tree, 9, 5);
     let row = tree.find(&path).unwrap();
     assert_eq!(row.children.len(), 5);
+    assert!((row.rt.size.x - original.size.x).abs() < 0.01);
     assert!((row.rt.pos.x - original.pos.x).abs() < 0.01);
     assert!((row.rt.scale.x - original.scale.x).abs() < 0.001);
 }
