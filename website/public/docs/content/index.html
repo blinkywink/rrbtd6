@@ -21,6 +21,12 @@
 <link rel="apple-touch-icon" href="/logo.png">
 <link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/docs/docs.css">
+<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
+(function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
+for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
+var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+if(v.lang=="wasm")v.api="2";/* Rust + Wasm needs API 2 */
+d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>
 </head>
 <body>
 <header class="bar"><div class="bar-inner">
@@ -34,12 +40,19 @@
   </nav>
   <details class="menu">
     <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
-    <nav class="menu-panel" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/" aria-current="page">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul><p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a><a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a><a class="menu-icon" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a></div></nav>
+    <nav class="menu-panel" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/" aria-current="page">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul><p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a><a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a><a class="menu-icon" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a></div></nav>
   </details>
 </div></header>
 <div class="layout">
-  <nav class="side" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/" aria-current="page">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+  <nav class="side" aria-label="Documentation"><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/" aria-current="page">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
   <main class="content">
+    <form class="doc-opts doc-opts-top" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form>
     <p class="crumb">Content API</p>
     <h1>Content operations</h1>
     <p class="summary">Every operation a manifest's content list can contain.</p>
@@ -47,17 +60,21 @@
 <p>The <code>content</code> list is the heart of a mod. Each entry is one operation, applied in order.</p>
 
 <h2 id="tower"><code>tower</code></h2>
-<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;tower&quot;, &quot;id&quot;: &quot;quickstart.dart&quot;, &quot;base&quot;: &quot;DartMonkey&quot;, &quot;patch&quot;: {&quot;cost&quot;: 100}}</code></pre>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;tower&quot;, &quot;id&quot;: &quot;quickstart.dart&quot;, &quot;base&quot;: &quot;DartMonkey&quot;,
+ &quot;patch&quot;: {&quot;cost&quot;: 100}}</code></pre>
 <p>Clones a non-hero tower: its upgrade tiers, shop entry and shared visual references. <code>patch</code> changes existing
-base fields such as cost, range or icon. No game assets are copied or distributed. Heroes can't be clone bases.</p>
+base fields such as cost, range or icon. No game assets are copied or distributed. A cloned hero joins the hero list, not the
+shop; see <a href="/docs/heroes/">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="bloon"><code>bloon</code></h2>
-<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;bloon&quot;, &quot;id&quot;: &quot;quickstart.durable-red&quot;, &quot;base&quot;: &quot;Red&quot;, &quot;patch&quot;: {&quot;maxHealth&quot;: 5}}</code></pre>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;bloon&quot;, &quot;id&quot;: &quot;quickstart.durable-red&quot;, &quot;base&quot;: &quot;Red&quot;,
+ &quot;patch&quot;: {&quot;maxHealth&quot;: 5}}</code></pre>
 <p>Clones a bloon and adds it to the Sandbox list. Native camel-case fields include <code>maxHealth</code>,
 <code>isCamo</code>, <code>speed</code>, <code>radius</code> and <code>children</code>. Children must exist and can't form cycles.</p>
 
 <h2 id="mode"><code>mode</code> and <code>all_modes</code></h2>
-<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;mode&quot;, &quot;id&quot;: &quot;quickstart.training&quot;, &quot;base&quot;: &quot;Medium&quot;, &quot;patch&quot;: {&quot;cash&quot;: 2000}}
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;mode&quot;, &quot;id&quot;: &quot;quickstart.training&quot;, &quot;base&quot;: &quot;Medium&quot;,
+ &quot;patch&quot;: {&quot;cash&quot;: 2000}}
 {&quot;op&quot;: &quot;all_modes&quot;, &quot;patch&quot;: {&quot;lives&quot;: 500}}</code></pre>
 <p><code>mode</code> clones a mode; new IDs appear in the mode screen's custom selector (IDs are stable names, not indices).
 <code>all_modes</code> patches every mode present at that point in the list.</p>
@@ -66,8 +83,37 @@ base fields such as cost, range or icon. No game assets are copied or distribute
 <pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;set&quot;, &quot;path&quot;: &quot;/modes/Medium/cash&quot;, &quot;value&quot;: 1500}
 {&quot;op&quot;: &quot;set&quot;, &quot;path&quot;: &quot;/towers/DartMonkey/cost&quot;, &quot;value&quot;: 100}</code></pre>
 <p>Replaces an existing field addressed by a JSON Pointer. Roots:</p>
-<div class="table"><table><thead><tr><th>Root</th><th>Contains</th></tr></thead><tbody><tr><td><code>towers</code></td><td>Tower definitions (shop cost, range, footprint…)</td></tr><tr><td><code>tower_tiers</code></td><td>Per-tier attacks, weapons, projectiles and upgrades</td></tr><tr><td><code>bloons</code></td><td>Bloon definitions</td></tr><tr><td><code>modes</code></td><td>Difficulties and modes</td></tr><tr><td><code>start</code></td><td>Starting values</td></tr><tr><td><code>rounds</code>, <code>round_sets</code></td><td>Round groups and round sets</td></tr><tr><td><code>freeplay</code></td><td>Freeplay round groups</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Root</th><th>Contains</th></tr></thead><tbody><tr><td><code>towers</code></td><td>Tower definitions (shop cost, range, footprint…)</td></tr><tr><td><code>tower_tiers</code></td><td>Per-tier attacks, weapons, projectiles and upgrades</td></tr><tr><td><code>bloons</code></td><td>Bloon definitions</td></tr><tr><td><code>modes</code></td><td>Difficulties and modes</td></tr><tr><td><code>start</code></td><td>Starting values</td></tr><tr><td><code>rounds</code>, <code>round_sets</code></td><td>Round groups and round sets</td></tr><tr><td><code>freeplay</code></td><td>Freeplay round groups</td></tr><tr><td><code>heroes</code>, <code>power_towers</code>, <code>power_projectiles</code></td><td>Hero and power-tower definitions, and power projectiles</td></tr></tbody></table></div>
 <p>Inspect your own <code>local_extracted/game/game.json</code> for native field names and supported behaviours.</p>
+
+<h2 id="upgrade-patch"><code>upgrade_patch</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;upgrade_patch&quot;, &quot;tower&quot;: &quot;quickstart.dart&quot;, &quot;path&quot;: 0, &quot;tier&quot;: 2,
+ &quot;cost&quot;: 250, &quot;name&quot;: &quot;Sharper Darts&quot;, &quot;stats&quot;: {&quot;range&quot;: 40}}</code></pre>
+<p>Edits an upgrade and every tower state that includes it (later tiers and crosspaths). The SDK's
+<a href="/docs/upgrades/"><code>tower.upgrade</code></a> writes it. On a hero, <code>path</code> is 0, <code>tier</code> is the
+level, and <code>xp</code> replaces <code>cost</code>.</p>
+
+<h2 id="ability"><code>ability</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;ability&quot;, &quot;tower&quot;: &quot;quickstart.quincy&quot;, &quot;tier&quot;: 12, &quot;name&quot;: &quot;Volley&quot;,
+ &quot;patch&quot;: {&quot;cooldown&quot;: 50.0, &quot;custom_tag&quot;: &quot;volley&quot;}}
+{&quot;op&quot;: &quot;ability&quot;, &quot;tower&quot;: &quot;quickstart.quincy&quot;, &quot;tier&quot;: 15, &quot;name&quot;: &quot;Storm of Arrows&quot;, &quot;remove&quot;: true}</code></pre>
+<p>Adds, changes or removes an ability by name in every state that includes the upgrade (<code>tier</code> 0: every state;
+on a hero, <code>tier</code> is the level). <code>from</code> copies an existing ability; <code>custom_tag</code> makes it a
+scripted ability that calls <code>on_ability</code>. See <a href="/docs/heroes/#abilities">Heroes &amp; crosspaths</a>.</p>
+
+<h2 id="crosspath"><code>crosspath</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;crosspath&quot;, &quot;tower&quot;: &quot;quickstart.dart&quot;, &quot;high&quot;: 2}
+{&quot;op&quot;: &quot;crosspath&quot;, &quot;tower&quot;: &quot;quickstart.dart&quot;, &quot;paths&quot;: 3, &quot;high&quot;: 3, &quot;above&quot;: 2,
+ &quot;states&quot;: {&quot;550&quot;: &quot;500&quot;}}</code></pre>
+<p>Sets a tower's crosspath rule (the game's is 2 paths, 1 of them above tier 2) and fills in the states the rule newly allows.
+See <a href="/docs/heroes/#crosspaths">Heroes &amp; crosspaths</a>.</p>
+
+<h2 id="upgrade-rules"><code>upgrade_rules</code> and <code>generate_tiers</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;upgrade_rules&quot;, &quot;max_paths&quot;: 3, &quot;max_above&quot;: 3}
+{&quot;op&quot;: &quot;generate_tiers&quot;}</code></pre>
+<p><code>upgrade_rules</code> changes which upgrade combinations every non-hero tower may buy, and <code>generate_tiers</code>
+builds the states those combinations need by merging existing ones. See
+<a href="/docs/heroes/#upgrade-rules">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="copy"><code>copy</code></h2>
 <p><code>{"op": "copy", "from": &lt;pointer&gt;, "path": &lt;pointer&gt;}</code> copies an existing native definition to another
@@ -78,14 +124,58 @@ existing path. The SDK's <a href="/docs/python-sdk/#templates">projectile templa
 array entry doesn't create a new native behaviour type.</p>
 
 <h2 id="menu"><code>menu</code></h2>
-<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;menu&quot;, &quot;page&quot;: &quot;MainMenuUI&quot;, &quot;path&quot;: &quot;&lt;node path from ui/prefabs/MainMenuUI.json&gt;&quot;, &quot;text&quot;: &quot;Hello&quot;}</code></pre>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;menu&quot;, &quot;page&quot;: &quot;MainMenuUI&quot;,
+ &quot;path&quot;: &quot;&lt;node path from ui/prefabs/MainMenuUI.json&gt;&quot;, &quot;text&quot;: &quot;Hello&quot;}</code></pre>
 <p>Changes an existing frontend node's <code>text</code> or <code>visible</code> state when that scene loads. <code>page</code>
 is the prefab filename without <code>.json</code>; paths are relative to the node hierarchy in your local
 <code>ui/prefabs</code> export. Values the game updates dynamically may overwrite a load-time edit.</p>
 
+<h2 id="text"><code>text</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;text&quot;, &quot;entries&quot;: {&quot;Sharper Darts Description&quot;: &quot;Darts fly farther and hit harder.&quot;}}</code></pre>
+<p>Adds or overrides localization text keys that the game's menus and HUD look up (names, and
+<code>&lt;Name&gt; Description</code> for upgrade descriptions). Later entries replace earlier ones for the same key. At most
+512 entries; a key is up to 128 characters, a value up to 1024, neither with control characters. The SDK writes it with
+<code>mod.text({...})</code>, and <a href="/docs/upgrades/"><code>tower.upgrade(description=...)</code></a> adds the
+description key for you.</p>
+
+<h2 id="round-set"><code>round_set</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;round_set&quot;, &quot;id&quot;: &quot;quickstart.rounds&quot;, &quot;base&quot;: &quot;DefaultRoundSet&quot;}
+{&quot;op&quot;: &quot;set&quot;, &quot;path&quot;: &quot;/round_sets/quickstart.rounds/0/0/count&quot;, &quot;value&quot;: 30}
+{&quot;op&quot;: &quot;mode&quot;, &quot;id&quot;: &quot;quickstart.long&quot;, &quot;base&quot;: &quot;Medium&quot;, &quot;patch&quot;: {&quot;round_set&quot;: &quot;quickstart.rounds&quot;}}</code></pre>
+<p>Clones a round set under a new <code>id</code> (letters, digits and <code>._-</code>, at most 96 characters; not
+<code>DefaultRoundSet</code>, and not one that already exists). <code>base</code> is <code>DefaultRoundSet</code>, the
+plain <code>rounds</code> list, or another round set. The copy is independent: <code>set</code> edits at
+<code>/round_sets/&lt;id&gt;/...</code> change only it. A mode picks a set by name with its <code>round_set</code> field,
+and a challenge by its round sets. There is no SDK helper yet: append the op by hand with
+<code>mod.manifest["content"].append(dict(op="round_set", id=..., base=...))</code>. At most 256 round sets in all.</p>
+
+<h2 id="map"><code>map</code></h2>
+<pre class="code" data-lang="json"><code>{&quot;op&quot;: &quot;map&quot;, &quot;id&quot;: &quot;my-mod-arena&quot;,
+ &quot;definition&quot;: {&quot;name&quot;: &quot;Arena&quot;, &quot;difficulty&quot;: 0, &quot;model&quot;: &quot;mod:my-mod/arena&quot;,
+   &quot;data&quot;: {&quot;path&quot;: [[-150, 0], [150, 0]],
+            &quot;areas&quot;: [{&quot;type&quot;: 2, &quot;points&quot;: [[-150, -116], [150, -116], [150, 116], [-150, 116]]}],
+            &quot;terrain&quot;: {&quot;min&quot;: [-150, -116], &quot;max&quot;: [150, 116]}}}}</code></pre>
+<p>Registers a playable map. It joins the map list of the game's map selection (under the difficulty group
+<code>difficulty</code>, 0 to 3) while the mod is enabled. Fields of <code>definition</code>:</p>
+<div class="table"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody><tr><td><code>id</code> (on the op)</td><td>Must start with your mod's id and a hyphen (<code>my-mod-arena</code>); a map with another prefix is ignored. Duplicate ids are refused</td></tr><tr><td><code>name</code></td><td>Display name, 1 to 80 characters, no control characters</td></tr><tr><td><code>difficulty</code></td><td>0 to 3, the map's group in the selection</td></tr><tr><td><code>model</code></td><td>A <a href='/docs/models/'>custom model</a> asset (<code>mod:my-mod/arena</code>) that draws the map. It must be a baked model with a <code>meta.json</code>, and a <code>preview.png</code> next to it, which is also the terrain picture; without both the map is left out (a note is printed)</td></tr><tr><td><code>data</code></td><td>The map's geometry, in the shape of the game's own map data: <code>path</code> (2 to 2048 points, at most 20,000 units long), <code>areas</code> (1 to 128 placement polygons: <code>type</code> 0 to 5 with 0 track, 1 water, 2 land, 3 unplaceable, <code>points</code> of 3 to 512 vertices, optional <code>holes</code> (up to 32), <code>height</code>, <code>blockers</code> as [x, y, radius]), <code>terrain</code> (<code>min</code> / <code>max</code>, required, inside the 300 by 232 arena: x within -150 to 150, y within -116 to 116), and optionally <code>paths</code> (up to 32 tracks, each with <code>id</code>, <code>active</code>, <code>points</code>, optional <code>points_z</code>, <code>speeds</code>, <code>entry</code> / <code>exit</code> ids, with at least one active)</td></tr></tbody></table></div>
+<p>Every coordinate must be finite and within 1000 units, and a map has at most 8192 polygon vertices. The checks run when the
+mod loads, and a map that fails is refused with the reason. A bad map that slips through falls back to the normal map data.
+In the Python SDK, <code>mod.map(id, name, difficulty, model, data)</code> writes it (the op's ID is <code>&lt;mod id&gt;-&lt;id&gt;</code>; <code>model</code> is the folder name under <code>assets/</code>). The native quick caches
+(<code>quick</code>, <code>quick_rot</code>) can't be supplied: give control points. There is no map editor or import of
+game map files in the mod API, and the baked model that draws the map is yours to make (see
+<a href="/docs/models/">Custom models</a>).</p>
+<p>A worked map: <a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/versus-lanes">versus-lanes</a> ships <strong>Twin Lanes</strong>, two
+mirrored tracks (ids 1 and 2, both active, bloons entering at the left) with an unplaceable strip between them.
+<code>map/make_map.py</code> (Python standard library only) writes <code>map/twin-lanes.json</code> (the <code>data</code>) and
+<code>assets/twin-lanes/</code> (a ground quad's <code>meta.json</code>, <code>verts.bin</code>, <code>idx.bin</code> and a drawn
+<code>preview.png</code> that is both its texture and the terrain picture); <code>mod.py</code> adds it with <code>mod.map(...)</code>.
+Notes from building it: leave out a full-arena land polygon (the game puts its own base land under every map, and the first area over a
+point decides, so a land polygon listed first would win over your unplaceable areas); the tracks' polygons keep towers off the lanes.
+Play it by enabling the mod and opening a private co-op room on <em>Twin Lanes</em>.</p>
+
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/manifest/"><span>Previous</span>The manifest</a><a class="next" href="/docs/python-sdk/"><span>Next</span>Python SDK</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#tower">tower</a></li><li><a href="#bloon">bloon</a></li><li><a href="#mode">mode and all_modes</a></li><li><a href="#set">set</a></li><li><a href="#copy">copy</a></li><li><a href="#arrays">insert and remove</a></li><li><a href="#menu">menu</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#tower">tower</a></li><li><a href="#bloon">bloon</a></li><li><a href="#mode">mode and all_modes</a></li><li><a href="#set">set</a></li><li><a href="#upgrade-patch">upgrade_patch</a></li><li><a href="#ability">ability</a></li><li><a href="#crosspath">crosspath</a></li><li><a href="#upgrade-rules">upgrade_rules and generate_tiers</a></li><li><a href="#copy">copy</a></li><li><a href="#arrays">insert and remove</a></li><li><a href="#menu">menu</a></li><li><a href="#text">text</a></li><li><a href="#round-set">round_set</a></li><li><a href="#map">map</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">
@@ -98,5 +188,6 @@ is the prefab filename without <code>.json</code>; paths are relative to the nod
   <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
 </footer>
 <script src="/docs/nav.js" defer></script>
+<script src="/docs/docs-opts.js" defer></script>
 </body>
 </html>
