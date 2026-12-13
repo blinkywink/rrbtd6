@@ -17,14 +17,14 @@ one does). Round buttons are off: the mod runs the match itself.
 - **Income.** Every 6 seconds each player is paid their income, which starts at $60.
 - **Sends.** A button sends bloons down the other player's lane for a price and raises the sender's
   income for the rest of the match (the MOAB sends raise nothing). The other player's panel says what
-  is coming. Six tiles show the current sends and upcoming unlocks. From wave 3 on,
-  each new unlock retires the oldest send until the final six remain. A retired send
+  is coming. Eight tiles show the current sends and upcoming unlocks. From wave 5 on,
+  each new unlock retires the oldest send until the final eight remain. A retired send
   cannot be bought. The unlock schedule follows.
 
   | Send | Price | Income | From |
   |---|---|---|---|
   | 8 Red | $25 | +$1 | start |
-  | 6 Blue | $40 | +$2 | start |
+  | 10 Blue | $40 | +$2 | start |
   | 6 Green | $60 | +$3 | wave 1 |
   | 6 Yellow | $100 | +$5 | wave 2 |
   | 6 Pink | $150 | +$7 | wave 3 |
@@ -38,12 +38,12 @@ one does). Round buttons are off: the mod runs the match itself.
 
 - **No-leak bonus.** A wave you stop without losing a life pays a bonus when the next one starts
   ($20 plus $10 per wave gone, at most $300).
-- **Buying lives.** Ten lives for $400, then $600, $800 and so on.
+- **Lives.** Each heart shows the lives left on that side. Lost lives cannot be bought back.
 - **Sides.** A tower can only go on its owner's side of the map, and only fires at its owner's lane.
 - **The HUD.** The blue and red counters above the lanes show each player's lives.
   The countdown between them names the next wave. Income and incoming alerts appear
-  below your cash. In co-op, press the bloon button beside Go to open the six sends
-  and buy lives. It takes the place of Powers. Press it again to close the tray.
+  below your cash. In co-op, press the bloon button beside Go to open the eight sends.
+  It takes the place of Powers. Press it again to close the tray.
   Each player opens it independently. The result includes the total sent and lives lost.
   A leak updates the counters on the next one-second tick. The shared life and round
   displays are hidden while this scoreboard is active.
@@ -76,10 +76,10 @@ The mod folder is the example folder with the built manifest as `mod.json`:
 Enable **Versus Lanes**, open a private co-op room, and select the mod in the room. Choose **Party Parade**
 under Advanced for a left/right match. Player one builds left of center and player two builds on the right.
 **Twin Lanes** under Beginner uses top and bottom lanes. Each tile overlays the quantity on the
-bloon and shows the price below. Locked tiles show the unlock wave instead (W3 means wave 3). For a quick local room:
+bloon and shows the price below. Locked tiles show the unlock wave instead (for example, Wave 3). For a quick local room:
 `RRBTD6_COOP_HOST=1 RRBTD6_COOP_MODS=versus-lanes RRBTD6_COOP_MAP=versus-lanes-twin-lanes` before launching.
 
 Two Windows clients matched at frame 180 on both maps. `cargo test --bin btd6-game -- stand_in` plays whole matches with both
 versions of the script on made-up bloons (no game data needed: the rules, the panel's lines, locked
-sends, late waves, a tie, the bonus, bought lives, the result on the panel); `-- twin_lanes` and `-- mod_versus_lanes` do the same on the real game data
+sends, late waves, a tie, the bonus, rejected life purchases, the result on the panel); `-- twin_lanes` and `-- mod_versus_lanes` do the same on the real game data
 (the map is in the catalogue, its placement, a whole match).

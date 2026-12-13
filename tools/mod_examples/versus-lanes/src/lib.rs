@@ -8,8 +8,7 @@
 //!   player's own (widget `player`): their lane, lives, income, what they sent and leaked, the
 //!   next wave and its countdown, the sends, and a line for what just happened (bloons coming
 //!   their way, a bonus, a refused placement).
-//! - A wave with no leak pays a bonus when the next one starts. Lives can be bought back, ten at
-//!   a time, dearer each time.
+//! - A wave with no leak pays a bonus when the next one starts.
 //! - Lives are the mod's: a leak costs that lane's player (`before_leak` cancels the shared
 //!   loss). At 0 the match ends (`end_match`); if everyone falls in the same second the one
 //!   with the most lives left wins. A player leaving hands the others the win. The panel stays
@@ -26,10 +25,6 @@ const INCOME_EVERY: u32 = 6;
 const WAVE_EVERY: u32 = 20;
 /// How long the panel's last line keeps what just happened (seconds).
 const WARN_FOR: u8 = 4;
-/// Buying lives: how many, the first price, and how much dearer each purchase is.
-const LIVES_PACK: i32 = 10;
-const LIVES_COST: i32 = 400;
-const LIVES_COST_STEP: i32 = 200;
 /// A wave with no leak pays this when the next one starts (`wave`: how many have gone).
 fn clean_bonus(wave: u32) -> i32 { (20 + 10 * wave as i32).min(300) }
 
@@ -40,7 +35,7 @@ const fn s(bloon: &'static str, label: &'static str, count: u32, cost: i32, inco
     Send { node: bloon, bloon, label, count, cost, income, after, camo: false, regrow: false, fortified: false }
 }
 const SENDS: [Send; 12] = [
-    s("Red", "Red", 8, 25, 1, 0), s("Blue", "Blue", 6, 40, 2, 0), s("Green", "Green", 6, 60, 3, 1),
+    s("Red", "Red", 8, 25, 1, 0), s("Blue", "Blue", 10, 40, 2, 0), s("Green", "Green", 6, 60, 3, 1),
     s("Yellow", "Yellow", 6, 100, 5, 2), s("Pink", "Pink", 6, 150, 7, 3),
     Send { node: "CamoGreen", camo: true, ..s("Green", "Camo Green", 6, 130, 4, 4) },
     s("Lead", "Lead", 4, 220, 8, 5),
@@ -73,16 +68,16 @@ fn wave_of(k: u32) -> Wave {
 
 /// What the panel's last line says for a few seconds.
 #[derive(Clone, Copy, PartialEq)]
-enum Note { None, WrongSide, Incoming(u8), Bonus(i32), Lives }
+enum Note { None, WrongSide, Incoming(u8), Bonus(i32) }
 
 struct State {
     split_x: bool, players: u8, lane: [i32; 4], lives: [i32; 4], income: [i32; 4], ticks: u32, wave: u32, over: bool, winners: u8,
-    /// Bloons sent, lives lost, lives packs bought, and whether this wave has leaked yet.
-    sent: [u32; 4], leaked: [i32; 4], bought: [i32; 4], clean: [bool; 4],
+    /// Bloons sent, lives lost, and whether this wave has leaked yet.
+    sent: [u32; 4], leaked: [i32; 4], clean: [bool; 4],
     note: [Note; 4], warn: [u8; 4],
 }
 static mut STATE: State = State { split_x: false, players: 0, lane: [-1; 4], lives: [0; 4], income: [0; 4], ticks: 0, wave: 0, over: false, winners: 0,
-    sent: [0; 4], leaked: [0; 4], bought: [0; 4], clean: [true; 4], note: [Note::None; 4], warn: [0; 4] };
+    sent: [0; 4], leaked: [0; 4], clean: [true; 4], note: [Note::None; 4], warn: [0; 4] };
 fn st() -> &'static mut State {
     // SAFETY: a mod runs on one thread, one hook at a time.
     unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
@@ -107,13 +102,6 @@ fn caption(c: Value, name: &str, text: &str, x: f64, y: f64, w: f64, size: f64) 
         .bool("m_enableAutoSizing", true).num("m_fontSizeMin", 22.0).num("m_fontSizeMax", size)
         .nums("color", &WHITE).end().end().list("children").end().end()
 }
-/// A button: its node, caption, and whether it can be pressed (dimmed when not).
-fn button(c: Value, node: &str, caption: &str, open: bool, x: f64, y: f64, w: f64) -> Value {
-    let c = rect(c.map("").str("name", node).bool("active", true), x, y, w, 100.0, 0.5);
-    let c = c.list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "GreenBtnLong").int("m_Type", 1)
-        .nums("color", if open { &WHITE } else { &DIM }).end().map("").str("type", "Button").bool("enabled", open).end().end();
-    label(c.list("children"), "Caption", caption, 0.0, w - 20.0, 36.0).end().end()
-}
 const ICONS: [&str; 12] = [
     "Bloons/Red", "Bloons/Blue", "Bloons/Green", "Bloons/Yellow", "Bloons/Pink",
     "Bloons/GreenCamo", "Bloons/Lead", "Bloons/YellowRegrow", "Bloons/Rainbow",
@@ -127,17 +115,16 @@ fn send_button(c: Value, i: usize, x: f64, y: f64, wave: u32, over: bool) -> Val
         .str("sprite", if open { "GreenBtnSquare" } else { "BlueBtnSquare" }).int("m_Type", 1)
         .nums("color", if open { &WHITE } else { &DIM }).end().map("").str("type", "Button")
         .bool("enabled", open).end().end().list("children");
-    let c = rect(c.map("").str("name", "Bloon").bool("active", true), -12.0, 21.0, 132.0, 132.0, 0.5)
+    let c = rect(c.map("").str("name", "Bloon").bool("active", true), -19.0, 18.0, 136.0, 136.0, 0.5)
         .list("comps").map("").str("type", "Image").bool("enabled", true).bool("m_PreserveAspect", true)
         .str("sprite", ICONS[i]).nums("color", &WHITE).end().end().list("children").end().end();
     let count = text::<12>(format_args!("x{}", send.count));
     let price = text::<16>(format_args!("${}", send.cost));
-    let c = caption(c, "Count", count.as_str(), 33.0, 30.0, 72.0, 41.0);
-    let unlock = text::<16>(format_args!("W{}", send.after));
+    let c = caption(c, "Count", count.as_str(), 30.0, 34.0, 77.0, 36.0);
+    let unlock = text::<16>(format_args!("Wave {}", send.after));
     let (name, value) = if open || over { ("Cost", price.as_str()) } else { ("Unlock", unlock.as_str()) };
-    caption(c, name, value, 0.0, -39.0, 118.0, 40.0).end().end()
+    caption(c, name, value, 0.0, -39.0, 128.0, if open || over { 40.0 } else { 32.0 }).end().end()
 }
-fn lives_cost(p: usize) -> i32 { LIVES_COST + LIVES_COST_STEP * st().bought[p] }
 fn lane_name(lane: i32, split_x: bool) -> Line {
     if split_x && lane < 2 { return text(format_args!("{}", if lane == 0 { "Left lane" } else { "Right lane" })); }
     match lane { 0 => text(format_args!("Top lane")), 1 => text(format_args!("Bottom lane")), n => text(format_args!("Lane {}", n + 1)) }
@@ -158,17 +145,13 @@ fn panel(p: usize) {
         Note::WrongSide => text(format_args!("Build on your own side of the map")),
         Note::Incoming(i) => text(format_args!("Incoming: {} {}", SENDS[i as usize].count, SENDS[i as usize].label)),
         Note::Bonus(cash) => text(format_args!("No leaks last wave: +${cash}")),
-        Note::Lives => text(format_args!("+{LIVES_PACK} lives")),
         Note::None if !s.over => text(format_args!("")),
         Note::None => text(format_args!("Sent {}   Leaked {}", s.sent[p], s.leaked[p])),
     };
-    let lives: Line = text(format_args!("+{} lives ${}", LIVES_PACK, lives_cost(p)));
     let id = text::<8>(format_args!("send{p}"));
     cmd::ui(|w| {
         let w = tray(w.str("id",id.as_str()).int("player",p as i64));
-        let w = label(w,"Title","Send bloons",355.0,330.0,46.0);
-        let w = button(w,"BuyLives",lives.as_str(),!s.over,0.0,-327.0,322.0);
-        w.end().end().map("actions").str("BuyLives","buy_lives").end()
+        label(w,"Title","Send bloons",364.0,330.0,48.0).end().end()
     }).send();
     // Status and incoming warnings must remain visible with the tray closed.
     let status = text::<8>(format_args!("info{p}"));
@@ -192,18 +175,18 @@ fn panel(p: usize) {
 }
 // Both players have the same send buttons. Only rebuild them when an unlock changes.
 fn first_send(wave: u32) -> usize {
-    SENDS.iter().take_while(|s| s.after <= wave).count().saturating_sub(4).min(SENDS.len() - 6)
+    SENDS.iter().take_while(|s| s.after <= wave).count().saturating_sub(6).min(SENDS.len() - 8)
 }
 fn send_grid(wave: u32, over: bool) {
     let first = first_send(wave);
     cmd::ui(|w| {
         let mut w = tray(w.str("id","sends"));
-        for i in 0..6 {
+        for i in 0..8 {
             let x = if i % 2 == 0 { -83.0 } else { 83.0 };
-            w = send_button(w, first + i, x, 184.0 - 172.0 * (i / 2) as f64, wave, over);
+            w = send_button(w, first + i, x, 209.0 - 172.0 * (i / 2) as f64, wave, over);
         }
         let mut w = w.end().end().map("actions");
-        for (send, event) in SENDS.iter().zip(EVENTS).skip(first).take(6) { w = w.str(send.node, event); }
+        for (send, event) in SENDS.iter().zip(EVENTS).skip(first).take(8) { w = w.str(send.node, event); }
         w.end()
     }).send();
 }
@@ -227,13 +210,16 @@ fn scoreboard() {
         for (i,p) in slots(s.players).enumerate() {
             let name = text::<12>(format_args!("Player{p}"));
             let side: Line = text(format_args!("P{}  {}",p+1,lane_name(s.lane[p],s.split_x).as_str()));
-            let hp: Line = text(format_args!("Lives {}",s.lives[p].max(0)));
+            let hp: Line = text(format_args!("{}",s.lives[p].max(0)));
             let x = (i as f64 - (count-1.0)*0.5) * if count > 2.0 { 420.0 } else { 920.0 };
-            let card = rect(kids.map("").str("name",name.as_str()).bool("active",true),x,0.0,350.0,136.0,0.5)
+            let card = rect(kids.map("").str("name",name.as_str()).bool("active",true),x,0.0,356.0,148.0,0.5)
                 .list("comps").map("").str("type","Image").bool("enabled",true).str("sprite","SmallSquareWhiteRound").int("m_Type",1)
-                .nums("color",if i%2==0 { &[0.03,0.30,0.65,0.94] } else { &[0.75,0.16,0.08,0.94] }).end().end().list("children");
-            let card = label(card,"Lane",side.as_str(),31.0,326.0,38.0);
-            kids = label(card,"Lives",hp.as_str(),-22.0,326.0,57.0).end().end();
+                .nums("color",if i%2==0 { &[0.03,0.30,0.65,0.94] } else { &[0.62,0.09,0.12,0.95] }).end().end().list("children");
+            let card = label(card,"Lane",side.as_str(),32.0,324.0,38.0);
+            let card = rect(card.map("").str("name","Heart").bool("active",true),-62.0,-24.0,69.0,69.0,0.5)
+                .list("comps").map("").str("type","Image").bool("enabled",true).str("sprite","LivesIcon")
+                .bool("m_PreserveAspect",true).nums("color",&WHITE).end().end().list("children").end().end();
+            kids = caption(card,"Lives",hp.as_str(),39.0,-25.0,122.0,68.0).end().end();
         }
         let y = if count > 2.0 { -151.0 } else { 0.0 };
         let wave_card = rect(kids.map("").str("name","Next").bool("active",true),0.0,y,540.0,114.0,0.5)
@@ -261,7 +247,7 @@ pub extern "C" fn on_match_start() {
         s.lane[p] = i as i32 % tracks;
         s.lives[p] = START_LIVES;
         s.income[p] = START_INCOME;
-        (s.sent[p], s.leaked[p], s.bought[p], s.clean[p], s.note[p], s.warn[p]) = (0, 0, 0, true, Note::None, 0);
+        (s.sent[p], s.leaked[p], s.clean[p], s.note[p], s.warn[p]) = (0, 0, true, Note::None, 0);
     }
     (s.ticks, s.wave, s.over, s.winners) = (0, 0, false, 0);
     send_grid(0, false);
@@ -330,21 +316,6 @@ fn send(i: usize) {
         panel(q);
     }
     panel(p);
-}
-/// Ten lives back, dearer each time.
-#[unsafe(no_mangle)]
-pub extern "C" fn buy_lives() {
-    let s = st();
-    let p = ctx::player();
-    if s.over || !(0..4).contains(&p) { return; }
-    let cost = lives_cost(p as usize);
-    if s.lives[p as usize] <= 0 || players::cash_of(p as u8).is_none_or(|c| c < cost as f64) { return; }
-    let p = p as usize;
-    s.lives[p] += LIVES_PACK;
-    s.bought[p] += 1;
-    cmd::cash(-cost as f64).player(p as u8).send();
-    note(p, Note::Lives);
-    panels();
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn send_red() { send(0); }

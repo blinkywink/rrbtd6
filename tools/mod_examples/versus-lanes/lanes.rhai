@@ -9,8 +9,7 @@
 //   player's own (widget `player`): their lane, lives, income, what they sent and leaked, the
 //   next wave and its countdown, the sends, and a line for what just happened (bloons coming
 //   their way, a bonus, a refused placement).
-// - A wave with no leak pays a bonus when the next one starts. Lives can be bought back, ten at
-//   a time, dearer each time.
+// - A wave with no leak pays a bonus when the next one starts.
 // - Lives are the mod's: a leak costs that lane's player, not the shared lives (before_leak
 //   cancels it). At 0 the match ends (end_match); if everyone falls in the same second the one
 //   with the most lives left wins. A player leaving hands the others the win. The panel stays
@@ -24,17 +23,13 @@ fn start_income() { 60 }
 fn income_every() { 6 }   // on_tick calls (tick_interval 60: one a second)
 fn wave_every() { 20 }
 fn warn_for() { 4 }       // how long the panel's last line keeps what just happened (seconds)
-// Buying lives: how many, the first price, and how much dearer each purchase is.
-fn lives_pack() { 10 }
-fn lives_cost() { 400 }
-fn lives_cost_step() { 200 }
 // A wave with no leak pays this when the next one starts (`wave`: how many have gone).
 fn clean_bonus(wave) { min(20 + 10 * wave, 300) }
 
 // What a player can send: [bloon, the panel's name for it, count, cost, income gained, waves
 // that must have gone first, the button's event, the button's node, camo, regrow, fortified].
 fn sends() {
-    [["Red", "Red", 8, 25, 1, 0, "send_red", "Red", false, false, false], ["Blue", "Blue", 6, 40, 2, 0, "send_blue", "Blue", false, false, false],
+    [["Red", "Red", 8, 25, 1, 0, "send_red", "Red", false, false, false], ["Blue", "Blue", 10, 40, 2, 0, "send_blue", "Blue", false, false, false],
      ["Green", "Green", 6, 60, 3, 1, "send_green", "Green", false, false, false], ["Yellow", "Yellow", 6, 100, 5, 2, "send_yellow", "Yellow", false, false, false],
      ["Pink", "Pink", 6, 150, 7, 3, "send_pink", "Pink", false, false, false],
      ["Green", "Camo Green", 6, 130, 4, 4, "send_camo_green", "CamoGreen", true, false, false],
@@ -88,7 +83,7 @@ fn send_text(name, text, x, y, w, size) {
 fn first_send(wave) {
     let n = 0;
     for s in sends() { if s[5] <= wave { n += 1; } }
-    min(6, max(0, n - 4))
+    min(4, max(0, n - 6))
 }
 fn send_grid() {
     let icons = ["Bloons/Red", "Bloons/Blue", "Bloons/Green", "Bloons/Yellow", "Bloons/Pink",
@@ -99,19 +94,19 @@ fn send_grid() {
     let first = first_send(this.wave);
     let i = first;
     let choices = sends();
-    for j in 0..6 {
+    for j in 0..8 {
         let s = choices[i];
         let open = !this.over && this.wave >= s[5];
         let x = if j % 2 == 0 { -83.0 } else { 83.0 };
-        let y = 184.0 - 172.0 * (j / 2).to_float();
+        let y = 209.0 - 172.0 * (j / 2).to_float();
         let tile = button(s[7], "", open, x, y, 156.0);
         tile.rect.size[1] = 162.0;
         tile.comps[0].sprite = if open { "GreenBtnSquare" } else { "BlueBtnSquare" };
-        let price = if open || this.over { send_text("Cost", `$${s[3]}`, 0.0, -39.0, 118.0, 40.0) } else { send_text("Unlock", `W${s[5]}`, 0.0, -39.0, 118.0, 40.0) };
+        let price = if open || this.over { send_text("Cost", `$${s[3]}`, 0.0, -39.0, 128.0, 40.0) } else { send_text("Unlock", `Wave ${s[5]}`, 0.0, -39.0, 128.0, 32.0) };
         tile.children = [
-            #{name:"Bloon", active:true, rect:rect(-12.0, 21.0, 132.0, 132.0, 0.5),
+            #{name:"Bloon", active:true, rect:rect(-19.0, 18.0, 136.0, 136.0, 0.5),
               comps:[#{type:"Image", enabled:true, sprite:icons[i], m_PreserveAspect:true, color:[1.0,1.0,1.0,1.0]}], children:[]},
-            send_text("Count", `x${s[2]}`, 33.0, 30.0, 72.0, 41.0), price];
+            send_text("Count", `x${s[2]}`, 30.0, 34.0, 77.0, 36.0), price];
         kids.push(tile);
         actions[s[7]] = s[6];
         i += 1;
@@ -133,14 +128,12 @@ fn key(p) { `${p}` }
 // The lane (track) of player `p`: the players in slot order take tracks 0, 1, ...
 fn track_of(p) { if this.lane.contains(key(p)) { this.lane[key(p)] } else { -1 } }
 fn shown(lives) { if lives < 0 { 0 } else { lives } }
-fn price_of_lives(p) { lives_cost() + lives_cost_step() * this.bought[key(p)] }
 fn panel(p) {
     let note = if this.warn[key(p)] > 0 { this.note[key(p)] }
         else if this.over { `Sent ${this.sent[key(p)]}   Leaked ${this.leaked[key(p)]}` }
         else { "" };
     let income = if this.over { if this.winners.contains(p) { "You win!" } else if this.winners.len() == 0 { "A draw" } else { "You lose" } } else { `+$${this.income[key(p)]} / ${income_every()}s` };
-    let buttons = [label("Title","Send bloons",355.0,330.0,46.0),
-        button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -327.0, 322.0)];
+    let buttons = [label("Title","Send bloons",364.0,330.0,48.0)];
     let kids = [#{name:"Earnings",active:true,rect:rect(0.0,0.0,362.0,83.0,0.5),
         comps:[#{type:"Image",enabled:true,sprite:"SmallSquareWhiteRound",m_Type:1,color:[0.035,0.09,0.19,0.88]}],
         children:[label("Income",income,0.0,330.0,48.0)]}];
@@ -152,7 +145,7 @@ fn panel(p) {
     let pos=rect(336.0,-209.0,0.0,0.0,0.0);
     pos.anchor_min[1]=1.0;
     pos.anchor_max[1]=1.0;
-    [#{op:"ui",widget:#{id:`send${p}`,player:p,bloon_tray:true,tree:tray(buttons),actions:#{BuyLives:"buy_lives"}}},
+    [#{op:"ui",widget:#{id:`send${p}`,player:p,bloon_tray:true,tree:tray(buttons)}},
      #{op:"ui",widget:#{id:`info${p}`,player:p,tree:#{name:"Status",active:true,rect:pos,children:kids}}}]
 }
 // What the panel's last line says for a few seconds.
@@ -170,11 +163,13 @@ fn scoreboard() {
     let i = 0;
     for p in this.players {
         let x = (i.to_float() - (n-1).to_float()*0.5) * (if n > 2 { 420.0 } else { 920.0 });
-        let color = if i%2==0 { [0.03,0.30,0.65,0.94] } else { [0.75,0.16,0.08,0.94] };
-        kids.push(#{name:`Player${p}`,active:true,rect:rect(x,0.0,350.0,136.0,0.5),
+        let color = if i%2==0 { [0.03,0.30,0.65,0.94] } else { [0.62,0.09,0.12,0.95] };
+        kids.push(#{name:`Player${p}`,active:true,rect:rect(x,0.0,356.0,148.0,0.5),
             comps:[#{type:"Image",enabled:true,sprite:"SmallSquareWhiteRound",m_Type:1,color:color}],
-            children:[label("Lane",`P${p+1}  ${this.lane_name(this.track_of(p))}`,31.0,326.0,38.0),
-                label("Lives",`Lives ${shown(this.lives[key(p)])}`,-22.0,326.0,57.0)]});
+            children:[label("Lane",`P${p+1}  ${this.lane_name(this.track_of(p))}`,32.0,324.0,38.0),
+                #{name:"Heart",active:true,rect:rect(-62.0,-24.0,69.0,69.0,0.5),
+                    comps:[#{type:"Image",enabled:true,sprite:"LivesIcon",m_PreserveAspect:true,color:[1.0,1.0,1.0,1.0]}],children:[]},
+                send_text("Lives",`${shown(this.lives[key(p)])}`,39.0,-25.0,122.0,68.0)]});
         i += 1;
     }
     let y = if n > 2 { -151.0 } else { 0.0 };
@@ -207,7 +202,6 @@ fn on_match_start(ctx) {
     this.note = #{};
     this.sent = #{};
     this.leaked = #{};
-    this.bought = #{};
     this.clean = #{};
     this.winners = [];
     let i = 0;
@@ -219,7 +213,6 @@ fn on_match_start(ctx) {
         this.note[key(p)] = "";
         this.sent[key(p)] = 0;
         this.leaked[key(p)] = 0;
-        this.bought[key(p)] = 0;
         this.clean[key(p)] = true;
         i += 1;
     }
@@ -301,19 +294,6 @@ fn send(ctx, i) {
         }
     }
     out += this.panel(p);
-    out
-}
-// Ten lives back, dearer each time.
-fn buy_lives(ctx) {
-    let p = ctx.player;
-    if this.over || !this.lives.contains(key(p)) { return []; }
-    let cost = this.price_of_lives(p);
-    if this.lives[key(p)] <= 0 || cash_of(p) < cost { return []; }
-    this.lives[key(p)] += lives_pack();
-    this.bought[key(p)] += 1;
-    this.tell(p, `+${lives_pack()} lives`);
-    let out = [#{op: "cash", amount: -cost, player: p}];
-    out += this.panels();
     out
 }
 fn send_red(ctx) { this.send(ctx, 0) }

@@ -725,8 +725,12 @@ fn versus_lanes_on(script: Definition, arena: impl Fn(Vec<Definition>) -> (Game,
     ui.sync(&ga,None,0);
     assert!(ui.uses_tray() && !ui.modal());
     let grid = &ga.mod_runtime.widgets[0].widget.tree["children"];
-    assert_eq!(grid.as_array().unwrap().len(), 6);
+    assert_eq!(grid.as_array().unwrap().len(), 8);
     assert_eq!(grid[0]["children"][0]["comps"][0]["sprite"], "Bloons/Red");
+    let score=&ga.mod_runtime.widgets[1].widget.tree["children"];
+    for side in [0,1] {
+        assert_eq!(score[side]["children"][1]["comps"][0]["sprite"],"LivesIcon");
+    }
     assert!(ga.mod_runtime.widgets[1].widget.hide_lives && ga.mod_runtime.widgets[1].widget.hide_round);
     let (mine, theirs) = (lane_spot(&ga, 0, 30.0), lane_spot(&ga, 1, 30.0));
     let place = |at| Action::Place { kind: "DartMonkey".into(), at };
@@ -943,10 +947,10 @@ fn party_parade_send_only_damages_the_opposing_lane() {
         r.apply(&mut g,&f.of(vec![(0,Action::ModEvent{owner:script.id.clone(),event:"send_red".into()})])).unwrap();
         for _ in 0..800 {
             r.apply(&mut g,&f.of(vec![])).unwrap();
-            if panel_text(&g,1).contains("P2  Right lane | Lives 92") {break;}
+            if panel_text(&g,1).contains("P2  Right lane | 92") {break;}
         }
         let panel=panel_text(&g,1);
-        assert!(panel.contains("P2  Right lane | Lives 92") && panel.contains("P1  Left lane | Lives 100"),"{panel}");
+        assert!(panel.contains("P2  Right lane | 92") && panel.contains("P1  Left lane | 100"),"{panel}");
         assert_eq!(g.lives,shared);
     }
 }
@@ -964,10 +968,10 @@ fn versus_lanes_rules(script: Definition) -> Vec<String> {
     // One second in (ten frames): the panel.
     for _ in 0..10 { run(&mut g, vec![]); }
     let (top, bottom) = (panel_text(&g, 0), panel_text(&g, 1));
-    for part in ["Top lane | Lives 100", "+$60 / 6s", "Wave 1 in 19 s: 12 Red", "x8 | $25", "x6 | W3", "x6 | W4"] {
+    for part in ["Top lane | 100", "+$60 / 6s", "Wave 1 in 19 s: 12 Red", "x8 | $25", "x10 | $40", "x6 | Wave 3", "x6 | Wave 4"] {
         assert!(top.contains(part), "{part} in {top}");
     }
-    assert!(bottom.contains("Bottom lane | Lives 100"), "{bottom}");
+    assert!(bottom.contains("Bottom lane | 100"), "{bottom}");
     // A placement on the other side is refused and the panel says why, for a few seconds.
     let theirs = lane_spot(&g, 1, 30.0);
     assert_eq!(run(&mut g, vec![(0, Action::Place { kind: "DartMonkey".into(), at: theirs })]), vec![false]);
@@ -984,7 +988,7 @@ fn versus_lanes_rules(script: Definition) -> Vec<String> {
     assert_eq!(wallets(&g), before);
     while g.mod_runtime.widgets.is_empty() || !panel_text(&g, 0).contains("Wave 4 in 19 s: 12 Yellow") { run(&mut g, vec![]); assert!(frames.get() < 4000, "{}", panel_text(&g, 0)); }
     let open = panel_text(&g, 0);
-    assert!(open.contains("x6 | $150") && open.contains("x4 | W5"), "{open}");
+    assert!(open.contains("x6 | $150") && open.contains("x4 | Wave 5"), "{open}");
     let before = wallets(&g);
     assert_eq!(run(&mut g, vec![(0, send("send_pink"))]), vec![true]);
     assert_eq!(wallets(&g)[0], before[0] - 150.0);
@@ -995,7 +999,7 @@ fn versus_lanes_rules(script: Definition) -> Vec<String> {
     assert_eq!(g.match_result, Some(0b01));
     assert_eq!(g.lives, 150.0, "the shared lives aren't used");
     let end = panel_text(&g, 1);
-    assert!(end.contains("Bottom lane | Lives 0"), "a lost player's lives show as 0: {end}");
+    assert!(end.contains("Bottom lane | 0"), "a lost player's lives show as 0: {end}");
     log.push(format!("{} {:?} {end}", frames.get(), wallets(&g)));
     log
 }
@@ -1035,7 +1039,7 @@ fn versus_lanes_late_waves_on_stand_in_data() {
         assert!(camo && regrow, "the camo and regrow waves spawned their variants");
         assert_eq!(waves[11..20], ["1 MOAB", "16 Regrow Rainbow", "10 Camo Pink", "14 Ceramic", "2 MOAB", "16 Ceramic", "3 MOAB", "20 Ceramic", "4 MOAB"]);
         let panel = panel_text(&g, 0);
-        assert!(panel.contains("Wave 21 in") && panel.contains("x1 | $1500") && !panel.contains("x1 | W14"), "{panel}");
+        assert!(panel.contains("Wave 21 in") && panel.contains("x1 | $1500") && !panel.contains("x1 | Wave 14"), "{panel}");
         assert!(!panel.contains("x8 | $25 |") && panel.contains("x1 | $2800"),"{panel}");
         let before = wallets(&g);
         assert_eq!(r.apply(&mut g, &f.of(vec![(1, Action::ModEvent { owner: script.id.clone(), event: "send_red".into() })])).unwrap(),vec![false]);
@@ -1050,7 +1054,7 @@ fn versus_lanes_late_waves_on_stand_in_data() {
 }
 
 /// The extras: a wave with no leak pays a bonus, a camo send arrives as camo bloons and warns
-/// the player it is coming for, lives can be bought (dearer each time), and the panel keeps the
+/// the player it is coming for, life purchases are refused, and the panel keeps the
 /// result when the match is over. Both twins the same.
 #[test]
 fn versus_lanes_extras_on_stand_in_data() {
@@ -1072,27 +1076,23 @@ fn versus_lanes_extras_on_stand_in_data() {
         assert!(g.bloons.iter().any(|b| b.kind == g.by_name["GreenCamo"] && b.path == 1), "camo bloons on player 1's lane");
         assert!(!g.bloons.iter().any(|b| b.kind == g.by_name["GreenCamo"] && b.path == 0));
         assert!(panel_text(&g, 1).contains("Incoming: 6 Camo Green"), "{}", panel_text(&g, 1));
-        assert!(panel_text(&g, 0).contains("+$64 / 6s") && !panel_text(&g, 0).contains("x1 | W14"), "{}", panel_text(&g, 0));
-        // Player 1 buys lives twice: $400, then $600.
+        assert!(panel_text(&g, 0).contains("+$64 / 6s") && !panel_text(&g, 0).contains("x1 | Wave 14"), "{}", panel_text(&g, 0));
+        // Stale clients cannot buy health, even by replaying the old button event.
         let before = wallets(&g);
-        r.apply(&mut g, &f.of(vec![(1, event("buy_lives"))])).unwrap();
-        r.apply(&mut g, &f.of(vec![(1, event("buy_lives"))])).unwrap();
-        r.apply(&mut g, &f.of(vec![])).unwrap();
-        let panel = panel_text(&g, 1);
-        assert_eq!(wallets(&g)[1], before[1] - 1000.0);
-        assert!(panel.contains("Top lane | Lives 100 | P2  Bottom lane | Lives 120") && panel.contains("+10 lives $800") && panel.contains(" | +10 lives"), "{panel}");
-        assert!(panel_text(&g, 0).contains("Top lane | Lives 100 | P2  Bottom lane | Lives 120") && panel_text(&g, 0).contains("+10 lives $400"));
-        log.push(panel_text(&g, 0));
-        log.push(panel);
-        // Real leaks: the player who bought lives outlasts the other, and the panels say so.
+        assert_eq!(r.apply(&mut g, &f.of(vec![(1, event("buy_lives"))])).unwrap(), vec![false]);
+        assert_eq!(wallets(&g),before);
+        assert!(panel_text(&g,1).contains("Bottom lane | 100"));
+        log.push(panel_text(&g,0));
+        // An extra blue send makes the other side lose first.
         let (mut g, mut r) = two_players(stand_in(), vec![script.clone()]);
         let mut f = Frames::new();
         for _ in 0..20 { r.apply(&mut g, &f.of(vec![])).unwrap(); }
-        assert_eq!(r.apply(&mut g, &f.of(vec![(0, event("buy_lives"))])).unwrap(), vec![true]);
+        assert_eq!(r.apply(&mut g, &f.of(vec![(0, event("send_blue"))])).unwrap(), vec![true]);
+        assert!(panel_text(&g,1).contains("Incoming: 10 Blue"));
         for _ in 0..6000 { if g.match_result.is_some() { break; } r.apply(&mut g, &f.of(vec![])).unwrap(); }
         assert!(g.match_result.is_some(), "the match ended");
         let (won, lost) = (panel_text(&g, 0), panel_text(&g, 1));
-        assert!(won.contains("You win!") && lost.contains("You lose") && lost.contains("Lives 0"), "{won}\n{lost}");
+        assert!(won.contains("You win!") && lost.contains("You lose") && lost.contains("Bottom lane | 0"), "{won}\n{lost}");
         assert!(!won.contains("Wave ") && won.contains("Leaked"), "{won}");
         log.push(won);
         log.push(lost);
