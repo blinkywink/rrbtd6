@@ -283,12 +283,12 @@
       "Bloon types & BADs",
       [
         [
-          "bad",
+          "BADs",
           71,
           113
         ],
         [
-          "moab",
+          "Single towers vs MOAB-class bloons",
           5,
           5
         ],
@@ -353,19 +353,14 @@
       "Abilities & timing",
       [
         [
-          "end",
-          0,
-          5
-        ],
-        [
-          "mk ab",
-          23,
-          25
-        ],
-        [
-          "rt",
+          "Random teams of 8 to 14 towers",
           29,
           650
+        ],
+        [
+          "Other checks",
+          23,
+          30
         ]
       ]
     ],
@@ -373,7 +368,12 @@
       "Targeting & buffs",
       [
         [
-          "tower",
+          "Stacks, buffs, sells and placement edge cases",
+          130,
+          227
+        ],
+        [
+          "Other checks",
           1,
           1
         ]
@@ -383,14 +383,9 @@
       "Bosses",
       [
         [
-          "boss",
+          "Boss events",
           2,
           2
-        ],
-        [
-          "x",
-          130,
-          227
         ],
         [
           "Long boss fights",
@@ -403,159 +398,24 @@
       "Maps",
       [
         [
-          "custommap",
+          "Custom maps",
           6,
           6
         ],
         [
-          "hero maps",
-          35,
-          37
+          "Heroes on other maps",
+          200,
+          209
         ],
         [
-          "hero maps10",
-          9,
-          9
-        ],
-        [
-          "hero maps11",
-          8,
-          9
-        ],
-        [
-          "Heroes on other maps (2)",
-          64,
-          65
-        ],
-        [
-          "hero maps3",
-          9,
-          9
-        ],
-        [
-          "hero maps4",
-          8,
-          9
-        ],
-        [
-          "hero maps5",
-          8,
-          9
-        ],
-        [
-          "hero maps6",
-          9,
-          9
-        ],
-        [
-          "hero maps7",
-          6,
-          6
-        ],
-        [
-          "hero maps8",
-          9,
-          9
-        ],
-        [
-          "hero maps9",
-          8,
-          9
-        ],
-        [
-          "hero maps bm",
-          12,
-          14
-        ],
-        [
-          "hero maps mk",
-          6,
-          6
-        ],
-        [
-          "hero maps mk2",
-          9,
-          9
-        ],
-        [
-          "logs",
+          "Single-map checks",
           3,
-          3
+          15
         ],
         [
-          "map",
-          100,
-          137
-        ],
-        [
-          "map bazaar rosalia",
-          0,
-          2
-        ],
-        [
-          "map blons rosalia",
-          0,
-          2
-        ],
-        [
-          "map bloodypuddles mermonkey",
-          1,
-          2
-        ],
-        [
-          "map bloodypuddles rosalia",
-          0,
-          1
-        ],
-        [
-          "map cargo rosalia",
-          0,
-          1
-        ],
-        [
-          "map chutes rosalia",
-          0,
-          1
-        ],
-        [
-          "map features",
-          5,
-          5
-        ],
-        [
-          "map features new",
-          0,
-          1
-        ],
-        [
-          "map features suspect",
-          2,
-          2
-        ],
-        [
-          "map geared",
-          2,
-          2
-        ],
-        [
-          "map peninsula mermonkey",
-          0,
-          1
-        ],
-        [
-          "map ravine rosalia",
-          0,
-          1
-        ],
-        [
-          "map sanctuary rosalia",
-          0,
-          1
-        ],
-        [
-          "map skates rosalia",
-          0,
-          1
+          "Map features",
+          7,
+          8
         ],
         [
           "Map data",
@@ -563,29 +423,34 @@
           75
         ],
         [
-          "maps",
+          "Every map with a Dart Monkey",
           81,
           82
         ],
         [
-          "maptowers",
+          "Towers on other maps",
           93,
           96
         ],
         [
-          "mp",
+          "Every map with a Dart, Mortar or Sub",
           198,
           230
         ],
         [
-          "pathdump",
+          "Map paths",
           3,
           4
         ],
         [
-          "t5 maps",
+          "Tier 5 towers on other maps",
           25,
           25
+        ],
+        [
+          "Other checks",
+          103,
+          140
         ]
       ]
     ],
@@ -593,12 +458,12 @@
       "Full games",
       [
         [
-          "lg",
+          "Long runs with 10 mixed towers",
           10,
           93
         ],
         [
-          "long",
+          "Long mixed games",
           0,
           3
         ]
@@ -613,19 +478,14 @@
           400
         ],
         [
-          "md",
+          "Other modes with a mixed team",
           6,
           24
         ],
         [
-          "mode",
-          45,
-          47
-        ],
-        [
           "Game modes",
-          12,
-          12
+          57,
+          59
         ],
         [
           "58.0 changes",
@@ -638,54 +498,44 @@
       "Monkey Knowledge",
       [
         [
-          "mk",
+          "Every base tower with all knowledge",
           25,
           25
         ],
         [
-          "mk combo",
+          "Knowledge with tower combos",
           13,
           19
         ],
         [
-          "mk hero",
+          "Knowledge with heroes",
           50,
           52
         ],
         [
-          "mk maps",
-          80,
-          82
+          "Knowledge on other maps",
+          106,
+          108
         ],
         [
-          "mk maptowers",
-          26,
-          26
-        ],
-        [
-          "mk rr",
-          1,
-          3
-        ],
-        [
-          "mk sub",
+          "Knowledge subsets",
           84,
           92
         ],
         [
-          "mk t4",
+          "Knowledge with tier 4 towers",
           69,
           74
         ],
         [
-          "mk t5",
+          "Knowledge with tier 5 towers",
           72,
           75
         ],
         [
-          "mk up",
-          93,
-          98
+          "Other checks",
+          94,
+          101
         ]
       ]
     ],
@@ -693,49 +543,24 @@
       "Paragons & combos",
       [
         [
-          "combo",
-          14,
-          17
+          "Tower combos",
+          22,
+          36
         ],
         [
-          "combo2",
-          4,
-          4
-        ],
-        [
-          "combo4",
-          2,
-          6
-        ],
-        [
-          "combo5",
-          0,
-          4
-        ],
-        [
-          "combo6",
-          2,
-          2
-        ],
-        [
-          "combo open",
-          0,
-          3
-        ],
-        [
-          "hr",
+          "Heroes with a supporting team",
           34,
           134
         ],
         [
-          "mix",
-          2,
-          2
-        ],
-        [
-          "paragon",
+          "Paragons",
           11,
           12
+        ],
+        [
+          "Other checks",
+          2,
+          2
         ]
       ]
     ],
@@ -748,24 +573,19 @@
           285
         ],
         [
-          "hero new",
+          "Newer hero recordings",
           2,
           4
         ],
         [
-          "hero rerec",
-          1,
-          1
-        ],
-        [
-          "rerec",
-          1,
-          1
-        ],
-        [
-          "silasfreeze",
+          "Silas freezes",
           5,
           13
+        ],
+        [
+          "Other checks",
+          2,
+          2
         ]
       ]
     ],
@@ -773,14 +593,9 @@
       "Powers & co-op",
       [
         [
-          "power",
-          7,
-          9
-        ],
-        [
-          "powers",
-          14,
-          14
+          "Powers",
+          21,
+          23
         ]
       ]
     ]
