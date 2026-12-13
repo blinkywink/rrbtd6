@@ -577,7 +577,7 @@ cd tools\\mod_examples\\first-wasm""", "shell")}
 underscores in the file name):</p>
 {code(FIRST_WASM_PY, "python", "wasm")}
 <p>A hook is an exported function named after its event, here <code>on_round_end</code>. The
-<a href="/docs/scripts/#events">event list</a> has the rest, and <a href="/docs/wasm/#read">Reading and answering</a> shows
+<a href="/docs/scripts/#hooks">event list</a> has the rest, and <a href="/docs/wasm/#read">Reading and answering</a> shows
 what a hook can read and do.</p>
 
 <h2 id="build">3. Build it</h2>
@@ -1065,10 +1065,10 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.model(name)</code>", "Reference to a baked model in your assets"],
     ["<code>mod.asset_png(rel)</code>", "Reference (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>) to a PNG under <code>assets/</code>, such as <code>icons/portal.png</code>; an error if it is missing"],
     ["<code>mod.text({key: text, …})</code>", "Adds or overrides text keys (tower names, upgrade titles, <code>&lt;Name&gt; Description</code>): a <a href='/docs/content/#text'><code>text</code> operation</a>"],
-    ["@rhai <code>mod.script(name, file=…, tick_interval=…, present=None)</code>", "<code>present=</code> adds a <a href='/docs/presentation/#rhai'>presentation module</a> (a <code>.rhai</code> file with <code>on_frame(dt)</code>, run on each player's machine every frame; API 2). The script feeds it with <code>publish(blob)</code> and <code>to_present(blob)</code>"],
+    ["@rhai <code>mod.script(name, file=…, tick_interval=…, present=None)</code>", "<code>present=</code> adds a <a href='/docs/presentation-rhai/#rhai'>presentation module</a> (a <code>.rhai</code> file with <code>on_frame(dt)</code>, run on each player's machine every frame; API 2). The script feeds it with <code>publish(blob)</code> and <code>to_present(blob)</code>"],
     ["@wasm <code>mod.wasm_script(name, file=…, tick_interval=60, present=None)</code>", "Adds a compiled <a href='/docs/wasm/'>Rust (WebAssembly) script</a> (API 2). <code>present=</code> is its <a href='/docs/presentation/'>presentation module</a>: a second <code>.wasm</code> build with <code>on_frame</code>, or Rhai source (<code>.rhai</code>, at most 32 KiB) defining <code>on_frame(dt)</code>"],
     ["<code>mod.shader_hook(target, fragment, about=None)</code>", "A <a href='/docs/shaders/'>GLSL fragment hook</a> for <code>sprites</code>, <code>particles</code>, <code>map</code>, <code>post</code> or <code>models</code> (API 2)"],
-    ["<code>mod.shader_data(name, width, height=1, filter=None)</code>", "Declares a <a href='/docs/shaders/#data'>data texture</a> the hooks read and the script's presentation module fills; needs a <code>shader_hook</code> first (API 2)"],
+    ["<code>mod.shader_data(name, width, height=1, filter=None)</code>", "Declares a <a href='/docs/shader-data/#data'>data texture</a> the hooks read and the script's presentation module fills; needs a <code>shader_hook</code> first (API 2)"],
     ["<code>mod.shader_uniform(name)</code>", "Declares a vec4 uniform the hooks read and the presentation module sets; at most 8 (API 2)"],
     ["<code>mod.status(id, on=…, duration=…, …)</code>", "Declares a <a href='/docs/statuses/'>status</a> (API 2)"],
     ["<code>mod.spawn_template(name, from_, **overrides)</code>", "Declares a <a href='/docs/projectiles/'>projectile template</a> (API 2)"],
@@ -1490,7 +1490,7 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
     ["<code>transform_bloon</code> (Rust <code>cmd::transform_bloon(id, bloon).layer(l)</code>)", "<code>id</code>, optional <code>layer</code>, <code>bloon</code>: a bloon type name", "Turns that bloon into the named type, keeping its share of health (scaled by the two types' maximum, rounded, at least 1). A missing bloon, or a layer that doesn't match, is ignored; an unknown type name makes the batch invalid"],
     ["<code>pick_map</code> (<code>cmd::pick_map(tag).prompt(p).player(n)</code>)", "<code>tag</code> (1 to 128 characters of letters, digits and <code>._-:</code>), optional <code>prompt</code> (up to 160 characters), optional <code>player</code>", "Asks a player to click a spot on the map. The answer comes to <code>on_map_pick</code> with <code>ctx.event</code> of <code>tag</code>, <code>x</code>, <code>y</code>, <code>player</code>. Without <code>player</code> it is asked of everyone and the first answer counts; Escape dismisses it on that computer. See <a href='/docs/versus/#own'>Players &amp; versus</a>"],
     ["<code>cancel_pick</code> (<code>cmd::cancel_pick()</code>)", "optional <code>player</code>", "Cancels the pending pick (with <code>player</code>, only that player's)"],
-    ["<code>prop</code>, <code>remove_prop</code>, <code>spawn_effect</code>", "", "3D props and particle effects: <a href='/docs/visuals/#effects'>Visuals</a>; this machine only, from the presentation module: <a href='/docs/presentation/#effects'>Presentation</a>"],
+    ["<code>prop</code>, <code>remove_prop</code>, <code>spawn_effect</code>", "", "3D props and particle effects: <a href='/docs/visuals/#effects'>Visuals</a>; this machine only, from the presentation module: <a href='/docs/presentation-effects/#effects'>Presentation</a>"],
     ["<code>place_tower</code>, <code>end_match</code>, <code>cash</code> with <code>player</code>", "", "<a href='/docs/versus/'>Players &amp; versus</a>"],
     ["<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>", "", "<a href='/docs/camera/'>Camera</a>"],
 ])}
@@ -1898,7 +1898,7 @@ with no lockstep delay.)</p>
 </ul>
 
 <h2 id="effects">Effects and props (sim commands)</h2>
-<p>These are sim commands. A <a href="/docs/presentation/#effects">presentation module has its own</a> <code>spawn_effect</code>,
+<p>These are sim commands. A <a href="/docs/presentation-effects/#effects">presentation module has its own</a> <code>spawn_effect</code>,
 <code>prop</code> and <code>remove_prop</code> that do the same on this machine only.</p>
 {table(["Command", "Fields", "Does"], [
     ["<code>#{op: \"spawn_effect\", pos: [x, y], fx: \"...\", scale: 1.0}</code> (Rust <code>cmd::spawn_effect([x, y], fx).scale(s)</code>)", "<code>pos</code> on the map, <code>fx</code> the name of an existing native particle effect, <code>scale</code> (default 1)", "Plays that effect on the map"],
@@ -1907,7 +1907,7 @@ with no lockstep delay.)</p>
 ])}
 <p>They go through the commands every other sim command does, so in co-op they happen in lockstep for everyone and are part of the
 game's state (the props are in the checksum and a rejoin snapshot). For something only this player should see, use the presentation
-module's <a href="/docs/presentation/#effects">counterparts</a>; for a look on an entity, <code>show</code> above.</p>
+module's <a href="/docs/presentation-effects/#effects">counterparts</a>; for a look on an entity, <code>show</code> above.</p>
 
 <h2 id="projectiles">Projectiles</h2>
 <p>A projectile accepts only <code>tint</code> and <code>seconds</code>. Anything it creates, such as splits or
@@ -2268,6 +2268,16 @@ seconds).</p>
 {code(VERSUS_END_RHAI, "rhai")}
 {code(VERSUS_END_RS, "rust")}
 
+<h2 id="example">Examples</h2>
+<p><a href="/docs/versus-examples/">Versus examples</a> has a two-lane sample in Rhai and Rust, and walks through Versus Lanes, a finished
+two-player match built from everything on this page.</p>
+""")
+
+page("versus-examples", "Scripting", "Versus examples",
+     "A two-lane versus sample in Rhai and Rust, and Versus Lanes, a whole two-player match mod.",
+     f"""
+<p class="lead">Worked examples for <a href="/docs/versus/">Players &amp; versus</a>.</p>
+
 <h2 id="example">Example: two lanes</h2>
 {code(VERSUS_RHAI, "rhai")}
 {code(VERSUS_RS, "rust")}
@@ -2408,7 +2418,7 @@ players' input to reconcile: a first-person camera, shader data, screen text, lo
 game: it is not in the checksum, a rejoin snapshot or a save.</p>
 {note("API 2 only. The script it belongs to (its <em>sim</em> module) may be Rhai or Rust + Wasm, and the presentation module itself may be Rust or <a href=\"#rhai\">Rhai source</a>: any pairing works, and a Rhai presentation module needs no second Rust build.", "note")}
 <p data-doc-lang="rhai">For a Rhai script: a <em>presentation module</em> is a <code>.rhai</code> file with <code>on_frame(dt)</code>, attached with
-<code>mod.script(name, file=…, present="present.rhai")</code> (<a href="#rhai">the Rhai section</a> has the example and every call). The script
+<code>mod.script(name, file=…, present="present.rhai")</code> (<a href="/docs/presentation-rhai/">Presentation in Rhai</a> has the example and every call). The script
 hands it data with <code>publish(blob)</code> and <code>to_present(blob)</code>, and it answers with <code>send(blob)</code>, which arrives in the script's
 <code>on_message(ctx)</code> as <code>ctx.event.data</code>.</p>
 
@@ -2424,27 +2434,8 @@ hands it data with <code>publish(blob)</code> and <code>to_present(blob)</code>,
 {code(PRESENT_RS, "rust")}
 
 <h2 id="rhai">Rhai instead of Wasm</h2>
-<p>The presentation module may be Rhai source (a <code>.rhai</code> file defining <code>on_frame(dt)</code>) instead of a Wasm file:
-<code>present="present.rhai"</code>. Use it for small things, such as text, a few texels or a camera nudge, without a second Rust build.
-It has its own Rhai engine with only the presentation calls, so the sim module's calls (<code>set</code>, <code>damage</code>, <code>apply</code>, ...) do not exist
-in it. <code>this</code> keeps its state between frames.</p>
-{code(PRESENT_RHAI, "rhai")}
-{table(["Rust", "Rhai"], [
-    ["<code>frame::dt / time / ...</code>, <code>key_held(code)</code>", "<code>frame(field)</code> (the number of the field, 0 = dt), <code>key_held(code)</code>"],
-    ["<code>entity_get</code>, <code>status_*</code>, <code>query</code>, <code>helper</code>", "<code>get</code>, <code>status</code>, <code>query</code> and the helpers (<code>players()</code>, <code>query_bloons_near</code>, ...) as in the sim's Rhai"],
-    ["<code>show</code>, <code>hide</code>, <code>float_text</code>, <code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code>", "The same names; <code>camera(x, y, z, yaw, pitch, fov, look)</code> takes <code>()</code> for a yaw or pitch to keep"],
-    ["<code>overlay_text</code>", "<code>overlay_text(x, y, text, rgb, size)</code>"],
-    ["<code>frame::spawn_effect(pos, fx, scale)</code>, <code>frame::prop(id, asset, pos).rot().scale().anim().visible().send()</code>, <code>frame::remove_prop(id)</code>", "<code>spawn_effect(x, z, fx, scale)</code>, <code>prop(id, asset, x, y, z, rot, scale, anim, visible)</code>, <code>remove_prop(id)</code>"],
-    ["<code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code> (the one raw import is <code>shader_id</code>)", "<code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)"],
-    ["<code>frame::send</code>, <code>frame::recv</code>, <code>frame::published</code>", "<code>send(blob)</code>, <code>recv()</code>, <code>published()</code>: a blob, or <code>()</code> if there is none"],
-])}
-<p>Each call returns 0 when done, 2 when refused and 3 when full, like the Rust ones. <code>frame(field)</code> takes the field's number:
-0 <code>dt</code>, 1 <code>time</code> (this machine's clock), 2 look yaw, 3 look pitch, 4 the player's co-op slot, 5 the tick of the last
-<code>publish</code>, 6 steps a second, 7 and 8 the screen's width and height. A field with no value (no look, nothing published) and any number outside 0 to 8
-read as NaN. <code>overlay_text</code> is refused (2) unless the position and size are finite, the size is 4 to 200, and the text is at most 128 bytes with no control characters.
-There is no <code>frame::dropped()</code> in Rhai. It is about 8 to 10 times slower than Wasm, still a fraction of a percent of a frame:
-a 33-call frame took about 9 microseconds against a 16.7 millisecond frame. The budget is <strong>5,000 operations a frame</strong>
-(reads of entities count more); past it the module stops, as a Wasm one does. 32 KiB of source at most.</p>
+<p>The presentation module may be Rhai source (a <code>.rhai</code> file defining <code>on_frame(dt)</code>) instead of a Wasm file.
+Its functions and limits are on <a href="/docs/presentation-rhai/">Presentation in Rhai</a>.</p>
 
 <h2 id="api">What it can use</h2>
 <p>The test: if something is in the co-op checksum, a rejoin snapshot, or can be read back by the sim, it is the sim module's.
@@ -2463,7 +2454,7 @@ time of 40 to 260 instructions. Only reading the game is still a call.</p>
     ["<code>frame::spawn_effect</code>, <code>prop</code>, <code>remove_prop</code>", "A <a href=\"#effects\">native particle effect and 3D props</a> on this machine only (the cosmetic twins of the sim's commands of the same names)", "A record"],
     ["<code>frame::camera</code>, <code>eye</code>", "This machine's <a href=\"/docs/camera/\">camera</a>, the last call wins; while it is set it replaces the sim module's for this player", "Its stores"],
     ["<code>frame::camera_reset</code>, <code>pointer_lock</code>", "End the camera, grab the pointer", "A record"],
-    ["<code>shader::Data::texel / flush</code>, <code>shader::uniform</code>", "The mod's <a href=\"/docs/shaders/#data\">shader data</a>, written only here, in place; the host copies the dirty texel range after the frame", "A store a texel, the range in about ten stores"],
+    ["<code>shader::Data::texel / flush</code>, <code>shader::uniform</code>", "The mod's <a href=\"/docs/shader-data/#data\">shader data</a>, written only here, in place; the host copies the dirty texel range after the frame", "A store a texel, the range in about ten stores"],
     ["<code>frame::field</code>, <code>entity_get</code>, <code>status_stacks</code>, <code>status_time_left</code>, <code>query</code>, <code>query_rows</code>, <code>helper</code>", "Reads of the game as this machine has it between steps (the sim's calls of those names, read only)", "A host call (10 to 30 ns): one <code>query_rows</code> beats many <code>entity_get</code>s, and the sim's <code>publish</code> beats both"],
 ])}
 <p>The buffers are fixed: the published buffer 16 KiB, the inbox 8 KiB, 16 messages of 256 bytes, 16 KiB of commands a frame
@@ -2474,30 +2465,9 @@ time of 40 to 260 instructions. Only reading the game is still a call.</p>
 decide anything. Whatever the game should do goes to the sim module as a message. Entity writes, commands, timers, statuses,
 damage and spawns stay the sim module's.</p>
 
-<h2 id="effects">Effects and props, this machine only</h2>
-<p>The sim's <code>spawn_effect</code>, <code>prop</code> and <code>remove_prop</code> (<a href="/docs/visuals/#effects">Visuals</a>) change the game and happen for every
-player a batch late. A presentation module has the same three, for what only this player should see (a placement puff where a block
-goes, a frame on the block the crosshair is on): they play or draw on this machine at once and are never in the checksum, a snapshot or
-<code>game.place_fx</code>.</p>
-{table(["Rust", "Rhai", "Does"], [
-    ["<code>frame::spawn_effect([x, z], fx, scale)</code>", "<code>spawn_effect(x, z, fx, scale)</code>", "Plays the native particle effect <code>fx</code> (an existing effect's name, 1 to 96 bytes) on the ground at <code>x, z</code>, scale 0.01 to 20. One-shot: it plays once, here"],
-    ["<code>frame::prop(id, asset, [x, y, z])</code> then <code>.rot(deg)</code>, <code>.scale(s)</code>, <code>.anim(name)</code>, <code>.visible(b)</code> and <code>.send()</code>", "<code>prop(id, asset, x, y, z, rot, scale, anim, visible)</code>", "Places or moves this module's own 3D prop <code>id</code> (1 to 64 bytes of letters, digits and <code>._-:</code>). <code>asset</code> must be a mod model (<code>mod:my-mod/frame</code>, <a href=\"/docs/models/\">Models</a>); position within 2000, scale 0 to 50. It stays until removed"],
-    ["<code>frame::remove_prop(id)</code>", "<code>remove_prop(id)</code>", "Removes it"],
-])}
-<p>A presentation module's props are its own: <code>sel</code> here and <code>sel</code> in the sim module are two props and never collide. They are removed when the module
-stops (it is unloaded, or it trapped). The sim's props and these share one cap of <strong>256</strong>; a new prop past it is dropped (an existing one can still be moved).
-A frame takes at most 64 prop calls and 32 effects (a Rhai call past that returns 3, <code>FULL</code>); a call that breaks a rule (an asset that is not a mod model,
-a bad id, a non-finite number, a scale out of range, an empty effect name) is refused with 2 and skipped, as the sim's would be refused. Only
-the effect's ground position is used: an effect at a height is not available.</p>
-
-<h2 id="messages">Messages between the two modules</h2>
-<p>There is no direct call. Both directions wait for a step, and in co-op for the players' input to reconcile.</p>
-{table(["Direction", "Call", "Arrives"], [
-    ["Presentation to sim", "<code>frame::send(bytes)</code>: at most 256 bytes, 16 per batch (<code>FULL</code> past that, counted as dropped)", "With this player's next input batch: every player's sim module gets it in <code>on_message</code> (<a href='/docs/scripts/#hooks'>the hook</a>), in order, at the same step (<code>present::message(&amp;mut buf)</code>, the sender <code>input::player()</code>). Untrusted bytes: check everything"],
-    ["Sim to presentation", "<code>present::publish(bytes)</code> (Rhai sim: <code>publish(blob)</code>): the latest buffer, at most 16 KiB", "Read with <code>frame::published</code> on a frame after the step"],
-    ["Sim to presentation", "<code>present::to_present(bytes)</code> (Rhai sim: <code>to_present(blob)</code>): a queue, 1 KiB each, 16 per hook call, the last 256 kept", "Read with <code>frame::recv</code> on a frame after the step that made it, never inside it"],
-])}
-{code(PRESENT_SIM_RS, "rust")}
+<h2 id="effects">Effects, props and messages</h2>
+<p>A presentation module can show effects and props on this machine only, and trade messages with the sim module. Both are on
+<a href="/docs/presentation-effects/">Presentation: effects and messages</a>.</p>
 
 <h2 id="limits">Limits</h2>
 {table(["What", "Limit"], [
@@ -2534,6 +2504,66 @@ placed, a crate break where one is mined, on the sim's <code>to_present</code> m
 Clicks and the wheel stay the sim's input events: a presentation module sees keys, not mouse buttons.</p>
 """)
 
+page("presentation-rhai", "Scripting", "Presentation in Rhai",
+     "A presentation module written as Rhai source instead of Wasm: its functions, what differs, and its limits.",
+     f"""
+<p class="lead">The Rhai form of a <a href="/docs/presentation/">presentation module</a>, for small things without a second Rust build.</p>
+
+<h2 id="rhai">Rhai instead of Wasm</h2>
+<p>The presentation module may be Rhai source (a <code>.rhai</code> file defining <code>on_frame(dt)</code>) instead of a Wasm file:
+<code>present="present.rhai"</code>. Use it for small things, such as text, a few texels or a camera nudge, without a second Rust build.
+It has its own Rhai engine with only the presentation calls, so the sim module's calls (<code>set</code>, <code>damage</code>, <code>apply</code>, ...) do not exist
+in it. <code>this</code> keeps its state between frames.</p>
+{code(PRESENT_RHAI, "rhai")}
+{table(["Rust", "Rhai"], [
+    ["<code>frame::dt / time / ...</code>, <code>key_held(code)</code>", "<code>frame(field)</code> (the number of the field, 0 = dt), <code>key_held(code)</code>"],
+    ["<code>entity_get</code>, <code>status_*</code>, <code>query</code>, <code>helper</code>", "<code>get</code>, <code>status</code>, <code>query</code> and the helpers (<code>players()</code>, <code>query_bloons_near</code>, ...) as in the sim's Rhai"],
+    ["<code>show</code>, <code>hide</code>, <code>float_text</code>, <code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code>", "The same names; <code>camera(x, y, z, yaw, pitch, fov, look)</code> takes <code>()</code> for a yaw or pitch to keep"],
+    ["<code>overlay_text</code>", "<code>overlay_text(x, y, text, rgb, size)</code>"],
+    ["<code>frame::spawn_effect(pos, fx, scale)</code>, <code>frame::prop(id, asset, pos).rot().scale().anim().visible().send()</code>, <code>frame::remove_prop(id)</code>", "<code>spawn_effect(x, z, fx, scale)</code>, <code>prop(id, asset, x, y, z, rot, scale, anim, visible)</code>, <code>remove_prop(id)</code>"],
+    ["<code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code> (the one raw import is <code>shader_id</code>)", "<code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)"],
+    ["<code>frame::send</code>, <code>frame::recv</code>, <code>frame::published</code>", "<code>send(blob)</code>, <code>recv()</code>, <code>published()</code>: a blob, or <code>()</code> if there is none"],
+])}
+<p>Each call returns 0 when done, 2 when refused and 3 when full, like the Rust ones. <code>frame(field)</code> takes the field's number:
+0 <code>dt</code>, 1 <code>time</code> (this machine's clock), 2 look yaw, 3 look pitch, 4 the player's co-op slot, 5 the tick of the last
+<code>publish</code>, 6 steps a second, 7 and 8 the screen's width and height. A field with no value (no look, nothing published) and any number outside 0 to 8
+read as NaN. <code>overlay_text</code> is refused (2) unless the position and size are finite, the size is 4 to 200, and the text is at most 128 bytes with no control characters.
+There is no <code>frame::dropped()</code> in Rhai. It is about 8 to 10 times slower than Wasm, still a fraction of a percent of a frame:
+a 33-call frame took about 9 microseconds against a 16.7 millisecond frame. The budget is <strong>5,000 operations a frame</strong>
+(reads of entities count more); past it the module stops, as a Wasm one does. 32 KiB of source at most.</p>
+""")
+
+page("presentation-effects", "Scripting", "Presentation: effects and messages",
+     "Effects and props only this player sees, and messages between a script's presentation module and its sim module.",
+     f"""
+<p class="lead">Two things a <a href="/docs/presentation/">presentation module</a> does beside drawing text and moving the camera.</p>
+
+<h2 id="effects">Effects and props, this machine only</h2>
+<p>The sim's <code>spawn_effect</code>, <code>prop</code> and <code>remove_prop</code> (<a href="/docs/visuals/#effects">Visuals</a>) change the game and happen for every
+player a batch late. A presentation module has the same three, for what only this player should see (a placement puff where a block
+goes, a frame on the block the crosshair is on): they play or draw on this machine at once and are never in the checksum, a snapshot or
+<code>game.place_fx</code>.</p>
+{table(["Rust", "Rhai", "Does"], [
+    ["<code>frame::spawn_effect([x, z], fx, scale)</code>", "<code>spawn_effect(x, z, fx, scale)</code>", "Plays the native particle effect <code>fx</code> (an existing effect's name, 1 to 96 bytes) on the ground at <code>x, z</code>, scale 0.01 to 20. One-shot: it plays once, here"],
+    ["<code>frame::prop(id, asset, [x, y, z])</code> then <code>.rot(deg)</code>, <code>.scale(s)</code>, <code>.anim(name)</code>, <code>.visible(b)</code> and <code>.send()</code>", "<code>prop(id, asset, x, y, z, rot, scale, anim, visible)</code>", "Places or moves this module's own 3D prop <code>id</code> (1 to 64 bytes of letters, digits and <code>._-:</code>). <code>asset</code> must be a mod model (<code>mod:my-mod/frame</code>, <a href=\"/docs/models/\">Models</a>); position within 2000, scale 0 to 50. It stays until removed"],
+    ["<code>frame::remove_prop(id)</code>", "<code>remove_prop(id)</code>", "Removes it"],
+])}
+<p>A presentation module's props are its own: <code>sel</code> here and <code>sel</code> in the sim module are two props and never collide. They are removed when the module
+stops (it is unloaded, or it trapped). The sim's props and these share one cap of <strong>256</strong>; a new prop past it is dropped (an existing one can still be moved).
+A frame takes at most 64 prop calls and 32 effects (a Rhai call past that returns 3, <code>FULL</code>); a call that breaks a rule (an asset that is not a mod model,
+a bad id, a non-finite number, a scale out of range, an empty effect name) is refused with 2 and skipped, as the sim's would be refused. Only
+the effect's ground position is used: an effect at a height is not available.</p>
+
+<h2 id="messages">Messages between the two modules</h2>
+<p>There is no direct call. Both directions wait for a step, and in co-op for the players' input to reconcile.</p>
+{table(["Direction", "Call", "Arrives"], [
+    ["Presentation to sim", "<code>frame::send(bytes)</code>: at most 256 bytes, 16 per batch (<code>FULL</code> past that, counted as dropped)", "With this player's next input batch: every player's sim module gets it in <code>on_message</code> (<a href='/docs/scripts/#hooks'>the hook</a>), in order, at the same step (<code>present::message(&amp;mut buf)</code>, the sender <code>input::player()</code>). Untrusted bytes: check everything"],
+    ["Sim to presentation", "<code>present::publish(bytes)</code> (Rhai sim: <code>publish(blob)</code>): the latest buffer, at most 16 KiB", "Read with <code>frame::published</code> on a frame after the step"],
+    ["Sim to presentation", "<code>present::to_present(bytes)</code> (Rhai sim: <code>to_present(blob)</code>): a queue, 1 KiB each, 16 per hook call, the last 256 kept", "Read with <code>frame::recv</code> on a frame after the step that made it, never inside it"],
+])}
+{code(PRESENT_SIM_RS, "rust")}
+""")
+
 
 page("shaders", "Scripting", "Shaders",
      "Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.",
@@ -2557,6 +2587,63 @@ mod.shader_hook("sprites", "shaders/tint.glsl",
     ["<code>about</code>", "One line, at most 200 characters: what the shaders do"],
 ])}
 <p>A bad <code>shaders</code> entry, a missing file or one over its size stops the mod loading. The mod's folder is named after its ID.</p>
+
+<h2 id="targets">Targets</h2>
+<p>A target is a <em>role</em> in the game's 3D world pass, such as bloons, towers, the map or the whole frame. Each has its own
+function to write and its own inputs: <a href="/docs/shader-targets/">Shader targets</a> lists them all, with a sample for each.</p>
+
+<h2 id="rules">GLSL rules</h2>
+<p>Write GLSL ES 1.00 functions, the dialect every platform the game runs on compiles. The game adds
+<code>#version</code> and precision itself, and checks every file when a match loads. It refuses:</p>
+<ul>
+  <li><code>#version</code>, <code>#extension</code>, <code>#include</code>, <code>#pragma</code>, <code>#line</code>
+  (<code>#define</code>, <code>#if</code>, <code>#ifdef</code>, <code>#else</code>, <code>#endif</code> work; macros are expanded before the check)</li>
+  <li><code>uniform</code>, <code>attribute</code> and <code>varying</code> declarations; <code>while</code> and <code>do</code> loops</li>
+  <li><code>texture2DLod</code>, <code>texture2DProj</code>, <code>dFdx</code>, <code>dFdy</code>, <code>fwidth</code></li>
+  <li><code>gl_</code> names other than <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>; names starting with <code>_</code></li>
+  <li><code>rtd6_</code> names you declare (other than <code>rtd6_fragment</code>) or that your target doesn't have</li>
+  <li><code>for</code> loops other than <code>for (int i = A; i &lt; B; i++)</code> with constant bounds: at most 64 iterations,
+  256 for loops inside loops, the index not changed inside</li>
+  <li>more than 64 texture lookups (a loop body counts once per iteration)</li>
+</ul>
+
+<h2 id="switches">On with the mod; the player can turn them off</h2>
+<p>A mod's shaders draw while the mod is on. Its list entry carries a <em>Shaders</em> tag (<em>Shaders off</em> when they are off), and its
+page in the Mods screen has a <strong>Use its shaders</strong> switch: the player's own choice, kept for the mod across new versions.
+That switch is the only control. In co-op each player decides for themselves;
+one who turned them off sees the game's own shaders.</p>
+
+<h2 id="errors">When a shader fails</h2>
+<p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
+carries on. The reason is in the log, in a message at the top of the screen when the match starts, as a red line on the mod's
+list entry, and on its page under <strong>Shader problem</strong> (the source rules are checked there before any match too):</p>
+{code(SHADER_ERRORS, "")}
+<p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
+and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
+
+<h2 id="data">Script data and the clock</h2>
+<p>Scripts pass numbers to the shaders through small data textures and uniforms the manifest declares, and every shader can read
+the game tick. Both are on <a href="/docs/shader-data/">Shader data</a>, with the Status Glow example.</p>
+
+<h2 id="slow">Too slow: the stall dialog</h2>
+<p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
+<strong>Use its shaders</strong> switch is turned off at once (the match goes on with the other mods' shaders, no restart) and a dialog
+names it: <strong>Disable all mod shaders</strong> (every mod's switch off) or <strong>Keep playing</strong>. If the game stops responding
+altogether, the next launch turns every mod's shaders off and says which mod was drawing; the player turns them back on one mod at a
+time on its page.</p>
+
+<h2 id="example">Example</h2>
+<p><a href="{GH}/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
+look warmer and darker towards the map's edges.</p>
+<p><a href="{GH}/tree/main/tools/mod_examples/world-look">World Look</a> uses the other targets: an evening grade on the map and models,
+warmer effects, and a vignette on the world view.</p>
+
+""")
+
+page("shader-targets", "Scripting", "Shader targets",
+     "Every target a shader mod can hook, the function to write for it, what it is given, and a sample for each.",
+     f"""
+<p class="lead">The targets a <a href="/docs/shaders/">shader mod</a> can name in its manifest.</p>
 
 <h2 id="targets">Targets</h2>
 <p>A target is a <em>role</em> in the game's 3D world pass: every draw path of it (streamed and cached map, CPU-posed and instanced
@@ -2587,9 +2674,9 @@ and you return what to draw instead. A hook may also use:</p>
     ["<code>rtd6_texel</code>", "1 / the world view's size in pixels (vec2), for neighbouring lookups", "no", "no", "no", "no", "yes"],
 ])}
 <p>In every target: the clock (<code>rtd6_clock</code>, <code>rtd6_tick()</code>, <code>rtd6_phase(period)</code>, <code>rtd6_real</code>,
-<a href="#clock">below</a>), <code>rtd6_screen</code> (pixels), <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>,
+<a href="/docs/shader-data/#clock">Shader data</a>), <code>rtd6_screen</code> (pixels), <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>,
 the unpack helpers <code>rtd6_byte</code>, <code>rtd6_u16</code>, <code>rtd6_unorm16</code>, <code>rtd6_s8</code>, <code>rtd6_hsv</code>, and your mod's
-own <a href="#data">uniforms and data textures</a> by the names the manifest declares (<code>Glow</code>, <code>glow_at(ij)</code>,
+own <a href="/docs/shader-data/#data">uniforms and data textures</a> by the names the manifest declares (<code>Glow</code>, <code>glow_at(ij)</code>,
 <code>glow_slot(i)</code>, <code>glow_uv(uv)</code>; the engine's storage behind them can't be named). <code>RTD6_API</code> is 1: test it with
 <code>#if RTD6_API &gt;= 2</code> when later inputs arrive. Any <code>rtd6_</code> name a target doesn't have is refused with the reason.</p>
 
@@ -2604,7 +2691,7 @@ own <a href="#data">uniforms and data textures</a> by the names the manifest dec
   <code>RTD6_ADDITIVE</code> 1 (glows, beams, additive map parts) your colour is added to what's behind, scaled by its alpha.</li>
   <li><strong>Depth:</strong> tested against what's already drawn (the map hides sprites under tunnels), never written.</li>
   <li><strong>Slots:</strong> <code>rtd6_slot</code> / <code>rtd6_kind</code> are set only on bloons (drawn as billboards) whose look from
-  your own mod's script gave a <code>slot</code> (<a href="#data">below</a>); everything else reads -1 / 0.</li>
+  your own mod's script gave a <code>slot</code> (<a href="/docs/shader-data/#data">Shader data</a>); everything else reads -1 / 0.</li>
 </ul>
 {code(SHADER_SAMPLES["sprites"], "glsl")}
 
@@ -2653,35 +2740,12 @@ own <a href="#data">uniforms and data textures</a> by the names the manifest dec
   <li><strong>Depth:</strong> none. While a <code>post</code> hook is on, the world is drawn offscreen first, without MSAA.</li>
 </ul>
 {code(SHADER_SAMPLES["post"], "glsl")}
+""")
 
-<h2 id="rules">GLSL rules</h2>
-<p>Write GLSL ES 1.00 functions, the dialect every platform the game runs on compiles. The game adds
-<code>#version</code> and precision itself, and checks every file when a match loads. It refuses:</p>
-<ul>
-  <li><code>#version</code>, <code>#extension</code>, <code>#include</code>, <code>#pragma</code>, <code>#line</code>
-  (<code>#define</code>, <code>#if</code>, <code>#ifdef</code>, <code>#else</code>, <code>#endif</code> work; macros are expanded before the check)</li>
-  <li><code>uniform</code>, <code>attribute</code> and <code>varying</code> declarations; <code>while</code> and <code>do</code> loops</li>
-  <li><code>texture2DLod</code>, <code>texture2DProj</code>, <code>dFdx</code>, <code>dFdy</code>, <code>fwidth</code></li>
-  <li><code>gl_</code> names other than <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>; names starting with <code>_</code></li>
-  <li><code>rtd6_</code> names you declare (other than <code>rtd6_fragment</code>) or that your target doesn't have</li>
-  <li><code>for</code> loops other than <code>for (int i = A; i &lt; B; i++)</code> with constant bounds: at most 64 iterations,
-  256 for loops inside loops, the index not changed inside</li>
-  <li>more than 64 texture lookups (a loop body counts once per iteration)</li>
-</ul>
-
-<h2 id="switches">On with the mod; the player can turn them off</h2>
-<p>A mod's shaders draw while the mod is on. Its list entry carries a <em>Shaders</em> tag (<em>Shaders off</em> when they are off), and its
-page in the Mods screen has a <strong>Use its shaders</strong> switch: the player's own choice, kept for the mod across new versions.
-That switch is the only control. In co-op each player decides for themselves;
-one who turned them off sees the game's own shaders.</p>
-
-<h2 id="errors">When a shader fails</h2>
-<p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
-carries on. The reason is in the log, in a message at the top of the screen when the match starts, as a red line on the mod's
-list entry, and on its page under <strong>Shader problem</strong> (the source rules are checked there before any match too):</p>
-{code(SHADER_ERRORS, "")}
-<p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
-and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
+page("shader-data", "Scripting", "Shader data",
+     "Data textures, uniforms and slots a script fills for its shaders, the shader clock, and the Status Glow example.",
+     f"""
+<p class="lead">How a script hands numbers to its <a href="/docs/shaders/">shaders</a>, and the clock every shader can read.</p>
 
 <h2 id="data">Script data: data textures, uniforms and slots</h2>
 <p>Scripts pass numbers to the shaders through small textures and uniforms the manifest declares:</p>
@@ -2731,20 +2795,6 @@ data is written) reads the poisoned bloons every frame and fills the data textur
 </div>
 <p data-doc-lang="rhai">This example is written in Rust (see the Rust + Wasm variant of these docs). The same pairing works with a Rhai sim script: it poisons,
 and a Rhai presentation module fills the data with <code>shader_texel</code> and <code>shader_uniform</code>.</p>
-
-<h2 id="slow">Too slow: the stall dialog</h2>
-<p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
-<strong>Use its shaders</strong> switch is turned off at once (the match goes on with the other mods' shaders, no restart) and a dialog
-names it: <strong>Disable all mod shaders</strong> (every mod's switch off) or <strong>Keep playing</strong>. If the game stops responding
-altogether, the next launch turns every mod's shaders off and says which mod was drawing; the player turns them back on one mod at a
-time on its page.</p>
-
-<h2 id="example">Example</h2>
-<p><a href="{GH}/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
-look warmer and darker towards the map's edges.</p>
-<p><a href="{GH}/tree/main/tools/mod_examples/world-look">World Look</a> uses the other targets: an evening grade on the map and models,
-warmer effects, and a vignette on the world view.</p>
-
 """)
 
 page("coop", "Playing", "Co-op",
@@ -2819,7 +2869,7 @@ page("cheat-sheet", "Reference", "Cheat sheet",
     ["<code>mod.spawn_template(name, from_, **overrides)</code>", "A <a href='/docs/projectiles/'>projectile template</a> scripts spawn"],
     ["<code>mod.input(claim_keys=, claim_mouse=, mouse_move=False)</code>", "<a href='/docs/input/#claims'>Claims keys and buttons</a>"],
     ["<code>mod.shader_hook(target, fragment, about=None)</code>", "A <a href='/docs/shaders/'>GLSL fragment hook</a>"],
-    ["<code>mod.shader_data(name, width, height=1, filter=None)</code>, <code>mod.shader_uniform(name)</code>", "A <a href='/docs/shaders/#data'>data texture</a> and a vec4 uniform the presentation module writes"],
+    ["<code>mod.shader_data(name, width, height=1, filter=None)</code>, <code>mod.shader_uniform(name)</code>", "A <a href='/docs/shader-data/#data'>data texture</a> and a vec4 uniform the presentation module writes"],
     ["<code>mod.text({key: text})</code>", "Adds or overrides text keys"],
     ["<code>mod.asset_png(rel)</code>", "Reference to a PNG under <code>assets/</code> (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>)"],
     ["<code>mod.menu(page, path, text=, visible=)</code>", "Changes a menu node's text or visibility"],
@@ -2936,7 +2986,7 @@ and a mod's <a href="/docs/manifest/#settings">own settings</a>. Copy the folder
     [f"<a href='{GH}/tree/main/tools/mod_examples/status-glow'>status-glow</a>", f"Poisoned bloons glow: a sim module poisons, a presentation module writes the shader's data texture, uniform and slots (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/status-glow-rhai'>status-glow-rhai</a>: Rhai sim and presentation, up to 24 glowing bloons)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/orbit-camera'>orbit-camera</a>", "Press C: an orbit around the map, then a mouse look with the pointer locked; each co-op player has their own view", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/spike-drop'>spike-drop</a>", "Press B over the map to drop road spikes: claimed keys, mouse moves and a projectile template", "2"],
-    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A whole two-player versus match on its own map, Twin Lanes: a lane each, 16 waves then endless ones, income, 12 sends that unlock, a no-leak bonus and lives to buy (with a Rhai twin; <a href='/docs/versus/#versus-lanes'>the rules</a>)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A whole two-player versus match on its own map, Twin Lanes: a lane each, 16 waves then endless ones, income, 12 sends that unlock, a no-leak bonus and lives to buy (with a Rhai twin; <a href='/docs/versus-examples/#versus-lanes'>the rules</a>)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/predict-walk'>predict-walk</a>", f"A presentation module predicts a walk every frame and sends it to the sim module as messages (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/predict-walk-rhai'>predict-walk-rhai</a>: Rhai sim and presentation)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns the blocks, the presentation module the eye, the players' bodies, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
 ])}
@@ -3176,7 +3226,7 @@ def toc(body):
 # Pages that exist only in one variant of the docs (Language / API selectors). Anything else is in every variant
 # and hides its non-matching blocks instead. Rhai-only pages: written entirely in Rhai.
 PAGE_LANG = {"wasm": "wasm", "first-wasm": "wasm"}
-PAGE_API = {"presentation": "2", "entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2", "versus": "2"}
+PAGE_API = {"versus-examples": "2", "presentation-rhai": "2", "presentation-effects": "2", "shader-targets": "2", "shader-data": "2", "presentation": "2", "entity-api": "2", "events": "2", "statuses": "2", "visuals": "2", "projectiles": "2", "input": "2", "camera": "2", "shaders": "2", "versus": "2"}
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
 ALT_LANG = {"wasm": "/docs/scripts/", "first-wasm": "/docs/first-script/"}
 
