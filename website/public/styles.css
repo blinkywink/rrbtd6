@@ -346,11 +346,11 @@ main { width: min(var(--width), calc(100% - 40px)); margin: 0 auto; }
 /* The about section is plain text: a heading and a few paragraphs, no cards. */
 .about-text { max-width: 720px; }
 /* The about text is the page's main read, so it is heavier than other body text: semi-bold (600) in full
-   white at 18px. "Inter Text" is the same Inter file with its whole weight range declared, so 600 is the
-   font's own semi-bold, not a faked one. */
+   white at 18px. "Inter Text" is Inter's variable file (Latin letters, every weight), so 600 is the
+   font's own semi-bold. The older Inter.woff2 holds the regular weight only, and bold made from it is faked. */
 @font-face {
   font-family: "Inter Text";
-  src: url("/fonts/Inter.woff2") format("woff2");
+  src: url("/fonts/InterVariable.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;

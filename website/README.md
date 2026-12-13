@@ -15,6 +15,8 @@ page there, run `python website/build_docs.py`. `/mods/` redirects to `/docs/`; 
 downloads stay under `public/mods/`. The fonts are WOFF2 cut down to the characters the site uses;
 the full TTFs are in `fonts-src/` and `python website/build_fonts.py` rebuilds them. Font licenses: `public/fonts/LuckiestGuy-LICENSE.txt` (Apache 2.0),
 `public/fonts/Inter-OFL.txt` and `public/fonts/ComicNeue-OFL.txt` (SIL OFL).
+`public/fonts/InterVariable.woff2` is Inter with every weight (Latin letters only), taken as is from the `@fontsource-variable/inter` package (SIL OFL, same license file).
+The home page's about text uses it for a true semi-bold, because `fonts-src/Inter.ttf` holds the regular weight only.
 
 ## Other pages
 

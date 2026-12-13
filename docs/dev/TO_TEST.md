@@ -14,6 +14,7 @@ Built and link-checked in the cloud; no page was opened in a browser:
 - [ ] `/progress/` and `/whats-new/` look like the home page (header, footer, blue page) and their menu link is lit.
 - [ ] The home page's Progress section is now the summary card and a "See every tower, hero and map" button.
 - [ ] `tools/publish.sh` still commits the progress update (it now adds `website/public/progress/index.html` too).
+- Home page about text: reads as a real semi-bold (Inter 600, white, 18px) in a browser, and `/fonts/InterVariable.woff2` loads.
 
 ## Docs site upgrades (Claude, 2026-12-13)
 
