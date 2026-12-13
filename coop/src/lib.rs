@@ -107,7 +107,7 @@ impl Default for Settings{fn default()->Self{Self{custom_mode:None,map:"Tutorial
 impl Settings{
     pub fn valid(&self)->bool{
         self.custom_mode.as_ref().is_none_or(|id|!id.is_empty()&&id.len()<=96&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)))&&
-        !self.map.is_empty()&&self.map.len()<=80&&self.map.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')&&
+        !self.map.is_empty()&&self.map.len()<=80&&self.map.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'))&&
         self.difficulty<3&&self.mode<[3,4,7][self.difficulty.min(2) as usize]&&self.division<7&&!self.closed[0]&&self.powers<3&&self.knowledge<2&&self.challenge.as_ref().is_none_or(Challenge::valid)
     }
 }
@@ -400,6 +400,7 @@ impl State{
     }
     #[test]fn invalid_and_occupied_slot_settings_are_rejected(){
         let mut s=State::new(Settings::default(),"Host").unwrap();s.join("Guest").unwrap();
+        let mut settings=s.room.settings.clone();settings.map="versus-lanes-twin-lanes".into();s.settings(0,settings).unwrap();
         let mut settings=s.room.settings.clone();settings.closed[1]=true;assert!(s.settings(0,settings).is_err());
         let mut settings=s.room.settings.clone();settings.map="../save".into();assert!(s.settings(0,settings).is_err());
         assert!(Invite::parse("123456").is_err());assert!(Invite::parse(&"x".repeat(1000)).is_err());

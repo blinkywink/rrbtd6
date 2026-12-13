@@ -67,7 +67,8 @@ fn rect(x, y, w, h, ax) {
 }
 fn label(name, text, y, w, size) {
     #{name: name, active: true, rect: rect(0.0, y, w, 80.0, 0.5),
-      comps: [#{type: "TextMeshProUGUI", enabled: true, m_text: text, m_fontSize: size, color: [1.0, 1.0, 1.0, 1.0]}], children: []}
+      comps: [#{type: "TextMeshProUGUI", enabled: true, m_text: text, m_fontSize: size,
+                m_enableAutoSizing: true, m_fontSizeMin: 22.0, m_fontSizeMax: size, color: [1.0, 1.0, 1.0, 1.0]}], children: []}
 }
 // A button: its node, caption, and whether it can be pressed (dimmed when not).
 fn button(node, caption, open, x, y, w) {

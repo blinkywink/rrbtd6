@@ -102,6 +102,7 @@ fn rect(c: Value, x: f64, y: f64, w: f64, h: f64, anchor: f64) -> Value {
 fn label(c: Value, name: &str, text: &str, y: f64, w: f64, size: f64) -> Value {
     let c = rect(c.map("").str("name", name).bool("active", true), 0.0, y, w, 80.0, 0.5);
     c.list("comps").map("").str("type", "TextMeshProUGUI").bool("enabled", true).str("m_text", text).num("m_fontSize", size)
+        .bool("m_enableAutoSizing", true).num("m_fontSizeMin", 22.0).num("m_fontSizeMax", size)
         .nums("color", &WHITE).end().end().list("children").end().end()
 }
 /// A button: its node, caption, and whether it can be pressed (dimmed when not).
