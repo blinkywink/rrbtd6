@@ -352,3 +352,4 @@ Every set at its last full count (see `website/regression_last.txt`). The full c
 | Decompiles / dumps (not docs) | `research/dumps/decomp/`, `research/dumps/towers/` |
 
 Find before reading: `grep -n "<name or P-NAME>" -r docs/dev` and open only the matching section.
+- Release run's `tests` job (Claude, 2026-12-13): `tools/tests/test_modsdk.py` built the status-glow example from its real folder, which needs its two Wasm modules built; the release run never builds them, so the job failed on main from 2026-12-12. The test now builds a copy with stand-in modules. Not yet seen green on the Windows runner.
