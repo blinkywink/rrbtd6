@@ -345,7 +345,18 @@ main { width: min(var(--width), calc(100% - 40px)); margin: 0 auto; }
 
 /* The about section is plain text: a heading and a few paragraphs, no cards. */
 .about-text { max-width: 720px; }
-.about-text p { margin: 0 0 16px; color: var(--muted); font-size: 17px; line-height: 1.7; }
+/* The about text is the page's main read, so it is heavier than other body text: semi-bold (600) in full
+   white at 18px. "Inter Text" is the same Inter file with its whole weight range declared, so 600 is the
+   font's own semi-bold, not a faked one. */
+@font-face {
+  font-family: "Inter Text";
+  src: url("/fonts/Inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+.about-text p { margin: 0 0 16px; color: var(--ink); font-family: "Inter Text", Inter, system-ui, Arial, sans-serif; font-size: 18px; font-weight: 600; line-height: 1.65; }
+.about-text strong, .about-text a { font-weight: 800; }
 .about-text p:last-child { margin-bottom: 0; }
 .icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 14px; border-radius: 12px; background: var(--paper); }
 .icon svg { width: 22px; height: 22px; fill: none; stroke: var(--blue-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
