@@ -1042,6 +1042,9 @@ impl Hud {
 
         // Lives / cash / round.
         let lg = "LeftGroup/LayoutGroup";
+        let (hide_lives,hide_round)=self.mod_ui.hidden_readouts(game);
+        self.left.set_active("LeftGroup/LayoutGroup/HealthGroup",!hide_lives);
+        self.right.set_active("Anim/RoundPanel/RoundGroup",!hide_round);
         // (RustTD6 Utility's Infinite Lives / Cash: the count shows as ∞; DEVIATIONS.md.)
         self.left.set_text(&format!("{lg}/HealthGroup/Health"), &if game.util_lives { "∞".to_owned() } else { format!("{:.0}", game.lives.max(0.0)) });
         // ShieldDisplay.OnUpdate (VERIFIED-DECOMP @0x180ac6d60): shown while the shield is above 0,

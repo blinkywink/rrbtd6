@@ -147,8 +147,6 @@ fn lane_name(lane: i32, split_x: bool) -> Line {
 }
 fn panel(p: usize) {
     let s = st();
-    let mut top: Line = text(format_args!("{}   Lives {}   Foe", lane_name(s.lane[p], s.split_x).as_str(), s.lives[p].max(0)));
-    for q in slots(s.players).filter(|&q| q != p) { let _ = core::fmt::Write::write_fmt(&mut top, format_args!(" {}", s.lives[q].max(0))); }
     let income: Line = text(format_args!("Income ${} every {} s", s.income[p], INCOME_EVERY));
     let next = wave_of(s.wave);
     let wave: Line = if s.over {
@@ -168,34 +166,60 @@ fn panel(p: usize) {
     let id = text::<8>(format_args!("send{p}"));
     cmd::ui(|w| {
         let w = w.str("id", id.as_str()).int("player", p as i64).map("tree").str("name", "Send").bool("active", true);
-        let w = rect(w, 287.0, 0.0, 554.0, 1430.0, 0.0)
+        let w = rect(w, 287.0, 0.0, 554.0, 930.0, 0.0)
             .list("children");
-        let w = label(w, "Lives", top.as_str(), 650.0, 500.0, 44.0);
-        let w = label(w, "Income", income.as_str(), 590.0, 490.0, 45.0);
-        let w = label(w, "Wave", wave.as_str(), 530.0, 500.0, 40.0);
-        let w = button(w, "BuyLives", lives.as_str(), !s.over, 0.0, -543.0, 500.0);
-        let w = label(w, "Note", note.as_str(), -639.0, 500.0, 37.0);
+        let w = label(w, "Income", income.as_str(), 402.0, 490.0, 45.0);
+        let w = label(w, "Wave", wave.as_str(), 342.0, 500.0, 40.0);
+        let w = button(w, "BuyLives", lives.as_str(), !s.over, 0.0, -292.0, 500.0);
+        let w = label(w, "Note", note.as_str(), -384.0, 500.0, 37.0);
         w.end().end().map("actions").str("BuyLives", "buy_lives").end()
     }).send();
 }
 // Both players have the same send buttons. Only rebuild them when an unlock changes.
+fn first_send(wave: u32) -> usize {
+    SENDS.iter().take_while(|s| s.after <= wave).count().saturating_sub(4).min(SENDS.len() - 6)
+}
 fn send_grid(wave: u32, over: bool) {
+    let first = first_send(wave);
     cmd::ui(|w| {
         let w = w.str("id", "sends").map("tree").str("name", "Sends").bool("active", true);
-        let mut w = rect(w, 287.0, 0.0, 554.0, 1430.0, 0.0)
+        let mut w = rect(w, 287.0, 0.0, 554.0, 930.0, 0.0)
             .list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "MainBGPanelBlue").int("m_Type", 1).nums("color", &WHITE).end().end()
             .list("children");
-        for i in 0..SENDS.len() {
+        for i in 0..6 {
             let x = if i % 2 == 0 { -128.0 } else { 128.0 };
-            w = send_button(w, i, x, 418.0 - 164.0 * (i / 2) as f64, wave, over);
+            w = send_button(w, first + i, x, 210.0 - 164.0 * (i / 2) as f64, wave, over);
         }
         let mut w = w.end().end().map("actions");
-        for (send, event) in SENDS.iter().zip(EVENTS) { w = w.str(send.node, event); }
+        for (send, event) in SENDS.iter().zip(EVENTS).skip(first).take(6) { w = w.str(send.node, event); }
         w.end()
     }).send();
 }
 fn note(p: usize, note: Note) { st().note[p] = note; st().warn[p] = WARN_FOR; }
-fn panels() { for p in slots(st().players) { panel(p); } }
+fn scoreboard() {
+    let s = st();
+    let count = s.players.count_ones() as f64;
+    cmd::ui(|w| {
+        let w = w.str("id", "score").bool("hide_lives", true).bool("hide_round", true)
+            .map("tree").str("name", "Score").bool("active", true)
+            .map("rect").nums("anchor_min", &[0.5,1.0]).nums("anchor_max", &[0.5,1.0])
+            .nums("size", &[0.0,0.0]).nums("pos",&[-315.0,-105.0]).nums("scale",&[1.0,1.0]).end();
+        let mut kids = w.list("children");
+        for (i,p) in slots(s.players).enumerate() {
+            let name = text::<12>(format_args!("Player{p}"));
+            let side: Line = text(format_args!("P{}  {}",p+1,lane_name(s.lane[p],s.split_x).as_str()));
+            let hp: Line = text(format_args!("Lives {}",s.lives[p].max(0)));
+            let x = (i as f64 - (count-1.0)*0.5) * if count > 2.0 { 420.0 } else { 920.0 };
+            let card = rect(kids.map("").str("name",name.as_str()).bool("active",true),x,0.0,406.0,172.0,0.5)
+                .list("comps").map("").str("type","Image").bool("enabled",true).str("sprite","SmallSquareWhiteRound").int("m_Type",1)
+                .nums("color",if i%2==0 { &[0.03,0.30,0.65,0.94] } else { &[0.75,0.16,0.08,0.94] }).end().end().list("children");
+            let card = label(card,"Lane",side.as_str(),37.0,380.0,43.0);
+            kids = label(card,"Lives",hp.as_str(),-29.0,380.0,66.0).end().end();
+        }
+        kids.end().end()
+    }).send();
+}
+fn panels() { scoreboard(); for p in slots(st().players) { panel(p); } }
 
 fn spawn(wave: Wave, spacing: f64, path: i32) {
     cmd::spawn(wave.bloon, wave.count, spacing).path(path as u8).camo(wave.camo).regrow(wave.regrow).fortified(wave.fortified).send();
@@ -219,14 +243,7 @@ pub extern "C" fn on_match_start() {
     (s.ticks, s.wave, s.over, s.winners) = (0, 0, false, 0);
     send_grid(0, false);
     panels();
-    // How to play, to each player (their own OK popup).
-    for p in slots(s.players) {
-        let body = text::<640>(format_args!("You defend the {}. Build on your side of the map: your monkeys only pop bloons in your own lane.\n\n\
-            A wave comes down every lane every {WAVE_EVERY} seconds, and you get income every {INCOME_EVERY} seconds. The panel on the left \
-            sends bloons to the other lane, which costs cash and raises your income. Bigger bloons unlock as the waves go by.\n\n\
-            A wave you stop without a leak pays a bonus. You have {START_LIVES} lives and can buy more. The first player to run out loses.", lane_name(s.lane[p], s.split_x).as_str()));
-        cmd::popup("Versus Lanes", body.as_str()).player(p as u8).send();
-    }
+
 }
 
 /// Native rounds never start: the waves are this mod's.
@@ -279,7 +296,7 @@ fn send(i: usize) {
     let s = st();
     let p = ctx::player();
     let send = &SENDS[i];
-    if s.over || !(0..4).contains(&p) || s.wave < send.after || players::cash_of(p as u8).is_none_or(|c| c < send.cost as f64) { return; }
+    if s.over || !(0..4).contains(&p) || i < first_send(s.wave) || s.wave < send.after || players::cash_of(p as u8).is_none_or(|c| c < send.cost as f64) { return; }
     let p = p as usize;
     s.income[p] += send.income;
     s.sent[p] += send.count;

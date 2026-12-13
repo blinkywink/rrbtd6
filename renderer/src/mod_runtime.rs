@@ -618,6 +618,9 @@ pub fn load_modules(mods:&std::path::Path,scripts:&mut [Definition]){
 #[serde(deny_unknown_fields)]
 pub struct Widget {
     pub id:String, pub tree:Value,
+    /// Replace the native readouts while this widget is visible to the local player.
+    #[serde(default,skip_serializing_if="std::ops::Not::not")] pub hide_lives:bool,
+    #[serde(default,skip_serializing_if="std::ops::Not::not")] pub hide_round:bool,
     #[serde(default)] pub actions:BTreeMap<String,String>,
     #[serde(default)] pub modal:bool,
     #[serde(default)] pub tower_types:Vec<String>,
@@ -1399,7 +1402,7 @@ mod tests {
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_err());
         r.prepare_budget(1);
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_ok());
-        r.widgets.push(OwnedWidget{owner:"fuel".into(),widget:Widget{id:"modal".into(),tree:json!({"name":"Modal","active":true}),actions:Default::default(),modal:true,tower_types:Vec::new(),player:None}});
+        r.widgets.push(OwnedWidget{owner:"fuel".into(),widget:Widget{hide_lives:false,hide_round:false,id:"modal".into(),tree:json!({"name":"Modal","active":true}),actions:Default::default(),modal:true,tower_types:Vec::new(),player:None}});
         r.scripts[0].disabled=true;r.reindex();
         assert!(r.widgets.is_empty(),"a failed script must not leave an undismissable modal");
         assert_eq!(r.intercepts,0);assert!(r.revision>0);
@@ -1408,7 +1411,7 @@ mod tests {
         let defs=["a","b"].map(|id|Definition{present:Default::default(),api:1,id:id.into(),tick_interval:60,
             module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_fire(ctx) { #{} } fn on_open(ctx) { [] }".into()});
         let mut r=Runtime::new(defs.into());
-        r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false,tower_types:Vec::new(),player:None}});
+        r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{hide_lives:false,hide_round:false,id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false,tower_types:Vec::new(),player:None}});
         r.scripts[0].muted.insert("before_fire".into());r.reindex();
         assert_eq!(r.intercepts,FIRE);assert_eq!(r.widgets.len(),1);
         r.scripts[1].muted.insert("before_fire".into());r.reindex();

@@ -17,7 +17,9 @@ one does). Round buttons are off: the mod runs the match itself.
 - **Income.** Every 6 seconds each player is paid their income, which starts at $60.
 - **Sends.** A button sends bloons down the other player's lane for a price and raises the sender's
   income for the rest of the match (the MOAB sends raise nothing). The other player's panel says what
-  is coming. Sends unlock as waves pass:
+  is coming. Six tiles show the current sends and upcoming unlocks. From wave 3 on,
+  each new unlock retires the oldest send until the final six remain. A retired send
+  cannot be bought. The unlock schedule follows.
 
   | Send | Price | Income | From |
   |---|---|---|---|
@@ -38,8 +40,10 @@ one does). Round buttons are off: the mod runs the match itself.
   ($20 plus $10 per wave gone, at most $300).
 - **Buying lives.** Ten lives for $400, then $600, $800 and so on.
 - **Sides.** A tower can only go on its owner's side of the map, and only fires at its owner's lane.
-- **The panel.** Lives for both players, income, bloons sent and lives leaked, the next wave, the
-  buttons, and a line for what just happened. When the match ends it stays up with the result.
+- **The HUD.** The blue and red counters above the lanes show each player's lives.
+  The smaller side panel shows income, the next wave, sends, lives lost and the result.
+  A leak updates the counters on the next one-second tick. The shared life and round
+  displays are hidden while this scoreboard is active.
 
 The numbers are first guesses: nobody has played a real match with them yet.
 

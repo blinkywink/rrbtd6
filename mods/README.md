@@ -561,6 +561,9 @@ anchors adapt to the viewport. Bind descendant paths **relative to the widget ro
 to your own one-argument script functions. An empty path binds the root itself. Your
 callback receives `ctx`, can branch/change `this`, update its UI and issue game commands.
 The topmost modal widget owns input. OK popups block the UI and map underneath.
+A visible widget can set `hide_lives: true` or `hide_round: true` to replace either native
+readout with its own. These flags only affect the local HUD while the widget is visible.
+Both default to false.
 
 ### Current limits and performance contract
 

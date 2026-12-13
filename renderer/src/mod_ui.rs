@@ -40,6 +40,11 @@ impl ModUi {
             }
         }
     }
+    pub fn hidden_readouts(&self,g:&Game)->(bool,bool){
+        self.widgets.iter().zip(&g.mod_runtime.widgets)
+            .filter(|((_,node,_,_,_),_)|node.active)
+            .fold((false,false),|(l,r),(_,w)|(l||w.widget.hide_lives,r||w.widget.hide_round))
+    }
     pub fn modal(&self)->bool{self.open||crate::shader_guard::dialog_open()||self.widgets.iter().any(|(_,n,_,m,_)|*m&&n.active)}
     pub fn blocks(&self,p:Vec2)->bool{self.modal()||self.widgets.iter().any(|(_,n,_,_,_)|n.active&&n.screen.contains(p))}
 }

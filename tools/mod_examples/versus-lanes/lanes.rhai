@@ -85,17 +85,25 @@ fn send_text(name, text, x, y, w, size) {
     t.rect.size[1] = size + 14.0;
     t
 }
+fn first_send(wave) {
+    let n = 0;
+    for s in sends() { if s[5] <= wave { n += 1; } }
+    min(6, max(0, n - 4))
+}
 fn send_grid() {
     let icons = ["Bloons/Red", "Bloons/Blue", "Bloons/Green", "Bloons/Yellow", "Bloons/Pink",
         "Bloons/GreenCamo", "Bloons/Lead", "Bloons/YellowRegrow", "Bloons/Rainbow",
         "Bloons/Ceramic", "UiBloonIcons/MoabIcon", "UiBloonIcons/MoabFortifiedIcon"];
     let actions = #{};
     let kids = [];
-    let i = 0;
-    for s in sends() {
+    let first = first_send(this.wave);
+    let i = first;
+    let choices = sends();
+    for j in 0..6 {
+        let s = choices[i];
         let open = !this.over && this.wave >= s[5];
-        let x = if i % 2 == 0 { -128.0 } else { 128.0 };
-        let y = 418.0 - 164.0 * (i / 2).to_float();
+        let x = if j % 2 == 0 { -128.0 } else { 128.0 };
+        let y = 210.0 - 164.0 * (j / 2).to_float();
         let tile = button(s[7], "", open, x, y, 248.0);
         tile.rect.size[1] = 158.0;
         tile.comps[0].sprite = if open { "GreenBtnSquare" } else { "BlueBtnSquare" };
@@ -110,7 +118,7 @@ fn send_grid() {
         actions[s[7]] = s[6];
         i += 1;
     }
-    #{op:"ui", widget:#{id:"sends", tree:#{name:"Sends", active:true, rect:rect(287.0,0.0,554.0,1430.0,0.0),
+    #{op:"ui", widget:#{id:"sends", tree:#{name:"Sends", active:true, rect:rect(287.0,0.0,554.0,930.0,0.0),
         comps:[#{type:"Image", enabled:true, sprite:"MainBGPanelBlue", m_Type:1, color:[1.0,1.0,1.0,1.0]}],
         children:kids}, actions:actions}}
 }
@@ -126,28 +134,44 @@ fn track_of(p) { if this.lane.contains(key(p)) { this.lane[key(p)] } else { -1 }
 fn shown(lives) { if lives < 0 { 0 } else { lives } }
 fn price_of_lives(p) { lives_cost() + lives_cost_step() * this.bought[key(p)] }
 fn panel(p) {
-    let top = `${this.lane_name(this.track_of(p))}   Lives ${shown(this.lives[key(p)])}   Foe`;
-    for q in this.players { if q != p { top += ` ${shown(this.lives[key(q)])}`; } }
     let next = wave_of(this.wave);
     let kind = (if next[3] { "Camo " } else { "" }) + (if next[4] { "Regrow " } else { "" }) + (if next[5] { "Fortified " } else { "" }) + next[1];
     let wave = if this.over { if this.winners.contains(p) { "You win!" } else if this.winners.len() == 0 { "A draw" } else { "You lose" } }
         else { `Wave ${this.wave + 1} in ${wave_every() - this.ticks % wave_every()} s: ${next[2]} ${kind}` };
     let note = if this.warn[key(p)] > 0 { this.note[key(p)] } else { `Sent ${this.sent[key(p)]}   Leaked ${this.leaked[key(p)]}` };
-    let kids = [label("Lives", top, 650.0, 500.0, 44.0),
-        label("Income", `Income $${this.income[key(p)]} every ${income_every()} s`, 590.0, 490.0, 45.0),
-        label("Wave", wave, 530.0, 500.0, 40.0),
-        button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -543.0, 500.0),
-        label("Note", note, -639.0, 500.0, 37.0)];
+    let kids = [
+        label("Income", `Income $${this.income[key(p)]} every ${income_every()} s`, 402.0, 490.0, 45.0),
+        label("Wave", wave, 342.0, 500.0, 40.0),
+        button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -292.0, 500.0),
+        label("Note", note, -384.0, 500.0, 37.0)];
     #{op:"ui", widget:#{id:`send${p}`, player:p,
-        tree:#{name:"Send", active:true, rect:rect(287.0,0.0,554.0,1430.0,0.0), children:kids},
+        tree:#{name:"Send", active:true, rect:rect(287.0,0.0,554.0,930.0,0.0), children:kids},
         actions:#{BuyLives:"buy_lives"}}}
 }
 // What the panel's last line says for a few seconds.
 fn tell(p, text) {
     if this.warn.contains(key(p)) { this.note[key(p)] = text; this.warn[key(p)] = warn_for(); }
 }
+fn scoreboard() {
+    let kids = [];
+    let n = this.players.len();
+    let i = 0;
+    for p in this.players {
+        let x = (i.to_float() - (n-1).to_float()*0.5) * (if n > 2 { 420.0 } else { 920.0 });
+        let color = if i%2==0 { [0.03,0.30,0.65,0.94] } else { [0.75,0.16,0.08,0.94] };
+        kids.push(#{name:`Player${p}`,active:true,rect:rect(x,0.0,406.0,172.0,0.5),
+            comps:[#{type:"Image",enabled:true,sprite:"SmallSquareWhiteRound",m_Type:1,color:color}],
+            children:[label("Lane",`P${p+1}  ${this.lane_name(this.track_of(p))}`,37.0,380.0,43.0),
+                label("Lives",`Lives ${shown(this.lives[key(p)])}`,-29.0,380.0,66.0)]});
+        i += 1;
+    }
+    let pos = rect(-315.0,-105.0,0.0,0.0,0.5);
+    pos.anchor_min[1]=1.0;
+    pos.anchor_max[1]=1.0;
+    #{op:"ui",widget:#{id:"score",hide_lives:true,hide_round:true,tree:#{name:"Score",active:true,rect:pos,children:kids}}}
+}
 fn panels() {
-    let out = [];
+    let out = [this.scoreboard()];
     for p in this.players { out.push(this.panel(p)); }
     out
 }
@@ -188,14 +212,6 @@ fn on_match_start(ctx) {
     this.over = false;
     let out = [this.send_grid()];
     out += this.panels();
-    // How to play, to each player (their own OK popup).
-    for p in this.players {
-        out.push(#{op: "popup", player: p, title: "Versus Lanes", body:
-            `You defend the ${this.lane_name(this.track_of(p))}. Build on your side of the map: your monkeys only pop bloons in your own lane.` + "\n\n"
-            + `A wave comes down every lane every ${wave_every()} seconds, and you get income every ${income_every()} seconds. The panel on the left `
-            + "sends bloons to the other lane, which costs cash and raises your income. Bigger bloons unlock as the waves go by.\n\n"
-            + `A wave you stop without a leak pays a bonus. You have ${start_lives()} lives and can buy more. The first player to run out loses.`});
-    }
     out
 }
 
@@ -257,7 +273,7 @@ fn on_tick(ctx) {
 fn send(ctx, i) {
     let p = ctx.player;
     let s = sends()[i];
-    if this.over || this.wave < s[5] || cash_of(p) < s[3] { return []; }
+    if this.over || i < first_send(this.wave) || this.wave < s[5] || cash_of(p) < s[3] { return []; }
     this.income[key(p)] += s[4];
     this.sent[key(p)] += s[2];
     let out = [#{op: "cash", amount: -s[3], player: p}];
