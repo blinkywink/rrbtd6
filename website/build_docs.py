@@ -540,6 +540,23 @@ Windows shell <code>powershell -ExecutionPolicy Bypass -File tools\\mod_examples
 Rust panic its message and place. The SDK keeps the panic message for the game (feature <code>panic-message</code>, on by
 default, about 2 KiB in a module that can panic; <code>default-features = false</code> leaves it out).</p>
 
+<h2 id="debugging">Debugging</h2>
+<p><code>log(text)</code> says a line for you, the mod's author. The game prints it as
+<code>Mod log &lt;mod id&gt;:&lt;script id&gt;: &lt;text&gt;</code> and never reads it back, so a line changes nothing in a
+match, its co-op checksum or a replay. A presentation module has <code>present::frame::log</code>, and a Rhai script's
+<code>print</code> and <code>debug</code> go to the same place.</p>
+{code(WASM_LOG_RS, "rust")}
+<p>Lines go to the game's console output. A Windows build has no console, so set the environment variable
+<code>RRBTD6_MOD_LOG</code> before you start the game: <code>screen</code> shows each line as a toast in the game, and
+anything else is a file the lines are added to.</p>
+{code("""# PowerShell
+$env:RRBTD6_MOD_LOG = "screen"        # or a file: "mod_log.txt"
+# sh
+RRBTD6_MOD_LOG=mod_log.txt ./btd6-game""", "shell")}
+<p>A line is cut at 200 characters and put on one line; a text over 1 KiB is refused (<code>log</code> in the SDK cuts
+it for you). The game keeps at most 60 lines a second and then says how many it dropped. Each byte costs 1 fuel, so a
+<code>log</code> left in a shipped mod is cheap, but take out the ones in hot hooks.</p>
+
 <h2 id="read">Reading and answering</h2>
 {table(["Rust", "What it does"], [
     ["<code>ctx::cash()</code>, <code>lives()</code>, <code>round()</code>, <code>tick()</code>, <code>popped()</code>, <code>tower_count()</code>, <code>bloon_count()</code>, <code>sandbox()</code>", "The match, as numbers, in any hook"],
@@ -575,6 +592,7 @@ default, about 2 KiB in a module that can panic; <code>default-features = false<
     ["Module size", "1 MiB"],
     ["Memory", "4 MiB"],
     ["Fuel per call", "1,000,000. Going over disables the script for the match."],
+    ["Debug lines (<code>log</code>)", "1 KiB a call, shown up to 200 characters; 60 lines a second kept; 1 fuel a byte"],
     ["Fuel per script per simulation step", "20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (always enough for one full-limit call). A call that might not get its full allowance is skipped for that step."],
     ["Commands per callback", "512; the SDK's command buffer holds 64 KiB (the host takes up to 256 KiB)"],
     ["<code>tick_interval</code>", "1–3600 simulation steps"],
@@ -1330,6 +1348,9 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
 fn on_map_pick(ctx) { [#{op: "popup", title: "Picked", body: ctx.event.tag}] }''', "rhai")}
 <p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables
 that script for the match.</p>
+<p>To see what a script is doing, say it: <code>print("cash " + ctx.cash)</code> in Rhai or <code>log(...)</code> in Rust
+writes a line for you and changes nothing in the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
+lines show.</p>
 
 <h2 id="limits">Limits</h2>
 {table(["Limit", "Value"], [
@@ -2912,6 +2933,7 @@ too. Fix it, rebuild, reload and start a new match.</p>
   <li><strong>"This function needs api_version 2", or a new hook never runs:</strong> pass <code>api_version=2</code> to <code>Mod</code> and rebuild.</li>
   <li><strong>A Rhai script stops at the first event:</strong> event callbacks must end with a list such as <code>[]</code>. Only <code>on_hit</code>, <code>before_leak</code> (nothing, or a map) and the <code>before_*</code> interceptors differ.</li>
   <li><strong><code>on_hit</code> switches the script off:</strong> it must return nothing, so end it with <code>()</code>.</li>
+  <li><strong>A script runs but you can't tell what it does:</strong> say it with <code>print(...)</code> in Rhai or <code>log(...)</code> in Rust, and start the game with <code>RRBTD6_MOD_LOG=screen</code> to see the lines as toasts (<a href="/docs/wasm/#debugging">Debugging</a>).</li>
   <li><strong>A Wasm mod doesn't load:</strong> the folder must be named after the mod ID, the module at most 1 MiB and 4 MiB of memory, and it can only import what the Rust SDK provides.</li>
   <li><strong>A mod with icons doesn't load:</strong> check every listed PNG exists and is within the size limits.</li>
   <li><strong>"A mod is at most 10 MiB in all":</strong> the manifest plus its <code>assets/</code> files, icon and gallery must total less than 10 MiB (10,485,760 bytes). Build output such as <code>target/</code> isn't counted, but leave it out of the zip.</li>

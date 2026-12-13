@@ -132,6 +132,31 @@ Windows shell <code>powershell -ExecutionPolicy Bypass -File tools\mod_examples\
 Rust panic its message and place. The SDK keeps the panic message for the game (feature <code>panic-message</code>, on by
 default, about 2 KiB in a module that can panic; <code>default-features = false</code> leaves it out).</p>
 
+<h2 id="debugging">Debugging</h2>
+<p><code>log(text)</code> says a line for you, the mod's author. The game prints it as
+<code>Mod log &lt;mod id&gt;:&lt;script id&gt;: &lt;text&gt;</code> and never reads it back, so a line changes nothing in a
+match, its co-op checksum or a replay. A presentation module has <code>present::frame::log</code>, and a Rhai script's
+<code>print</code> and <code>debug</code> go to the same place.</p>
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>#![no_std]
+use rtd6_mod::{ctx, log, text};
+
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_round_end() {
+    log(&quot;round over&quot;);
+    // Whole numbers format cheaply; a formatted f64 costs thousands of instructions.
+    log(text::&lt;64&gt;(format_args!(&quot;round {} cash {}&quot;, ctx::round() as i64, ctx::cash() as i64)).as_str());
+}</code></pre>
+<p>Lines go to the game's console output. A Windows build has no console, so set the environment variable
+<code>RRBTD6_MOD_LOG</code> before you start the game: <code>screen</code> shows each line as a toast in the game, and
+anything else is a file the lines are added to.</p>
+<pre class="code" data-lang="shell"><code># PowerShell
+$env:RRBTD6_MOD_LOG = &quot;screen&quot;        # or a file: &quot;mod_log.txt&quot;
+# sh
+RRBTD6_MOD_LOG=mod_log.txt ./btd6-game</code></pre>
+<p>A line is cut at 200 characters and put on one line; a text over 1 KiB is refused (<code>log</code> in the SDK cuts
+it for you). The game keeps at most 60 lines a second and then says how many it dropped. Each byte costs 1 fuel, so a
+<code>log</code> left in a shipped mod is cheap, but take out the ones in hot hooks.</p>
+
 <h2 id="read">Reading and answering</h2>
 <div class="table"><table><thead><tr><th>Rust</th><th>What it does</th></tr></thead><tbody><tr><td><code>ctx::cash()</code>, <code>lives()</code>, <code>round()</code>, <code>tick()</code>, <code>popped()</code>, <code>tower_count()</code>, <code>bloon_count()</code>, <code>sandbox()</code></td><td>The match, as numbers, in any hook</td></tr><tr><td><code>bloon::hp()</code>, <code>layer()</code>, <code>x()</code>, <code>distance()</code>, …</td><td>The hit bloon, in <code>before_damage</code></td></tr><tr><td><code>event::damage()</code>, <code>pierce()</code>, <code>speed()</code>, …</td><td><code>before_damage</code> has <code>damage</code>; <code>before_fire</code> has them all</td></tr><tr><td><code>bloon_is("Red")</code>, <code>bloon_has_tag(tag)</code></td><td>Tests on the hit bloon</td></tr><tr><td><code>num(id)</code>, <code>event_text(id, &amp;mut buf)</code></td><td>Any field by number (<code>fields::id::EVENT_COST</code>; the <a href='https://github.com/blinkywink/rrbtd6/blob/main/mods/FIELDS.md'>field list</a>); text fields such as <code>EVENT_TOWER</code> with <code>event_text</code></td></tr><tr><td><code>helpers::track_count()</code>, <code>track_info(path)</code>, <code>point_at(path, distance)</code>, <code>closest_point(x, y)</code>, <code>ability(tower, index)</code>, <code>hero_level_xp(tower, level)</code>, <code>next_upgrade(tower, path)</code>, <code>players()</code>, <code>cash_of(slot)</code></td><td>Read helpers: numbers in, numbers out, <code>None</code> when the answer isn't there. Signatures and what they return are under <a href='/docs/entities/#helpers'>Read helpers</a></td></tr><tr><td><code>Query::bloons()…rows(&amp;[fields], &amp;mut out)</code></td><td>Entities and their fields in one call: a row per match</td></tr><tr><td><code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code></td><td>An interceptor's decision (<code>before_*</code> only)</td></tr><tr><td><code>cmd::cash(amount)</code> … <code>.send()</code></td><td>Any <a href='/docs/scripts/#commands'>command</a>: required fields are arguments, optional ones methods (<code>.player(1)</code>); a nested value (a widget, a query) is built in a closure with <code>str</code>, <code>num</code>, <code>map(key)</code> … <code>end()</code>. Not from <code>before_*</code> hooks</td></tr></tbody></table></div>
 <p>Every module of the Rust SDK; the API 2 ones need <code>api_version=2</code> (<a href="/docs/api2/">About Mod API versions</a>).</p>
@@ -139,7 +164,7 @@ default, about 2 KiB in a module that can panic; <code>default-features = false<
 
 <h2 id="limits">Limits</h2>
 <p>Wasm is metered in <em>fuel</em>, roughly a count of instructions run.</p>
-<div class="table"><table><thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody><tr><td>Module size</td><td>1 MiB</td></tr><tr><td>Memory</td><td>4 MiB</td></tr><tr><td>Fuel per call</td><td>1,000,000. Going over disables the script for the match.</td></tr><tr><td>Fuel per script per simulation step</td><td>20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (always enough for one full-limit call). A call that might not get its full allowance is skipped for that step.</td></tr><tr><td>Commands per callback</td><td>512; the SDK's command buffer holds 64 KiB (the host takes up to 256 KiB)</td></tr><tr><td><code>tick_interval</code></td><td>1–3600 simulation steps</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody><tr><td>Module size</td><td>1 MiB</td></tr><tr><td>Memory</td><td>4 MiB</td></tr><tr><td>Fuel per call</td><td>1,000,000. Going over disables the script for the match.</td></tr><tr><td>Debug lines (<code>log</code>)</td><td>1 KiB a call, shown up to 200 characters; 60 lines a second kept; 1 fuel a byte</td></tr><tr><td>Fuel per script per simulation step</td><td>20,000,000, plus a 2,000,000 reserve for <code>on_tick</code> and <code>on_timer</code> (always enough for one full-limit call). A call that might not get its full allowance is skipped for that step.</td></tr><tr><td>Commands per callback</td><td>512; the SDK's command buffer holds 64 KiB (the host takes up to 256 KiB)</td></tr><tr><td><code>tick_interval</code></td><td>1–3600 simulation steps</td></tr></tbody></table></div>
 <ul>
   <li>Only the SDK's imports are available: no files, network or clock.</li>
   <li>Modules that change tables at run time (<code>table.set</code>, <code>grow</code>, <code>fill</code>, <code>copy</code>, <code>init</code>, <code>elem.drop</code>) or have mutable reference globals are refused.</li>
@@ -148,7 +173,7 @@ default, about 2 KiB in a module that can panic; <code>default-features = false<
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/api2/"><span>Previous</span>About Mod API versions</a><a class="next" href="/docs/recipes/"><span>Next</span>Recipes</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#needs">You need</a></li><li><a href="#first">A first module</a></li><li><a href="#build">Build it</a></li><li><a href="#read">Reading and answering</a></li><li><a href="#limits">Limits</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#needs">You need</a></li><li><a href="#first">A first module</a></li><li><a href="#build">Build it</a></li><li><a href="#debugging">Debugging</a></li><li><a href="#read">Reading and answering</a></li><li><a href="#limits">Limits</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">
