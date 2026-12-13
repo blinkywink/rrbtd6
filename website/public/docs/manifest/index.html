@@ -105,6 +105,8 @@ values and in the numbers of <a href="/docs/heroes/#upgrade-rules"><code>upgrade
 <a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>:</p>
 <div class="code-wrap"><pre class="code" data-lang="json"><code><span class="tok-s">&quot;settings&quot;</span>: { <span class="tok-s">&quot;max_tiers&quot;</span>: { <span class="tok-s">&quot;min&quot;</span>: <span class="tok-n">7</span>, <span class="tok-s">&quot;max&quot;</span>: <span class="tok-n">15</span>, <span class="tok-s">&quot;step&quot;</span>: <span class="tok-n">1</span>, <span class="tok-s">&quot;default&quot;</span>: <span class="tok-n">15</span>, <span class="tok-s">&quot;label&quot;</span>: <span class="tok-s">&quot;Max Tiers&quot;</span> } },
 <span class="tok-s">&quot;content&quot;</span>: [ { <span class="tok-s">&quot;op&quot;</span>: <span class="tok-s">&quot;upgrade_rules&quot;</span>, <span class="tok-s">&quot;max_paths&quot;</span>: <span class="tok-n">3</span>, <span class="tok-s">&quot;max_total&quot;</span>: { <span class="tok-s">&quot;$setting&quot;</span>: <span class="tok-s">&quot;max_tiers&quot;</span> } } ]</code></pre></div>
+<p>In a Python build file, <a href="/docs/python-sdk/#settings"><code>mod.setting(...)</code></a> writes the entry and returns
+the reference.</p>
 <p>A mod may have up to 16 settings of its own. The content is checked at each setting's default, lowest and highest value
 when the mod loads, so a range the content can't take is reported then. A co-op room's host sends its own values to the room.</p>
 

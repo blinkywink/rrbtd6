@@ -802,6 +802,8 @@ values and in the numbers of <a href="/docs/heroes/#upgrade-rules"><code>upgrade
 <a href="/docs/heroes/#generate-tiers"><code>generate_tiers</code></a>:</p>
 {code('''"settings": { "max_tiers": { "min": 7, "max": 15, "step": 1, "default": 15, "label": "Max Tiers" } },
 "content": [ { "op": "upgrade_rules", "max_paths": 3, "max_total": { "$setting": "max_tiers" } } ]''', "json")}
+<p>In a Python build file, <a href="/docs/python-sdk/#settings"><code>mod.setting(...)</code></a> writes the entry and returns
+the reference.</p>
 <p>A mod may have up to 16 settings of its own. The content is checked at each setting's default, lowest and highest value
 when the mod loads, so a range the content can't take is reported then. A co-op room's host sends its own values to the room.</p>
 
@@ -972,6 +974,9 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.set(path, value)</code>", "Raw JSON Pointer write"],
     ["<code>mod.insert(path, index, value)</code> / <code>mod.remove(path, index)</code>", "Array edits"],
     ["<code>mod.menu(page, path, text=…, visible=…)</code>", "Menu node edit"],
+    ["<code>mod.setting(name, label, default=, min=, max=, step=1, description=None, section=None)</code>", "A <a href='#settings'>number setting</a> of your own on the Mods screen; returns the reference to use where content takes a number"],
+    ["<code>mod.upgrade_rules(max_paths=, above_tier=, max_above=, max_total=, power_pro=, towers=)</code>", "<a href='/docs/heroes/#upgrade-rules'>Which upgrade combinations</a> every non-hero tower may buy"],
+    ["<code>mod.generate_tiers(towers=, max_total=, path_priority=, …)</code>", "Builds the <a href='/docs/heroes/#generate-tiers'>crosspath states</a> the game lacks"],
     ["<code>mod.map(id, name, difficulty, model, data)</code>", "A playable <a href='/docs/content/#map'>map</a> (ID <code>&lt;mod id&gt;-&lt;id&gt;</code>); <code>model</code> is a baked folder under <code>assets/</code> with a <code>preview.png</code>"],
     ["<code>mod.model(name)</code>", "Reference to a baked model in your assets"],
     ["<code>mod.asset_png(rel)</code>", "Reference (<code>mod:&lt;id&gt;/&lt;rel&gt;</code>) to a PNG under <code>assets/</code>, such as <code>icons/portal.png</code>; an error if it is missing"],
@@ -995,6 +1000,26 @@ dart.projectile(damage=3, pierce=4)               # base tier
 # after the first top-path upgrade
 dart.projectile(tier="100", damage=4)
 dart.weapon(rate=0.5)''', "python")}
+
+<h2 id="settings">Settings, upgrade rules and generated tiers</h2>
+<p><code>mod.setting</code> adds a number the player picks on the Mods screen and returns a reference to it. Pass that
+reference wherever content takes a number: a <code>mod.set</code> value, or a limit of <code>mod.upgrade_rules</code> and
+<code>mod.generate_tiers</code>. This is a small three-path crosspathing mod with a player-set cap:</p>
+{code('''mod = Mod("open-paths", "Open Paths", description="Upgrade all three paths.")
+
+cap = mod.setting("max_tiers", "Max Tiers", default=15, min=7, max=15,
+                  description="The most upgrades one tower can have in all three paths.")
+
+# Every non-hero tower: three paths, all of them past tier 2, up to the cap.
+mod.upgrade_rules(max_paths=3, max_above=3, max_total=cap,
+                  power_pro={"max_total": 9},                 # Powers Pro towers stop at 3-3-3
+                  towers={"BeastHandler": {"max_paths": 2}})  # one tower's own limits
+# Build the states the game lacks (5-5-3, ...) by merging the ones it has.
+mod.generate_tiers(max_total=cap)''', "python")}
+<p>The SDK checks names, ranges and that <code>default</code> sits on a <code>step</code> from <code>min</code>, so a mistake
+stops the build with a message. A mod sets <code>upgrade_rules</code> once and has at most 16 settings of its own. The fields
+are explained on <a href="/docs/manifest/#settings">Manifest &amp; folders</a> and
+<a href="/docs/heroes/#upgrade-rules">Heroes &amp; crosspaths</a>.</p>
 
 <h2 id="templates">Projectile templates</h2>
 {code('''bomb = mod.projectile("big-bomb", base_tower="BombShooter", damage=10)

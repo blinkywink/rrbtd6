@@ -26,6 +26,39 @@ class ModSdkTests(unittest.TestCase):
             self.assertEqual(manifest["content"][1]["path"], "/tower_tiers/quickstart-dart/tiers/000/attacks/0/weapons/0/projectile/damage")
             self.assertNotIn("script", manifest)
 
+    def test_settings_upgrade_rules_and_generated_tiers(self):
+        mod = sdk.Mod("test", "Test")
+        tiers = mod.setting("max_tiers", "Max Tiers", default=15, min=7, max=15, description="Upgrades in all")
+        self.assertEqual(tiers, {"$setting": "max_tiers"})
+        mod.upgrade_rules(max_paths=3, max_above=3, max_total=tiers, power_pro={"max_total": 9},
+                          towers={"BeastHandler": {"max_paths": 2}})
+        mod.generate_tiers(max_total=tiers, path_priority={"BombShooter": [2, 1, 0]})
+        self.assertEqual(mod.manifest["settings"], {"max_tiers": {"min": 7, "max": 15, "step": 1, "default": 15,
+                                                                  "label": "Max Tiers", "description": "Upgrades in all"}})
+        self.assertEqual(mod.manifest["content"], [
+            {"op": "upgrade_rules", "max_paths": 3, "max_above": 3, "max_total": {"$setting": "max_tiers"},
+             "power_pro": {"max_total": 9}, "towers": {"BeastHandler": {"max_paths": 2}}},
+            {"op": "generate_tiers", "max_total": {"$setting": "max_tiers"}, "path_priority": {"BombShooter": [2, 1, 0]}}])
+        for bad in (lambda: mod.setting("Max", "x", default=1, min=0, max=2),
+                    lambda: mod.setting("off_step", "x", default=1, min=0, max=4, step=2),
+                    lambda: mod.setting("starting_cash", "x", default=1, min=0, max=2),
+                    lambda: mod.upgrade_rules(max_paths=2),
+                    lambda: sdk.Mod("b", "B").upgrade_rules(max_paths=4),
+                    lambda: sdk.Mod("b", "B").upgrade_rules(towers={"DartMonkey": {"paths": 3}}),
+                    lambda: mod.generate_tiers(path_priority={"default": [0, 1, 1]})):
+            with self.assertRaises(ValueError):
+                bad()
+
+    def test_the_docs_settings_sample_builds_the_manifest_the_engine_test_parses(self):
+        # The Python SDK page's sample (website/build_docs.py); renderer/src/modding.rs parses the same file.
+        source = (ROOT / "website/build_docs.py").read_text(encoding="utf-8")
+        start = source.index('mod = Mod("open-paths"')
+        end = source.index("mod.generate_tiers(max_total=cap)", start) + len("mod.generate_tiers(max_total=cap)")
+        scope = {"Mod": sdk.Mod}
+        exec(source[start:end], scope)
+        expected = json.loads((ROOT / "tools/tests/data/open_paths_mod.json").read_text(encoding="utf-8"))
+        self.assertEqual(scope["mod"].manifest, expected)
+
     def test_reusable_projectile_templates_emit_native_copy_and_patch_operations(self):
         mod = sdk.Mod("test", "Test")
         bomb = mod.projectile("big-bomb", base_tower="BombShooter", damage=10)

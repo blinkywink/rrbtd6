@@ -1,0 +1,41 @@
+{
+  "api_version": 1,
+  "id": "open-paths",
+  "name": "Open Paths",
+  "version": "1.0.0",
+  "description": "Upgrade all three paths.",
+  "content": [
+    {
+      "op": "upgrade_rules",
+      "max_paths": 3,
+      "max_above": 3,
+      "max_total": {
+        "$setting": "max_tiers"
+      },
+      "power_pro": {
+        "max_total": 9
+      },
+      "towers": {
+        "BeastHandler": {
+          "max_paths": 2
+        }
+      }
+    },
+    {
+      "op": "generate_tiers",
+      "max_total": {
+        "$setting": "max_tiers"
+      }
+    }
+  ],
+  "settings": {
+    "max_tiers": {
+      "min": 7,
+      "max": 15,
+      "step": 1,
+      "default": 15,
+      "label": "Max Tiers",
+      "description": "The most upgrades one tower can have in all three paths."
+    }
+  }
+}
