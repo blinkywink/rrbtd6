@@ -71,7 +71,7 @@ pub(crate) fn register_sprites(root:&Path,index:&mut HashMap<String,(PathBuf,[f3
         for bad in ["mod:../bad","mod:x/../../secret","mod:C:/bad","mod:x/a/b","mod:x/..","mod:/x"]{assert!(segments(bad).is_none());}
         assert_eq!(segments("mod:example/robot"),Some(("example","robot")));
         assert_eq!(model(Path::new("game/local_extracted"),"mod:example/robot"),Path::new("game/mods/example/assets/robot"));
-        assert!(sprite_key_ok("mod:portal_monkey/icons/base.png"));
-        assert!(!sprite_key_ok("mod:portal_monkey/../escape.png"));
+        assert!(sprite_key_ok("mod:example/icons/base.png"));
+        assert!(!sprite_key_ok("mod:example/../escape.png"));
     }
 }

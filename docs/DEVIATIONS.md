@@ -434,9 +434,9 @@ the Create lock.
 - Preserve native hot paths without subscribers, exclude recursive child damage from a
   second interception, and bypass vetoes during forced dependent-sale cleanup.
 - Runtime scripts remain local-only. Add shared per-tick operation limits and remove failed
-  subscriptions from hot paths. Ship a code-authored Entity Lab example, not an editor.
+  subscriptions from hot paths.
 
-Mod runtime subscriptions: ordinary callbacks may return owner-scoped `listen` commands; interception decisions may `unsubscribe` their current hook after applying the final decision. State and UI survive manual unsubscribe; failure still removes owner UI. Entity Lab mutes inactive features and closed-panel ticks.
+Mod runtime subscriptions: ordinary callbacks may return owner-scoped `listen` commands; interception decisions may `unsubscribe` their current hook after applying the final decision. State and UI survive manual unsubscribe; failure still removes owner UI.
 
 ### Mod terminal and co-op entry (2026-10-29)
 

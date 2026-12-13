@@ -359,8 +359,6 @@ Known, low priority: the scarf on Ace 0-3-1 / 1-3-0, Ezili's totem and the Infer
 - Passed 21 mod-related Rust checks (including local asset integration) and 6 SDK checks.
 - Muted hooks preserve owner state and UI; UI callbacks re-enable them. Other owners'
   subscriptions remain active. Invalid names reject the whole command batch.
-- Entity Lab starts with no interception hooks, stops panel ticks when closed, and
-  removes the shield hook immediately after its fifth cancelled hit.
 - This verifies the native fast-path masks, not an FPS improvement measurement.
   The native late-game finding above is resolved by the subsequent measured fix.
 

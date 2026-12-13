@@ -34,7 +34,7 @@ Timings, probes and one-off prints (`mod_bench`, `*_cost`, `sim_only_mod_digest`
 |---|---|---|
 | Manifest, content ops, limits, schema | `modding`, `mod_schema` (field rows read and write back, same game as the queue), `mod_commands`, `mod_wire` (the Wasm command wire) | all |
 | Wasm host: ABI, fuel, hashing, tables refused, command buffer | `mod_wasm` (16) | wasm-shield |
-| Entities: references, get / set, data slots, timers, queries, damage, interception | `game::mod_entity_tests`, `mod_refs`, `mod_helpers`, `mod_runtime` | ricochet, entity-lab, workshop |
+| Entities: references, get / set, data slots, timers, queries, damage, interception | `game::mod_entity_tests`, `mod_refs`, `mod_helpers`, `mod_runtime` | ricochet |
 | Events: one path per lifecycle, causes, layers, leaks, shields, properties | `game::mod_event_tests` | leak-insurance |
 | Statuses: stacks, modifiers, per stack, towers, inheritance | `game::mod_status_tests`, `mod_status` | stacking-poison, war-drums, status-glow |
 | Visuals: tints, icons, bars, effects, floating text; never reach the sim | `game::mod_status_tests::mod_visuals_never_reach_the_simulation`, `mod_visual` | status-glow, first-person |
@@ -45,7 +45,7 @@ Timings, probes and one-off prints (`mod_bench`, `*_cost`, `sim_only_mod_digest`
 | Presentation layer: the block interface, validation, Rhai and Wasm modules, messages both ways, camera, shader data single writer, the checksum never changes | `mod_present` (20: includes the presentation `spawn_effect` / `prop` / `remove_prop`: decode, validation, caps, Rhai twins, own namespace), `game::mod_input_tests` (predict-walk, message order), `game::mod_example_tests` (including a Rhai sim script with a Rhai presentation module: `publish`, `to_present`, checksum unchanged), `game::mod_first_person_tests` (effect and selection prop appear, per machine, checksum unchanged) | predict-walk, status-glow, leak-insurance, first-person |
 | Players, versus, end_match, per-player UI / picks, lanes | `game::mod_versus_tests` (25) | versus-lanes |
 | Heroes and crosspaths: levels, abilities, hero_xp, upgrade_tower | `mod_runtime`, `game::mod_versus_tests` | (none yet: see gaps) |
-| UI: widgets, popups, map picks | `mod_runtime`, `game::mod_versus_tests`, `frontend` | workshop, versus-lanes |
+| UI: widgets, popups, map picks | `mod_runtime`, `game::mod_versus_tests`, `frontend` | versus-lanes |
 | Co-op: every mod runs on every peer with the same checksum | the `*_coop_peers_agree`, `*_agree_in_order` tests, `Replica` pairs | spike-drop, predict-walk, versus-lanes, first-person |
 | Package, catalogue, icons, Mods screen | `mod_package`, `mod_catalog`, `mod_icon`, `mod_browser`, `frontend` | |
 
@@ -68,7 +68,6 @@ the game state, the presentation module everything a machine shows by itself.
 | first-person-rhai | Wasm | Rhai | `mod_first_person_tests` |
 | orbit-camera, spike-drop | Wasm + Rhai twin | | `mod_input_tests` |
 | versus-lanes | Wasm + Rhai twin; own map Twin Lanes (`map` op, `mod.map`, `map/make_map.py`) | | `mod_versus_tests` (Infernal match; `twin_lanes_*`: catalog, geometry / own-side placement, a full match on the mod's map) |
-| entity-lab, workshop | Rhai | | `mod_runtime` |
 | sprite-tint, world-look | (shaders only) | | `mod_shaders` |
 
 ## Not covered

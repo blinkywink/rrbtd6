@@ -1294,7 +1294,6 @@ that script for the match.</p>
     ["@wasm Wasm module, memory, fuel", "See <a href='/docs/wasm/#limits'>WebAssembly mods</a>"],
 ])}
 {note("Scripts have no filesystem, network, process or clock APIs. In co-op they run inside the shared simulation on every player, and a widget button runs its event for everyone on behalf of the player who pressed it.", "warn")}
-<p>A complete example is <a href="/docs/examples/#workshop">Mechanics Workshop</a>.</p>
 """)
 
 page("ui", "Scripting", "Custom UI",
@@ -1448,7 +1447,6 @@ fn before_damage(ctx) { #{cancel: true, unsubscribe: true} }''', "rhai")}
 <p>All declared callbacks start subscribed. <code>listen</code> pauses or resumes one of your own callbacks after the
 current one, keeping state and widgets. An interceptor can return <code>unsubscribe: true</code> to mute only itself
 after its decision. When nobody listens, the native hook skips script execution and snapshots entirely.</p>
-<p>See <a href="/docs/examples/#entity-lab">Entity Lab</a> for a complete example.</p>
 """)
 
 page("entity-api", "Scripting", "References, data & timers",
@@ -2643,18 +2641,6 @@ page("examples", "Reference", "Examples & downloads",
 <h2 id="quickstart">Quick Start</h2>
 <p>A tower, a bloon and a mode. <a href="/mods/quickstart.py" download>mod.py</a></p>
 
-<h2 id="workshop">Mechanics Workshop</h2>
-<p>Moves Dart Monkey after Sniper and adds a workshop button with a custom panel, wave spawner, popup and adjustable
-round reward. Download <a href="/mods/workshop.py" download>mod.py</a> and <a href="/mods/mechanics.rhai" download>mechanics.rhai</a>
-into <code>mods/workshop/</code>.</p>
-{code("python -I tools/modsdk.py build mods/workshop/mod.py", "shell")}
-
-<h2 id="entity-lab">Entity Lab</h2>
-<p>Inspects live towers, adds 50 HP to a specific bloon, doubles projectile damage, absorbs five health hits and blocks
-Farm purchases, turning each hook on only while its toggle is on. Download <a href="/mods/entity-lab.py" download>mod.py</a>
-and <a href="/mods/entities.rhai" download>entities.rhai</a> into <code>mods/entity-lab/</code>.</p>
-{code("python -I tools/modsdk.py build mods/entity-lab/mod.py", "shell")}
-
 <h2 id="throwbot">Throwbot</h2>
 <p>An original animated robot tower with a custom projectile.</p>
 {code("python tools/mod_model.py template mods/throwbot", "shell")}
@@ -3005,7 +2991,7 @@ def render(i, p):
     <p class="crumb">{p["group"]}</p>
     <h1>{p["title"]}</h1>
     <p class="summary">{p["summary"]}</p>
-    {cards(p["body"])}
+    {cards(p["body"]).lstrip()}
     {pager}
   </main>
   {toc(p["body"])}

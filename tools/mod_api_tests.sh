@@ -37,4 +37,4 @@ cargo test --bin btd6-game mod -- --include-ignored \
   --skip mod_bench --skip mod_hook_cost --skip bulk_read_costs --skip presentation_frame_cost \
   --skip presentation_interface_cost --skip rhai_presentation_cost --skip wasm_checksum_cost \
   --skip sim_only_mod_digest --skip live_catalog_lists_installs_and_caches_art --skip compose_cached_packages \
-  --skip print_trusted_keys --skip vorbis_matches_fmod_decode --skip portal_monkey_mod_behaves_end_to_end
+  --skip print_trusted_keys --skip vorbis_matches_fmod_decode

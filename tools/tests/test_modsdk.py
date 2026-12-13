@@ -100,17 +100,14 @@ class ModSdkTests(unittest.TestCase):
         with self.assertRaises(ValueError):mod.existing_tower("DartMonkey").shop(before="A",after="B")
         with self.assertRaises(ValueError):mod.script("bad",source="",tick_interval=0)
 
-    def test_downloadable_entity_lab_builds_with_embedded_source(self):
+    def test_downloadable_quickstart_builds(self):
         with tempfile.TemporaryDirectory() as directory:
             destination=Path(directory)/"mod.json"
             subprocess.run([sys.executable,"-X","utf8","-I",str(ROOT/"website/public/mods/modsdk.py"),"build",
-                            str(ROOT/"website/public/mods/entity-lab.py"),"--out",str(destination)],check=True,stdout=subprocess.DEVNULL)
+                            str(ROOT/"website/public/mods/quickstart.py"),"--out",str(destination)],check=True,stdout=subprocess.DEVNULL)
             manifest=json.loads(destination.read_text(encoding="utf-8"))
-            self.assertEqual(manifest["id"],"entity-lab")
-            self.assertIn("fn before_damage",manifest["content"][0]["source"])
-            self.assertIn("fn on_query",manifest["content"][0]["source"])
-            self.assertEqual((ROOT/"tools/mod_examples/entity-lab/entities.rhai").read_bytes(),
-                             (ROOT/"website/public/mods/entities.rhai").read_bytes())
+            self.assertEqual(manifest["id"],"quickstart")
+            self.assertTrue(manifest["content"])
 
     def test_a_mod_is_under_10_mib_in_all(self):
         with tempfile.TemporaryDirectory() as directory:

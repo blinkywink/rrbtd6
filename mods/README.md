@@ -562,17 +562,6 @@ to your own one-argument script functions. An empty path binds the root itself. 
 callback receives `ctx`, can branch/change `this`, update its UI and issue game commands.
 The topmost modal widget owns input. OK popups block the UI and map underneath.
 
-A complete working example is `tools/mod_examples/workshop/`. It adds a launcher,
-custom panel, wave button, native popup, mutable round bonus, and shop rearrangement:
-
-```powershell
-python -I tools/modsdk.py build tools/mod_examples/workshop/mod.py `
-    --out mods/workshop/mod.json
-```
-
-Then Mods > Reload Mods > enable Mechanics Workshop > start a new local match.
-This example is not enabled automatically.
-
 ### Current limits and performance contract
 
 This is the foundation for broader mechanics, **not unlimited engine access yet**.
@@ -1538,20 +1527,6 @@ and then mute only its current hook. This does not mute other scripts or issue g
 commands during a collision. Use it for a shield's last charge or a one-shot effect.
 When the last owner unsubscribes, the native hook mask is cleared, avoiding callback
 execution and entity snapshots. Re-enabling restores the hook without recompiling.
-Entity Lab leaves damage, emission and purchase hooks off until their toggles are on,
-and stops its periodic UI refresh when its panel closes.
-
-### Working example
-
-```powershell
-python -I tools/modsdk.py build tools/mod_examples/entity-lab/mod.py `
-    --out mods/entity-lab/mod.json
-```
-
-Enable **Entity Lab** and start a new local match. Its panel inspects live towers,
-adds HP to a specific bloon, toggles double projectile damage, absorbs five health
-hits, and blocks Farm purchases. It demonstrates these hooks without altering any
-base data. The example uses ordinary native UI; authors can replace its layout.
 
 ### Mod menu artwork
 

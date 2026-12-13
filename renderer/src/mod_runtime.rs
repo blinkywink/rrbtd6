@@ -1456,26 +1456,6 @@ mod tests {
     }
     #[test]
     #[ignore="requires locally extracted game data"]
-    fn entity_lab_features_unsubscribe_when_idle(){
-        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let mut g=Game::new(serde_json::from_slice(&std::fs::read(root.join("local_extracted/game/game.json")).unwrap()).unwrap());
-        g.mod_runtime=Runtime::new(vec![Definition{present:Default::default(),api:1,id:"lab".into(),tick_interval:60,
-            module:String::new(),digest:String::new(),bytes:Default::default(),source:std::fs::read_to_string(root.join("tools/mod_examples/entity-lab/entities.rhai")).unwrap()}]);
-        g.mod_event("on_new_game",None);
-        assert_eq!(g.mod_runtime.intercepts,0);assert!(!g.mod_runtime.listens("on_tick"));
-        g.mod_event("on_open",None);assert!(g.mod_runtime.listens("on_tick"));
-        g.mod_event("on_boost",None);assert_eq!(g.mod_runtime.intercepts,FIRE);
-        g.mod_event("on_boost",None);assert_eq!(g.mod_runtime.intercepts,0);
-        g.mod_event("on_shield",None);
-        for _ in 0..5 {assert!(g.mod_intercept("before_damage",Payload::json(json!({"damage":1}))).cancel);}
-        assert_eq!(g.mod_runtime.intercepts,0);
-        g.mod_event("on_close",None);assert!(!g.mod_runtime.listens("on_tick"));
-        assert_eq!(g.mod_runtime.widgets.len(),1);
-        g.mod_event("on_open",None);assert_eq!(g.mod_runtime.widgets.len(),2);
-        assert!(g.mod_runtime.active());
-    }
-    #[test]
-    #[ignore="requires locally extracted game data"]
     fn widget_replacement_at_capacity_and_failure_cleanup(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json");
         let mut g=Game::new(serde_json::from_slice(&std::fs::read(root).unwrap()).unwrap());
@@ -1501,27 +1481,10 @@ mod tests {
     }
     #[test]
     #[ignore="requires locally extracted game data"]
-    fn workshop_runs_ui_mechanics_and_isolates_bad_callbacks(){
+    fn invalid_and_runaway_callbacks_are_isolated(){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
         let data=std::fs::read_to_string(root.join("game/game.json")).unwrap();
-        let manifest=crate::modding::Manifest::parse(&std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/mod_examples/workshop/out/mod.json")).expect("build it first: sh tools/mod_examples/build_all.sh workshop")).unwrap();
-        let compiled=crate::modding::content::compile(&data,&[&manifest]).unwrap();
-        let mut game=Game::new(serde_json::from_str(&compiled).unwrap());
-        assert_eq!(game.mod_runtime.widgets.len(),1);
-        let owner="workshop:mechanics";
-        game.mod_event("on_open",Some(owner));
-        assert_eq!(game.mod_runtime.widgets.len(),2);
-        assert!(game.mod_runtime.widgets[1].widget.modal);
-        game.mod_event("on_bonus",Some(owner));
-        let before=game.cash;
-        game.mod_event("on_round_end",Some(owner));
-        assert_eq!(game.cash,before+150.0);
-        game.mod_event("on_wave",Some(owner));
-        assert_eq!(game.mod_runtime.popup_for(0).unwrap().0,"Custom wave");
-        game.mod_event("on_close",Some(owner));
-        assert_eq!(game.mod_runtime.widgets.len(),1);
-        let sn=game.shop.iter().position(|s|s.id=="SniperMonkey").unwrap();
-        assert_eq!(game.shop[sn+1].id,"DartMonkey");
+        let mut game=Game::new(serde_json::from_str(&data).unwrap());
         game.mod_runtime=Runtime::new(vec![Definition{present:Default::default(),api:1,id:"broken".into(),tick_interval:1,
             module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn on_tick(ctx) { [#{op:\"cash\",amount:999}, #{op:\"lives\",value:-1}] }".into()}]);
         let before=game.cash;
@@ -1683,139 +1646,9 @@ mod tests {
         assert!((pos[0]-40.0).abs()<1e-4&&pos[1].abs()<1e-4);
         assert!(head.abs()<1e-4);
         assert!((dist_to-10.0).abs()<1e-4);
-        let p=Command::Prop{id:"p1".into(),asset:"mod:portal_monkey/portal".into(),pos:[10.0,0.0,20.0],rot:0.0,scale:1.5,anim:"Idle".into(),visible:true};
+        let p=Command::Prop{id:"p1".into(),asset:"mod:example/marker".into(),pos:[10.0,0.0,20.0],rot:0.0,scale:1.5,anim:"Idle".into(),visible:true};
         assert!(serde_json::to_value(&serde_json::json!({})).is_ok());
-        let _=(p,Command::PickMap{tag:"e1".into(),prompt:"Place portal".into(),player:None},Command::CancelPick{player:None},Command::TransformBloon{id:1,layer:None,bloon:"Red".into()});
-    }
-    #[test]
-    #[ignore="requires locally extracted game data"]
-    fn portal_monkey_mod_behaves_end_to_end(){
-        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
-        let data=std::fs::read_to_string(root.join("game/game.json")).unwrap();
-        let manifest=crate::modding::Manifest::parse(&std::fs::read(root.join("../mods/portal_monkey/mod.json")).unwrap()).unwrap();
-        let compiled=crate::modding::content::compile(&data,&[&manifest]).unwrap();
-        let mut game=Game::new(serde_json::from_str(&compiled).unwrap());
-        game.cash=500_000.0;
-        game.sandbox=true;
-        assert!(game.shop.iter().any(|s|s.id=="portal_monkey-portal_monkey"&&s.set==8));
-        assert!(game.mod_runtime.active());
-        let def=game.tower_defs.iter().position(|(n,_)|n=="portal_monkey-portal_monkey").unwrap();
-        let place_near=|g:&mut Game,d:f32|->usize{
-            let c=g.track.pos(d);
-            for r in [24.0f32,34.0,44.0] {
-                for k in 0..24 {
-                    let a=k as f32/24.0*std::f32::consts::TAU;
-                    if g.place(def,[c[0]+r*a.cos(),c[1]+r*a.sin()]) {return g.towers.len()-1;}
-                }
-            }
-            panic!("no spot near {d}");
-        };
-        let t0=place_near(&mut game,300.0);
-        let tid=game.towers[t0].id;
-        let in0=("portal_monkey:portal".to_owned(),format!("pm_{tid}_in_0"));
-        let ex0=("portal_monkey:portal".to_owned(),format!("pm_{tid}_exit"));
-        let p0=game.mod_runtime.props.get(&in0).expect("entrance prop").clone();
-        assert!(p0.visible&&p0.asset=="mod:portal_monkey/portal_blue");
-        assert!(game.mod_runtime.props.get(&ex0).is_some_and(|p|!p.visible&&p.asset=="mod:portal_monkey/portal_exit"));
-        let edist=game.mod_closest_track_point([p0.pos[0],p0.pos[2]]).unwrap().1;
-        let spawn_at_dist=|g:&mut Game,name:&str,d:f32|->u64{
-            assert!(g.sandbox_spawn(name,false,false,false,1,0.0));
-            g.step();
-            let id=g.bloons.last().unwrap().id;
-            g.mod_patch_bloon(id,None,&crate::mod_entities::Fields{distance:Some(d),..Default::default()});
-            id
-        };
-        // Base 000 warps Red bloon back with portal_immune tag, uses native Set Point UI (no custom overlay widget), and deals 0 damage.
-        assert!(game.uses_point(t0),"Portal Monkey must expose native Set Target point UI");
-        assert!(game.mod_runtime.widgets.is_empty(),"Portal Monkey must not spawn custom HUD widgets");
-        assert_eq!(game.tier(t0).unwrap().mod_targets,vec!["Move Exit","Gate 1"]);
-        let r_id=spawn_at_dist(&mut game,"Red",edist);
-        game.step();
-        let rb=game.bloons.iter().find(|b|b.id==r_id).expect("red bloon alive");
-        assert!(rb.dist<edist-5.0,"expected Red bloon warped back from {edist}, got {}",rb.dist);
-        assert!(rb.mod_tags.as_ref().is_some_and(|t|t.iter().any(|(n,_,_)|n=="portal_immune")));
-        assert_eq!(game.towers[t0].damage,0);
-        assert!(game.mod_runtime.props.get(&ex0).is_some_and(|p|p.visible));
-        // MOAB on 000 is ignored.
-        let m_id=spawn_at_dist(&mut game,"Moab",edist);
-        for _ in 0..3 {game.step();}
-        let mb=game.bloons.iter().find(|b|b.id==m_id).unwrap();
-        assert!(mb.dist>=edist-0.5,"000 must not transport MOABs, got {}",mb.dist);
-        // Upgrade Middle 030 (Gravitational Vortex) -> vortex_purple + off-track orbiting.
-        for _ in 0..3 {assert!(game.upgrade(t0,1));}
-        assert!(game.mod_runtime.props.get(&in0).is_some_and(|p|p.asset=="mod:portal_monkey/vortex_purple"));
-        let c_id=spawn_at_dist(&mut game,"Ceramic",edist);
-        for _ in 0..3 {game.step();}
-        let cb=game.bloons.iter().find(|b|b.id==c_id).unwrap();
-        assert!(cb.off_track(),"030 vortex must hold bloon off-track while orbiting");
-        // Upgrade 040 (Singularity) and activate Portal Collapse ability.
-        assert!(game.upgrade(t0,1));
-        game.towers[t0].ability_cd.clear();
-        assert!(game.activate_ability("Portal Collapse"));
-        game.step();
-        assert!(game.towers[t0].damage>0,"Portal Collapse must credit tower damage");
-        // Second tower upgraded to 500 exposes 5 target modes (Move Exit + Gate 1..4) and native set_point places portals + transports ZOMG.
-        let t1=place_near(&mut game,450.0);
-        for _ in 0..5 {assert!(game.upgrade(t1,0));}
-        assert_eq!(game.tier(t1).unwrap().mod_targets,vec!["Move Exit","Gate 1","Gate 2","Gate 3","Gate 4"]);
-        let t2=game.towers[t1].id;
-        let ex_far=game.track.pos(80.0);
-        assert!(game.set_point(t1,ex_far),"native set_point on Move Exit must succeed");
-        assert!(game.mod_runtime.popups.is_empty(),"valid exit set_point must succeed: {:?}",game.mod_runtime.popups);
-        let next_mode=game.cycle_target(t1,false);
-        game.set_target(t1,next_mode);
-        let p_far=game.track.pos(200.0);
-        assert!(game.set_point(t1,p_far),"native set_point on Gate 1 must succeed");
-        assert!(game.mod_runtime.popups.is_empty(),"valid gate set_point must succeed: {:?}",game.mod_runtime.popups);
-        let z_id=spawn_at_dist(&mut game,"Zomg",200.0);
-        for _ in 0..3 {game.step();}
-        let zb=game.bloons.iter().find(|b|b.id==z_id).unwrap();
-        assert!(zb.mod_tags.as_ref().is_some_and(|t|t.iter().any(|(n,_,_)|n=="portal_immune")),"500 must transport ZOMG");
-        // Third tower Bottom Path 003 (portal_green + Ceramic -> Rainbow) -> 005 (Planck Paradox shrinks BFB -> Red, leaves Red as Red).
-        let t3=place_near(&mut game,600.0);
-        for _ in 0..3 {assert!(game.upgrade(t3,2));}
-        let id3=game.towers[t3].id;
-        let in3=("portal_monkey:portal".to_owned(),format!("pm_{id3}_in_0"));
-        let p3=game.mod_runtime.props.get(&in3).expect("bot entrance").clone();
-        assert_eq!(p3.asset,"mod:portal_monkey/portal_green");
-        let dist3=game.mod_closest_track_point([p3.pos[0],p3.pos[2]]).unwrap().1;
-        let cf_id=spawn_at_dist(&mut game,"Ceramic",dist3);
-        game.step();
-        let cb2=game.bloons.iter().find(|b|b.id==cf_id).unwrap();
-        assert_eq!(game.mod_bloon_name(cb2.kind),"Rainbow");
-        assert!(game.upgrade(t3,2));
-        assert!(game.upgrade(t3,2));
-        let bfb_id=spawn_at_dist(&mut game,"Bfb",dist3);
-        for _ in 0..3 {game.step();}
-        let bb=game.bloons.iter().find(|b|b.id==bfb_id).unwrap();
-        assert_eq!(game.mod_bloon_name(bb.kind),"Red","005 Planck Paradox must shrink BFB to Red");
-        // Red stays Red (no infinite/wrong loop).
-        let red3=spawn_at_dist(&mut game,"Red",dist3);
-        for _ in 0..3 {game.step();}
-        assert_eq!(game.mod_bloon_name(game.bloons.iter().find(|b|b.id==red3).unwrap().kind),"Red");
-        // Verify every custom sculpted character model & portal stages cleanly in AnimModel::stage.
-        for a in [
-            "portal_blue","portal_exit","portal_green","vortex_purple",
-            "scientist_base","scientist_top_t3","scientist_top","scientist_mid_t3","scientist_mid","scientist_bot_t3","scientist_bot",
-        ] {
-            assert!(crate::anim::AnimModel::stage(&root.join("../mods/portal_monkey/assets").join(a)).is_some(),"AnimModel::stage failed on {a}");
-        }
-        assert!(root.join("../mods/portal_monkey/assets/scientist_top/meta.json").is_file());
-        assert_eq!(game.tier(t1).unwrap().portrait,"mod:portal_monkey/icons/p_500.png");
-        assert_eq!(game.tier(t3).unwrap().portrait,"mod:portal_monkey/icons/p_005.png");
-        // Verify 050 & 005 across mixed camo/regrow/fortified rounds without disabling the script, keeping active props.
-        let m5=place_near(&mut game,240.0);
-        for _ in 0..5 {assert!(game.upgrade(m5,1));}
-        assert_eq!(game.tier(m5).unwrap().portrait,"mod:portal_monkey/icons/p_050.png");
-        for bname in ["Red","BlueRegrow","CeramicRegrowFortifiedCamo","LeadCamo","Purple","MoabFortified","Zomg"] {
-            let _=game.sandbox_spawn(bname,false,false,false,1,0.0);
-        }
-        for _ in 0..180 {game.step();}
-        assert!(game.mod_runtime.active(),"mod script disabled during 050/005 wave!");
-        let idm5=game.towers[m5].id;
-        assert!(game.mod_runtime.props.contains_key(&("portal_monkey:portal".to_owned(),format!("pm_{idm5}_in_0"))));
-        assert!(game.mod_runtime.props.contains_key(&in3),"005 portal must exist");
-        assert!(game.mod_runtime.props.get(&("portal_monkey:portal".to_owned(),format!("pm_{t2}_in_0"))).is_some_and(|p|p.visible),"500 portal must remain visible");
+        let _=(p,Command::PickMap{tag:"e1".into(),prompt:"Place marker".into(),player:None},Command::CancelPick{player:None},Command::TransformBloon{id:1,layer:None,bloon:"Red".into()});
     }
 }
 
