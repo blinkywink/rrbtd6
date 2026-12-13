@@ -13,7 +13,7 @@ intended differences in `docs/DEVIATIONS.md`.
 - Mod manifests can declare required mod IDs. Local and room content apply dependencies first and report missing or circular requirements. Optional load_after and explicit conflicts work in local and room mod sets.
 
 - Content mods can add tiers 6-9 with add_tier. The animated Upgrades rows keep their original width. Versus Lanes passed two-client Windows checks through frame 180 on Twin Lanes and Party Parade (P1 left, P2 right).
-- Social and Home only offer a host-confirmed co-op seat. Versus Lanes shows per-lane lives and six rotating sends. Party Parade leak coverage uses the local map in both script runtimes.
+- Social and Home only offer a host-confirmed co-op seat. Versus Lanes shows per-lane lives, a central wave countdown and six compact rotating sends. Party Parade leak coverage uses the local map in both script runtimes.
 - Discovery reuses listing data and installed previews. Eight public Mods packages imported and launched locally. See COMMUNITY_MODS.md for card metadata limits.
 
 ## Workflow (owner rules)

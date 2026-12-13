@@ -102,24 +102,22 @@ fn send_grid() {
     for j in 0..6 {
         let s = choices[i];
         let open = !this.over && this.wave >= s[5];
-        let x = if j % 2 == 0 { -128.0 } else { 128.0 };
-        let y = 210.0 - 164.0 * (j / 2).to_float();
-        let tile = button(s[7], "", open, x, y, 248.0);
-        tile.rect.size[1] = 158.0;
+        let x = if j % 2 == 0 { -83.0 } else { 83.0 };
+        let y = 184.0 - 172.0 * (j / 2).to_float();
+        let tile = button(s[7], "", open, x, y, 156.0);
+        tile.rect.size[1] = 162.0;
         tile.comps[0].sprite = if open { "GreenBtnSquare" } else { "BlueBtnSquare" };
-        let detail = if this.over { "" } else if !open { `Wave ${s[5]}` } else if s[4] > 0 { `+$${s[4]}` } else { "" };
+        let price = if open || this.over { send_text("Cost", `$${s[3]}`, 0.0, -39.0, 118.0, 40.0) } else { send_text("Unlock", `W${s[5]}`, 0.0, -39.0, 118.0, 40.0) };
         tile.children = [
-            #{name:"Bloon", active:true, rect:rect(-55.0, 13.0, 121.0, 121.0, 0.5),
+            #{name:"Bloon", active:true, rect:rect(-12.0, 21.0, 132.0, 132.0, 0.5),
               comps:[#{type:"Image", enabled:true, sprite:icons[i], m_PreserveAspect:true, color:[1.0,1.0,1.0,1.0]}], children:[]},
-            send_text("Count", `x${s[2]}`, -54.0, -42.0, 86.0, 34.0),
-            send_text("Cost", `$${s[3]}`, 51.0, 19.0, 119.0, 45.0),
-            send_text("Detail", detail, 51.0, -29.0, 118.0, 32.0)];
+            send_text("Count", `x${s[2]}`, 33.0, 30.0, 72.0, 41.0), price];
         kids.push(tile);
         actions[s[7]] = s[6];
         i += 1;
     }
-    #{op:"ui", widget:#{id:"sends", tree:#{name:"Sends", active:true, rect:rect(287.0,0.0,554.0,930.0,0.0),
-        comps:[#{type:"Image", enabled:true, sprite:"MainBGPanelBlue", m_Type:1, color:[1.0,1.0,1.0,1.0]}],
+    #{op:"ui", widget:#{id:"sends", tree:#{name:"Sends", active:true, rect:rect(192.0,0.0,358.0,714.0,0.0),
+        comps:[#{type:"Image", enabled:true, sprite:"SmallSquareWhiteRound", m_Type:1, color:[0.035,0.09,0.19,0.87]}],
         children:kids}, actions:actions}}
 }
 fn lane_name(lane) {
@@ -134,18 +132,20 @@ fn track_of(p) { if this.lane.contains(key(p)) { this.lane[key(p)] } else { -1 }
 fn shown(lives) { if lives < 0 { 0 } else { lives } }
 fn price_of_lives(p) { lives_cost() + lives_cost_step() * this.bought[key(p)] }
 fn panel(p) {
-    let next = wave_of(this.wave);
-    let kind = (if next[3] { "Camo " } else { "" }) + (if next[4] { "Regrow " } else { "" }) + (if next[5] { "Fortified " } else { "" }) + next[1];
-    let wave = if this.over { if this.winners.contains(p) { "You win!" } else if this.winners.len() == 0 { "A draw" } else { "You lose" } }
-        else { `Wave ${this.wave + 1} in ${wave_every() - this.ticks % wave_every()} s: ${next[2]} ${kind}` };
-    let note = if this.warn[key(p)] > 0 { this.note[key(p)] } else { `Sent ${this.sent[key(p)]}   Leaked ${this.leaked[key(p)]}` };
+    let note = if this.warn[key(p)] > 0 { this.note[key(p)] }
+        else if this.over { `Sent ${this.sent[key(p)]}   Leaked ${this.leaked[key(p)]}` }
+        else { "" };
+    let income = if this.over { if this.winners.contains(p) { "You win!" } else if this.winners.len() == 0 { "A draw" } else { "You lose" } } else { `+$${this.income[key(p)]} / ${income_every()}s` };
     let kids = [
-        label("Income", `Income $${this.income[key(p)]} every ${income_every()} s`, 402.0, 490.0, 45.0),
-        label("Wave", wave, 342.0, 500.0, 40.0),
-        button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -292.0, 500.0),
-        label("Note", note, -384.0, 500.0, 37.0)];
+        label("Income", income, 304.0, 326.0, 46.0),
+        button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -300.0, 332.0)];
+    if note != "" {
+        kids.push(#{name:"Notice",active:true,rect:rect(57.0,-410.0,474.0,78.0,0.5),
+            comps:[#{type:"Image",enabled:true,sprite:"SmallSquareWhiteRound",m_Type:1,color:[0.035,0.09,0.19,0.94]}],
+            children:[label("Note",note,0.0,446.0,38.0)]});
+    }
     #{op:"ui", widget:#{id:`send${p}`, player:p,
-        tree:#{name:"Send", active:true, rect:rect(287.0,0.0,554.0,930.0,0.0), children:kids},
+        tree:#{name:"Send", active:true, rect:rect(192.0,0.0,358.0,714.0,0.0), children:kids},
         actions:#{BuyLives:"buy_lives"}}}
 }
 // What the panel's last line says for a few seconds.
@@ -153,18 +153,27 @@ fn tell(p, text) {
     if this.warn.contains(key(p)) { this.note[key(p)] = text; this.warn[key(p)] = warn_for(); }
 }
 fn scoreboard() {
+    let next = wave_of(this.wave);
+    let kind = (if next[3] { "Camo " } else { "" }) + (if next[4] { "Regrow " } else { "" }) + (if next[5] { "Fortified " } else { "" }) + next[1];
+    let wave = if this.over { "Match over" }
+        else { `Wave ${this.wave + 1} in ${wave_every() - this.ticks % wave_every()} s: ${next[2]} ${kind}` };
+
     let kids = [];
     let n = this.players.len();
     let i = 0;
     for p in this.players {
         let x = (i.to_float() - (n-1).to_float()*0.5) * (if n > 2 { 420.0 } else { 920.0 });
         let color = if i%2==0 { [0.03,0.30,0.65,0.94] } else { [0.75,0.16,0.08,0.94] };
-        kids.push(#{name:`Player${p}`,active:true,rect:rect(x,0.0,406.0,172.0,0.5),
+        kids.push(#{name:`Player${p}`,active:true,rect:rect(x,0.0,350.0,136.0,0.5),
             comps:[#{type:"Image",enabled:true,sprite:"SmallSquareWhiteRound",m_Type:1,color:color}],
-            children:[label("Lane",`P${p+1}  ${this.lane_name(this.track_of(p))}`,37.0,380.0,43.0),
-                label("Lives",`Lives ${shown(this.lives[key(p)])}`,-29.0,380.0,66.0)]});
+            children:[label("Lane",`P${p+1}  ${this.lane_name(this.track_of(p))}`,31.0,326.0,38.0),
+                label("Lives",`Lives ${shown(this.lives[key(p)])}`,-22.0,326.0,57.0)]});
         i += 1;
     }
+    let y = if n > 2 { -151.0 } else { 0.0 };
+    kids.push(#{name:"Next",active:true,rect:rect(0.0,y,540.0,114.0,0.5),
+        comps:[#{type:"Image",enabled:true,sprite:"SmallSquareWhiteRound",m_Type:1,color:[0.035,0.09,0.19,0.91]}],
+        children:[label("Wave",wave,0.0,506.0,44.0)]});
     let pos = rect(-315.0,-105.0,0.0,0.0,0.5);
     pos.anchor_min[1]=1.0;
     pos.anchor_max[1]=1.0;

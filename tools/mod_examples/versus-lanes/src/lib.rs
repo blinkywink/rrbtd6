@@ -122,23 +122,20 @@ const ICONS: [&str; 12] = [
 fn send_button(c: Value, i: usize, x: f64, y: f64, wave: u32, over: bool) -> Value {
     let send = &SENDS[i];
     let open = wave >= send.after && !over;
-    let c = rect(c.map("").str("name", send.node).bool("active", true), x, y, 248.0, 158.0, 0.5);
+    let c = rect(c.map("").str("name", send.node).bool("active", true), x, y, 156.0, 162.0, 0.5);
     let c = c.list("comps").map("").str("type", "Image").bool("enabled", true)
         .str("sprite", if open { "GreenBtnSquare" } else { "BlueBtnSquare" }).int("m_Type", 1)
         .nums("color", if open { &WHITE } else { &DIM }).end().map("").str("type", "Button")
         .bool("enabled", open).end().end().list("children");
-    let c = rect(c.map("").str("name", "Bloon").bool("active", true), -55.0, 13.0, 121.0, 121.0, 0.5)
+    let c = rect(c.map("").str("name", "Bloon").bool("active", true), -12.0, 21.0, 132.0, 132.0, 0.5)
         .list("comps").map("").str("type", "Image").bool("enabled", true).bool("m_PreserveAspect", true)
         .str("sprite", ICONS[i]).nums("color", &WHITE).end().end().list("children").end().end();
     let count = text::<12>(format_args!("x{}", send.count));
     let price = text::<16>(format_args!("${}", send.cost));
-    let c = caption(c, "Count", count.as_str(), -54.0, -42.0, 86.0, 34.0);
-    let c = caption(c, "Cost", price.as_str(), 51.0, 19.0, 119.0, 45.0);
-    let detail: Line = if over { text(format_args!("")) }
-        else if !open { text(format_args!("Wave {}", send.after)) }
-        else if send.income > 0 { text(format_args!("+${}", send.income)) }
-        else { text(format_args!("")) };
-    caption(c, "Detail", detail.as_str(), 51.0, -29.0, 118.0, 32.0).end().end()
+    let c = caption(c, "Count", count.as_str(), 33.0, 30.0, 72.0, 41.0);
+    let unlock = text::<16>(format_args!("W{}", send.after));
+    let (name, value) = if open || over { ("Cost", price.as_str()) } else { ("Unlock", unlock.as_str()) };
+    caption(c, name, value, 0.0, -39.0, 118.0, 40.0).end().end()
 }
 fn lives_cost(p: usize) -> i32 { LIVES_COST + LIVES_COST_STEP * st().bought[p] }
 fn lane_name(lane: i32, split_x: bool) -> Line {
@@ -147,31 +144,31 @@ fn lane_name(lane: i32, split_x: bool) -> Line {
 }
 fn panel(p: usize) {
     let s = st();
-    let income: Line = text(format_args!("Income ${} every {} s", s.income[p], INCOME_EVERY));
-    let next = wave_of(s.wave);
-    let wave: Line = if s.over {
+    let income: Line = if s.over {
         text(format_args!("{}", if s.winners & (1 << p) != 0 { "You win!" } else if s.winners == 0 { "A draw" } else { "You lose" }))
-    } else {
-        text(format_args!("Wave {} in {} s: {} {}{}{}{}", s.wave + 1, WAVE_EVERY - s.ticks % WAVE_EVERY, next.count,
-            if next.camo { "Camo " } else { "" }, if next.regrow { "Regrow " } else { "" }, if next.fortified { "Fortified " } else { "" }, next.label))
-    };
+    } else { text(format_args!("+${} / {}s", s.income[p], INCOME_EVERY)) };
     let note: Line = match if s.warn[p] > 0 { s.note[p] } else { Note::None } {
         Note::WrongSide => text(format_args!("Build on your own side of the map")),
         Note::Incoming(i) => text(format_args!("Incoming: {} {}", SENDS[i as usize].count, SENDS[i as usize].label)),
         Note::Bonus(cash) => text(format_args!("No leaks last wave: +${cash}")),
         Note::Lives => text(format_args!("+{LIVES_PACK} lives")),
+        Note::None if !s.over => text(format_args!("")),
         Note::None => text(format_args!("Sent {}   Leaked {}", s.sent[p], s.leaked[p])),
     };
     let lives: Line = text(format_args!("+{} lives ${}", LIVES_PACK, lives_cost(p)));
     let id = text::<8>(format_args!("send{p}"));
     cmd::ui(|w| {
         let w = w.str("id", id.as_str()).int("player", p as i64).map("tree").str("name", "Send").bool("active", true);
-        let w = rect(w, 287.0, 0.0, 554.0, 930.0, 0.0)
+        let w = rect(w, 192.0, 0.0, 358.0, 714.0, 0.0)
             .list("children");
-        let w = label(w, "Income", income.as_str(), 402.0, 490.0, 45.0);
-        let w = label(w, "Wave", wave.as_str(), 342.0, 500.0, 40.0);
-        let w = button(w, "BuyLives", lives.as_str(), !s.over, 0.0, -292.0, 500.0);
-        let w = label(w, "Note", note.as_str(), -384.0, 500.0, 37.0);
+        let w = label(w, "Income", income.as_str(), 304.0, 326.0, 46.0);
+        let w = button(w, "BuyLives", lives.as_str(), !s.over, 0.0, -300.0, 332.0);
+        let w = if note.as_str().is_empty() { w } else {
+            let bar = rect(w.map("").str("name","Notice").bool("active",true),57.0,-410.0,474.0,78.0,0.5)
+                .list("comps").map("").str("type","Image").bool("enabled",true).str("sprite","SmallSquareWhiteRound").int("m_Type",1)
+                .nums("color",&[0.035,0.09,0.19,0.94]).end().end().list("children");
+            label(bar,"Note",note.as_str(),0.0,446.0,38.0).end().end()
+        };
         w.end().end().map("actions").str("BuyLives", "buy_lives").end()
     }).send();
 }
@@ -183,12 +180,12 @@ fn send_grid(wave: u32, over: bool) {
     let first = first_send(wave);
     cmd::ui(|w| {
         let w = w.str("id", "sends").map("tree").str("name", "Sends").bool("active", true);
-        let mut w = rect(w, 287.0, 0.0, 554.0, 930.0, 0.0)
-            .list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "MainBGPanelBlue").int("m_Type", 1).nums("color", &WHITE).end().end()
+        let mut w = rect(w, 192.0, 0.0, 358.0, 714.0, 0.0)
+            .list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "SmallSquareWhiteRound").int("m_Type", 1).nums("color", &[0.035,0.09,0.19,0.87]).end().end()
             .list("children");
         for i in 0..6 {
-            let x = if i % 2 == 0 { -128.0 } else { 128.0 };
-            w = send_button(w, first + i, x, 210.0 - 164.0 * (i / 2) as f64, wave, over);
+            let x = if i % 2 == 0 { -83.0 } else { 83.0 };
+            w = send_button(w, first + i, x, 184.0 - 172.0 * (i / 2) as f64, wave, over);
         }
         let mut w = w.end().end().map("actions");
         for (send, event) in SENDS.iter().zip(EVENTS).skip(first).take(6) { w = w.str(send.node, event); }
@@ -198,6 +195,13 @@ fn send_grid(wave: u32, over: bool) {
 fn note(p: usize, note: Note) { st().note[p] = note; st().warn[p] = WARN_FOR; }
 fn scoreboard() {
     let s = st();
+    let next = wave_of(s.wave);
+    let wave: Line = if s.over {
+        text(format_args!("Match over"))
+    } else {
+        text(format_args!("Wave {} in {} s: {} {}{}{}{}", s.wave + 1, WAVE_EVERY - s.ticks % WAVE_EVERY, next.count,
+            if next.camo { "Camo " } else { "" }, if next.regrow { "Regrow " } else { "" }, if next.fortified { "Fortified " } else { "" }, next.label))
+    };
     let count = s.players.count_ones() as f64;
     cmd::ui(|w| {
         let w = w.str("id", "score").bool("hide_lives", true).bool("hide_round", true)
@@ -210,13 +214,17 @@ fn scoreboard() {
             let side: Line = text(format_args!("P{}  {}",p+1,lane_name(s.lane[p],s.split_x).as_str()));
             let hp: Line = text(format_args!("Lives {}",s.lives[p].max(0)));
             let x = (i as f64 - (count-1.0)*0.5) * if count > 2.0 { 420.0 } else { 920.0 };
-            let card = rect(kids.map("").str("name",name.as_str()).bool("active",true),x,0.0,406.0,172.0,0.5)
+            let card = rect(kids.map("").str("name",name.as_str()).bool("active",true),x,0.0,350.0,136.0,0.5)
                 .list("comps").map("").str("type","Image").bool("enabled",true).str("sprite","SmallSquareWhiteRound").int("m_Type",1)
                 .nums("color",if i%2==0 { &[0.03,0.30,0.65,0.94] } else { &[0.75,0.16,0.08,0.94] }).end().end().list("children");
-            let card = label(card,"Lane",side.as_str(),37.0,380.0,43.0);
-            kids = label(card,"Lives",hp.as_str(),-29.0,380.0,66.0).end().end();
+            let card = label(card,"Lane",side.as_str(),31.0,326.0,38.0);
+            kids = label(card,"Lives",hp.as_str(),-22.0,326.0,57.0).end().end();
         }
-        kids.end().end()
+        let y = if count > 2.0 { -151.0 } else { 0.0 };
+        let wave_card = rect(kids.map("").str("name","Next").bool("active",true),0.0,y,540.0,114.0,0.5)
+            .list("comps").map("").str("type","Image").bool("enabled",true).str("sprite","SmallSquareWhiteRound").int("m_Type",1)
+            .nums("color",&[0.035,0.09,0.19,0.91]).end().end().list("children");
+        label(wave_card,"Wave",wave.as_str(),0.0,506.0,44.0).end().end().end().end()
     }).send();
 }
 fn panels() { scoreboard(); for p in slots(st().players) { panel(p); } }

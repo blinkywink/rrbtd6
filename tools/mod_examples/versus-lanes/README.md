@@ -41,7 +41,9 @@ one does). Round buttons are off: the mod runs the match itself.
 - **Buying lives.** Ten lives for $400, then $600, $800 and so on.
 - **Sides.** A tower can only go on its owner's side of the map, and only fires at its owner's lane.
 - **The HUD.** The blue and red counters above the lanes show each player's lives.
-  The smaller side panel shows income, the next wave, sends, lives lost and the result.
+  The countdown between them names the next wave. The side panel shows income per
+  payout, six sends and the lives purchase. Temporary messages appear below it.
+  The result includes the total sent and lives lost.
   A leak updates the counters on the next one-second tick. The shared life and round
   displays are hidden while this scoreboard is active.
 
@@ -72,8 +74,8 @@ The mod folder is the example folder with the built manifest as `mod.json`:
 
 Enable **Versus Lanes**, open a private co-op room, and select the mod in the room. Choose **Party Parade**
 under Advanced for a left/right match. Player one builds left of center and player two builds on the right.
-**Twin Lanes** under Beginner uses top and bottom lanes. Each send tile shows the bloon, quantity,
-price and either the income gain or the wave that unlocks it. For a quick local room:
+**Twin Lanes** under Beginner uses top and bottom lanes. Each tile overlays the quantity on the
+bloon and shows the price below. Locked tiles show the unlock wave instead (W3 means wave 3). For a quick local room:
 `RRBTD6_COOP_HOST=1 RRBTD6_COOP_MODS=versus-lanes RRBTD6_COOP_MAP=versus-lanes-twin-lanes` before launching.
 
 Two Windows clients matched at frame 180 on both maps. `cargo test --bin btd6-game -- stand_in` plays whole matches with both
