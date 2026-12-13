@@ -177,6 +177,9 @@ pub fn commands(id: u64, layer: u64) {
 fn on_map_pick(ctx) { [#{op: &quot;popup&quot;, title: &quot;Picked&quot;, body: ctx.event.tag}] }</code></pre>
 <p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables
 that script for the match.</p>
+<p>To see what a script is doing, say it: <code>print("cash " + ctx.cash)</code> in Rhai or <code>log(...)</code> in Rust
+writes a line for you and changes nothing in the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
+lines show.</p>
 
 <h2 id="limits">Limits</h2>
 <div class="table"><table><thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody><tr data-doc-lang="rhai"><td>Operations per callback</td><td>30,000</td></tr><tr data-doc-lang="rhai"><td>Operations per simulation tick (all scripts)</td><td>100,000</td></tr><tr data-doc-lang="rhai"><td>Call depth</td><td>16</td></tr><tr><td>Commands per callback</td><td>512</td></tr><tr><td>Persistent <code>this</code> state</td><td>64 KiB</td></tr><tr><td>Script source</td><td>32 KiB (inside the manifest)</td></tr><tr><td>Callback output</td><td>256 KiB</td></tr><tr data-doc-lang="wasm"><td>Wasm module, memory, fuel</td><td>See <a href='/docs/wasm/#limits'>WebAssembly mods</a></td></tr></tbody></table></div>

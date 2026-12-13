@@ -1348,6 +1348,9 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
 fn on_map_pick(ctx) { [#{op: "popup", title: "Picked", body: ctx.event.tag}] }''', "rhai")}
 <p>Commands in one callback are validated together before any apply. An invalid batch or an over-budget script disables
 that script for the match.</p>
+<p>To see what a script is doing, say it: <code>print("cash " + ctx.cash)</code> in Rhai or <code>log(...)</code> in Rust
+writes a line for you and changes nothing in the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
+lines show.</p>
 
 <h2 id="limits">Limits</h2>
 {table(["Limit", "Value"], [
