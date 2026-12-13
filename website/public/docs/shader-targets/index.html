@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f80f5">
+<title>Shader targets | RustTD6 Mod Docs</title>
+<meta name="description" content="Every target a shader mod can hook, the function to write for it, what it is given, and a sample for each.">
+<link rel="canonical" href="https://rusttd6.com/docs/shader-targets/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RustTD6">
+<meta property="og:title" content="Shader targets | RustTD6 Mod Docs">
+<meta property="og:description" content="Every target a shader mod can hook, the function to write for it, what it is given, and a sample for each.">
+<meta property="og:url" content="https://rusttd6.com/docs/shader-targets/">
+<meta property="og:image" content="https://rusttd6.com/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="RustTD6: Built to Go Further.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/logo.png" type="image/png">
+<link rel="apple-touch-icon" href="/logo.png">
+<link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/docs/docs.css">
+<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
+(function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
+for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
+var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+if(v.lang=="wasm")v.api="2";/* Rust + Wasm needs API 2 */
+d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>
+</head>
+<body>
+<header class="bar"><div class="bar-inner">
+  <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+  <nav class="bar-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="/docs/" aria-current="true">Mod API</a>
+    <a class="icon-link" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a>
+    <a class="icon-link" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="icon-link" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a>
+  </nav>
+  <details class="menu">
+    <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
+    <nav class="menu-panel" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/first-wasm/">Your first Wasm mod on Windows</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/versus-examples/">Versus examples</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/presentation-rhai/">Presentation in Rhai</a></li><li data-doc-api="2"><a href="/docs/presentation-effects/">Presentation: effects and messages</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li><li data-doc-api="2"><a href="/docs/shader-targets/" aria-current="page">Shader targets</a></li><li data-doc-api="2"><a href="/docs/shader-data/">Shader data</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul><p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a><a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a><a class="menu-icon" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a></div></nav>
+  </details>
+</div></header>
+<div class="layout">
+  <nav class="side" aria-label="Documentation"><div class="side-top"><form class="doc-search" role="search" onsubmit="return false">
+<input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+<ul class="doc-search-results" hidden></ul>
+</form><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form></div><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/first-wasm/">Your first Wasm mod on Windows</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/versus-examples/">Versus examples</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/presentation-rhai/">Presentation in Rhai</a></li><li data-doc-api="2"><a href="/docs/presentation-effects/">Presentation: effects and messages</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li><li data-doc-api="2"><a href="/docs/shader-targets/" aria-current="page">Shader targets</a></li><li data-doc-api="2"><a href="/docs/shader-data/">Shader data</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+  <main class="content" data-page-api="2">
+    <form class="doc-search doc-search-top" role="search" onsubmit="return false">
+<input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+<ul class="doc-search-results" hidden></ul>
+</form>
+    <form class="doc-opts doc-opts-top" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form>
+    <p class="crumb">Scripting</p>
+    <h1>Shader targets</h1>
+    <p class="summary">Every target a shader mod can hook, the function to write for it, what it is given, and a sample for each.</p>
+    
+<p class="lead">The targets a <a href="/docs/shaders/">shader mod</a> can name in its manifest.</p>
+
+<h2 id="targets">Targets</h2>
+<p>A target is a <em>role</em> in the game's 3D world pass: every draw path of it (streamed and cached map, CPU-posed and instanced
+models, every particle blend) gets your hook, so one object never looks different by path. Your function only changes the colour
+of pixels the game already draws with that role; it can't move or add geometry, and it can't change the blending or depth
+of the draw (the table below). One mod per target: the first enabled mod in load order keeps it.</p>
+<div class="table"><table><thead><tr><th>Target</th><th>Draws</th><th>Blending</th><th>Depth</th><th>Defines</th></tr></thead><tbody><tr><td><a href='#t-sprites'><code>sprites</code></a></td><td>Bloons, projectile sprites, pops, beams, the map's transparent parts</td><td>Alpha (smooth transparency), or additive with <code>RTD6_ADDITIVE</code> 1</td><td>Tested, not written</td><td><code>RTD6_ADDITIVE</code></td></tr><tr><td><a href='#t-particles'><code>particles</code></a></td><td>Particle effects: particles, trails, their sprites and mesh parts</td><td>Alpha, additive or premultiplied (<code>RTD6_BLEND</code>)</td><td>Tested; written only by mesh parts</td><td><code>RTD6_BLEND</code>, <code>RTD6_PARTICLE_ADD</code>, <code>RTD6_PARTICLE_MESH</code></td></tr><tr><td><a href='#t-map'><code>map</code></a></td><td>The map's solid parts and props</td><td>None: opaque, alpha is ignored (cut-outs with <code>discard</code>)</td><td>Tested and written</td><td>none</td></tr><tr><td><a href='#t-models'><code>models</code></a></td><td>Towers, heroes, MOAB-class bloons</td><td>None: opaque, alpha is ignored</td><td>Tested and written</td><td>none</td></tr><tr><td><a href='#t-post'><code>post</code></a></td><td>The finished world view, once per frame</td><td>None: opaque, alpha is ignored</td><td>None (a flat copy to the screen)</td><td>none</td></tr></tbody></table></div>
+<div class="callout warn"><strong>Limit</strong><p>Never changed by any target: the HUD, all text, every menu and the Mods screen, the mod overlay (icons, bars, floating text), the 3D worlds behind the menus (they always draw stock), model outlines, the map's backdrop gradient, everything the game draws with its own translated effect shaders (water, waterfalls, god rays and some effect parts), and projectile models drawn as 3D meshes.</p></div>
+
+<h3 id="inputs">Inputs</h3>
+<p>Every hook is <code>vec4 rtd6_fragment(vec4 stock)</code>: <code>stock</code> is the colour the game would draw at that pixel,
+and you return what to draw instead. A hook may also use:</p>
+<div class="table"><table><thead><tr><th>Input</th><th>What it is</th><th>sprites</th><th>particles</th><th>map</th><th>models</th><th>post</th></tr></thead><tbody><tr><td><code>Texture</code></td><td>The draw's texture (sampler2D), for your own <code>texture2D</code> lookups. In <code>post</code> it is the world view</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td></tr><tr><td><code>rtd6_uv</code></td><td>The pixel's texture coordinate (vec2). In <code>post</code>: its place in the world view, 0–1</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td></tr><tr><td><code>rtd6_color</code></td><td>The vertex colour (vec4), already part of <code>stock</code>. For sprites: tint, fade and a mod's tint</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>no</td></tr><tr><td><code>rtd6_world</code></td><td>The pixel's place on the map (vec3: x, height, z; the map is about 300 × 235 around 0, 0)</td><td>yes</td><td>yes</td><td>yes</td><td>no</td><td>no</td></tr><tr><td><code>rtd6_slot</code></td><td>The data-texture slot this bloon's look gave it, from the mod that owns the <code>sprites</code> hook (float, -1 none)</td><td>yes</td><td>no</td><td>no</td><td>no</td><td>no</td></tr><tr><td><code>rtd6_kind</code></td><td>1 for a bloon whose look set a slot, else 0 (float)</td><td>yes</td><td>no</td><td>no</td><td>no</td><td>no</td></tr><tr><td><code>rtd6_tint</code></td><td>The effect material's tint colour (vec4, the <code>Tint</code> uniform)</td><td>no</td><td>yes</td><td>no</td><td>no</td><td>no</td></tr><tr><td><code>rtd6_normal</code></td><td>The model vertex's normal (vec3), as the mesh carries it</td><td>no</td><td>no</td><td>no</td><td>yes</td><td>no</td></tr><tr><td><code>rtd6_texel</code></td><td>1 / the world view's size in pixels (vec2), for neighbouring lookups</td><td>no</td><td>no</td><td>no</td><td>no</td><td>yes</td></tr></tbody></table></div>
+<p>In every target: the clock (<code>rtd6_clock</code>, <code>rtd6_tick()</code>, <code>rtd6_phase(period)</code>, <code>rtd6_real</code>,
+<a href="/docs/shader-data/#clock">Shader data</a>), <code>rtd6_screen</code> (pixels), <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>,
+the unpack helpers <code>rtd6_byte</code>, <code>rtd6_u16</code>, <code>rtd6_unorm16</code>, <code>rtd6_s8</code>, <code>rtd6_hsv</code>, and your mod's
+own <a href="/docs/shader-data/#data">uniforms and data textures</a> by the names the manifest declares (<code>Glow</code>, <code>glow_at(ij)</code>,
+<code>glow_slot(i)</code>, <code>glow_uv(uv)</code>; the engine's storage behind them can't be named). <code>RTD6_API</code> is 1: test it with
+<code>#if RTD6_API &gt;= 2</code> when later inputs arrive. Any <code>rtd6_</code> name a target doesn't have is refused with the reason.</p>
+
+<h3 id="t-sprites"><code>sprites</code>: bloons, projectiles, pops, beams</h3>
+<ul>
+  <li><strong>Draws:</strong> bloon sprites and their overlays (glue, ice, bleed, Trophy Store decals); projectiles drawn as sprites,
+  including orbiting glaives; pop sprites; beams and glows (additive); the mortar target marker; the map's parts that have a
+  transparent standard material (alpha or additive).</li>
+  <li><strong>Doesn't draw:</strong> towers, heroes and MOAB-class 3D models (<code>models</code>), particle effects (<code>particles</code>),
+  the map's solid parts (<code>map</code>), and water, waterfalls and other parts drawn with the game's own translated shaders.</li>
+  <li><strong>Blending:</strong> alpha blended, so the alpha you return gives smooth transparency (0 hides the pixel). With
+  <code>RTD6_ADDITIVE</code> 1 (glows, beams, additive map parts) your colour is added to what's behind, scaled by its alpha.</li>
+  <li><strong>Depth:</strong> tested against what's already drawn (the map hides sprites under tunnels), never written.</li>
+  <li><strong>Slots:</strong> <code>rtd6_slot</code> / <code>rtd6_kind</code> are set only on bloons (drawn as billboards) whose look from
+  your own mod's script gave a <code>slot</code> (<a href="/docs/shader-data/#data">Shader data</a>); everything else reads -1 / 0.</li>
+</ul>
+<div class="code-wrap"><pre class="code" data-lang="glsl"><code><span class="tok-c">// sprites: bloons your script gave a slot (rtd6_kind 1) at half opacity; glows and beams untouched.</span>
+<span class="tok-k">vec4</span> rtd6_fragment(<span class="tok-k">vec4</span> stock) {
+#<span class="tok-k">if</span> RTD6_ADDITIVE == <span class="tok-n">1</span>
+    <span class="tok-k">return</span> stock;
+#<span class="tok-k">else</span>
+    <span class="tok-k">if</span> (rtd6_kind &gt; <span class="tok-n">0.5</span>) <span class="tok-k">return</span> <span class="tok-k">vec4</span>(stock.rgb, stock.a * <span class="tok-n">0.5</span>);
+    <span class="tok-k">return</span> stock;
+#endif
+}</code></pre></div>
+
+<h3 id="t-particles"><code>particles</code>: particle effects</h3>
+<ul>
+  <li><strong>Draws:</strong> every effect the particle player draws with its particle material: particles (billboard, stretched,
+  horizontal, mesh), trails, and the effect's own sprites and mesh parts, for example the map's falling leaves.</li>
+  <li><strong>Doesn't draw:</strong> effect parts drawn with the game's translated shaders, and sprites drawn outside particle effects
+  (<code>sprites</code>).</li>
+  <li><strong>Blending</strong> follows the effect's material: <code>RTD6_BLEND</code> 0 alpha, 1 additive (your colour is added, scaled by its
+  alpha), 2 premultiplied (colour already multiplied by alpha: scale rgb and alpha together to fade).
+  <code>RTD6_PARTICLE_ADD</code> 1: the material adds the particle colour to its texture × tint (Unity's additive colour mode).
+  <code>RTD6_PARTICLE_MESH</code> 1: an effect's mesh part (always alpha blended).</li>
+  <li><strong>Depth:</strong> tested; mesh parts also write it, nothing else does.</li>
+</ul>
+<div class="code-wrap"><pre class="code" data-lang="glsl"><code><span class="tok-c">// particles: effects turn icy blue; additive ones (RTD6_BLEND 1) stay as they are.</span>
+<span class="tok-k">vec4</span> rtd6_fragment(<span class="tok-k">vec4</span> stock) {
+#<span class="tok-k">if</span> RTD6_BLEND == <span class="tok-n">1</span>
+    <span class="tok-k">return</span> stock;
+#<span class="tok-k">else</span>
+    <span class="tok-k">float</span> l = dot(stock.rgb, <span class="tok-k">vec3</span>(<span class="tok-n">0.299</span>, <span class="tok-n">0.587</span>, <span class="tok-n">0.114</span>));
+    <span class="tok-k">return</span> <span class="tok-k">vec4</span>(mix(stock.rgb, l * <span class="tok-k">vec3</span>(<span class="tok-n">0.55</span>, <span class="tok-n">0.75</span>, <span class="tok-n">1.0</span>), <span class="tok-n">0.8</span>), stock.a);
+#endif
+}</code></pre></div>
+
+<h3 id="t-map"><code>map</code>: the map's solid parts</h3>
+<ul>
+  <li><strong>Draws:</strong> the ground, scenery and props drawn with the standard opaque material, whether streamed or from the
+  cached map (while a <code>map</code> hook is on the cached map streams, which costs a little).</li>
+  <li><strong>Doesn't draw:</strong> transparent map parts (<code>sprites</code>), water, waterfalls, god rays and other parts drawn with
+  the game's translated shaders, and the backdrop gradient.</li>
+  <li><strong>Blending:</strong> none. The draw is opaque, so the alpha you return is ignored: you can't make the map see-through,
+  only cut holes with <code>discard</code> (the pixel then shows whatever is behind it).</li>
+  <li><strong>Depth:</strong> tested and written: sprites behind the map stay hidden.</li>
+</ul>
+<div class="code-wrap"><pre class="code" data-lang="glsl"><code><span class="tok-c">// map: opaque, so alpha is ignored; discard cuts holes. Stripes across the map&#x27;s solid parts.</span>
+<span class="tok-k">vec4</span> rtd6_fragment(<span class="tok-k">vec4</span> stock) {
+    <span class="tok-k">if</span> (fract(rtd6_world.x / <span class="tok-n">12.0</span>) &lt; <span class="tok-n">0.2</span>) <span class="tok-k">discard</span>;
+    <span class="tok-k">return</span> stock;
+}</code></pre></div>
+
+<h3 id="t-models"><code>models</code>: towers, heroes, MOAB-class bloons</h3>
+<ul>
+  <li><strong>Draws:</strong> the 3D models of towers, heroes and MOAB-class bloons, on both draw paths (while a <code>models</code> hook
+  is on, instanced models are posed on the CPU, which costs a little).</li>
+  <li><strong>Doesn't draw:</strong> outlines, model parts drawn with the game's translated shaders, and projectile models.</li>
+  <li><strong>Blending:</strong> none; <code>stock</code>'s alpha is 1 and the alpha you return is ignored (<code>discard</code> cuts holes).</li>
+  <li><strong>Depth:</strong> tested and written, with each part's face culling unchanged.</li>
+</ul>
+<div class="code-wrap"><pre class="code" data-lang="glsl"><code><span class="tok-c">// models: towers, heroes and MOAB-class bloons in greyscale (alpha is always 1).</span>
+<span class="tok-k">vec4</span> rtd6_fragment(<span class="tok-k">vec4</span> stock) {
+    <span class="tok-k">float</span> l = dot(stock.rgb, <span class="tok-k">vec3</span>(<span class="tok-n">0.299</span>, <span class="tok-n">0.587</span>, <span class="tok-n">0.114</span>));
+    <span class="tok-k">return</span> <span class="tok-k">vec4</span>(<span class="tok-k">vec3</span>(l), <span class="tok-n">1.0</span>);
+}</code></pre></div>
+
+<h3 id="t-post"><code>post</code>: the finished world view</h3>
+<ul>
+  <li><strong>Draws:</strong> one copy of the whole finished 3D world view (everything above, after it's drawn) to its place on the
+  screen, once per frame. <code>Texture</code> is that view; read neighbouring pixels with <code>rtd6_uv ± rtd6_texel</code>.</li>
+  <li><strong>Doesn't draw:</strong> anything drawn after the world: the mod overlay, the HUD, text and menus are never post-processed.</li>
+  <li><strong>Blending:</strong> none: the copy replaces what's on screen, and the alpha you return is ignored.</li>
+  <li><strong>Depth:</strong> none. While a <code>post</code> hook is on, the world is drawn offscreen first, without MSAA.</li>
+</ul>
+<div class="code-wrap"><pre class="code" data-lang="glsl"><code><span class="tok-c">// post: the finished world view (never the HUD), darker towards its edges.</span>
+<span class="tok-k">vec4</span> rtd6_fragment(<span class="tok-k">vec4</span> stock) {
+    <span class="tok-k">vec2</span> d = rtd6_uv - <span class="tok-k">vec2</span>(<span class="tok-n">0.5</span>);
+    <span class="tok-k">float</span> v = <span class="tok-n">1.0</span> - <span class="tok-n">0.6</span> * smoothstep(<span class="tok-n">0.35</span>, <span class="tok-n">0.75</span>, length(d * <span class="tok-k">vec2</span>(<span class="tok-n">1.0</span>, <span class="tok-n">0.8</span>)));
+    <span class="tok-k">return</span> <span class="tok-k">vec4</span>(stock.rgb * v, <span class="tok-n">1.0</span>);
+}</code></pre></div>
+
+    <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/shaders/"><span>Previous</span>Shaders</a><a class="next" href="/docs/shader-data/"><span>Next</span>Shader data</a></nav>
+  </main>
+  
+</div>
+<footer class="site-foot">
+  <div class="site-foot-inner">
+    <div>
+      <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+      <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
+    </div>
+    <nav aria-label="Links"><a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a><a href="/">Home</a></nav>
+  </div>
+  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
+</footer>
+<script src="/docs/nav.js" defer></script>
+<script src="/docs/docs-opts.js" defer></script>
+<script src="/docs/docs-ui.js" defer></script>
+</body>
+</html>

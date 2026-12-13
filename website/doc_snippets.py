@@ -447,3 +447,37 @@ pub extern "C" fn on_round_end() {
     // Whole numbers format cheaply; a formatted f64 costs thousands of instructions.
     log(text::<64>(format_args!("round {} cash {}", ctx::round() as i64, ctx::cash() as i64)).as_str());
 }'''
+
+FIRST_WASM_RS = r'''#![no_std]
+use rtd6_mod::{cmd, ctx, log, text};
+
+// Runs at the end of every round: pay $50, plus $10 for each round played.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_end() {
+    let round = ctx::round() as i64;
+    let bonus = 50 + 10 * round;
+    cmd::cash(bonus as f64).send();
+    log(text::<64>(format_args!("round {round}: paid {bonus}")).as_str());
+}'''
+FIRST_WASM_TOML = '''[package]
+name = "first-wasm"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rtd6-mod = { path = "../../modsdk-rs" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]'''
+FIRST_WASM_PY = '''mod = Mod("first-wasm", "First Wasm", api_version=2,
+          description="Pays a growing bonus every round.")
+mod.wasm_script("bonus",
+    file="target/wasm32-unknown-unknown/release/first_wasm.wasm")'''

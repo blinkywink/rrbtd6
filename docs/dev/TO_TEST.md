@@ -2,6 +2,18 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Docs site upgrades (Claude, 2026-12-13)
+
+Generated and link-checked in the cloud; no page was opened in a browser:
+
+- [ ] `/docs/`: typing in "Search the docs" lists matches; arrows, Enter and Escape work; "/" puts the cursor in the box.
+- [ ] Every code block shows a Copy button that copies the code without the colours; colours read well in light and dark.
+- [ ] Sidebar search box and the Language / API selectors stay usable on a phone-width window.
+- [ ] `/docs/first-wasm/` followed on Windows PowerShell from a fresh folder: the mod builds and shows in Mods.
+- [ ] The Language / API selectors still hide and show the split pages (Shader targets, Shader data, Presentation in Rhai,
+      Presentation: effects and messages, Versus examples) with their parents.
+- [ ] A Python SDK mod using `mod.setting`, `mod.upgrade_rules` and `mod.generate_tiers` loads and its slider works in Mods.
+
 ## Mod debug lines (Claude, 2026-12-13)
 
 Tested in the cloud with unit tests and built example modules only; not run in the game or on Windows:

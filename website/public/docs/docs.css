@@ -136,9 +136,22 @@ h3 { margin: 28px 0 8px; font-size: 18px; color: #fff; }
 .content li::marker { color: #fff; }
 
 /* Code blocks: white panels, like the home page's snippet */
+.code-wrap { position: relative; margin: 16px 0; }
+.code-wrap > .code { margin: 0; }
 .code { position: relative; margin: 16px 0; padding: 20px 22px; border-radius: 16px; background: var(--paper); box-shadow: 0 5px 0 var(--paper-shadow); overflow-x: auto; }
 .code code { padding: 0; background: none; font-size: 13.5px; line-height: 1.7; white-space: pre; overflow-wrap: normal; color: var(--paper-ink); }
 .code[data-lang]:not([data-lang=""])::before { content: attr(data-lang); position: absolute; top: 9px; right: 12px; color: #7a8bab; font-family: Inter, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+
+/* Code colours (set at build time by build_docs.py), dark enough to read on the white panel. */
+.tok-c { color: #5f7396; font-style: italic; }
+.tok-s { color: #0b6e4f; }
+.tok-n { color: #a2440a; }
+.tok-k { color: #7a2bbf; font-weight: 600; }
+/* Copy button (docs-ui.js adds it); the language label moves left to make room. */
+.copy { position: absolute; top: 7px; right: 8px; padding: 4px 10px; border: 0; border-radius: 8px; background: #eaf2ff; color: var(--blue-text); font: 700 11px Inter, sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+.copy:hover, .copy.done { background: var(--blue-text); color: #fff; }
+.copy:focus-visible { outline: 3px solid var(--blue-text); outline-offset: 2px; }
+.has-copy > .code[data-lang]:not([data-lang=""])::before { right: 74px; }
 
 /* Tables */
 .table { margin: 16px 0; border-radius: 16px; background: var(--card); overflow-x: auto; box-shadow: 0 4px 0 var(--deep); }
@@ -229,11 +242,32 @@ html[data-doc-api] .api-col { display: none; }
 .doc-opts select { width: 100%; padding: 8px 28px 8px 10px; border: 0; border-radius: 10px; background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 11px center; box-shadow: 0 3px 0 var(--deep); color: #fff; font: 600 14px Inter, system-ui, sans-serif; appearance: none; -webkit-appearance: none; cursor: pointer; }
 .doc-opts select:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .doc-opts select option { color: #13306b; background: #fff; }
-.side .doc-opts { position: sticky; top: -28px; z-index: 1; flex-wrap: nowrap; margin: 0 0 12px; padding: 28px 0 14px; background: var(--bg); }
+/* The sidebar's top: search, then the selectors, staying in view while the list scrolls. */
+.side-top { position: sticky; top: -28px; z-index: 1; margin: 0 0 12px; padding: 28px 0 14px; background: var(--bg); }
+.side .doc-opts { flex-wrap: nowrap; }
+/* Search (docs-ui.js; hidden without JavaScript). */
+.doc-search { display: none; position: relative; margin: 0 0 12px; }
+.js .doc-search { display: block; }
+.doc-search input { width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; background: var(--card); color: #fff; font: 500 14.5px Inter, system-ui, sans-serif; cursor: text !important; }
+.doc-search input::placeholder { color: var(--faint); }
+.doc-search input:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.doc-search-results { position: absolute; left: 0; top: calc(100% + 6px); z-index: 25; width: min(420px, 92vw); max-height: min(70vh, 520px); overflow-y: auto; list-style: none; margin: 0; padding: 6px; border-radius: 14px; background: #fff; box-shadow: 0 6px 0 var(--paper-shadow), 0 18px 40px rgba(10, 40, 100, .3); }
+.doc-search-results li { margin: 0; }
+.doc-search-results a { display: block; padding: 8px 10px; border-radius: 10px; color: var(--paper-ink); font-size: 14px; font-weight: 500; text-decoration: none; }
+.doc-search-results a:hover, .doc-search-results li.on a { background: #eaf2ff; color: var(--paper-ink); }
+.doc-search-results strong { display: block; color: var(--blue-text); font-size: 14.5px; }
+.doc-search-results em { display: block; color: #6a7d9f; font-size: 11px; font-style: normal; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.doc-search-results span { display: block; color: #4a5b7c; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.doc-search-results .none { padding: 10px; color: #4a5b7c; font-size: 14px; }
+/* In the sidebar (which scrolls and would clip a floating list) the results open in place. */
+.side .doc-search-results { position: static; width: 100%; max-height: 50vh; margin-top: 6px; box-shadow: 0 4px 0 var(--paper-shadow); }
+.doc-search-top { display: none !important; margin: 0 0 14px; }
 .doc-opts-top { display: none !important; margin: 0 0 22px; }
 .doc-toast { position: fixed; left: 50%; bottom: 20px; z-index: 30; max-width: min(92vw, 460px); margin: 0; padding: 10px 16px; border-radius: 12px; background: #fff; color: var(--blue-text); font-size: 14px; font-weight: 600; box-shadow: 0 6px 20px rgba(10, 40, 100, .3); transform: translate(-50%, 20px); opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
 .doc-toast.on { opacity: 1; transform: translate(-50%, 0); }
 @media (max-width: 800px) {
   .js .doc-opts-top { display: flex !important; }
+  .js .doc-search-top { display: block !important; }
+  .doc-search-results { width: 100%; }
 }
 [hidden] { display: none !important; }
