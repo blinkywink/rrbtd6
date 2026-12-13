@@ -2,7 +2,7 @@
 # python -I tools/modsdk.py build tools/mod_examples/versus-lanes/mod.py --out tools/mod_examples/versus-lanes/out/mod.json
 # The Rhai twin (lanes.rhai, the same rules) is on the docs page: mod.script("lanes", file="lanes.rhai", tick_interval=60).
 mod = Mod("versus-lanes", "Versus Lanes", api_version=2,
-          description="Two players, a lane each (play it on Twin Lanes, this mod's own map, in a private co-op room): "
+          description="Two players, a lane each (Party Parade for left/right or Twin Lanes for top/bottom in private co-op): "
                       "waves every 20 s, income every 6 s, send bloons to the other lane, 100 lives each.")
 mod.wasm_script("lanes", file="target/wasm32-unknown-unknown/release/versus_lanes.wasm", tick_interval=60)
 # Twin Lanes: the map. map/make_map.py bakes assets/twin-lanes/ (ground quad + preview.png) and writes the

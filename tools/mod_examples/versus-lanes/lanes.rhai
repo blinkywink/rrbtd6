@@ -79,11 +79,46 @@ fn button(node, caption, open, x, y, w) {
     b.children.push(label("Caption", caption, 0.0, w - 20.0, 36.0));
     b
 }
-// A send's caption: what it sends and costs, or the wave that unlocks it.
-fn caption(s, open) {
-    if !open { `${s[1]} after wave ${s[5]}` } else if s[4] > 0 { `${s[2]} ${s[1]} $${s[3]} +$${s[4]}` } else { `${s[2]} ${s[1]} $${s[3]}` }
+fn send_text(name, text, x, y, w, size) {
+    let t = label(name, text, y, w, size);
+    t.rect.pos[0] = x;
+    t.rect.size[1] = size + 14.0;
+    t
 }
-fn lane_name(lane) { if lane == 0 { "Top lane" } else if lane == 1 { "Bottom lane" } else { `Lane ${lane + 1}` } }
+fn send_grid() {
+    let icons = ["Bloons/Red", "Bloons/Blue", "Bloons/Green", "Bloons/Yellow", "Bloons/Pink",
+        "Bloons/GreenCamo", "Bloons/Lead", "Bloons/YellowRegrow", "Bloons/Rainbow",
+        "Bloons/Ceramic", "UiBloonIcons/MoabIcon", "UiBloonIcons/MoabFortifiedIcon"];
+    let actions = #{};
+    let kids = [];
+    let i = 0;
+    for s in sends() {
+        let open = !this.over && this.wave >= s[5];
+        let x = if i % 2 == 0 { -128.0 } else { 128.0 };
+        let y = 418.0 - 164.0 * (i / 2).to_float();
+        let tile = button(s[7], "", open, x, y, 248.0);
+        tile.rect.size[1] = 158.0;
+        tile.comps[0].sprite = if open { "GreenBtnSquare" } else { "BlueBtnSquare" };
+        let detail = if this.over { "" } else if !open { `Wave ${s[5]}` } else if s[4] > 0 { `+$${s[4]}` } else { "" };
+        tile.children = [
+            #{name:"Bloon", active:true, rect:rect(-55.0, 13.0, 121.0, 121.0, 0.5),
+              comps:[#{type:"Image", enabled:true, sprite:icons[i], m_PreserveAspect:true, color:[1.0,1.0,1.0,1.0]}], children:[]},
+            send_text("Count", `x${s[2]}`, -54.0, -42.0, 86.0, 34.0),
+            send_text("Cost", `$${s[3]}`, 51.0, 19.0, 119.0, 45.0),
+            send_text("Detail", detail, 51.0, -29.0, 118.0, 32.0)];
+        kids.push(tile);
+        actions[s[7]] = s[6];
+        i += 1;
+    }
+    #{op:"ui", widget:#{id:"sends", tree:#{name:"Sends", active:true, rect:rect(287.0,0.0,554.0,1430.0,0.0),
+        comps:[#{type:"Image", enabled:true, sprite:"MainBGPanelBlue", m_Type:1, color:[1.0,1.0,1.0,1.0]}],
+        children:kids}, actions:actions}}
+}
+fn lane_name(lane) {
+    if lane == 0 { if this.split_x { "Left lane" } else { "Top lane" } }
+    else if lane == 1 { if this.split_x { "Right lane" } else { "Bottom lane" } }
+    else { `Lane ${lane + 1}` }
+}
 
 fn key(p) { `${p}` }
 // The lane (track) of player `p`: the players in slot order take tracks 0, 1, ...
@@ -91,31 +126,21 @@ fn track_of(p) { if this.lane.contains(key(p)) { this.lane[key(p)] } else { -1 }
 fn shown(lives) { if lives < 0 { 0 } else { lives } }
 fn price_of_lives(p) { lives_cost() + lives_cost_step() * this.bought[key(p)] }
 fn panel(p) {
-    let top = `${lane_name(this.track_of(p))}   Lives ${shown(this.lives[key(p)])}   Foe`;
+    let top = `${this.lane_name(this.track_of(p))}   Lives ${shown(this.lives[key(p)])}   Foe`;
     for q in this.players { if q != p { top += ` ${shown(this.lives[key(q)])}`; } }
     let next = wave_of(this.wave);
     let kind = (if next[3] { "Camo " } else { "" }) + (if next[4] { "Regrow " } else { "" }) + (if next[5] { "Fortified " } else { "" }) + next[1];
     let wave = if this.over { if this.winners.contains(p) { "You win!" } else if this.winners.len() == 0 { "A draw" } else { "You lose" } }
         else { `Wave ${this.wave + 1} in ${wave_every() - this.ticks % wave_every()} s: ${next[2]} ${kind}` };
-    let kids = [label("Lives", top, 370.0, 1320.0, 46.0),
-        label("Income", `Income $${this.income[key(p)]} every ${income_every()} s   Sent ${this.sent[key(p)]}   Leaked ${this.leaked[key(p)]}`, 300.0, 1320.0, 42.0),
-        label("Wave", wave, 230.0, 1320.0, 42.0)];
-    let actions = #{};
-    let i = 0;
-    for s in sends() {
-        let open = this.wave >= s[5];
-        kids.push(button(s[7], caption(s, open), open && !this.over, -440.0 + 440.0 * (i % 3).to_float(), 130.0 - 110.0 * (i / 3).to_float(), 430.0));
-        actions[s[7]] = s[6];
-        i += 1;
-    }
-    kids.push(button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -310.0, 1310.0));
-    actions["BuyLives"] = "buy_lives";
-    let note = if this.warn[key(p)] > 0 { this.note[key(p)] } else { "Sending bloons raises your income" };
-    kids.push(label("Note", note, -390.0, 1320.0, 36.0));
-    #{op: "ui", widget: #{id: `send${p}`, player: p,
-        tree: #{name: "Send", active: true, rect: rect(700.0, 0.0, 1360.0, 860.0, 0.0),
-            comps: [#{type: "Image", enabled: true, sprite: "MainBGPanelBlue", m_Type: 1, color: [1.0, 1.0, 1.0, 1.0]}], children: kids},
-        actions: actions}}
+    let note = if this.warn[key(p)] > 0 { this.note[key(p)] } else { `Sent ${this.sent[key(p)]}   Leaked ${this.leaked[key(p)]}` };
+    let kids = [label("Lives", top, 650.0, 500.0, 44.0),
+        label("Income", `Income $${this.income[key(p)]} every ${income_every()} s`, 590.0, 490.0, 45.0),
+        label("Wave", wave, 530.0, 500.0, 40.0),
+        button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -543.0, 500.0),
+        label("Note", note, -639.0, 500.0, 37.0)];
+    #{op:"ui", widget:#{id:`send${p}`, player:p,
+        tree:#{name:"Send", active:true, rect:rect(287.0,0.0,554.0,1430.0,0.0), children:kids},
+        actions:#{BuyLives:"buy_lives"}}}
 }
 // What the panel's last line says for a few seconds.
 fn tell(p, text) {
@@ -129,6 +154,12 @@ fn panels() {
 
 fn on_match_start(ctx) {
     this.players = ctx.event.players;
+    this.split_x = false;
+    if track_count() >= 2 {
+        let a = point_at(0, 0.0);
+        let b = point_at(1, 0.0);
+        this.split_x = a.x < 0.0 && b.x > 0.0 && a.y * b.y < 0.0;
+    }
     this.lane = #{};
     this.lives = #{};
     this.income = #{};
@@ -155,11 +186,12 @@ fn on_match_start(ctx) {
     this.ticks = 0;
     this.wave = 0;
     this.over = false;
-    let out = this.panels();
+    let out = [this.send_grid()];
+    out += this.panels();
     // How to play, to each player (their own OK popup).
     for p in this.players {
         out.push(#{op: "popup", player: p, title: "Versus Lanes", body:
-            `You defend the ${lane_name(this.track_of(p))}. Build on your side of the map: your monkeys only pop bloons in your own lane.` + "\n\n"
+            `You defend the ${this.lane_name(this.track_of(p))}. Build on your side of the map: your monkeys only pop bloons in your own lane.` + "\n\n"
             + `A wave comes down every lane every ${wave_every()} seconds, and you get income every ${income_every()} seconds. The panel on the left `
             + "sends bloons to the other lane, which costs cash and raises your income. Bigger bloons unlock as the waves go by.\n\n"
             + `A wave you stop without a leak pays a bonus. You have ${start_lives()} lives and can buy more. The first player to run out loses.`});
@@ -211,6 +243,10 @@ fn on_tick(ctx) {
         }
         this.over = true;
         for p in this.players { if !losers.contains(p) { this.winners.push(p); } }
+    }
+    let wave = this.wave;
+    if this.over || (this.ticks % wave_every() == 0 && sends().some(|s| s[5] == wave)) {
+        out.push(this.send_grid());
     }
     // (The countdown, the lives, the unlocked sends, the result: the panels follow every second.)
     out += this.panels();
@@ -282,8 +318,9 @@ fn before_fire(ctx) {
 
 // Towers go on their player's side: nearer their own lane than any other.
 fn before_place(ctx) {
-    let at = closest_point(ctx.event.position[0], ctx.event.position[1]);
-    if at.path == this.track_of(ctx.event.player) { return #{}; }
+    let side = if this.split_x { if ctx.event.position[0] < 0.0 { 0 } else { 1 } }
+        else { closest_point(ctx.event.position[0], ctx.event.position[1]).path };
+    if side == this.track_of(ctx.event.player) { return #{}; }
     this.tell(ctx.event.player, "Build on your own side of the map");
     #{cancel: true}
 }
@@ -294,7 +331,8 @@ fn on_player_left(ctx) {
     if this.over { return []; }
     this.over = true;
     this.winners = ctx.event.players;
-    let out = this.panels();
+    let out = [this.send_grid()];
+    out += this.panels();
     out.push(#{op: "end_match", winners: this.winners});
     out
 }

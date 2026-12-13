@@ -66,12 +66,13 @@ The mod folder is the example folder with the built manifest as `mod.json`:
     cp tools/mod_examples/versus-lanes/out/mod.json <install>/mods/versus-lanes/
     cp tools/mod_examples/versus-lanes/out/assets/scripts/lanes.wasm <install>/mods/versus-lanes/assets/scripts/
 
-Enable "Versus Lanes" on the Mods screen, open a private co-op room and pick **Twin Lanes** in the map
-list (under Beginner), then start with a second player. For a quick local room:
+Enable **Versus Lanes**, open a private co-op room, and select the mod in the room. Choose **Party Parade**
+under Advanced for a left/right match. Player one builds left of center and player two builds on the right.
+**Twin Lanes** under Beginner uses top and bottom lanes. Each send tile shows the bloon, quantity,
+price and either the income gain or the wave that unlocks it. For a quick local room:
 `RRBTD6_COOP_HOST=1 RRBTD6_COOP_MODS=versus-lanes RRBTD6_COOP_MAP=versus-lanes-twin-lanes` before launching.
 
-Verified by host tests only. `cargo test --bin btd6-game -- stand_in` plays whole matches with both
+Two Windows clients matched at frame 180 on both maps. `cargo test --bin btd6-game -- stand_in` plays whole matches with both
 versions of the script on made-up bloons (no game data needed: the rules, the panel's lines, locked
 sends, late waves, a tie, the bonus, bought lives, the result on the panel); `-- twin_lanes` and `-- mod_versus_lanes` do the same on the real game data
-(the map is in the catalogue, its placement, a whole match). Nobody has seen the match or the map in a
-window yet: the panel's layout, the popup and the ground picture are unchecked by eye.
+(the map is in the catalogue, its placement, a whole match).

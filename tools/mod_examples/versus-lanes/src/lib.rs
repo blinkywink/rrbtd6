@@ -1,6 +1,5 @@
 //! Mod API 2 example: a two-player versus (the Rhai twin is `lanes.rhai`; the same rules).
-//! Play it on its own map, Twin Lanes (or on Infernal), in a private co-op room: track 0 is the top
-//! lane, track 1 the bottom one.
+//! Party Parade splits left/right. Twin Lanes and Infernal split top/bottom.
 //! - Native rounds never start (`before_round_start` cancels them): a wave goes down every lane
 //!   every 20 seconds, harder each time (`wave_of`), with a regrow and a camo wave on the way.
 //! - Each player gets income every 6 seconds; sending bloons to the other lanes costs cash and
@@ -77,12 +76,12 @@ fn wave_of(k: u32) -> Wave {
 enum Note { None, WrongSide, Incoming(u8), Bonus(i32), Lives }
 
 struct State {
-    players: u8, lane: [i32; 4], lives: [i32; 4], income: [i32; 4], ticks: u32, wave: u32, over: bool, winners: u8,
+    split_x: bool, players: u8, lane: [i32; 4], lives: [i32; 4], income: [i32; 4], ticks: u32, wave: u32, over: bool, winners: u8,
     /// Bloons sent, lives lost, lives packs bought, and whether this wave has leaked yet.
     sent: [u32; 4], leaked: [i32; 4], bought: [i32; 4], clean: [bool; 4],
     note: [Note; 4], warn: [u8; 4],
 }
-static mut STATE: State = State { players: 0, lane: [-1; 4], lives: [0; 4], income: [0; 4], ticks: 0, wave: 0, over: false, winners: 0,
+static mut STATE: State = State { split_x: false, players: 0, lane: [-1; 4], lives: [0; 4], income: [0; 4], ticks: 0, wave: 0, over: false, winners: 0,
     sent: [0; 4], leaked: [0; 4], bought: [0; 4], clean: [true; 4], note: [Note::None; 4], warn: [0; 4] };
 fn st() -> &'static mut State {
     // SAFETY: a mod runs on one thread, one hook at a time.
@@ -91,7 +90,7 @@ fn st() -> &'static mut State {
 fn slots(mask: u8) -> impl Iterator<Item = usize> { (0..4).filter(move |s| mask & (1 << s) != 0) }
 
 // ---- The send panel (the widget tree format of `mods/README.md`, "Custom UI") ----
-// 1360 x 860 at the screen's left edge, centred: between the two lanes on Twin Lanes.
+// Two columns keep the center of the map clear.
 type Line = rtd6_mod::Text<64>;
 const WHITE: [f64; 4] = [1.0; 4];
 const DIM: [f64; 4] = [0.55, 0.55, 0.55, 0.9];
@@ -100,7 +99,10 @@ fn rect(c: Value, x: f64, y: f64, w: f64, h: f64, anchor: f64) -> Value {
         .nums("size", &[w, h]).nums("pivot", &[0.5, 0.5]).nums("scale", &[1.0, 1.0]).num("rot_z", 0.0).end()
 }
 fn label(c: Value, name: &str, text: &str, y: f64, w: f64, size: f64) -> Value {
-    let c = rect(c.map("").str("name", name).bool("active", true), 0.0, y, w, 80.0, 0.5);
+    caption(c, name, text, 0.0, y, w, size)
+}
+fn caption(c: Value, name: &str, text: &str, x: f64, y: f64, w: f64, size: f64) -> Value {
+    let c = rect(c.map("").str("name", name).bool("active", true), x, y, w, size + 14.0, 0.5);
     c.list("comps").map("").str("type", "TextMeshProUGUI").bool("enabled", true).str("m_text", text).num("m_fontSize", size)
         .bool("m_enableAutoSizing", true).num("m_fontSizeMin", 22.0).num("m_fontSizeMax", size)
         .nums("color", &WHITE).end().end().list("children").end().end()
@@ -112,24 +114,42 @@ fn button(c: Value, node: &str, caption: &str, open: bool, x: f64, y: f64, w: f6
         .nums("color", if open { &WHITE } else { &DIM }).end().map("").str("type", "Button").bool("enabled", open).end().end();
     label(c.list("children"), "Caption", caption, 0.0, w - 20.0, 36.0).end().end()
 }
-/// Send `i`'s button: what it sends and costs, or the wave that unlocks it.
-fn send_button(c: Value, i: usize, x: f64, y: f64) -> Value {
-    let s = st();
-    let (send, open) = (&SENDS[i], s.wave >= SENDS[i].after);
-    let caption: Line = if !open { text(format_args!("{} after wave {}", send.label, send.after)) }
-        else if send.income > 0 { text(format_args!("{} {} ${} +${}", send.count, send.label, send.cost, send.income)) }
-        else { text(format_args!("{} {} ${}", send.count, send.label, send.cost)) };
-    button(c, send.node, caption.as_str(), open && !s.over, x, y, 430.0)
+const ICONS: [&str; 12] = [
+    "Bloons/Red", "Bloons/Blue", "Bloons/Green", "Bloons/Yellow", "Bloons/Pink",
+    "Bloons/GreenCamo", "Bloons/Lead", "Bloons/YellowRegrow", "Bloons/Rainbow",
+    "Bloons/Ceramic", "UiBloonIcons/MoabIcon", "UiBloonIcons/MoabFortifiedIcon",
+];
+fn send_button(c: Value, i: usize, x: f64, y: f64, wave: u32, over: bool) -> Value {
+    let send = &SENDS[i];
+    let open = wave >= send.after && !over;
+    let c = rect(c.map("").str("name", send.node).bool("active", true), x, y, 248.0, 158.0, 0.5);
+    let c = c.list("comps").map("").str("type", "Image").bool("enabled", true)
+        .str("sprite", if open { "GreenBtnSquare" } else { "BlueBtnSquare" }).int("m_Type", 1)
+        .nums("color", if open { &WHITE } else { &DIM }).end().map("").str("type", "Button")
+        .bool("enabled", open).end().end().list("children");
+    let c = rect(c.map("").str("name", "Bloon").bool("active", true), -55.0, 13.0, 121.0, 121.0, 0.5)
+        .list("comps").map("").str("type", "Image").bool("enabled", true).bool("m_PreserveAspect", true)
+        .str("sprite", ICONS[i]).nums("color", &WHITE).end().end().list("children").end().end();
+    let count = text::<12>(format_args!("x{}", send.count));
+    let price = text::<16>(format_args!("${}", send.cost));
+    let c = caption(c, "Count", count.as_str(), -54.0, -42.0, 86.0, 34.0);
+    let c = caption(c, "Cost", price.as_str(), 51.0, 19.0, 119.0, 45.0);
+    let detail: Line = if over { text(format_args!("")) }
+        else if !open { text(format_args!("Wave {}", send.after)) }
+        else if send.income > 0 { text(format_args!("+${}", send.income)) }
+        else { text(format_args!("")) };
+    caption(c, "Detail", detail.as_str(), 51.0, -29.0, 118.0, 32.0).end().end()
 }
 fn lives_cost(p: usize) -> i32 { LIVES_COST + LIVES_COST_STEP * st().bought[p] }
-fn lane_name(lane: i32) -> Line {
+fn lane_name(lane: i32, split_x: bool) -> Line {
+    if split_x && lane < 2 { return text(format_args!("{}", if lane == 0 { "Left lane" } else { "Right lane" })); }
     match lane { 0 => text(format_args!("Top lane")), 1 => text(format_args!("Bottom lane")), n => text(format_args!("Lane {}", n + 1)) }
 }
 fn panel(p: usize) {
     let s = st();
-    let mut top: Line = text(format_args!("{}   Lives {}   Foe", lane_name(s.lane[p]).as_str(), s.lives[p].max(0)));
+    let mut top: Line = text(format_args!("{}   Lives {}   Foe", lane_name(s.lane[p], s.split_x).as_str(), s.lives[p].max(0)));
     for q in slots(s.players).filter(|&q| q != p) { let _ = core::fmt::Write::write_fmt(&mut top, format_args!(" {}", s.lives[q].max(0))); }
-    let income: Line = text(format_args!("Income ${} every {} s   Sent {}   Leaked {}", s.income[p], INCOME_EVERY, s.sent[p], s.leaked[p]));
+    let income: Line = text(format_args!("Income ${} every {} s", s.income[p], INCOME_EVERY));
     let next = wave_of(s.wave);
     let wave: Line = if s.over {
         text(format_args!("{}", if s.winners & (1 << p) != 0 { "You win!" } else if s.winners == 0 { "A draw" } else { "You lose" }))
@@ -142,24 +162,36 @@ fn panel(p: usize) {
         Note::Incoming(i) => text(format_args!("Incoming: {} {}", SENDS[i as usize].count, SENDS[i as usize].label)),
         Note::Bonus(cash) => text(format_args!("No leaks last wave: +${cash}")),
         Note::Lives => text(format_args!("+{LIVES_PACK} lives")),
-        Note::None => text(format_args!("Sending bloons raises your income")),
+        Note::None => text(format_args!("Sent {}   Leaked {}", s.sent[p], s.leaked[p])),
     };
     let lives: Line = text(format_args!("+{} lives ${}", LIVES_PACK, lives_cost(p)));
     let id = text::<8>(format_args!("send{p}"));
     cmd::ui(|w| {
         let w = w.str("id", id.as_str()).int("player", p as i64).map("tree").str("name", "Send").bool("active", true);
-        let w = rect(w, 700.0, 0.0, 1360.0, 860.0, 0.0)
+        let w = rect(w, 287.0, 0.0, 554.0, 1430.0, 0.0)
+            .list("children");
+        let w = label(w, "Lives", top.as_str(), 650.0, 500.0, 44.0);
+        let w = label(w, "Income", income.as_str(), 590.0, 490.0, 45.0);
+        let w = label(w, "Wave", wave.as_str(), 530.0, 500.0, 40.0);
+        let w = button(w, "BuyLives", lives.as_str(), !s.over, 0.0, -543.0, 500.0);
+        let w = label(w, "Note", note.as_str(), -639.0, 500.0, 37.0);
+        w.end().end().map("actions").str("BuyLives", "buy_lives").end()
+    }).send();
+}
+// Both players have the same send buttons. Only rebuild them when an unlock changes.
+fn send_grid(wave: u32, over: bool) {
+    cmd::ui(|w| {
+        let w = w.str("id", "sends").map("tree").str("name", "Sends").bool("active", true);
+        let mut w = rect(w, 287.0, 0.0, 554.0, 1430.0, 0.0)
             .list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "MainBGPanelBlue").int("m_Type", 1).nums("color", &WHITE).end().end()
             .list("children");
-        let w = label(w, "Lives", top.as_str(), 370.0, 1320.0, 46.0);
-        let w = label(w, "Income", income.as_str(), 300.0, 1320.0, 42.0);
-        let mut w = label(w, "Wave", wave.as_str(), 230.0, 1320.0, 42.0);
-        for i in 0..SENDS.len() { w = send_button(w, i, -440.0 + 440.0 * (i % 3) as f64, 130.0 - 110.0 * (i / 3) as f64); }
-        let w = button(w, "BuyLives", lives.as_str(), !s.over, 0.0, -310.0, 1310.0);
-        let w = label(w, "Note", note.as_str(), -390.0, 1320.0, 36.0);
+        for i in 0..SENDS.len() {
+            let x = if i % 2 == 0 { -128.0 } else { 128.0 };
+            w = send_button(w, i, x, 418.0 - 164.0 * (i / 2) as f64, wave, over);
+        }
         let mut w = w.end().end().map("actions");
         for (send, event) in SENDS.iter().zip(EVENTS) { w = w.str(send.node, event); }
-        w.str("BuyLives", "buy_lives").end()
+        w.end()
     }).send();
 }
 fn note(p: usize, note: Note) { st().note[p] = note; st().warn[p] = WARN_FOR; }
@@ -173,6 +205,10 @@ fn spawn(wave: Wave, spacing: f64, path: i32) {
 pub extern "C" fn on_match_start() {
     let s = st();
     s.players = players::mask();
+    // Party Parade has opposing entrances and an overlapping boss route. Use the
+    // center line for placement so that the boss route cannot claim either half.
+    s.split_x = matches!((rtd6_mod::helpers::point_at(0, 0.0), rtd6_mod::helpers::point_at(1, 0.0)),
+        (Some(a), Some(b)) if a.x < 0.0 && b.x > 0.0 && a.y * b.y < 0.0);
     let tracks = track::count().max(1) as i32;
     for (i, p) in slots(s.players).enumerate() {
         s.lane[p] = i as i32 % tracks;
@@ -181,13 +217,14 @@ pub extern "C" fn on_match_start() {
         (s.sent[p], s.leaked[p], s.bought[p], s.clean[p], s.note[p], s.warn[p]) = (0, 0, 0, true, Note::None, 0);
     }
     (s.ticks, s.wave, s.over, s.winners) = (0, 0, false, 0);
+    send_grid(0, false);
     panels();
     // How to play, to each player (their own OK popup).
     for p in slots(s.players) {
         let body = text::<640>(format_args!("You defend the {}. Build on your side of the map: your monkeys only pop bloons in your own lane.\n\n\
             A wave comes down every lane every {WAVE_EVERY} seconds, and you get income every {INCOME_EVERY} seconds. The panel on the left \
             sends bloons to the other lane, which costs cash and raises your income. Bigger bloons unlock as the waves go by.\n\n\
-            A wave you stop without a leak pays a bonus. You have {START_LIVES} lives and can buy more. The first player to run out loses.", lane_name(s.lane[p]).as_str()));
+            A wave you stop without a leak pays a bonus. You have {START_LIVES} lives and can buy more. The first player to run out loses.", lane_name(s.lane[p], s.split_x).as_str()));
         cmd::popup("Versus Lanes", body.as_str()).player(p as u8).send();
     }
 }
@@ -229,6 +266,9 @@ pub extern "C" fn on_tick() {
         }
         s.over = true;
         s.winners = s.players & !losers;
+    }
+    if s.over || (s.ticks % WAVE_EVERY == 0 && SENDS.iter().any(|send| send.after == s.wave)) {
+        send_grid(s.wave, s.over);
     }
     // (The countdown, the lives, the unlocked sends, the result: the panels follow every second.)
     panels();
@@ -317,7 +357,9 @@ pub extern "C" fn before_fire() {
 pub extern "C" fn before_place() {
     let p = events::player();
     let (x, y) = (rtd6_mod::event::x(), rtd6_mod::event::y());
-    let mine = (0..4).contains(&p) && track::closest(x, y).is_some_and(|c| c.path == st().lane[p as usize]);
+    let side = if st().split_x { Some(i32::from(x >= 0.0)) }
+        else { track::closest(x, y).map(|c| c.path) };
+    let mine = (0..4).contains(&p) && side == Some(st().lane[p as usize]);
     if !mine {
         if (0..4).contains(&p) { note(p as usize, Note::WrongSide); }
         decide::cancel();
@@ -329,8 +371,13 @@ pub extern "C" fn before_place() {
 pub extern "C" fn on_player_left() {
     let s = st();
     s.players = players::mask();
+    // Party Parade has opposing entrances and an overlapping boss route. Use the
+    // center line for placement so that the boss route cannot claim either half.
+    s.split_x = matches!((rtd6_mod::helpers::point_at(0, 0.0), rtd6_mod::helpers::point_at(1, 0.0)),
+        (Some(a), Some(b)) if a.x < 0.0 && b.x > 0.0 && a.y * b.y < 0.0);
     if s.over { return; }
     s.over = true;
+    send_grid(s.wave, true);
     s.winners = s.players;
     panels();
     players::end_match(s.winners);
