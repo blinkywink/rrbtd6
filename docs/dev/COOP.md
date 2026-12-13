@@ -187,9 +187,11 @@ others).
   CoopReconnectMessage meanwhile, and inputs sent meanwhile arrive.
 - After closing the game: the rejoin ticket (invite, slot, key) is saved in the data folder
   (`coop-rejoin.json`) once the match runs, and forgotten when it ends, the player leaves on purpose,
-  or the host says the slot is gone (YouWereRemoved). The home screen asks LostConnectionRejoin
-  ("Connection lost. Rejoin your co-op game?") once a run; the Co-op screen shows a Rejoin Co-op
-  card while the ticket is there (unlike the game, a No can be taken back). The match replays from
+  or the host says the slot is gone (YouWereRemoved). Home and Social check the saved seat with
+  the host and possible successors in the background. Only an affirmative reply enables the
+  once-per-run Home prompt and separate button below the Social cards. An unanswered check hides
+  both and keeps the ticket for a retry. The displayed offer expires after 16 seconds without
+  confirmation. A host from before CheckRejoin cannot confirm a seat. The match replays from
   its start as fast as a frame's time allows ("Rejoining..."), then goes on live.
 - The others see "<name> disconnected" and "<name> has rejoined the game" (PlayerRejoinedGame) in the
   helper message.

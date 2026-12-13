@@ -1,5 +1,5 @@
 //! Rejoining the last co-op match after closing the game (MainMenu.CheckAndRejoinCoopGame): once a
-//! run, on the home screen, when a saved rejoin ticket exists, the CommonPopup asks
+//! run, on the home screen, after the host confirms a saved seat, the CommonPopup asks
 //! LostConnectionRejoin ("Connection lost. Rejoin your co-op game?") with Rejoin / No. No keeps the
 //! ticket: the Co-op screen's Rejoin Co-op button still offers the match (not in the game, where
 //! a No can't be taken back; DEVIATIONS.md).
@@ -45,12 +45,16 @@ impl RejoinPopup {
     }
 
     /// On the home screen: asks once a run when the last co-op match can be rejoined.
-    pub fn maybe_open(&mut self, root: &Path) {
+    pub fn update_offer(&mut self, available:bool, home:bool) {
+        if !available || !home {
+            self.opened_at=None;
+            return;
+        }
         if self.decided {
             return;
         }
         self.decided = true;
-        if crate::frontend::FrontEnd::coop_can_rejoin(root) && std::env::var_os("RRBTD6_AUTOTEST").is_none() {
+        if std::env::var_os("RRBTD6_AUTOTEST").is_none() {
             self.opened_at = Some(get_time());
         }
     }

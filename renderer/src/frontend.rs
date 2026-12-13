@@ -715,7 +715,6 @@ impl FrontEnd {
     /// Frames received and not yet simulated (a rejoin's catch-up).
     pub fn coop_backlog(&self)->usize{self.net.frames.len()}
     /// The saved co-op rejoin ticket exists; forget it (its match is over).
-    pub fn coop_can_rejoin(root:&Path)->bool{coop_session::Session::saved_ticket(root).is_some()}
     pub fn coop_forget_rejoin(root:&Path){coop_session::Session::forget_ticket(root)}
     /// Rejoin Co-op: back into the saved match.
     /// Create Match: the room opens at once on the last map picked (Monkey Meadow at first), as the
@@ -1456,6 +1455,10 @@ impl Hud {
         let mut browse = None;
         let options_can_close=fe.rebinding.is_none();
         // The support popup (see support_popup.rs) leaves the screen behind it inert.
+        let social=fe.screen==Screen::Menu(MenuPage::Social);
+        let can_rejoin=if social||fe.screen==Screen::Main{
+            fe.net.can_rejoin(&fe.root,social)
+        }else{fe.net.clear_offer();false};
         let support = self.support_open()||fe.save_warning.is_open()||self.rejoin.is_open();
         crate::uitree::block_input(support);
         let back_button = fe.screen != Screen::Main && !support && fe.fore.as_ref().is_some_and(|f| f.clicked(&format!("{FORE}/Back/Back")));
@@ -1669,10 +1672,8 @@ impl Hud {
                         }
                     } else if page == MenuPage::Social {
                         let base=menu_pages::SOCIAL_BUTTONS;
-                        // Rejoin Co-op, while the last match can be rejoined (three 480 cards fit).
-                        let can_rejoin=FrontEnd::coop_can_rejoin(&fe.root)&&!fe.net.active();
-                        m.set_active(&format!("{base}/RejoinMatch"),can_rejoin);
-                        if can_rejoin&&m.clicked(&format!("{base}/RejoinMatch")){let root=fe.root.clone();fe.rejoining=fe.net.rejoin(&root);}
+                        m.set_active(menu_pages::SOCIAL_REJOIN,can_rejoin);
+                        if can_rejoin&&m.clicked(menu_pages::SOCIAL_REJOIN){let root=fe.root.clone();fe.rejoining=fe.net.rejoin(&root);}
                         if m.clicked(&format!("{base}/JoinMatch")){next=Some(Screen::Menu(MenuPage::JoinMatch));}
                         if m.clicked(&format!("{base}/CreateMatch")){fe.net.queued_mods.clear();fe.coop_create=true;next=Some(Screen::Menu(MenuPage::CoopLobby));}
                         // Custom Content: Play opens the Content Browser, Create the Creator Hub
@@ -2623,7 +2624,7 @@ impl Hud {
         if let Some(choice) = self.coop_mods.draw(full, &mut ctx) { self.coop_mods_choice = Some(choice); }
         // The last co-op match can be rejoined (after closing the game): asked once on the home
         // screen, after the welcome.
-        if fe.screen == Screen::Main && fe.main.is_some() && !self.welcome.is_open() { self.rejoin.maybe_open(&fe.root); }
+        self.rejoin.update_offer(can_rejoin,fe.screen == Screen::Main && fe.main.is_some() && !self.welcome.is_open());
         if self.rejoin.draw(full, &mut ctx) == Some(crate::rejoin_popup::RejoinChoice::Rejoin) { fe.rejoining = fe.coop_rejoin(); }
         // MainMenu.CheckRankUp: a rank owed shows its Level Up on the home screen, one per visit.
         self.menus.level_up.home(fe.screen == Screen::Main && fe.main.is_some() && !self.welcome.is_open() && !self.rejoin.is_open());

@@ -19,7 +19,17 @@ fn run()->Result<(),String>{
     options.room_codes=by_code;
     let client=if role=="host"{Client::host(options,Settings::default())}else if role=="rejoin"{
         let saved=std::fs::read_to_string(dir.join("ticket.json")).map_err(|e|e.to_string())?;
-        Client::rejoin(options,serde_json::from_str(&saved).map_err(|e|e.to_string())?)?
+        let ticket:rrbtd6_coop::Ticket=serde_json::from_str(&saved).map_err(|e|e.to_string())?;
+        if args.iter().any(|a|a=="--check-rejoin"){
+            let (check,result)=Client::check_rejoin(options.clone(),ticket.clone())?;
+            let deadline=Instant::now()+Duration::from_secs(35);
+            while !check.is_closed(){
+                if Instant::now()>deadline{return Err("Rejoin check timed out".into());}
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if result.try_recv()!=Ok(true){return Err("Saved seat unavailable".into());}
+        }
+        Client::rejoin(options,ticket)?
     }else if by_code&&role=="join"&&!args.iter().any(|a|a=="--expect-reject"){
         let deadline=Instant::now()+Duration::from_secs(30);
         while !dir.join("code.txt").exists(){if Instant::now()>deadline{return Err("The host never got a room code".into());}std::thread::sleep(Duration::from_millis(100));}

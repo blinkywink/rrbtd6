@@ -917,6 +917,7 @@ fn scroll_regions(data: &serde_json::Value, node: &Node) -> Vec<ScrollRegion> {
 pub enum MenuPage { CoopLobby,BossRules,BossEliteRules,Profile, Knowledge, KnowledgeTree, Social, Powers, Store, TrophyStore, QuickMatch, JoinMatch, Jukebox, Mods, Mailbox }
 
 /// PlaySocialScreen's co-op cards (58.0) and the height we give their panel.
+pub(crate) const SOCIAL_REJOIN:&str="PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/RejoinMatch";
 pub(crate) const SOCIAL_BUTTONS:&str="PlaySocialCanvas/PlaySocialScreen/Content/LeftGroup/Social/Content/Buttons";
 
 /// The Social screen's state here (see the Social arm of `load`).
@@ -966,14 +967,18 @@ fn social_edits(node:&mut Node){
             if path==SOCIAL_BUTTONS{for card in &mut row.children{card.le_flex.x=0.0;card.le_pref.x=480.0;}}
         }
     }
-    if let Some(buttons)=node.find_mut(SOCIAL_BUTTONS) {
-        // Rejoin Co-op: back into the last co-op match after closing the game, shown while
-        // one can be rejoined (the home screen's question can be answered No by mistake).
-        if let Some(i)=buttons.children.iter().position(|n|n.name=="JoinMatch") {
-            let mut rejoin=buttons.children[i].clone();rejoin.name="RejoinMatch".into();
-            rejoin.set_text("JoinMatchButton/Type","REJOIN CO-OP");rejoin.active=false;
-            buttons.children.insert(i+1,rejoin);
-        }
+    // Keep the three normal cards fixed. A confirmed match gets its own action below them.
+    if let Some(mut label)=node.find(&format!("{SOCIAL_BUTTONS}/JoinMatch/JoinMatchButton/Type")).cloned(){
+        let mut action=Node::from_json(&serde_json::json!({"name":"RejoinMatch","active":false,
+            "rect":{"anchor_min":[0.5,0.0],"anchor_max":[0.5,0.0],"pivot":[0.5,1.0],"size":[840,190],"scale":[1,1]},
+            "comps":[{"type":"Image","enabled":true,"sprite":"GreenBtnLong","m_Type":1,"color":[1,1,1,1]}]}));
+        action.rt.pos.y=-36.0;
+        action.button=true;
+        label.rt.amin=Vec2::ZERO;label.rt.amax=Vec2::ONE;label.rt.pivot=Vec2::splat(0.5);
+        label.rt.size=vec2(-76.0,-44.0);label.rt.pos=vec2(0.0,7.0);label.rt.scale=Vec2::ONE;
+        if let Some(t)=&mut label.txt{t.text="REJOIN CO-OP".into();t.v=512;t.margin=[0.0;4];t.auto=true;t.min=36.0;t.max=84.0;t.wrap=false;}
+        action.children.push(label);
+        if let Some(group)=node.find_mut(&format!("{BASE}/Content/LeftGroup")){group.children.push(action);}
     }
 }
 
@@ -1322,8 +1327,11 @@ mod catalog_tests {
         let (l,r)=(node.find(&format!("{base}/Content/LeftGroup")).unwrap(),node.find(&format!("{base}/Content/ContentBrowserPanel")).unwrap());
         assert_eq!((l.rt.size,l.rt.scale),(r.rt.size,r.rt.scale));assert_eq!(l.rt.pos.x,-r.rt.pos.x);assert!(l.layout.is_none()&&r.layout.is_none());
         assert_eq!(on("OfflinePanel"),Some(false));
-        // Rejoin Co-op stays our extra card, hidden until a match can be rejoined.
-        assert_eq!(node.find(SOCIAL_BUTTONS).unwrap().children.iter().find(|n|n.name=="RejoinMatch").map(|n|n.active),Some(false));
+        assert!(!node.find(SOCIAL_BUTTONS).unwrap().children.iter().any(|n|n.name=="RejoinMatch"));
+        let action=node.find(SOCIAL_REJOIN).unwrap();
+        assert!(!action.active && action.button);
+        assert!(action.rt.amax.y==0.0 && action.rt.pivot.y==1.0 && action.rt.pos.y<0.0);
+        assert_eq!(action.children[0].txt.as_ref().unwrap().text,"REJOIN CO-OP");
     }
     #[test]
     fn mailbox_opens_empty() {

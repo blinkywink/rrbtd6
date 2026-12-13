@@ -239,6 +239,8 @@ pub(crate) fn explain_refusal(reason:String)->String{
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
 enum Wire{
+    CheckRejoin{version:u32,token:String,identity:String,slot:u8,key:String},
+    RejoinAvailable(bool),
     /// `build`: the joining player's versions, so a refusal can say what differs (older clients
     /// don't send it; a host ignores fields it doesn't know, so they get the version refusal).
     Hello{version:u32,token:String,identity:String,name:String,#[serde(default)]build:Option<Build>},

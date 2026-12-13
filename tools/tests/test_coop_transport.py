@@ -79,7 +79,7 @@ def main():
                                check=True, timeout=150 if args.host_crash or args.host_outage else 45, creationflags=flags)
                 if args.crash:
                     # A new process, as after restarting the game: back in with the saved ticket.
-                    subprocess.run([exe, "rejoin", str(guest), "--relay-only", *mode],
+                    subprocess.run([exe, "rejoin", str(guest), "--relay-only", "--check-rejoin", *mode],
                                    check=True, timeout=90, creationflags=flags)
             with ThreadPoolExecutor(max_workers=args.players) as pool:
                 joined = pool.map(join, guests)
@@ -87,7 +87,7 @@ def main():
                     # The host's process ends at frame 30; a new one comes back with its ticket.
                     if host.wait(timeout=90) != 0:
                         raise RuntimeError("Host verification failed")
-                    subprocess.run([exe, "rejoin", directory, "--relay-only", *mode],
+                    subprocess.run([exe, "rejoin", directory, "--relay-only", "--check-rejoin", *mode],
                                    check=True, timeout=150, creationflags=flags)
                 list(joined)
             if host.wait(timeout=60 if args.crash or args.host_outage else 15) != 0:

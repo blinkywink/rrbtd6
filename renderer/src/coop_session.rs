@@ -4,6 +4,7 @@ use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Session{
+    offer:RejoinOffer,
     client:Option<Client>,pub room:Option<Room>,pub slot:Option<u8>,pub invite:Option<String>,
     /// The room's short code (rusttd6.com/join/<code>), once listed.
     pub room_code:Option<String>,
@@ -35,7 +36,45 @@ pub(super) struct Session{
 }
 /// The saved way back into the last co-op match (rrbtd6_coop::Ticket), in the data folder.
 const TICKET_FILE:&str="coop-rejoin.json";
+#[derive(Default)]
+struct RejoinOffer{
+    pending:Option<(Ticket,Client,std::sync::mpsc::Receiver<bool>)>,
+    live:Option<(Ticket,std::time::Instant)>,
+    next:Option<std::time::Instant>,
+    social:bool,
+}
+
 impl Session{
+    /// A ticket alone says nothing about the host. Check once on Home, on entering
+    /// Social and periodically while an offer is visible. Leave offline tickets
+    /// intact so a temporary relay outage doesn't cost someone their seat.
+    pub fn can_rejoin(&mut self,root:&Path,social:bool)->bool{
+        use std::time::{Duration,Instant};
+        if self.active(){self.offer=Default::default();return false;}
+        let now=Instant::now();
+        let offer=&mut self.offer;
+        if social&&!offer.social{offer.next=None;}
+        offer.social=social;
+        if offer.pending.as_ref().is_some_and(|(_,client,_)|client.is_closed()){
+            let (ticket,_,result)=offer.pending.take().unwrap();
+            offer.live=(result.try_recv()==Ok(true)&&Self::saved_ticket(root).as_ref()==Some(&ticket)).then_some((ticket,now));
+            offer.next=Some(now+Duration::from_secs(if offer.live.is_some(){10}else{60}));
+        }
+        if offer.live.as_ref().is_some_and(|(_,at)|now.duration_since(*at)>=Duration::from_secs(16)){
+            offer.live=None;
+        }
+        if offer.pending.is_none()&&offer.next.is_none_or(|at|now>=at){
+            offer.next=Some(now+Duration::from_secs(60));
+            let Some(ticket)=Self::saved_ticket(root) else{offer.live=None;return false};
+            if offer.live.as_ref().is_some_and(|(old,_)|old!=&ticket){offer.live=None;}
+            if let Ok((worker,result))=Client::check_rejoin(Self::options(root),ticket.clone()){
+                offer.pending=Some((ticket,worker,result));
+            }
+        }
+        offer.live.is_some()
+    }
+    pub fn clear_offer(&mut self){self.offer=Default::default();}
+
     fn options(root:&Path)->Options{
         let mut options=Options::new(crate::local_profile::get(root).name,"rrbtd6-private-coop-1");
         options.build=Self::build(root);
@@ -82,6 +121,7 @@ impl Session{
     /// Back into the saved match (Rejoin Co-op): it replays from its start, then goes on live.
     pub fn rejoin(&mut self,root:&Path)->bool{
         let Some(ticket)=Self::saved_ticket(root) else{return false};
+        if !self.offer.live.as_ref().is_some_and(|(live,_)|live==&ticket){return false;}
         self.leave();self.root=Some(root.to_owned());self.invite=Some(ticket.invite.clone());
         self.status="Rejoining...".into();self.error=false;
         match Client::rejoin(Self::options(root),ticket){
@@ -133,6 +173,7 @@ impl Session{
         self.running=false;self.leave();
     }
     pub fn leave(&mut self){
+        self.clear_offer();
         // Leaving a running match on purpose ends it for this player (ConfirmQuitCoopMessage: no
         // rejoining it after); a host's match goes on with another player hosting.
         if self.running{if let Some(root)=&self.root{Self::forget_ticket(root);}}

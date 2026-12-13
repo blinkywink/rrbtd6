@@ -28,6 +28,12 @@ impl Client{
     /// Back into a running match after closing the game (a saved Ticket): the match replays
     /// from its start, then goes on live.
     pub fn rejoin(options:Options,ticket:Ticket)->Result<Self,String>{let invite=Invite::parse(&ticket.invite)?;Ok(Self::spawn(options,Role::Rejoin(invite,ticket)))}
+    /// Read-only status check. Wait for is_closed before using the same endpoint to rejoin.
+    pub fn check_rejoin(options:Options,ticket:Ticket)->Result<(Self,Receiver<bool>),String>{
+        let invite=Invite::parse(&ticket.invite)?;
+        let (tx,rx)=mpsc::sync_channel(1);
+        Ok((Self::spawn(options,Role::Check(invite,ticket,tx)),rx))
+    }
     fn spawn(options:Options,role:Role)->Self{
         let (tx,commands)=channel::channel(64);let (events,rx)=mpsc::sync_channel(256);
         let stop=Arc::new(AtomicBool::new(false));let shutdown=stop.clone();let failed=events.clone();
@@ -73,7 +79,7 @@ async fn write(send:&mut SendStream,message:&Wire)->Result<(),String>{
     }).await.map_err(|_|"Connection timed out".to_owned())?
 }
 /// What a client does: host a room, join one (by invite or short code), or rejoin a match.
-enum Role{Host(Settings),Join(Invite),Code(String),Rejoin(Invite,Ticket)}
+enum Role{Host(Settings),Join(Invite),Code(String),Rejoin(Invite,Ticket),Check(Invite,Ticket,SyncSender<bool>)}
 async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,events:&SyncSender<Event>,stop:Arc<AtomicBool>)->Result<(),String>{
     {
         let files:Vec<&std::path::Path>=options.identity_files.iter().map(PathBuf::as_path).collect();
@@ -81,12 +87,34 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
     }
     let mut builder=Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]);
     // Rejoining: the same network identity as before (Ticket::secret).
-    if let Role::Rejoin(_,ticket)=&role&&let Some(bytes)=decode_secret(&ticket.secret){builder=builder.secret_key(iroh::SecretKey::from_bytes(&bytes));}
+    if let Role::Rejoin(_,ticket)|Role::Check(_,ticket,_)=&role&&let Some(bytes)=decode_secret(&ticket.secret){builder=builder.secret_key(iroh::SecretKey::from_bytes(&bytes));}
     if options.force_relay{builder=builder.clear_ip_transports();}
     let endpoint=builder.bind().await.map_err(|_|"Could not open the peer connection".to_owned())?;
     let work=async{
         tokio::time::timeout(Duration::from_secs(25),endpoint.online()).await.map_err(|_|"Relay service could not be reached. Check your internet connection.".to_owned())?;
         let mut next=match role{
+            Role::Check(invite,ticket,tx)=>{
+                let request=Wire::CheckRejoin{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),slot:ticket.slot,key:ticket.key.clone()};
+                let mut checks=tokio::task::JoinSet::new();
+                for host in possible_hosts(&endpoint,&invite,Some(&ticket)){
+                    let (ep,msg)=(endpoint.clone(),request.clone());
+                    checks.spawn(async move{
+                        // A successor may still be waiting for the previous host to time out.
+                        for attempt in 0..2 {
+                            match open(&ep,&host,&msg,5).await {
+                                Ok((_,_,_,reply))=>return matches!(reply,Wire::RejoinAvailable(true)),
+                                Err(_) if attempt==0=>tokio::time::sleep(TAKEOVER_AFTER).await,
+                                Err(_)=>break,
+                            }
+                        }
+                        false
+                    });
+                }
+                while let Some(result)=checks.join_next().await{
+                    if matches!(result,Ok(true)){let _=tx.try_send(true);break;}
+                }
+                return Ok(());
+            }
             Role::Host(settings)=>host(&endpoint,&options,settings,commands,events).await?,
             Role::Join(invite)=>guest(&endpoint,&options,invite,None,commands,events).await?,
             Role::Code(code)=>{let invite=Invite::parse(&codes::lookup(&code).await?)?;guest(&endpoint,&options,invite,None,commands,events).await?},
@@ -114,6 +142,7 @@ enum Next{Done,Host(Box<Hosting>,channel::Receiver<Command>),Guest(Box<GuestRun>
 struct GuestRun{invite:Invite,st:GuestState,conn:Connection,send:SendStream,recv:RecvStream,commands:channel::Receiver<Command>}
 
 enum Inbound{
+    Check{version:u32,token:String,identity:String,slot:u8,key:String,peer:String,reply:oneshot::Sender<bool>},
     Join{hello:Wire,peer:String,tx:channel::Sender<Wire>,reply:oneshot::Sender<Result<(u8,u64,Room,String),String>>},
     Message(u8,u64,Wire),Left(u8,u64),
 }
@@ -186,6 +215,12 @@ async fn host(endpoint:&Endpoint,options:&Options,settings:Settings,commands:cha
         tokio::spawn(async move{let listing=codes::list(&invite).await.ok()?;emit(&events,Event::RoomCode(listing.code.clone()));Some(listing)})
     });
     Ok(Next::Host(Box::new(Hosting{state,token,key,me:0,flow:Default::default(),history:Vec::new(),listing,hold:None,lost:None}),commands))
+}
+
+fn can_resume(flow:&match_flow::Flow,me:u8,slot:u8,key:&str,peer:&str)->bool{
+    flow.running&&slot!=me&&!flow.slots_left(slot)
+        &&flow.start.as_ref().and_then(|s|s.room.players.iter().find(|p|p.slot==slot))
+            .is_some_and(|p|!p.key_hash.is_empty()&&same_token(&p.key_hash,&key_hash(key))&&!p.endpoint.is_empty()&&p.endpoint==peer)
 }
 
 /// The host's loop: the room until the match starts, then the match's frames.
@@ -288,6 +323,12 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 });
             },
             message=inbox.recv()=>match message{
+                Some(Inbound::Check{version,token:provided,identity,slot,key,peer,reply})=>{
+                    // No Welcome, player registration, replay or change to the away timer.
+                    let live=version==VERSION&&same_token(&token,&provided)&&identity==options.identity
+                        &&can_resume(&flow,me,slot,&key,&peer);
+                    let _=reply.send(live);
+                },
                 Some(Inbound::Join{hello,peer,tx,reply})=>{
                     let result=match hello{
                         Wire::Hello{version,token:provided,identity,name,build}=>{
@@ -309,9 +350,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             // Keys are checked against the room's hashes (a new host never knew them).
                             // ...and only from that slot's own endpoint (the connection's id, proven by
                             // TLS): a key another player has seen can't take the slot.
-                            let listed=flow.start.as_ref().and_then(|s|s.room.players.iter().find(|p|p.slot==slot)).is_some_and(|p|!p.key_hash.is_empty()&&same_token(&p.key_hash,&key_hash(&key))&&!p.endpoint.is_empty()&&p.endpoint==peer);
                             if let Some(why)=join_refusal(version,same_token(&token,&provided),identity==options.identity,&options.build,build.as_ref()){break 'rejoin Err(why);}
-                            if !flow.running||slot==me||flow.slots_left(slot)||!listed{break 'rejoin Err(YOU_WERE_REMOVED.into());}
+                            if !can_resume(&flow,me,slot,&key,&peer){break 'rejoin Err(YOU_WERE_REMOVED.into());}
                             // Two hosts that both lost everyone: the lower slot's match goes on.
                             if probing&&lost.is_some()&&slot<me{break 'rejoin Err(YIELD.into());}
                             // Just after a takeover: frames the last host sent that this one lacks come
@@ -588,6 +628,14 @@ async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>,mut handsh
                 return Err(e);
             },
         };
+        if let Wire::CheckRejoin{version,token,identity,slot,key}=hello{
+            let (reply,answer)=oneshot::channel();
+            incoming.send(Inbound::Check{version,token,identity,slot,key,peer:conn.remote_id().to_string(),reply}).await.map_err(error)?;
+            write(&mut send,&Wire::RejoinAvailable(answer.await.map_err(error)?)).await?;
+            send.finish().map_err(error)?;
+            let _=tokio::time::timeout(Duration::from_secs(2),send.stopped()).await;
+            return Ok(());
+        }
         let (tx,mut messages)=channel::channel(32);let (reply,answer)=oneshot::channel();
         incoming.send(Inbound::Join{hello,peer:conn.remote_id().to_string(),tx,reply}).await.map_err(error)?;
         let accepted=answer.await.map_err(error)?;
@@ -702,21 +750,26 @@ async fn open(endpoint:&Endpoint,invite:&Invite,hello:&Wire,timeout:u64)->Result
     Ok((conn,send,recv,welcome))
 }
 
+fn possible_hosts(endpoint:&Endpoint,invite:&Invite,ticket:Option<&Ticket>)->Vec<Invite>{
+    let hosts=ticket.map(|t|t.hosts.clone()).unwrap_or_default();
+    let mut candidates=vec![invite.clone()];
+    for (s,e) in hosts.iter().take(MAX_PLAYERS as usize).enumerate(){
+        if ticket.is_some_and(|t|t.slot as usize==s){continue;}
+        if let Ok(endpoint)=e.parse()&&!candidates.iter().any(|c|c.endpoint==endpoint){candidates.push(Invite{endpoint,token:invite.token.clone()});}
+    }
+    // Never ourselves: a host back after a crash has its old identity (Ticket::secret), and its
+    // ticket's invite is that identity; the room is now with whoever took over.
+    candidates.retain(|c|c.endpoint!=endpoint.id());
+    candidates
+}
+
 async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<Ticket>,commands:channel::Receiver<Command>,events:&SyncSender<Event>)->Result<Next,String>{
     let hello=match &ticket{
         Some(t)=>Wire::Rejoin{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),slot:t.slot,key:t.key.clone(),next_frame:1,acks:Vec::new(),ahead:Vec::new(),host:false,build:Some(options.build.clone())},
         None=>Wire::Hello{version:VERSION,token:invite.token.clone(),identity:options.identity.clone(),name:name(&options.name),build:Some(options.build.clone())},
     };
     // Back after closing the game: the room's host, or (after a host takeover) another player's.
-    let hosts=ticket.as_ref().map(|t|t.hosts.clone()).unwrap_or_default();
-    let mut candidates=vec![invite.clone()];
-    for (s,e) in hosts.iter().enumerate(){
-        if ticket.as_ref().is_some_and(|t|t.slot as usize==s){continue;}
-        if let Ok(endpoint)=e.parse()&&!candidates.iter().any(|c|c.endpoint==endpoint){candidates.push(Invite{endpoint,token:invite.token.clone()});}
-    }
-    // Never ourselves: a host back after a crash has its old identity (Ticket::secret), and its
-    // ticket's invite is that identity; the room is now with whoever took over.
-    candidates.retain(|c|c.endpoint!=endpoint.id());
+    let candidates=possible_hosts(endpoint,&invite,ticket.as_ref());
     let mut opened=Err(UNREACHABLE.to_owned());
     // Only a hosting player accepts connections, and after the host is gone the takeover takes a
     // while: a rejoin with several possible hosts goes round them until one answers (a minute).
@@ -731,6 +784,7 @@ async fn guest(endpoint:&Endpoint,options:&Options,invite:Invite,ticket:Option<T
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let (invite,(conn,send,mut recv,welcome))=opened?;
+    let hosts=ticket.as_ref().map(|t|t.hosts.clone()).unwrap_or_default();
     let host=hosts.iter().position(|e|*e==invite.endpoint.to_string()).unwrap_or(0) as u8;
     let st=match welcome{
         Wire::Welcome{version,slot,room,key} if version==VERSION&&(slot>0||ticket.is_some())&&slot<MAX_PLAYERS as u8&&slot!=host&&room.valid()&&room.players.iter().any(|p|p.slot==slot)&&ticket.as_ref().is_none_or(|t|t.slot==slot)=>{
