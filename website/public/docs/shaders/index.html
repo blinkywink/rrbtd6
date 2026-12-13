@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f80f5">
+<title>Shaders | RustTD6 Mod Docs</title>
+<meta name="description" content="Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.">
+<link rel="canonical" href="https://rusttd6.com/docs/shaders/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RustTD6">
+<meta property="og:title" content="Shaders | RustTD6 Mod Docs">
+<meta property="og:description" content="Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.">
+<meta property="og:url" content="https://rusttd6.com/docs/shaders/">
+<meta property="og:image" content="https://rusttd6.com/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="RustTD6: Built to Go Further.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/logo.png" type="image/png">
+<link rel="apple-touch-icon" href="/logo.png">
+<link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/docs/docs.css">
+<script>/* Apply the chosen language and API before the first paint (see docs-opts.js). */
+(function(){var d=document.documentElement,q=new URLSearchParams(location.search),v={lang:"rhai",api:"2"},k=["lang","api"];
+for(var i=0;i<2;i++){var n=k[i],s=null;try{s=localStorage.getItem("rusttd6-docs-"+n)}catch(e){}
+var u=q.get(n);if(u)s=u;if(n=="lang"?(s=="rhai"||s=="wasm"):(s=="1"||s=="2"))v[n]=s}
+if(v.lang=="wasm")v.api="2";/* Rust + Wasm needs API 2 */
+d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</script>
+</head>
+<body>
+<header class="bar"><div class="bar-inner">
+  <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+  <nav class="bar-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="/docs/" aria-current="true">Mod API</a>
+    <a class="icon-link" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a>
+    <a class="icon-link" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="icon-link" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a>
+  </nav>
+  <details class="menu">
+    <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
+    <nav class="menu-panel" aria-label="Documentation"><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/" aria-current="page">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul><p class="side-group">Site</p><ul><li><a href="/">Home</a></li></ul><div class="menu-icons"><a class="menu-icon" href="https://youtube.com/@rusttd6" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a><a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a><a class="menu-icon" href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener" aria-label="Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a></div></nav>
+  </details>
+</div></header>
+<div class="layout">
+  <nav class="side" aria-label="Documentation"><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/" aria-current="page">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+  <main class="content" data-page-api="2">
+    <form class="doc-opts doc-opts-top" aria-label="Show the docs for" onsubmit="return false">
+<label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
+<label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
+</form>
+    <p class="crumb">Scripting</p>
+    <h1>Shaders</h1>
+    <p class="summary">Change how the game world is drawn with a small GLSL function. Never the UI, never the game itself.</p>
+    
+<p>A shader mod gives the game a GLSL function. The game keeps its own shader programs and calls your function
+where they produce a pixel's colour: <code>stock</code> is what the game would draw, and you return what to draw instead.
+Shaders are presentation only. They never change the game, its co-op checksum, saves or replays, and they need no script.</p>
+
+<h2 id="manifest">The manifest</h2>
+<pre class="code" data-lang="python"><code>mod = Mod(&quot;sprite-tint&quot;, &quot;Sprite Tint&quot;, api_version=2)
+mod.shader_hook(&quot;sprites&quot;, &quot;shaders/tint.glsl&quot;,
+                about=&quot;Tints the game&#x27;s sprites warm and darkens them towards the edges of the map.&quot;)</code></pre>
+<pre class="code" data-lang="json"><code>&quot;shaders&quot;: {
+  &quot;about&quot;: &quot;Tints the game&#x27;s sprites warm and darkens them towards the edges of the map.&quot;,
+  &quot;targets&quot;: { &quot;sprites&quot;: { &quot;fragment&quot;: &quot;shaders/tint.glsl&quot; } }
+}</code></pre>
+<pre class="code" data-lang="glsl"><code>// assets/shaders/tint.glsl
+vec4 rtd6_fragment(vec4 stock) {
+    vec3 warm = stock.rgb * vec3(1.10, 0.96, 0.82);
+    float edge = length(rtd6_world.xz / vec2(150.0, 115.0));
+    float shade = 1.0 - 0.4 * smoothstep(0.45, 1.1, edge);
+    return vec4(warm * shade, stock.a);
+}</code></pre>
+<div class="table"><table><thead><tr><th>Setting</th><th>Rules</th></tr></thead><tbody><tr><td><code>targets</code></td><td><code>sprites</code>, <code>particles</code>, <code>map</code>, <code>models</code> or <code>post</code>, each <code>{"fragment": file}</code>. Mods supply fragment hooks only: a <code>"vertex"</code> entry is refused and the mod doesn't load</td></tr><tr><td>files</td><td><code>&lt;folder&gt;/&lt;file&gt;.glsl</code> under <code>assets/</code>, UTF-8. At most 16 KiB per hook, 64 KiB in all. They count in the mod's 10 MiB and travel to co-op players with the rest of <code>assets/</code></td></tr><tr><td><code>about</code></td><td>One line, at most 200 characters: what the shaders do</td></tr></tbody></table></div>
+<p>A bad <code>shaders</code> entry, a missing file or one over its size stops the mod loading. The mod's folder is named after its ID.</p>
+
+<h2 id="targets">Targets</h2>
+<p>A target is a <em>role</em> in the game's 3D world pass: every draw path of it (streamed and cached map, CPU-posed and instanced
+models, every particle blend) gets your hook, so one object never looks different by path. Your function only changes the colour
+of pixels the game already draws with that role; it can't move or add geometry, and it can't change the blending or depth
+of the draw (the table below). One mod per target: the first enabled mod in load order keeps it.</p>
+<div class="table"><table><thead><tr><th>Target</th><th>Draws</th><th>Blending</th><th>Depth</th><th>Defines</th></tr></thead><tbody><tr><td><a href='#t-sprites'><code>sprites</code></a></td><td>Bloons, projectile sprites, pops, beams, the map's transparent parts</td><td>Alpha (smooth transparency), or additive with <code>RTD6_ADDITIVE</code> 1</td><td>Tested, not written</td><td><code>RTD6_ADDITIVE</code></td></tr><tr><td><a href='#t-particles'><code>particles</code></a></td><td>Particle effects: particles, trails, their sprites and mesh parts</td><td>Alpha, additive or premultiplied (<code>RTD6_BLEND</code>)</td><td>Tested; written only by mesh parts</td><td><code>RTD6_BLEND</code>, <code>RTD6_PARTICLE_ADD</code>, <code>RTD6_PARTICLE_MESH</code></td></tr><tr><td><a href='#t-map'><code>map</code></a></td><td>The map's solid parts and props</td><td>None: opaque, alpha is ignored (cut-outs with <code>discard</code>)</td><td>Tested and written</td><td>none</td></tr><tr><td><a href='#t-models'><code>models</code></a></td><td>Towers, heroes, MOAB-class bloons</td><td>None: opaque, alpha is ignored</td><td>Tested and written</td><td>none</td></tr><tr><td><a href='#t-post'><code>post</code></a></td><td>The finished world view, once per frame</td><td>None: opaque, alpha is ignored</td><td>None (a flat copy to the screen)</td><td>none</td></tr></tbody></table></div>
+<div class="callout warn"><strong>Limit</strong><p>Never changed by any target: the HUD, all text, every menu and the Mods screen, the mod overlay (icons, bars, floating text), the 3D worlds behind the menus (they always draw stock), model outlines, the map's backdrop gradient, everything the game draws with its own translated effect shaders (water, waterfalls, god rays and some effect parts), and projectile models drawn as 3D meshes.</p></div>
+
+<h3 id="inputs">Inputs</h3>
+<p>Every hook is <code>vec4 rtd6_fragment(vec4 stock)</code>: <code>stock</code> is the colour the game would draw at that pixel,
+and you return what to draw instead. A hook may also use:</p>
+<div class="table"><table><thead><tr><th>Input</th><th>What it is</th><th>sprites</th><th>particles</th><th>map</th><th>models</th><th>post</th></tr></thead><tbody><tr><td><code>Texture</code></td><td>The draw's texture (sampler2D), for your own <code>texture2D</code> lookups. In <code>post</code> it is the world view</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td></tr><tr><td><code>rtd6_uv</code></td><td>The pixel's texture coordinate (vec2). In <code>post</code>: its place in the world view, 0–1</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td></tr><tr><td><code>rtd6_color</code></td><td>The vertex colour (vec4), already part of <code>stock</code>. For sprites: tint, fade and a mod's tint</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>no</td></tr><tr><td><code>rtd6_world</code></td><td>The pixel's place on the map (vec3: x, height, z; the map is about 300 × 235 around 0, 0)</td><td>yes</td><td>yes</td><td>yes</td><td>no</td><td>no</td></tr><tr><td><code>rtd6_slot</code></td><td>The data-texture slot this bloon's look gave it, from the mod that owns the <code>sprites</code> hook (float, -1 none)</td><td>yes</td><td>no</td><td>no</td><td>no</td><td>no</td></tr><tr><td><code>rtd6_kind</code></td><td>1 for a bloon whose look set a slot, else 0 (float)</td><td>yes</td><td>no</td><td>no</td><td>no</td><td>no</td></tr><tr><td><code>rtd6_tint</code></td><td>The effect material's tint colour (vec4, the <code>Tint</code> uniform)</td><td>no</td><td>yes</td><td>no</td><td>no</td><td>no</td></tr><tr><td><code>rtd6_normal</code></td><td>The model vertex's normal (vec3), as the mesh carries it</td><td>no</td><td>no</td><td>no</td><td>yes</td><td>no</td></tr><tr><td><code>rtd6_texel</code></td><td>1 / the world view's size in pixels (vec2), for neighbouring lookups</td><td>no</td><td>no</td><td>no</td><td>no</td><td>yes</td></tr></tbody></table></div>
+<p>In every target: the clock (<code>rtd6_clock</code>, <code>rtd6_tick()</code>, <code>rtd6_phase(period)</code>, <code>rtd6_real</code>,
+<a href="#clock">below</a>), <code>rtd6_screen</code> (pixels), <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>,
+the unpack helpers <code>rtd6_byte</code>, <code>rtd6_u16</code>, <code>rtd6_unorm16</code>, <code>rtd6_s8</code>, <code>rtd6_hsv</code>, and your mod's
+own <a href="#data">uniforms and data textures</a> by the names the manifest declares (<code>Glow</code>, <code>glow_at(ij)</code>,
+<code>glow_slot(i)</code>, <code>glow_uv(uv)</code>; the engine's storage behind them can't be named). <code>RTD6_API</code> is 1: test it with
+<code>#if RTD6_API &gt;= 2</code> when later inputs arrive. Any <code>rtd6_</code> name a target doesn't have is refused with the reason.</p>
+
+<h3 id="t-sprites"><code>sprites</code>: bloons, projectiles, pops, beams</h3>
+<ul>
+  <li><strong>Draws:</strong> bloon sprites and their overlays (glue, ice, bleed, Trophy Store decals); projectiles drawn as sprites,
+  including orbiting glaives; pop sprites; beams and glows (additive); the mortar target marker; the map's parts that have a
+  transparent standard material (alpha or additive).</li>
+  <li><strong>Doesn't draw:</strong> towers, heroes and MOAB-class 3D models (<code>models</code>), particle effects (<code>particles</code>),
+  the map's solid parts (<code>map</code>), and water, waterfalls and other parts drawn with the game's own translated shaders.</li>
+  <li><strong>Blending:</strong> alpha blended, so the alpha you return gives smooth transparency (0 hides the pixel). With
+  <code>RTD6_ADDITIVE</code> 1 (glows, beams, additive map parts) your colour is added to what's behind, scaled by its alpha.</li>
+  <li><strong>Depth:</strong> tested against what's already drawn (the map hides sprites under tunnels), never written.</li>
+  <li><strong>Slots:</strong> <code>rtd6_slot</code> / <code>rtd6_kind</code> are set only on bloons (drawn as billboards) whose look from
+  your own mod's script gave a <code>slot</code> (<a href="#data">below</a>); everything else reads -1 / 0.</li>
+</ul>
+<pre class="code" data-lang="glsl"><code>// sprites: bloons your script gave a slot (rtd6_kind 1) at half opacity; glows and beams untouched.
+vec4 rtd6_fragment(vec4 stock) {
+#if RTD6_ADDITIVE == 1
+    return stock;
+#else
+    if (rtd6_kind &gt; 0.5) return vec4(stock.rgb, stock.a * 0.5);
+    return stock;
+#endif
+}</code></pre>
+
+<h3 id="t-particles"><code>particles</code>: particle effects</h3>
+<ul>
+  <li><strong>Draws:</strong> every effect the particle player draws with its particle material: particles (billboard, stretched,
+  horizontal, mesh), trails, and the effect's own sprites and mesh parts, for example the map's falling leaves.</li>
+  <li><strong>Doesn't draw:</strong> effect parts drawn with the game's translated shaders, and sprites drawn outside particle effects
+  (<code>sprites</code>).</li>
+  <li><strong>Blending</strong> follows the effect's material: <code>RTD6_BLEND</code> 0 alpha, 1 additive (your colour is added, scaled by its
+  alpha), 2 premultiplied (colour already multiplied by alpha: scale rgb and alpha together to fade).
+  <code>RTD6_PARTICLE_ADD</code> 1: the material adds the particle colour to its texture × tint (Unity's additive colour mode).
+  <code>RTD6_PARTICLE_MESH</code> 1: an effect's mesh part (always alpha blended).</li>
+  <li><strong>Depth:</strong> tested; mesh parts also write it, nothing else does.</li>
+</ul>
+<pre class="code" data-lang="glsl"><code>// particles: effects turn icy blue; additive ones (RTD6_BLEND 1) stay as they are.
+vec4 rtd6_fragment(vec4 stock) {
+#if RTD6_BLEND == 1
+    return stock;
+#else
+    float l = dot(stock.rgb, vec3(0.299, 0.587, 0.114));
+    return vec4(mix(stock.rgb, l * vec3(0.55, 0.75, 1.0), 0.8), stock.a);
+#endif
+}</code></pre>
+
+<h3 id="t-map"><code>map</code>: the map's solid parts</h3>
+<ul>
+  <li><strong>Draws:</strong> the ground, scenery and props drawn with the standard opaque material, whether streamed or from the
+  cached map (while a <code>map</code> hook is on the cached map streams, which costs a little).</li>
+  <li><strong>Doesn't draw:</strong> transparent map parts (<code>sprites</code>), water, waterfalls, god rays and other parts drawn with
+  the game's translated shaders, and the backdrop gradient.</li>
+  <li><strong>Blending:</strong> none. The draw is opaque, so the alpha you return is ignored: you can't make the map see-through,
+  only cut holes with <code>discard</code> (the pixel then shows whatever is behind it).</li>
+  <li><strong>Depth:</strong> tested and written: sprites behind the map stay hidden.</li>
+</ul>
+<pre class="code" data-lang="glsl"><code>// map: opaque, so alpha is ignored; discard cuts holes. Stripes across the map&#x27;s solid parts.
+vec4 rtd6_fragment(vec4 stock) {
+    if (fract(rtd6_world.x / 12.0) &lt; 0.2) discard;
+    return stock;
+}</code></pre>
+
+<h3 id="t-models"><code>models</code>: towers, heroes, MOAB-class bloons</h3>
+<ul>
+  <li><strong>Draws:</strong> the 3D models of towers, heroes and MOAB-class bloons, on both draw paths (while a <code>models</code> hook
+  is on, instanced models are posed on the CPU, which costs a little).</li>
+  <li><strong>Doesn't draw:</strong> outlines, model parts drawn with the game's translated shaders, and projectile models.</li>
+  <li><strong>Blending:</strong> none; <code>stock</code>'s alpha is 1 and the alpha you return is ignored (<code>discard</code> cuts holes).</li>
+  <li><strong>Depth:</strong> tested and written, with each part's face culling unchanged.</li>
+</ul>
+<pre class="code" data-lang="glsl"><code>// models: towers, heroes and MOAB-class bloons in greyscale (alpha is always 1).
+vec4 rtd6_fragment(vec4 stock) {
+    float l = dot(stock.rgb, vec3(0.299, 0.587, 0.114));
+    return vec4(vec3(l), 1.0);
+}</code></pre>
+
+<h3 id="t-post"><code>post</code>: the finished world view</h3>
+<ul>
+  <li><strong>Draws:</strong> one copy of the whole finished 3D world view (everything above, after it's drawn) to its place on the
+  screen, once per frame. <code>Texture</code> is that view; read neighbouring pixels with <code>rtd6_uv ± rtd6_texel</code>.</li>
+  <li><strong>Doesn't draw:</strong> anything drawn after the world: the mod overlay, the HUD, text and menus are never post-processed.</li>
+  <li><strong>Blending:</strong> none: the copy replaces what's on screen, and the alpha you return is ignored.</li>
+  <li><strong>Depth:</strong> none. While a <code>post</code> hook is on, the world is drawn offscreen first, without MSAA.</li>
+</ul>
+<pre class="code" data-lang="glsl"><code>// post: the finished world view (never the HUD), darker towards its edges.
+vec4 rtd6_fragment(vec4 stock) {
+    vec2 d = rtd6_uv - vec2(0.5);
+    float v = 1.0 - 0.6 * smoothstep(0.35, 0.75, length(d * vec2(1.0, 0.8)));
+    return vec4(stock.rgb * v, 1.0);
+}</code></pre>
+
+<h2 id="rules">GLSL rules</h2>
+<p>Write GLSL ES 1.00 functions, the dialect every platform the game runs on compiles. The game adds
+<code>#version</code> and precision itself, and checks every file when a match loads. It refuses:</p>
+<ul>
+  <li><code>#version</code>, <code>#extension</code>, <code>#include</code>, <code>#pragma</code>, <code>#line</code>
+  (<code>#define</code>, <code>#if</code>, <code>#ifdef</code>, <code>#else</code>, <code>#endif</code> work; macros are expanded before the check)</li>
+  <li><code>uniform</code>, <code>attribute</code> and <code>varying</code> declarations; <code>while</code> and <code>do</code> loops</li>
+  <li><code>texture2DLod</code>, <code>texture2DProj</code>, <code>dFdx</code>, <code>dFdy</code>, <code>fwidth</code></li>
+  <li><code>gl_</code> names other than <code>gl_FragCoord</code>, <code>gl_FrontFacing</code>, <code>gl_PointCoord</code>; names starting with <code>_</code></li>
+  <li><code>rtd6_</code> names you declare (other than <code>rtd6_fragment</code>) or that your target doesn't have</li>
+  <li><code>for</code> loops other than <code>for (int i = A; i &lt; B; i++)</code> with constant bounds: at most 64 iterations,
+  256 for loops inside loops, the index not changed inside</li>
+  <li>more than 64 texture lookups (a loop body counts once per iteration)</li>
+</ul>
+
+<h2 id="switches">On with the mod; the player can turn them off</h2>
+<p>A mod's shaders draw while the mod is on. Its list entry carries a <em>Shaders</em> tag (<em>Shaders off</em> when they are off), and its
+page in the Mods screen has a <strong>Use its shaders</strong> switch: the player's own choice, kept for the mod across new versions.
+That switch is the only control. In co-op each player decides for themselves;
+one who turned them off sees the game's own shaders.</p>
+
+<h2 id="errors">When a shader fails</h2>
+<p>If the check or the graphics driver's compiler refuses a hook, that target draws the game's own shader and the match
+carries on. The reason is in the log, in a message at the top of the screen when the match starts, as a red line on the mod's
+list entry, and on its page under <strong>Shader problem</strong> (the source rules are checked there before any match too):</p>
+<pre class="code" data-lang=""><code>sprites shader not used: shaders/tint.glsl:12: while loops are not allowed
+sprites shader not used: graphics driver: ERROR: 0:2: Use of undeclared identifier &#x27;glow&#x27;</code></pre>
+<p>Driver messages count lines in your file. If two enabled mods change the same target, the first in load order keeps it
+and the other gets a message. Other co-op players may see something different (their GPU, or a shader failing there).</p>
+
+<h2 id="data">Script data: data textures, uniforms and slots</h2>
+<p>Scripts pass numbers to the shaders through small textures and uniforms the manifest declares:</p>
+<pre class="code" data-lang="json"><code>&quot;shaders&quot;: {
+  &quot;targets&quot;: { &quot;sprites&quot;: { &quot;fragment&quot;: &quot;shaders/glow.glsl&quot; } },
+  &quot;data&quot;: [{ &quot;name&quot;: &quot;glow&quot;, &quot;size&quot;: [256, 1] }],
+  &quot;uniforms&quot;: [&quot;Glow&quot;]
+}</code></pre>
+<div class="table"><table><thead><tr><th>Declared</th><th>Rules</th><th>In the hooks</th></tr></thead><tbody><tr><td><code>data</code></td><td>At most 4, RGBA8, each side 1–1024, 4096 texels (16 KiB) in all; <code>filter</code> <code>nearest</code> or <code>linear</code></td><td><code>glow_at(vec2 ij)</code>, <code>glow_slot(float i)</code> (row-major), <code>glow_uv(vec2 uv)</code></td></tr><tr><td><code>uniforms</code></td><td>At most 8 vec4s, zero at start</td><td>By name: <code>Glow.rgb</code></td></tr></tbody></table></div>
+<p>Unpack helpers: <code>rtd6_byte</code>, <code>rtd6_u16(vec2)</code>, <code>rtd6_unorm16(vec2)</code>, <code>rtd6_s8</code>, <code>rtd6_hsv(vec3)</code>.</p>
+<p><strong>Only the script's <a href="/docs/presentation/">presentation module</a> writes them</strong> (API 2; Wasm or Rhai source). Neither the sim module
+nor a Rhai sim script has shader calls: a texture written from a sim hook would arrive a lockstep batch late in co-op. In the presentation module:</p>
+<div class="table"><table><thead><tr><th>Rust (<code>shader::</code>)</th><th>Rhai presentation module</th><th>Does</th></tr></thead><tbody><tr><td><code>Data::texel(i, [r, g, b, a])</code></td><td><code>shader_texel(name, i, r, g, b, a)</code></td><td>Writes one texel to the staging copy</td></tr><tr><td><code>Data::bytes_mut()</code></td><td><code>shader_texels(name, first, blob)</code> (RGBA bytes from texel <code>first</code>)</td><td>Writes bytes (all marked)</td></tr><tr><td><code>Data::flush("glow")</code></td><td>(each Rhai write marks its own texels)</td><td>Writes what changed and marks it for upload on the next rendered frame</td></tr><tr><td><code>uniform("Glow", [x, y, z, w])</code></td><td><code>shader_uniform(name, x, y, z, w)</code></td><td>Sets a uniform</td></tr></tbody></table></div>
+<ul>
+  <li>A write only stages bytes and marks the texels; marks merge into one range uploaded once per frame.
+  In Rust, <code>Data::flush</code> and <code>shader::uniform</code> return 0 (done) or 2 (refused: not a data texture or uniform of this mod); <code>Data::texel</code> and
+  <code>bytes_mut</code> return nothing, and an unknown name, out-of-range or non-finite entry, or more than 64 KiB written in one frame is skipped silently.
+  The Rhai calls return 0 or 2 for the same reasons.</li>
+  <li>Presentation only: the data never reaches the game, its co-op checksum or saves, and starts zeroed on every match load.</li>
+  <li><strong>Slots</strong> (<code>sprites</code>): <code>show(r, #{slot: i, seconds: 0.2})</code> / <code>Look::new().slot(i)</code> puts a bloon's
+  texel index on its vertices; the hook reads <code>rtd6_slot</code> (-1 none) and <code>rtd6_kind</code> (1 bloon).
+  Use the presentation module's <code>frame::show</code> (as the Status Glow example does): a sim <code>show</code> lands in a lockstep batch
+  after the texels the presentation module has written, so the slot can point at stale data for a moment. Floating text (<code>float_text</code>) is at most 48 characters, from either.</li>
+</ul>
+
+<h2 id="clock">The shader clock</h2>
+<div class="table"><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td><code>rtd6_clock</code></td><td>x: tick mod 1800, y: tick div 1800, z: the fraction of the next tick, w: game speed (0 paused)</td></tr><tr><td><code>rtd6_tick()</code>, <code>rtd6_phase(period)</code></td><td>The tick; 0–1 through a period of ticks, without losing precision</td></tr><tr><td><code>rtd6_real</code></td><td>Seconds since the match loaded, mod 1800 (runs while paused)</td></tr><tr><td><code>rtd6_screen</code></td><td>Width, height, 1 / width, 1 / height in pixels</td></tr></tbody></table></div>
+<p>Animations on the tick stop while paused and speed up on fast forward. Nothing reads the clock back.</p>
+
+<h2 id="glow">Example: status glow</h2>
+<p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/status-glow">Status Glow</a>: tower hits poison bloons, and poisoned bloons glow,
+pulsing faster with more stacks. The sim module only poisons; the presentation module (the only place shader
+data is written) reads the poisoned bloons every frame and fills the data texture, the uniform and the looks' slots.</p>
+<pre class="code" data-lang="glsl"><code>// glow texel: r = stacks / 8, g = seconds left / 5, b = pulse phase offset, a = 255 when used.
+vec4 rtd6_fragment(vec4 stock) {
+    if (rtd6_kind != 1.0 || rtd6_slot &lt; 0.0) return stock;   // bloons with a slot only
+    vec4 g = glow_slot(rtd6_slot);
+    if (g.a == 0.0) return stock;
+    float period = 60.0 - 45.0 * g.r;                         // ticks per pulse: faster with stacks
+    float pulse = 0.5 + 0.5 * sin(6.2832 * (rtd6_phase(period) + g.b));
+    float edge = 0.0;                                         // rim from the sprite&#x27;s own alpha
+    for (int k = 0; k &lt; 4; k++) {
+        float a = float(k) * 1.5708;
+        edge += 1.0 - texture2D(Texture, rtd6_uv + vec2(cos(a), sin(a)) * 0.004).a;
+    }
+    vec3 col = Glow.rgb * (0.4 + 0.6 * pulse) * (0.5 + 0.5 * g.g);
+    return vec4(stock.rgb + col * (0.35 + edge * 0.25) * stock.a, stock.a);
+}</code></pre>
+<div data-doc-lang="wasm">
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>//! Status Glow, the sim module (lockstep, the same for every player): a tower&#x27;s attack that lands
+//! poisons the bloon. That is all the game state there is; the glow is the presentation module&#x27;s.
+#![no_std]
+use rtd6_mod::{entity, events, status};
+
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_hit() {
+    // (Not the poison&#x27;s own ticks, nor other mods&#x27; damage.)
+    if events::cause() != events::ATTACK { return; }
+    status::apply(entity::event_ref(), &quot;poison&quot;, 1, 0.0, events::tower());
+}</code></pre>
+<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>//! Status Glow, the presentation module (this machine, every rendered frame). It reads the game
+//! itself: every poisoned bloon gets a texel of the `glow` data texture (stacks, time left, a pulse
+//! phase) and the same index as its look&#x27;s `slot`, which the `sprites` shader
+//! (assets/shaders/glow.glsl) reads. Shader data is written only here; the sim module neither knows
+//! nor hashes any of it.
+#![no_std]
+use rtd6_mod::{entity::{Query, Ref}, present::frame, shader, visual::Look};
+
+/// The data texture&#x27;s texels (mod.py: `shader_data(&quot;glow&quot;, 256, 1)`); a bloon per texel.
+const TEXELS: usize = 256;
+/// A poisoned bloon&#x27;s status ends after this long (mod.py: duration 5.0).
+const POISON_SECONDS: f64 = 5.0;
+static mut GLOW: shader::Data&lt;{ TEXELS * 4 }&gt; = shader::Data::new();
+static mut LAST: usize = 0;
+
+#[unsafe(no_mangle)]
+pub extern &quot;C&quot; fn on_frame(_dt: f64) {
+    let glow = unsafe { &amp;mut *core::ptr::addr_of_mut!(GLOW) };
+    let last = unsafe { &amp;mut *core::ptr::addr_of_mut!(LAST) };
+    let mut refs: [Ref; TEXELS] = [0; TEXELS];
+    let n = frame::query(&amp;Query::bloons().status(&quot;poison&quot;).limit(TEXELS as u32), &amp;mut refs).unwrap_or(0).min(TEXELS);
+    let mut used = 0;
+    for &amp;r in &amp;refs[..n] {
+        let Some(stacks) = frame::status_stacks(r, &quot;poison&quot;) else { continue };
+        let left = frame::status_time_left(r, &quot;poison&quot;).unwrap_or(0.0);
+        let stacks = (stacks * 32).min(255) as u8;
+        let left = (left / POISON_SECONDS * 255.0).clamp(0.0, 255.0) as u8;
+        glow.texel(used, [stacks, left, (r % 251) as u8, 255]);
+        // (A look lasts a moment: 0.2 s keeps it on through a slow frame; the next frame renews it.)
+        frame::show(r, Look::new().slot(used as u16).seconds(0.2));
+        used += 1;
+    }
+    // Texels the last frame used and this one does not are cleared.
+    for k in used..(*last).max(used) { glow.texel(k, [0, 0, 0, 0]); }
+    *last = used;
+    glow.flush(&quot;glow&quot;);
+    shader::uniform(&quot;Glow&quot;, [0.3, 1.0, 0.35, 1.0]);
+}</code></pre>
+</div>
+<p data-doc-lang="rhai">This example is written in Rust (see the Rust + Wasm variant of these docs). The same pairing works with a Rhai sim script: it poisons,
+and a Rhai presentation module fills the data with <code>shader_texel</code> and <code>shader_uniform</code>.</p>
+
+<h2 id="slow">Too slow: the stall dialog</h2>
+<p>If 15 frames in a row take over 200 ms, mostly waiting for the graphics card, while a mod shader draws, that mod's
+<strong>Use its shaders</strong> switch is turned off at once (the match goes on with the other mods' shaders, no restart) and a dialog
+names it: <strong>Disable all mod shaders</strong> (every mod's switch off) or <strong>Keep playing</strong>. If the game stops responding
+altogether, the next launch turns every mod's shaders off and says which mod was drawing; the player turns them back on one mod at a
+time on its page.</p>
+
+<h2 id="example">Example</h2>
+<p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/sprite-tint">Sprite Tint</a> is the mod above: bloons, projectiles and effects
+look warmer and darker towards the map's edges.</p>
+<p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/world-look">World Look</a> uses the other targets: an evening grade on the map and models,
+warmer effects, and a vignette on the world view.</p>
+
+
+    <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/presentation/"><span>Previous</span>Presentation layer</a><a class="next" href="/docs/coop/"><span>Next</span>Co-op</a></nav>
+  </main>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#manifest">The manifest</a></li><li><a href="#targets">Targets</a></li><li><a href="#rules">GLSL rules</a></li><li><a href="#switches">On with the mod; the player can turn them off</a></li><li><a href="#errors">When a shader fails</a></li><li><a href="#data">Script data: data textures, uniforms and slots</a></li><li><a href="#clock">The shader clock</a></li><li><a href="#glow">Example: status glow</a></li><li><a href="#slow">Too slow: the stall dialog</a></li><li><a href="#example">Example</a></li></ul></aside>
+</div>
+<footer class="site-foot">
+  <div class="site-foot-inner">
+    <div>
+      <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
+      <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
+    </div>
+    <nav aria-label="Links"><a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a><a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a><a href="/">Home</a></nav>
+  </div>
+  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
+</footer>
+<script src="/docs/nav.js" defer></script>
+<script src="/docs/docs-opts.js" defer></script>
+</body>
+</html>
