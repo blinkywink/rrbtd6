@@ -44,11 +44,18 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
   </details>
 </div></header>
 <div class="layout">
-  <nav class="side" aria-label="Documentation"><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+  <nav class="side" aria-label="Documentation"><div class="side-top"><form class="doc-search" role="search" onsubmit="return false">
+<input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+<ul class="doc-search-results" hidden></ul>
+</form><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
 <label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
 <label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
-</form><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/" aria-current="page">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+</form></div><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/" aria-current="page">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
   <main class="content" data-page-api="2">
+    <form class="doc-search doc-search-top" role="search" onsubmit="return false">
+<input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+<ul class="doc-search-results" hidden></ul>
+</form>
     <form class="doc-opts doc-opts-top" aria-label="Show the docs for" onsubmit="return false">
 <label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
 <label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
@@ -68,10 +75,10 @@ hands it data with <code>publish(blob)</code> and <code>to_present(blob)</code>,
 <code>on_message(ctx)</code> as <code>ctx.event.data</code>.</p>
 
 <h2 id="module">The module</h2>
-<pre class="code" data-lang="python"><code>mod = Mod(&quot;walk&quot;, &quot;Walk&quot;, description=&quot;A presentation module predicts the walk.&quot;, api_version=2)
-mod.wasm_script(&quot;walk&quot;,
-    file=&quot;target/wasm32-unknown-unknown/release/walk_sim.wasm&quot;,
-    present=&quot;target/wasm32-unknown-unknown/release/walk_present.wasm&quot;)</code></pre>
+<div class="code-wrap"><pre class="code" data-lang="python"><code>mod = Mod(<span class="tok-s">&quot;walk&quot;</span>, <span class="tok-s">&quot;Walk&quot;</span>, description=<span class="tok-s">&quot;A presentation module predicts the walk.&quot;</span>, api_version=<span class="tok-n">2</span>)
+mod.wasm_script(<span class="tok-s">&quot;walk&quot;</span>,
+    file=<span class="tok-s">&quot;target/wasm32-unknown-unknown/release/walk_sim.wasm&quot;</span>,
+    present=<span class="tok-s">&quot;target/wasm32-unknown-unknown/release/walk_present.wasm&quot;</span>)</code></pre></div>
 <ul>
   <li>One hook, <code>on_frame(dt: f64)</code>. No <code>init</code>: set up on the first frame.</li>
   <li>It may import <strong>only</strong> the reads below (the Wasm import module <code>rtd6_present</code>), and the sim module may
@@ -79,43 +86,43 @@ mod.wasm_script(&quot;walk&quot;,
   <li>1 MiB file, 8 MiB memory, 200,000 fuel a frame (1,000,000 to load it: data segments and a start function). A trap or an exhausted budget stops only that module (<a href="/docs/troubleshooting/#presentation">Troubleshooting</a>). Every number is under <a href="#limits">Limits</a>.</li>
   <li>Share the code both modules must agree on (movement, say) in a plain crate both depend on.</li>
 </ul>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{present::frame, shader};
+<div class="code-wrap" data-doc-lang="wasm"><pre class="code" data-lang="rust" data-doc-lang="wasm"><code><span class="tok-k">use</span> rtd6_mod::{present::frame, shader};
 
-static mut GLOW: shader::Data&lt;1024&gt; = shader::Data::new();
+<span class="tok-k">static</span> <span class="tok-k">mut</span> GLOW: shader::Data&lt;<span class="tok-n">1024</span>&gt; = shader::Data::new();
 
-// The presentation module: runs on this machine every rendered frame, outside the lockstep.
-#[unsafe(no_mangle)]
-pub extern &quot;C&quot; fn on_frame(dt: f64) {
-    // What the sim module published (the last buffer, read in place) and what it queued for us.
-    let _published = frame::published_bytes();
-    for note in frame::messages() {
-        let _first = note.first();                 // each message, in place: no copy, no call
+<span class="tok-c">// The presentation module: runs on this machine every rendered frame, outside the lockstep.</span>
+#[<span class="tok-k">unsafe</span>(no_mangle)]
+<span class="tok-k">pub</span> <span class="tok-k">extern</span> <span class="tok-s">&quot;C&quot;</span> <span class="tok-k">fn</span> on_frame(dt: f64) {
+    <span class="tok-c">// What the sim module published (the last buffer, read in place) and what it queued for us.</span>
+    <span class="tok-k">let</span> _published = frame::published_bytes();
+    <span class="tok-k">for</span> note <span class="tok-k">in</span> frame::messages() {
+        <span class="tok-k">let</span> _first = note.first();                 <span class="tok-c">// each message, in place: no copy, no call</span>
     }
-    // Camera, shader data and screen text happen here, with no lag behind the batch.
-    frame::camera([0.0, 20.0, 0.0], None, Some(-30.0), 60.0, false);
-    unsafe { let glow = &amp;mut *core::ptr::addr_of_mut!(GLOW); glow.texel(0, [255, 128, 0, 255]); glow.flush(&quot;glow&quot;); }
-    shader::uniform(&quot;Glow&quot;, [dt as f32, 0.0, 0.0, 1.0]);
-    frame::overlay_text(8.0, 24.0, &quot;hello&quot;, 0xffffff, 16.0);
-    // Ask the sim module for something: it checks, and every player&#x27;s copy agrees.
-    frame::send(&amp;1.5f64.to_le_bytes());
-}</code></pre>
+    <span class="tok-c">// Camera, shader data and screen text happen here, with no lag behind the batch.</span>
+    frame::camera([<span class="tok-n">0.0</span>, <span class="tok-n">20.0</span>, <span class="tok-n">0.0</span>], None, Some(-<span class="tok-n">30.0</span>), <span class="tok-n">60.0</span>, <span class="tok-k">false</span>);
+    <span class="tok-k">unsafe</span> { <span class="tok-k">let</span> glow = &amp;<span class="tok-k">mut</span> *core::ptr::addr_of_mut!(GLOW); glow.texel(<span class="tok-n">0</span>, [<span class="tok-n">255</span>, <span class="tok-n">128</span>, <span class="tok-n">0</span>, <span class="tok-n">255</span>]); glow.flush(<span class="tok-s">&quot;glow&quot;</span>); }
+    shader::uniform(<span class="tok-s">&quot;Glow&quot;</span>, [dt <span class="tok-k">as</span> f32, <span class="tok-n">0.0</span>, <span class="tok-n">0.0</span>, <span class="tok-n">1.0</span>]);
+    frame::overlay_text(<span class="tok-n">8.0</span>, <span class="tok-n">24.0</span>, <span class="tok-s">&quot;hello&quot;</span>, 0xffffff, <span class="tok-n">16.0</span>);
+    <span class="tok-c">// Ask the sim module for something: it checks, and every player&#x27;s copy agrees.</span>
+    frame::send(&amp;<span class="tok-n">1</span>.5f64.to_le_bytes());
+}</code></pre></div>
 
 <h2 id="rhai">Rhai instead of Wasm</h2>
 <p>The presentation module may be Rhai source (a <code>.rhai</code> file defining <code>on_frame(dt)</code>) instead of a Wasm file:
 <code>present="present.rhai"</code>. Use it for small things, such as text, a few texels or a camera nudge, without a second Rust build.
 It has its own Rhai engine with only the presentation calls, so the sim module's calls (<code>set</code>, <code>damage</code>, <code>apply</code>, ...) do not exist
 in it. <code>this</code> keeps its state between frames.</p>
-<pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>// Presentation module in Rhai: runs every frame on this machine; `this` keeps its state.
-fn on_frame(dt) {
-    this.frames = if this.frames == () { 1 } else { this.frames + 1 };
-    let hp = get(bloon_ref(1), &quot;bloon.hp&quot;);
-    if hp != () { float_text(bloon_ref(1), &quot;hp &quot; + hp, &quot;#ff0000&quot;); }
-    overlay_text(8, 8, &quot;frame &quot; + this.frames, 0xffffff, 16);
-    shader_texel(&quot;glow&quot;, 0, 255, 128, 0, 255);
-    shader_uniform(&quot;Glow&quot;, 1.0, 0.5, 0.0, 1.0);
-    if key_held(3) { send(blob(2, 7)); }          // for the sim module&#x27;s on_message
-    let m = recv();                               // a to_present message, () if none
-}</code></pre>
+<div class="code-wrap" data-doc-lang="rhai"><pre class="code" data-lang="rhai" data-doc-lang="rhai"><code><span class="tok-c">// Presentation module in Rhai: runs every frame on this machine; `this` keeps its state.</span>
+<span class="tok-k">fn</span> on_frame(dt) {
+    <span class="tok-k">this</span>.frames = <span class="tok-k">if</span> <span class="tok-k">this</span>.frames == () { <span class="tok-n">1</span> } <span class="tok-k">else</span> { <span class="tok-k">this</span>.frames + <span class="tok-n">1</span> };
+    <span class="tok-k">let</span> hp = get(bloon_ref(<span class="tok-n">1</span>), <span class="tok-s">&quot;bloon.hp&quot;</span>);
+    <span class="tok-k">if</span> hp != () { float_text(bloon_ref(<span class="tok-n">1</span>), <span class="tok-s">&quot;hp &quot;</span> + hp, <span class="tok-s">&quot;#ff0000&quot;</span>); }
+    overlay_text(<span class="tok-n">8</span>, <span class="tok-n">8</span>, <span class="tok-s">&quot;frame &quot;</span> + <span class="tok-k">this</span>.frames, 0xffffff, <span class="tok-n">16</span>);
+    shader_texel(<span class="tok-s">&quot;glow&quot;</span>, <span class="tok-n">0</span>, <span class="tok-n">255</span>, <span class="tok-n">128</span>, <span class="tok-n">0</span>, <span class="tok-n">255</span>);
+    shader_uniform(<span class="tok-s">&quot;Glow&quot;</span>, <span class="tok-n">1.0</span>, <span class="tok-n">0.5</span>, <span class="tok-n">0.0</span>, <span class="tok-n">1.0</span>);
+    <span class="tok-k">if</span> key_held(<span class="tok-n">3</span>) { send(blob(<span class="tok-n">2</span>, <span class="tok-n">7</span>)); }          <span class="tok-c">// for the sim module&#x27;s on_message</span>
+    <span class="tok-k">let</span> m = recv();                               <span class="tok-c">// a to_present message, () if none</span>
+}</code></pre></div>
 <div class="table"><table><thead><tr><th>Rust</th><th>Rhai</th></tr></thead><tbody><tr><td><code>frame::dt / time / ...</code>, <code>key_held(code)</code></td><td><code>frame(field)</code> (the number of the field, 0 = dt), <code>key_held(code)</code></td></tr><tr><td><code>entity_get</code>, <code>status_*</code>, <code>query</code>, <code>helper</code></td><td><code>get</code>, <code>status</code>, <code>query</code> and the helpers (<code>players()</code>, <code>query_bloons_near</code>, ...) as in the sim's Rhai</td></tr><tr><td><code>show</code>, <code>hide</code>, <code>float_text</code>, <code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>, <code>eye</code></td><td>The same names; <code>camera(x, y, z, yaw, pitch, fov, look)</code> takes <code>()</code> for a yaw or pitch to keep</td></tr><tr><td><code>overlay_text</code></td><td><code>overlay_text(x, y, text, rgb, size)</code></td></tr><tr><td><code>frame::spawn_effect(pos, fx, scale)</code>, <code>frame::prop(id, asset, pos).rot().scale().anim().visible().send()</code>, <code>frame::remove_prop(id)</code></td><td><code>spawn_effect(x, z, fx, scale)</code>, <code>prop(id, asset, x, y, z, rot, scale, anim, visible)</code>, <code>remove_prop(id)</code></td></tr><tr><td><code>shader::Data::texel</code>, <code>bytes_mut</code>, <code>flush</code>, <code>shader::uniform</code> (the one raw import is <code>shader_id</code>)</td><td><code>shader_texel(name, index, r, g, b, a)</code>, <code>shader_texels(name, first, blob)</code>, <code>shader_uniform(name, x, y, z, w)</code> by declared name (they mark the texels for upload)</td></tr><tr><td><code>frame::send</code>, <code>frame::recv</code>, <code>frame::published</code></td><td><code>send(blob)</code>, <code>recv()</code>, <code>published()</code>: a blob, or <code>()</code> if there is none</td></tr></tbody></table></div>
 <p>Each call returns 0 when done, 2 when refused and 3 when full, like the Rust ones. <code>frame(field)</code> takes the field's number:
 0 <code>dt</code>, 1 <code>time</code> (this machine's clock), 2 look yaw, 3 look pitch, 4 the player's co-op slot, 5 the tick of the last
@@ -156,21 +163,21 @@ the effect's ground position is used: an effect at a height is not available.</p
 <h2 id="messages">Messages between the two modules</h2>
 <p>There is no direct call. Both directions wait for a step, and in co-op for the players' input to reconcile.</p>
 <div class="table"><table><thead><tr><th>Direction</th><th>Call</th><th>Arrives</th></tr></thead><tbody><tr><td>Presentation to sim</td><td><code>frame::send(bytes)</code>: at most 256 bytes, 16 per batch (<code>FULL</code> past that, counted as dropped)</td><td>With this player's next input batch: every player's sim module gets it in <code>on_message</code> (<a href='/docs/scripts/#hooks'>the hook</a>), in order, at the same step (<code>present::message(&amp;mut buf)</code>, the sender <code>input::player()</code>). Untrusted bytes: check everything</td></tr><tr><td>Sim to presentation</td><td><code>present::publish(bytes)</code> (Rhai sim: <code>publish(blob)</code>): the latest buffer, at most 16 KiB</td><td>Read with <code>frame::published</code> on a frame after the step</td></tr><tr><td>Sim to presentation</td><td><code>present::to_present(bytes)</code> (Rhai sim: <code>to_present(blob)</code>): a queue, 1 KiB each, 16 per hook call, the last 256 kept</td><td>Read with <code>frame::recv</code> on a frame after the step that made it, never inside it</td></tr></tbody></table></div>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{input, present};
+<div class="code-wrap" data-doc-lang="wasm"><pre class="code" data-lang="rust" data-doc-lang="wasm"><code><span class="tok-k">use</span> rtd6_mod::{input, present};
 
-// The sim module: runs in the lockstep, the same on every player. A player&#x27;s presentation module
-// sent these bytes; they are untrusted, so check them before they decide anything.
-#[unsafe(no_mangle)]
-pub extern &quot;C&quot; fn on_message() {
-    let mut bytes = [0u8; 16];
-    let Some(n) = present::message(&amp;mut bytes) else { return };
-    if n != 8 { return; }
-    let wanted = f64::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]]);
-    if !wanted.is_finite() || input::player() &gt; 3 { return; }
-    // What the presentation modules may show, and a note for them (read after this step).
+<span class="tok-c">// The sim module: runs in the lockstep, the same on every player. A player&#x27;s presentation module</span>
+<span class="tok-c">// sent these bytes; they are untrusted, so check them before they decide anything.</span>
+#[<span class="tok-k">unsafe</span>(no_mangle)]
+<span class="tok-k">pub</span> <span class="tok-k">extern</span> <span class="tok-s">&quot;C&quot;</span> <span class="tok-k">fn</span> on_message() {
+    <span class="tok-k">let</span> <span class="tok-k">mut</span> bytes = [0u8; <span class="tok-n">16</span>];
+    <span class="tok-k">let</span> Some(n) = present::message(&amp;<span class="tok-k">mut</span> bytes) <span class="tok-k">else</span> { <span class="tok-k">return</span> };
+    <span class="tok-k">if</span> n != <span class="tok-n">8</span> { <span class="tok-k">return</span>; }
+    <span class="tok-k">let</span> wanted = f64::from_le_bytes([bytes[<span class="tok-n">0</span>], bytes[<span class="tok-n">1</span>], bytes[<span class="tok-n">2</span>], bytes[<span class="tok-n">3</span>], bytes[<span class="tok-n">4</span>], bytes[<span class="tok-n">5</span>], bytes[<span class="tok-n">6</span>], bytes[<span class="tok-n">7</span>]]);
+    <span class="tok-k">if</span> !wanted.is_finite() || input::player() &gt; <span class="tok-n">3</span> { <span class="tok-k">return</span>; }
+    <span class="tok-c">// What the presentation modules may show, and a note for them (read after this step).</span>
     present::publish(&amp;bytes[..8]);
-    present::to_present(b&quot;accepted&quot;);
-}</code></pre>
+    present::to_present(b<span class="tok-s">&quot;accepted&quot;</span>);
+}</code></pre></div>
 
 <h2 id="limits">Limits</h2>
 <div class="table"><table><thead><tr><th>What</th><th>Limit</th></tr></thead><tbody><tr><td>Module file / memory</td><td>Wasm: 1 MiB / 8 MiB. Rhai source: 32 KiB</td></tr><tr><td>Work a frame</td><td>Wasm: 200,000 fuel. Rhai: 5,000 operations. Loading a Wasm module (data segments and a start function): 1,000,000 fuel. Past it, only that module stops</td></tr><tr><td>Screen text (<code>overlay_text</code>)</td><td>64 a frame (<code>FULL</code> past that); at most 128 bytes each, no control characters, size 4 to 200, finite position; a refused text is skipped</td></tr><tr><td>Floating text (<code>float_text</code>)</td><td>At most 48 characters, no control characters, not empty; longer text is dropped</td></tr><tr><td>Effects and props (<code>spawn_effect</code>, <code>prop</code>, <code>remove_prop</code>)</td><td>32 effects and 64 prop calls a frame (<code>FULL</code> past that); sim and presentation props together at most 256; refused like the sim's (see <a href="#effects">above</a>)</td></tr><tr><td>Camera calls (<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>)</td><td>16 a frame together; past that <code>FULL</code>. The eye stays within the <a href="/docs/camera/">camera's</a> box</td></tr><tr><td>Messages to the sim (<code>send</code>)</td><td>256 bytes each, 16 a batch; <code>frame::dropped()</code> (Rust) is how many of the last frame's did not fit</td></tr><tr><td>Messages from the sim (<code>to_present</code>)</td><td>A module's inbox holds 64 unread ones; the oldest are dropped</td></tr><tr><td>Shader writes</td><td>64 KiB of texels a frame; more are skipped (a Rhai call returns 2)</td></tr></tbody></table></div>
@@ -212,5 +219,6 @@ Clicks and the wheel stay the sim's input events: a presentation module sees key
 </footer>
 <script src="/docs/nav.js" defer></script>
 <script src="/docs/docs-opts.js" defer></script>
+<script src="/docs/docs-ui.js" defer></script>
 </body>
 </html>

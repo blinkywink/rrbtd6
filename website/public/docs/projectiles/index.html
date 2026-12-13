@@ -44,11 +44,18 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
   </details>
 </div></header>
 <div class="layout">
-  <nav class="side" aria-label="Documentation"><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+  <nav class="side" aria-label="Documentation"><div class="side-top"><form class="doc-search" role="search" onsubmit="return false">
+<input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+<ul class="doc-search-results" hidden></ul>
+</form><form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
 <label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
 <label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
-</form><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/" aria-current="page">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
+</form></div><p class="side-group">Getting started</p><ul><li><a href="/docs/">Overview</a></li><li><a href="/docs/quick-start/">Quick start</a></li><li><a href="/docs/first-script/">Your first script</a></li><li><a href="/docs/api2/">About Mod API versions</a></li><li data-doc-lang="wasm"><a href="/docs/wasm/">WebAssembly mods</a></li><li><a href="/docs/recipes/">Recipes</a></li><li><a href="/docs/mods-menu/">The Mods menu</a></li></ul><p class="side-group">Content API</p><ul><li><a href="/docs/manifest/">The manifest</a></li><li><a href="/docs/content/">Content operations</a></li><li><a href="/docs/python-sdk/">Python SDK</a></li><li><a href="/docs/upgrades/">Upgrades</a></li><li><a href="/docs/heroes/">Heroes & crosspaths</a></li><li><a href="/docs/bloons-rounds-modes/">Bloons, rounds & modes</a></li><li><a href="/docs/shop/">Shop layout</a></li><li><a href="/docs/menus/">Menus</a></li></ul><p class="side-group">Assets</p><ul><li><a href="/docs/models/">Custom models</a></li></ul><p class="side-group">Scripting</p><ul><li><a href="/docs/scripts/">Event scripts</a></li><li><a href="/docs/ui/">Custom UI</a></li><li><a href="/docs/entities/">Entities & hooks</a></li><li data-doc-api="2"><a href="/docs/entity-api/">References, data & timers</a></li><li data-doc-api="2"><a href="/docs/events/">Events & damage</a></li><li data-doc-api="2"><a href="/docs/statuses/">Statuses</a></li><li data-doc-api="2"><a href="/docs/visuals/">Visuals</a></li><li data-doc-api="2"><a href="/docs/projectiles/" aria-current="page">Projectiles</a></li><li data-doc-api="2"><a href="/docs/input/">Keys & mouse</a></li><li data-doc-api="2"><a href="/docs/versus/">Players & versus</a></li><li data-doc-api="2"><a href="/docs/camera/">Camera</a></li><li data-doc-api="2"><a href="/docs/presentation/">Presentation layer</a></li><li data-doc-api="2"><a href="/docs/shaders/">Shaders</a></li></ul><p class="side-group">Playing</p><ul><li><a href="/docs/coop/">Co-op</a></li><li><a href="/docs/sharing/">Sharing a mod</a></li></ul><p class="side-group">Reference</p><ul><li><a href="/docs/cheat-sheet/">Cheat sheet</a></li><li><a href="/docs/examples/">Examples & downloads</a></li><li><a href="/docs/limits/">Limits & roadmap</a></li><li><a href="/docs/units/">Units & coordinates</a></li><li><a href="/docs/troubleshooting/">Troubleshooting</a></li><li><a href="/docs/faq/">Modder FAQ</a></li></ul></nav>
   <main class="content" data-page-api="2">
+    <form class="doc-search doc-search-top" role="search" onsubmit="return false">
+<input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+<ul class="doc-search-results" hidden></ul>
+</form>
     <form class="doc-opts doc-opts-top" aria-label="Show the docs for" onsubmit="return false">
 <label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
 <label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
@@ -61,12 +68,12 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
 one of the game's projectiles and may change its fields.</p>
 
 <h2 id="templates">Templates</h2>
-<pre class="code" data-lang="python"><code>mod = Mod(&quot;my-mod&quot;, &quot;My Mod&quot;, api_version=2)
-mod.spawn_template(&quot;spikes&quot;, &quot;RoadSpikes&quot;, pierce=5)
+<div class="code-wrap"><pre class="code" data-lang="python"><code>mod = Mod(<span class="tok-s">&quot;my-mod&quot;</span>, <span class="tok-s">&quot;My Mod&quot;</span>, api_version=<span class="tok-n">2</span>)
+mod.spawn_template(<span class="tok-s">&quot;spikes&quot;</span>, <span class="tok-s">&quot;RoadSpikes&quot;</span>, pierce=<span class="tok-n">5</span>)
 mod.spawn_template(
-    &quot;bomb&quot;,
-    &quot;/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0&quot;
-    &quot;/projectile/on_contact/0/projectile&quot;)</code></pre>
+    <span class="tok-s">&quot;bomb&quot;</span>,
+    <span class="tok-s">&quot;/tower_tiers/BombShooter/tiers/000/attacks/0/weapons/0&quot;</span>
+    <span class="tok-s">&quot;/projectile/on_contact/0/projectile&quot;</span>)</code></pre></div>
 <div class="table"><table><thead><tr><th>Setting</th><th>Rules</th></tr></thead><tbody><tr><td>name</td><td>1–64 of <code>A-Z a-z 0-9 _ - .</code>; at most 64 templates per mod</td></tr><tr><td><code>from_</code></td><td>A Power's projectile (<code>RoadSpikes</code>, <code>GlueTrap</code>, <code>MoabMine</code>, <code>CamoTrap</code>, <code>CashDrop</code>) or a JSON pointer to a projectile under <code>/tower_tiers/</code>, <code>/heroes/</code> or <code>/power_projectiles/</code></td></tr><tr><td>overrides</td><td>Fields merged into it. Each must already exist on it: a misspelt one stops the mod loading, as does a wrong type</td></tr></tbody></table></div>
 <p>There are no templates written from scratch: a projectile has over a hundred fields, so you always start from the game's own.</p>
 
@@ -89,29 +96,29 @@ happens, so the reference is exact and you can use it straight away: <code>set</
 <h2 id="example">Example: trap bloons</h2>
 <p><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/trap-bloons">Trap Bloons</a> adds a Spike Bloon that leaves road spikes where it
 pops and a Bomb Bloon that explodes like a bomb (the Rust version is the example mod; the Rhai one does the same):</p>
-<pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>fn on_bloon_gone(ctx) {
-    if ctx.event.reason != &quot;popped&quot; { return []; }
-    let template = switch ctx.event.bloon {
-        &quot;trap-bloons-SpikeBloon&quot; =&gt; &quot;spikes&quot;,
-        &quot;trap-bloons-BombBloon&quot; =&gt; &quot;bomb&quot;,
-        _ =&gt; { return []; }
+<div class="code-wrap" data-doc-lang="rhai"><pre class="code" data-lang="rhai" data-doc-lang="rhai"><code><span class="tok-k">fn</span> on_bloon_gone(ctx) {
+    <span class="tok-k">if</span> ctx.event.reason != <span class="tok-s">&quot;popped&quot;</span> { <span class="tok-k">return</span> []; }
+    <span class="tok-k">let</span> template = <span class="tok-k">switch</span> ctx.event.bloon {
+        <span class="tok-s">&quot;trap-bloons-SpikeBloon&quot;</span> =&gt; <span class="tok-s">&quot;spikes&quot;</span>,
+        <span class="tok-s">&quot;trap-bloons-BombBloon&quot;</span> =&gt; <span class="tok-s">&quot;bomb&quot;</span>,
+        _ =&gt; { <span class="tok-k">return</span> []; }
     };
-    spawn_projectile(template, ctx.event.x, ctx.event.y, 0.0);
+    spawn_projectile(template, ctx.event.x, ctx.event.y, <span class="tok-n">0.0</span>);
     []
-}</code></pre>
-<pre class="code" data-lang="rust" data-doc-lang="wasm"><code>use rtd6_mod::{event, event_text, events, fields::id, projectile};
+}</code></pre></div>
+<div class="code-wrap" data-doc-lang="wasm"><pre class="code" data-lang="rust" data-doc-lang="wasm"><code><span class="tok-k">use</span> rtd6_mod::{event, event_text, events, fields::id, projectile};
 
-#[unsafe(no_mangle)]
-pub extern &quot;C&quot; fn on_bloon_gone() {
-    if events::reason() != events::POPPED { return; }
-    let mut buf = [0u8; 48];
-    let template = match event_text(id::EVENT_BLOON, &amp;mut buf) {
-        Some(&quot;trap-bloons-SpikeBloon&quot;) =&gt; &quot;spikes&quot;,
-        Some(&quot;trap-bloons-BombBloon&quot;) =&gt; &quot;bomb&quot;,
-        _ =&gt; return,
+#[<span class="tok-k">unsafe</span>(no_mangle)]
+<span class="tok-k">pub</span> <span class="tok-k">extern</span> <span class="tok-s">&quot;C&quot;</span> <span class="tok-k">fn</span> on_bloon_gone() {
+    <span class="tok-k">if</span> events::reason() != events::POPPED { <span class="tok-k">return</span>; }
+    <span class="tok-k">let</span> <span class="tok-k">mut</span> buf = [0u8; <span class="tok-n">48</span>];
+    <span class="tok-k">let</span> template = <span class="tok-k">match</span> event_text(id::EVENT_BLOON, &amp;<span class="tok-k">mut</span> buf) {
+        Some(<span class="tok-s">&quot;trap-bloons-SpikeBloon&quot;</span>) =&gt; <span class="tok-s">&quot;spikes&quot;</span>,
+        Some(<span class="tok-s">&quot;trap-bloons-BombBloon&quot;</span>) =&gt; <span class="tok-s">&quot;bomb&quot;</span>,
+        _ =&gt; <span class="tok-k">return</span>,
     };
-    projectile::spawn(template, event::x(), event::y(), 0.0);
-}</code></pre>
+    projectile::spawn(template, event::x(), event::y(), <span class="tok-n">0.0</span>);
+}</code></pre></div>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/visuals/"><span>Previous</span>Visuals</a><a class="next" href="/docs/input/"><span>Next</span>Keys & mouse</a></nav>
   </main>
@@ -129,5 +136,6 @@ pub extern &quot;C&quot; fn on_bloon_gone() {
 </footer>
 <script src="/docs/nav.js" defer></script>
 <script src="/docs/docs-opts.js" defer></script>
+<script src="/docs/docs-ui.js" defer></script>
 </body>
 </html>

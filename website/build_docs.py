@@ -26,14 +26,57 @@ DOC_LANG = {"rhai": "rhai", "rust": "wasm", "toml": "wasm"}  # code language -> 
 RUST_BLOCKS = []  # every Rust sample on the docs pages, compiled by tools/check_doc_snippets.sh
 
 
+# Code colours, added here at build time (no script needed): comments, strings, numbers and keywords.
+KEYWORDS = {
+    "rust": "as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while",
+    "rhai": "let const if else switch for in while loop do until break continue return throw try catch fn private import export as true false this",
+    "python": "and as assert break class continue def del elif else except False finally for from if import in is lambda None not or pass raise return True try while with yield",
+    "glsl": "uniform in out inout const if else for while return void float int bool vec2 vec3 vec4 mat2 mat3 mat4 sampler2D true false discard struct",
+    "json": "true false null",
+    "toml": "true false",
+    "shell": "",
+}
+COMMENT = {"rust": r"//[^\n]*", "rhai": r"//[^\n]*", "glsl": r"//[^\n]*", "python": r"#[^\n]*", "toml": r"#[^\n]*", "shell": r"(?<![^\s])#[^\n]*"}
+STRING = {"rust": r'r#"[\s\S]*?"#|"(?:\\.|[^"\\])*"', "rhai": r'"(?:\\.|[^"\\])*"|`[^`]*`', "json": r'"(?:\\.|[^"\\])*"',
+          "python": r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', "toml": r'"(?:\\.|[^"\\])*"',
+          "shell": r'"(?:\\.|[^"\\])*"|\'[^\']*\'', "glsl": None}
+TOKENS = {}
+
+
+def highlight(src, lang):
+    """`src` escaped, with <span class="tok-c|s|n|k"> around comments, strings, numbers and keywords.
+    The text is unchanged: taking the tags out gives html.escape(src)."""
+    if lang not in KEYWORDS:
+        return html.escape(src)
+    if lang not in TOKENS:
+        parts = []
+        if COMMENT.get(lang):
+            parts.append(f"(?P<c>{COMMENT[lang]})")
+        if STRING.get(lang):
+            parts.append(f"(?P<s>{STRING[lang]})")
+        parts.append(r"(?P<n>(?<![\w.])\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w]))")
+        words = KEYWORDS[lang].split()
+        if words:
+            parts.append(r"(?P<k>\b(?:" + "|".join(words) + r")\b)")
+        TOKENS[lang] = re.compile("|".join(parts))
+    out, at = [], 0
+    for m in TOKENS[lang].finditer(src):
+        out.append(html.escape(src[at:m.start()]))
+        out.append(f'<span class="tok-{m.lastgroup}">{html.escape(m.group())}</span>')
+        at = m.end()
+    out.append(html.escape(src[at:]))
+    return "".join(out)
+
+
 def code(src, lang="", doc=None):
-    """A code block (escaped). Rhai and Rust blocks belong to one choice of the docs' language selector
-    (`doc` sets it for others, such as the Python build file of a Wasm script)."""
+    """A code block (escaped, coloured). Rhai and Rust blocks belong to one choice of the docs' language selector
+    (`doc` sets it for others, such as the Python build file of a Wasm script). The wrapper holds the Copy
+    button docs-ui.js adds."""
     doc = doc or DOC_LANG.get(lang)
     tag = f' data-doc-lang="{doc}"' if doc else ""
     if lang == "rust":
         RUST_BLOCKS.append(src.strip(chr(10)))
-    return f'<pre class="code" data-lang="{lang}"{tag}><code>{html.escape(src.strip(chr(10)))}</code></pre>'
+    return f'<div class="code-wrap"{tag}><pre class="code" data-lang="{lang}"{tag}><code>{highlight(src.strip(chr(10)), lang)}</code></pre></div>'
 
 
 def note(text, kind="note"):
@@ -3028,6 +3071,11 @@ PAGE_API = {"presentation": "2", "entity-api": "2", "events": "2", "statuses": "
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
 ALT_LANG = {"wasm": "/docs/scripts/"}
 
+SEARCH = """<form class="doc-search" role="search" onsubmit="return false">
+<input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+<ul class="doc-search-results" hidden></ul>
+</form>"""
+
 OPTS = """<form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
 <label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
 <label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
@@ -3114,8 +3162,9 @@ def render(i, p):
   </details>
 </div></header>
 <div class="layout">
-  <nav class="side" aria-label="Documentation">{OPTS}{nav}</nav>
+  <nav class="side" aria-label="Documentation"><div class="side-top">{SEARCH}{OPTS}</div>{nav}</nav>
   <main class="content"{page_attrs(p["slug"])}>
+    {SEARCH.replace('class="doc-search"', 'class="doc-search doc-search-top"')}
     {OPTS.replace('class="doc-opts"', 'class="doc-opts doc-opts-top"')}
     <p class="crumb">{p["group"]}</p>
     <h1>{p["title"]}</h1>
@@ -3137,9 +3186,30 @@ def render(i, p):
 </footer>
 <script src="/docs/nav.js" defer></script>
 <script src="/docs/docs-opts.js" defer></script>
+<script src="/docs/docs-ui.js" defer></script>
 </body>
 </html>
 """
+
+
+def plain(fragment):
+    """A piece of a page as text, for the search index."""
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", fragment, flags=re.S)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))).strip()
+
+
+def search_index():
+    """One entry per page start and per <h2> section: [url, page title, section heading, text]. A page that is
+    only in one variant of the docs carries that choice in its url, so the result opens whatever is selected."""
+    out = []
+    for p in PAGES:
+        q = "&".join(f"{k}={v[p['slug']]}" for k, v in (("lang", PAGE_LANG), ("api", PAGE_API)) if p["slug"] in v)
+        base = href(p) + ("?" + q if q else "")
+        parts = re.split(r'<h2 id="([^"]+)"[^>]*>(.*?)</h2>', p["body"])
+        out.append([base, p["title"], "", (p["summary"] + " " + plain(parts[0])).strip()])
+        for i in range(1, len(parts), 3):
+            out.append([base + "#" + parts[i], p["title"], plain(parts[i + 1]), plain(parts[i + 2])])
+    return out
 
 
 def main():
@@ -3148,6 +3218,10 @@ def main():
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "index.html"), "w", encoding="utf-8", newline="\n") as f:
             f.write(render(i, p))
+    import json
+    with open(os.path.join(OUT, "search-index.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(search_index(), f, ensure_ascii=False, separators=(",", ":"))
+        f.write("\n")
     # The sitemap lists the home page and every docs page; the mod format reference download is mods/README.md.
     pub = os.path.dirname(OUT)
     urls = ["https://rusttd6.com/"] + [f"https://rusttd6.com/docs/{p['slug']}/" if p["slug"] else "https://rusttd6.com/docs/" for p in PAGES]
