@@ -690,7 +690,7 @@ it for you). The game keeps at most 60 lines a second and then says how many it 
     ["<code>bloon::hp()</code>, <code>layer()</code>, <code>x()</code>, <code>distance()</code>, …", "The hit bloon, in <code>before_damage</code>"],
     ["<code>event::damage()</code>, <code>pierce()</code>, <code>speed()</code>, …", "<code>before_damage</code> has <code>damage</code>; <code>before_fire</code> has them all"],
     ["<code>bloon_is(\"Red\")</code>, <code>bloon_has_tag(tag)</code>", "Tests on the hit bloon"],
-    ["<code>num(id)</code>, <code>event_text(id, &amp;mut buf)</code>", f"Any field by number (<code>fields::id::EVENT_COST</code>; the <a href='{GH}/blob/main/mods/FIELDS.md'>field list</a>); text fields such as <code>EVENT_TOWER</code> with <code>event_text</code>"],
+    ["<code>num(id)</code>, <code>event_text(id, &amp;mut buf)</code>", f"Any field by number (<code>fields::id::EVENT_COST</code>; the <a href='/docs/fields/'>field list</a>); text fields such as <code>EVENT_TOWER</code> with <code>event_text</code>"],
     ["<code>helpers::track_count()</code>, <code>track_info(path)</code>, <code>point_at(path, distance)</code>, <code>closest_point(x, y)</code>, <code>ability(tower, index)</code>, <code>hero_level_xp(tower, level)</code>, <code>next_upgrade(tower, path)</code>, <code>players()</code>, <code>cash_of(slot)</code>", "Read helpers: numbers in, numbers out, <code>None</code> when the answer isn't there. Signatures and what they return are under <a href='/docs/entities/#helpers'>Read helpers</a>"],
     ["<code>Query::bloons()…rows(&amp;[fields], &amp;mut out)</code>", "Entities and their fields in one call: a row per match"],
     ["<code>decide::cancel()</code>, <code>damage(v)</code>, <code>count(n)</code>, <code>speed(v)</code>, <code>pierce(v)</code>, <code>direction(v)</code>, <code>unsubscribe()</code>", "An interceptor's decision (<code>before_*</code> only)"],
@@ -814,6 +814,23 @@ under <code>mods</code>; missing or invalid enabled IDs are reported rather than
 <em>Disabled</em> filters combine with the search. The gold outline marks the mod whose details you're
 viewing; its switch controls whether it's enabled. Filtering never changes activation.</p>
 
+<h2 id="catalogue">The online catalogue</h2>
+<p>The Mods screen also lists the mods in the <a href="https://github.com/blinkywink/rusttd6-mods">RustTD6 catalogue</a>: each one's
+icon, author and version, and whether it's installed, out of date or not installed, with its gallery and description on its page.</p>
+<ul>
+  <li><strong>Install</strong> or <strong>Update</strong> downloads the mod's zip and refuses it unless its size and SHA-256 match the catalogue.</li>
+  <li>Only files under the mod's own folder are unpacked, under 10 MiB in all, and its <code>mod.json</code> must be valid and carry the listed ID and version.</li>
+  <li>The new copy replaces the installed one in one step. Your settings for the mod are kept.</li>
+  <li>An installed mod starts disabled until you turn it on.</li>
+  <li>If the catalogue can't be reached, your installed mods work as always.</li>
+</ul>
+<p>To list your own mod there, see the catalogue repository's README.</p>
+
+<h2 id="controls">Switches and settings</h2>
+<p>A mod's page shows the controls its author declared: ON / OFF buttons for <a href="/docs/manifest/#utility">utility switches</a> and number
+boxes with + and - for <a href="/docs/manifest/#settings">settings</a>. Click a number to type one: Enter saves, Escape cancels. A value
+outside the range, or off the step, is refused and the saved one stays. Your choices are kept when the mod is disabled.</p>
+
 <h2 id="icon">Mod artwork</h2>
 <p>Put an optional <code>icon.png</code> beside your <code>mod.json</code>:</p>
 <ul>
@@ -872,6 +889,22 @@ page("manifest", "Content API", "The manifest",
 rejected. Definitions are deserialized before use; an invalid content transaction leaves the base data unchanged
 and reports its error in the client log.</p>
 {note("A manifest is limited to 4 MiB and 100,000 content edits.", "warn")}
+<h2 id="utility">Optional: utility switches</h2>
+<p><code>utility</code> is an object of on/off switches the mod offers, each with its default. The Mods screen shows each as an
+ON / OFF button; the player's choices are saved on their computer and apply while the mod is enabled.</p>
+{code('''"utility": { "infinite_powers": false, "infinite_cash": true }''', "json")}
+{table(["Switch", "What it does"], [
+    ["<code>infinite_monkey_money</code>", "Powers, Continues and Knowledge cost nothing"],
+    ["<code>infinite_powers</code>", "Every Power is usable and none is used up"],
+    ["<code>all_knowledge</code>", "Single-player games play with every Monkey Knowledge, learned or not"],
+    ["<code>unlimited_knowledge</code>", "Knowledge without points"],
+    ["<code>free_continues</code>", "Continues are free"],
+    ["<code>infinite_cash</code>", "Cash that never runs out, in single-player games"],
+    ["<code>infinite_lives</code>", "Lives that never run out, in single-player games"],
+])}
+<p>Switches never apply in co-op rooms or official events. Game switches take effect from the next new or restarted game.
+The client ships a <strong>RustTD6 Utility</strong> mod with all seven, off by default.</p>
+
 <h2 id="sandbox">Optional: Sandbox starting values</h2>
 <p>A mod can also set the cash and lives a new local Sandbox starts with, and let players adjust them from the mod's settings:</p>
 {code('''"on_new_sandbox": { "starting_cash": 100000 },
@@ -891,7 +924,18 @@ the reference.</p>
 <p>A mod may have up to 16 settings of its own. The content is checked at each setting's default, lowest and highest value
 when the mod loads, so a range the content can't take is reported then. A co-op room's host sends its own values to the room.</p>
 
-<p><a href="{GH}/blob/main/mods/mod.schema.json">JSON schema</a> · <a href="{GH}/blob/main/mods/README.md">Format reference on GitHub</a></p>
+<h2 id="editor">Optional: let your editor check mod.json</h2>
+<p>If you write <code>mod.json</code> by hand, the <a href="/mods/mod.schema.json">JSON schema</a> lets an editor complete field names and
+underline mistakes before the game sees them. In VS Code, add this to <code>.vscode/settings.json</code> in the folder you open:</p>
+{code("""{{
+  "json.schemas": [
+    {{ "fileMatch": ["**/mods/*/mod.json"], "url": "https://rusttd6.com/mods/mod.schema.json" }}
+  ]
+}}""", "json")}
+<p>Don't put a <code>"$schema"</code> line in <code>mod.json</code> itself: the game refuses keys it doesn't know. The game's own check when
+the mod loads is still the one that counts; the schema catches most mistakes earlier, not all of them.</p>
+
+<p><a href="{GH}/blob/main/mods/mod.schema.json">JSON schema on GitHub</a> · <a href="{GH}/blob/main/mods/README.md">Format reference on GitHub</a></p>
 """)
 
 page("content", "Content API", "Content operations",
@@ -1461,7 +1505,7 @@ field by number with <code>num</code> and <code>event_text</code>, and sends com
 <h2 id="commands">Commands</h2>
 <p>All of these work from API 1.<span data-doc-api="2"> API 2 also has <a href="/docs/entity-api/">direct calls</a>.</span></p>
 <p data-doc-lang="wasm">In Rust each command has a typed builder in <code>cmd</code>, queued with <code>send</code>; it goes by number, not
-by name (<a href="{GH}/blob/main/mods/FIELDS.md#commands">the ids</a>). Numbers go
+by name (<a href="/docs/fields/#commands">the ids</a>). Numbers go
 as their bytes (a whole number also fills an integer field); <code>map</code> / <code>list</code> open nested values and
 <code>end</code> closes them. The same commands:</p>
 {code(COMMANDS_RS, "rust")}
@@ -2805,6 +2849,7 @@ page("coop", "Playing", "Co-op",
   <li>The host sends hash-checked manifests over the encrypted peer-to-peer connection, even to players who don't have those mods installed.</li>
   <li>Event scripts (Rhai and Wasm), models and icons travel too, and both API versions are accepted. Python build scripts and native code are never sent or run.</li>
   <li>A downloaded copy goes in the player's mods folder, left disabled.</li>
+  <li>If every mod in the set is on the reviewed list built into the client (<code>mods/trusted.json</code>, exact versions only), players get it without being asked.</li>
   <li>The set is fixed when the room opens; there's no mods menu in the lobby.</li>
   <li>The normal load barrier checks the compiled starting state.</li>
   <li>All players need the same client build and base game data.</li>
@@ -2942,6 +2987,69 @@ Read the match with <code>ctx::…</code> and <code>num</code>, and decide with 
 # then in the client: Mods -> Reload Mods -> switch it on -> new game''', "shell")}
 {code('''# a Rust script first, in its crate
 cargo build --release --target wasm32-unknown-unknown''', "shell", "wasm")}
+""")
+
+
+# ---------------------------------------------------------------- Field reference (from mods/FIELDS.md)
+
+FIELD_HEADS = {5: ["Id", "Name", "Read / write", "API", "What it is"]}
+
+
+def md_inline(text):
+    """One line of FIELDS.md as HTML: escaped, `code` spans and its own <br> kept."""
+    parts = [html.escape(t, quote=False) for t in text.split("<br>")]
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", "<br>".join(parts))
+
+
+def fields_body():
+    """mods/FIELDS.md (generated from renderer/src/mod_schema.rs) as a page body, so the site's list is the
+    engine's own."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "FIELDS.md"), encoding="utf-8").read().split("\n")
+    out, para, rows, head = [], [], [], None
+    def flush():
+        nonlocal para, rows, head
+        if para:
+            out.append("<p>" + md_inline(" ".join(para)) + "</p>")
+        if head is not None:
+            out.append(table(head, rows))
+        para, rows, head = [], [], None
+    for line in src:
+        if line.startswith("<!--") or line.startswith("# "):
+            continue
+        if line.startswith("## "):
+            flush()
+            title = line[3:]
+            slug = re.sub(r"[^a-z0-9]+", "-", re.sub(r"`[^`]*`|\(.*?\)", "", title).lower()).strip("-")
+            out.append(f'<h2 id="{slug}">{md_inline(title)}</h2>')
+        elif line.startswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if set("".join(cells)) <= set("-: "):
+                continue
+            if head is None:
+                if para:
+                    out.append("<p>" + md_inline(" ".join(para)) + "</p>")
+                    para = []
+                head = FIELD_HEADS.get(len(cells)) or [c or "What it does" for c in cells]
+            else:
+                rows.append([md_inline(c) for c in cells])
+        elif line.strip():
+            if head is not None:
+                flush()
+            para.append(line.strip())
+        else:
+            flush()
+    flush()
+    return "\n".join(out)
+
+
+page("fields", "Reference", "Field reference",
+     "Every number a script can read or write on a bloon, tower, projectile or the match, and every command, by name and id.",
+     f"""
+<p class="lead">This page is built from the engine's own field list, so it always matches the game you have.
+Rhai uses the names; Rust (Wasm) has a constant for each in <code>fields::id</code> and typed helpers for most.</p>
+<p>The "API" column says which <a href="/docs/api2/">Mod API version</a> a field needs. "rw" fields can be written; a value
+outside the range shown is refused.</p>
+{fields_body()}
 """)
 
 page("examples", "Reference", "Examples & downloads",
@@ -3390,6 +3498,10 @@ def main():
     os.makedirs(os.path.join(pub, "mods"), exist_ok=True)
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "README.md"), encoding="utf-8", newline="") as src, \
             open(os.path.join(pub, "mods", "reference.md"), "w", encoding="utf-8", newline="") as dst:
+        dst.write(src.read())
+    # The manifest's JSON schema, for editors (the manifest page says how).
+    with open(os.path.join(pub, "..", "..", "mods", "mod.schema.json"), encoding="utf-8") as src, \
+            open(os.path.join(pub, "mods", "mod.schema.json"), "w", encoding="utf-8", newline="") as dst:
         dst.write(src.read())
     print(f"wrote {len(PAGES)} pages to {OUT}")
 

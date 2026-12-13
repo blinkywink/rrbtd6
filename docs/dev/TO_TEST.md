@@ -12,6 +12,9 @@ Generated and link-checked in the cloud; no page was opened in a browser:
 - [ ] `/docs/first-wasm/` followed on Windows PowerShell from a fresh folder: the mod builds and shows in Mods.
 - [ ] The Language / API selectors still hide and show the split pages (Shader targets, Shader data, Presentation in Rhai,
       Presentation: effects and messages, Versus examples) with their parents.
+- [ ] `/docs/fields/` reads well: the wide Commands and Specs tables scroll sideways instead of breaking the page.
+- [ ] VS Code with the `json.schemas` setting from `/docs/manifest/#editor` completes and checks a `mod.json`
+      (needs the site deployed, or point `url` at the local `mods/mod.schema.json`).
 - [ ] A Python SDK mod using `mod.setting`, `mod.upgrade_rules` and `mod.generate_tiers` loads and its slider works in Mods.
 
 ## Mod debug lines (Claude, 2026-12-13)
