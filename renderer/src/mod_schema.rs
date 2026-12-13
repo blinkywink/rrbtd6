@@ -436,7 +436,8 @@ mod tests {
         }
         let mut stale = vec![];
         for (path, text) in [(lock_path, new), (root.join("tools/modsdk-rs/src/schema_gen.rs"), sdk_rust()), (root.join("tools/modsdk-rs/src/commands_gen.rs"), sdk_commands()), (root.join("tools/modsdk-rs/src/helpers_gen.rs"), sdk_helpers()), (root.join("mods/FIELDS.md"), reference())] {
-            if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) { continue; }
+            // Windows Git checkouts may use CRLF for generated text files.
+            if std::fs::read_to_string(&path).is_ok_and(|s| s.replace("\r\n", "\n") == text) { continue; }
             if bless { std::fs::write(&path, text).unwrap() } else { stale.push(path.display().to_string()) }
         }
         assert!(stale.is_empty(), "stale generated files (run this test with RRBTD6_BLESS=1): {stale:?}");
