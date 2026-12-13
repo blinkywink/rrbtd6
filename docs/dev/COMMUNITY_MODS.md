@@ -424,5 +424,8 @@ at once, with at least 225 ms between starts and a cooldown on HTTP 429.
 The map listing's creator URL lets the browser resolve the name before the map
 details arrive. A missing profile leaves the creator line empty. Favourites
 are local. The public Mod CDN package contains its title and icon but carries
-no author field, so author names on Mods cards depend on the listing.
+no author field. Mods cards show the listing's author when supplied, otherwise
+the share code, plus the version when available. The browser reuses listing
+data in memory for ten minutes. Refresh starts a new request queue so late
+responses from the previous listing cannot overwrite the new results.
 The opened challenge's rules line adds "By <creator>", plays and win rate.

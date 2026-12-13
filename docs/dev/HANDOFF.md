@@ -12,7 +12,8 @@ intended differences in `docs/DEVIATIONS.md`.
 
 - Mod manifests can declare required mod IDs. Local and room content apply dependencies first and report missing or circular requirements. Optional load_after and explicit conflicts work in local and room mod sets.
 
-- Content mods can add tiers 6-9 with add_tier. The animated Upgrades rows keep their original width. Versus Lanes on Twin Lanes passed a two-client Windows check through frame 180.
+- Content mods can add tiers 6-9 with add_tier. The animated Upgrades rows keep their original width. Versus Lanes passed two-client Windows checks through frame 180 on Twin Lanes and Party Parade (P1 left, P2 right).
+- Discovery reuses listing data and installed previews. Eight public Mods packages imported and launched locally. See COMMUNITY_MODS.md for card metadata limits.
 
 ## Workflow (owner rules)
 

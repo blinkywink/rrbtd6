@@ -70,6 +70,9 @@ impl Kind {
 pub struct Item {
     pub id: String,
     pub name: String,
+    /// A display name, distinct from the profile URL.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub author: String,
     /// Public profile URL when supplied by the index.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub creator: String,
@@ -144,7 +147,7 @@ pub fn parse_chunk(kind: Kind, sort: &str, n: usize, chunk_size: usize, bytes: &
         return Err("a list chunk isn't the one asked for (the list is being updated; try Refresh)".into());
     }
     let mut items = c.items;
-    items.retain(|m| kind.valid_id(&m.id) && !m.name.trim().is_empty() && plain(&m.name, 80) && plain(&m.map, 40) && plain(&m.created, 32));
+    items.retain(|m| kind.valid_id(&m.id) && !m.name.trim().is_empty() && plain(&m.name, 80) && plain(&m.author, 64) && plain(&m.map, 40) && plain(&m.created, 32));
     items.truncate(chunk_size);
     Ok(items)
 }
@@ -237,6 +240,20 @@ enum Answer {
     Chunk(String, usize, Result<Vec<Item>, String>),
 }
 
+// Reopening the browser should not need another network round trip. Keep just the
+// first chunk of each sort, paired with the metadata used to validate it.
+struct FirstPages {
+    fetched: Instant,
+    meta: Meta,
+    rows: HashMap<String, Vec<Item>>,
+}
+
+fn first_pages() -> std::sync::MutexGuard<'static, HashMap<Kind, FirstPages>> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<Kind, FirstPages>>> =
+        std::sync::LazyLock::new(Default::default);
+    CACHE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Fetches an index's meta.json and chunks in the background, one request at a time.
 pub struct Loader {
     pub kind: Kind,
@@ -245,9 +262,7 @@ pub struct Loader {
     rx: mpsc::Receiver<Answer>,
     busy: bool,
     last: Option<Instant>,
-    /// Bumped by Refresh: answers to requests sent before it are dropped.
-    generation: u64,
-    sent_generation: u64,
+
 }
 impl Default for Loader {
     fn default() -> Self {
@@ -257,7 +272,14 @@ impl Default for Loader {
 impl Loader {
     pub fn new(kind: Kind) -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { kind, pager: Pager::default(), tx, rx, busy: false, last: None, generation: 0, sent_generation: 0 }
+        let mut pager = Pager::default();
+        if let Some(page) = first_pages().get(&kind).filter(|p| p.fetched.elapsed() < Duration::from_secs(600)) {
+            pager.meta = Some(Ok(page.meta.clone()));
+            for (sort, items) in &page.rows {
+                pager.insert(sort, 0, Ok(items.clone()));
+            }
+        }
+        Self { kind, pager, tx, rx, busy: false, last: None }
     }
     /// Asks for what showing the first `want` rows of `sort` needs: meta.json first, then the next
     /// missing chunk. At most one request runs; call it again after `poll`.
@@ -289,25 +311,38 @@ impl Loader {
     fn start(&mut self) {
         self.busy = true;
         self.last = Some(Instant::now());
-        self.sent_generation = self.generation;
     }
     /// Applies a finished request; true when something changed.
     pub fn poll(&mut self) -> bool {
         let Ok(a) = self.rx.try_recv() else { return false };
         self.busy = false;
-        if self.sent_generation != self.generation {
-            return false;
-        }
         match a {
-            Answer::Meta(r) => self.pager.meta = Some(r),
-            Answer::Chunk(sort, n, r) => self.pager.insert(&sort, n, r),
+            Answer::Meta(r) => {
+                if let Ok(meta) = &r {
+                    first_pages().insert(self.kind, FirstPages {
+                        fetched: Instant::now(), meta: meta.clone(), rows: HashMap::new(),
+                    });
+                }
+                self.pager.meta = Some(r);
+            }
+            Answer::Chunk(sort, n, r) => {
+                if let (0, Ok(items), Some(page)) = (n, &r, first_pages().get_mut(&self.kind)) {
+                    if self.pager.meta.as_ref().and_then(|m| m.as_ref().ok()) == Some(&page.meta) {
+                        page.rows.insert(sort.clone(), items.clone());
+                    }
+                }
+                self.pager.insert(&sort, n, r);
+            }
         }
         true
     }
     /// Refresh: forget everything (the indexer rewrites the lists every run) and start again.
     pub fn refresh(&mut self) {
         self.pager = Pager::default();
-        self.generation += 1;
+        first_pages().remove(&self.kind);
+        // Outstanding workers still hold the old sender. A late response must
+        // never replace the new list or mark its current request idle.
+        (self.tx, self.rx) = mpsc::channel();
         self.busy = false;
         self.last = None;
     }
@@ -741,6 +776,23 @@ mod tests {
     }
 
     #[test]
+    fn reopening_reuses_the_first_chunk_and_refresh_discards_late_requests() {
+        let mut loader = Loader::new(Kind::Challenges);
+        loader.refresh();
+        loader.tx.send(Answer::Meta(parse_meta(Kind::Challenges, META.as_bytes()))).unwrap();
+        assert!(loader.poll());
+        let rows = parse_chunk(Kind::Challenges, "newest", 0, 2, chunk("newest", 0, &["AAAAAAA"]).as_bytes());
+        loader.tx.send(Answer::Chunk("newest".into(), 0, rows)).unwrap();
+        assert!(loader.poll());
+        let reopened = Loader::new(Kind::Challenges);
+        assert_eq!(reopened.pager.rows("newest")[0].id, "AAAAAAA");
+        let old = loader.tx.clone();
+        loader.refresh();
+        assert!(old.send(Answer::Meta(Err("old request".into()))).is_err());
+        assert!(Loader::new(Kind::Challenges).pager.meta.is_none());
+    }
+
+    #[test]
     fn meta_and_chunks_parse_and_check() {
         let m = parse_meta(Kind::Challenges, META.as_bytes()).unwrap();
         assert_eq!(m.chunk_size, 2);
@@ -780,7 +832,7 @@ mod tests {
         assert_eq!(p.next_chunk("newest", 3), None);
         assert_eq!(p.error("newest").as_deref(), Some("offline"));
         assert!(!p.pending("newest", 3));
-        p.insert("newest", 1, Ok(vec![Item { id: "CCCCCCC".into(), name: "C".into(), creator: String::new(), map: String::new(), created: String::new(), plays: 0, upvotes: 0 }]));
+        p.insert("newest", 1, Ok(vec![Item { id: "CCCCCCC".into(), name: "C".into(), author: String::new(), creator: String::new(), map: String::new(), created: String::new(), plays: 0, upvotes: 0 }]));
         assert_eq!(p.rows("newest").iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["AAAAAAA", "BBBBBBB", "CCCCCCC"]);
         assert_eq!(p.next_chunk("newest", 100), None, "all loaded");
         assert!(p.error("newest").is_none());

@@ -55,6 +55,12 @@ fn is_package_name(name: &str) -> bool {
     name.strip_suffix(".json").is_some_and(|c| c.len() == CODE_LEN && c.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
+/// Check the selected download again at click time, even if the browser was
+/// already open when another window finished adding it.
+pub fn installed(root: &Path, code: &str) -> bool {
+    valid_id(code) && folder(root).join(format!("{code}.json")).is_file()
+}
+
 /// The content id a typed code or share link stands for, as BTD6 reads it (see the module notes).
 pub fn parse_code(text: &str) -> Result<String, String> {
     parse_code_of(text, "Mod")
@@ -151,7 +157,7 @@ pub fn list(root: &Path) -> Vec<Info> {
         let title = text(&m["name"], 80);
         Some(Info {
             name: if title.is_empty() { format!("Mod {code}") } else { title },
-            version: text(&m["version"], 32), game_version: text(&m["gameVersion"], 32), description: text(&m["description"], 1024),
+            version: match &m["version"] { serde_json::Value::Number(n) => n.to_string(), v => text(v, 32) }, game_version: text(&m["gameVersion"], 32), description: text(&m["description"], 1024),
             icon_layers: layers, icon: crate::mod_icon::Icon::parse(&m["icon"]), preview: preview_of(&v["modPackage"]),
             fetched: read_state(&dir, &code).fetched, path: e.path(), code,
         })
@@ -476,7 +482,7 @@ impl Listing {
 }
 impl From<&crate::community_index::Item> for Listed {
     fn from(i: &crate::community_index::Item) -> Self {
-        Listed { id: i.id.clone(), name: i.name.clone(), author: String::new(), created: i.created.clone(), game_version: String::new(), mod_type: String::new(),
+        Listed { id: i.id.clone(), name: i.name.clone(), author: i.author.clone(), created: i.created.clone(), game_version: String::new(), mod_type: String::new(),
             plays: i.plays, upvotes: i.upvotes, players: 0, wins: 0, winners: 0, losses: 0, restarts: 0, awesome: 0, fun: 0, updated: String::new(), version_index: None }
     }
 }
@@ -516,6 +522,7 @@ impl Listed {
 pub fn view<'a>(l: &'a Listing, query: &str, sort: Sort) -> Vec<&'a Listed> {
     let q = query.to_lowercase();
     let mut out: Vec<&Listed> = l.mods.iter().filter(|m| {
+        if q.trim().is_empty() { return true; }
         let hay = format!("{} {} {} {}", m.name, m.author, m.id, m.mod_type).to_lowercase();
         q.split_whitespace().all(|t| hay.contains(t))
     }).collect();
@@ -860,13 +867,14 @@ mod tests {
         p.meta = Some(parse_meta(Kind::Mods, br#"{"index":"mods","chunk_size":2,"total":50,"updated":"2026-12-08T00:00:00Z","sorts":{"upvotes":{"count":3,"chunks":2},"newest":{"count":1,"chunks":1}}}"#));
         assert!(listing_from(&p, Sort::Popular).is_none(), "its first chunk is on the way");
         let chunk = |sort: &str, n: usize, ids: &[&str]| {
-            let items: Vec<String> = ids.iter().map(|id| format!(r#"{{"id":"{id}","name":"Mod {id}","created":"2026-12-01T00:00:00Z","plays":3,"upvotes":9}}"#)).collect();
+            let items: Vec<String> = ids.iter().map(|id| format!(r#"{{"id":"{id}","name":"Mod {id}","author":"Example maker","created":"2026-12-01T00:00:00Z","plays":3,"upvotes":9}}"#)).collect();
             format!(r#"{{"index":"mods","sort":"{sort}","n":{n},"items":[{}]}}"#, items.join(","))
         };
         p.insert("upvotes", 0, parse_chunk(Kind::Mods, "upvotes", 0, 2, chunk("upvotes", 0, &["AAAAAAA", "BBBBBBB"]).as_bytes()));
         p.insert("newest", 0, parse_chunk(Kind::Mods, "newest", 0, 2, chunk("newest", 0, &["NEWNEWN"]).as_bytes()));
         let l = listing_from(&p, Sort::Popular).unwrap().unwrap();
         assert_eq!(l.mods.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["AAAAAAA", "BBBBBBB"]);
+        assert_eq!(l.mods[0].author, "Example maker");
         assert_eq!((l.listed, l.mods[0].upvotes, l.mods[0].plays), (Some(3), 9, 3));
         // Found by code though another sort loaded it; the header counts the whole sort.
         assert_eq!(l.find("NEWNEWN").map(|m| m.name.as_str()), Some("Mod NEWNEWN"));

@@ -5034,6 +5034,18 @@ def source_files(sources):
                     yield p
 
 
+def replace_import_file(path, data):
+    """Keep readers on the last complete file until the new one is ready."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 class Importer:
     def __init__(self, root, mods_dir, build=build_json, profile=None):
         """profile: the BTD6 Profile.Save whose Mod Manager order makes the combined mod (None: none)."""
@@ -5265,10 +5277,18 @@ class Importer:
     def _emit(self, mid, stamp, name, convert, report, before):
         """Writes mods/<mid> from convert() unless its stamp is unchanged; records the outcome."""
         folder = os.path.join(self.mods, mid)
+        manifest = os.path.join(folder, "mod.json")
         source = stamp["source"]
         try:
             with open(os.path.join(folder, MARKER), encoding="utf-8") as f:
-                if json.load(f) == stamp:
+                previous = json.load(f)
+            if isinstance(previous, dict):
+                checksum = previous.pop("manifest_sha256", None)
+                intact = False
+                if previous == stamp and checksum and os.path.getsize(manifest) <= MAX_MANIFEST:
+                    with open(manifest, "rb") as f:
+                        intact = hashlib.sha256(f.read()).hexdigest() == checksum
+                if intact:
                     entry = {"id": mid, "source": source, "unchanged": True}
                     changes = self._changes_before.get((source, stamp["sha256"], stamp["data"]))
                     if changes is not None:
@@ -5291,10 +5311,11 @@ class Importer:
             return
         m["id"] = mid
         os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, "mod.json"), "w", encoding="utf-8") as f:
-            json.dump(m, f, separators=(",", ":"))  # compact: the client reads at most 4 MiB (modding.rs)
-        with open(os.path.join(folder, MARKER), "w", encoding="utf-8") as f:
-            json.dump(stamp, f)
+        data = json.dumps(m, separators=(",", ":")).encode()
+        marker = dict(stamp, manifest_sha256=hashlib.sha256(data).hexdigest())
+        # Mark ownership first. If the second write fails, the next run repairs the mismatch.
+        replace_import_file(os.path.join(folder, MARKER), json.dumps(marker).encode())
+        replace_import_file(manifest, data)
         entry = {"id": mid, "source": source, "edits": len(m["content"])}
         if self.last_changes is not None:
             entry.update(sha256=stamp["sha256"], data=stamp["data"], changes=self.last_changes)
@@ -5363,8 +5384,7 @@ class Importer:
         for d in os.listdir(self.mods):
             if d not in seen and os.path.exists(os.path.join(self.mods, d, MARKER)):
                 shutil.rmtree(os.path.join(self.mods, d), ignore_errors=True)
-        with open(os.path.join(self.mods, REPORT), "w", encoding="utf-8") as f:
-            json.dump(report, f, indent=1)
+        replace_import_file(os.path.join(self.mods, REPORT), json.dumps(report, indent=1).encode())
         return report
 
 

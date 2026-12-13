@@ -1831,6 +1831,14 @@ class ImportTests(unittest.TestCase):
             report = om.Importer(str(fx.root), str(fx.mods), build=fx.build).run([str(fx.saves)])
             self.assertEqual(fx.builds, builds)
             self.assertTrue(report["imported"][0]["unchanged"])
+            # A previous stamp can outlive a lost or interrupted manifest write.
+            manifest = fx.mods / "btd6-a1b2/mod.json"
+            manifest.unlink()
+            imp.run([str(fx.saves)])
+            self.assertEqual(json.loads(manifest.read_text(encoding="utf-8")), m)
+            manifest.write_bytes(b"{")
+            imp.run([str(fx.saves)])
+            self.assertEqual(json.loads(manifest.read_text(encoding="utf-8")), m)
             # A hand-made mod with the same folder is never overwritten.
             os.remove(src)
             os.remove(fx.saves / "creation-3")
