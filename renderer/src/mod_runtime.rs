@@ -618,6 +618,8 @@ pub fn load_modules(mods:&std::path::Path,scripts:&mut [Definition]){
 #[serde(deny_unknown_fields)]
 pub struct Widget {
     pub id:String, pub tree:Value,
+    /// Co-op only. Draw inside the local shop tray opened by the bloon button.
+    #[serde(default,skip_serializing_if="std::ops::Not::not")] pub bloon_tray:bool,
     /// Replace the native readouts while this widget is visible to the local player.
     #[serde(default,skip_serializing_if="std::ops::Not::not")] pub hide_lives:bool,
     #[serde(default,skip_serializing_if="std::ops::Not::not")] pub hide_round:bool,
@@ -639,6 +641,9 @@ impl Widget {
             if depth>12||*count>128||!v.is_object(){return false;}
             if !v["name"].as_str().is_some_and(|s|!s.is_empty()&&s.len()<=96&&!s.contains('/')){return false;}
             v.get("children").is_none_or(|c|c.as_array().is_some_and(|a|a.iter().all(|n|walk(n,depth+1,count))))
+        }
+        if self.bloon_tray && (self.modal || !self.tower_types.is_empty()) {
+            return Err("A shop tray widget cannot be modal or require a selected tower".into());
         }
         if self.id.is_empty()||self.id.len()>64||!walk(&self.tree,0,&mut 0)||self.actions.len()>32
             ||self.actions.iter().any(|(p,e)|p.len()>512||!event_name(e))||self.player.is_some_and(|p|p as usize>=rrbtd6_coop::MAX_PLAYERS){
@@ -1402,7 +1407,7 @@ mod tests {
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_err());
         r.prepare_budget(1);
         assert!(r.engine.as_ref().unwrap().eval::<Dynamic>("let a=1; a+2").is_ok());
-        r.widgets.push(OwnedWidget{owner:"fuel".into(),widget:Widget{hide_lives:false,hide_round:false,id:"modal".into(),tree:json!({"name":"Modal","active":true}),actions:Default::default(),modal:true,tower_types:Vec::new(),player:None}});
+        r.widgets.push(OwnedWidget{owner:"fuel".into(),widget:Widget{bloon_tray:false,hide_lives:false,hide_round:false,id:"modal".into(),tree:json!({"name":"Modal","active":true}),actions:Default::default(),modal:true,tower_types:Vec::new(),player:None}});
         r.scripts[0].disabled=true;r.reindex();
         assert!(r.widgets.is_empty(),"a failed script must not leave an undismissable modal");
         assert_eq!(r.intercepts,0);assert!(r.revision>0);
@@ -1411,7 +1416,7 @@ mod tests {
         let defs=["a","b"].map(|id|Definition{present:Default::default(),api:1,id:id.into(),tick_interval:60,
             module:String::new(),digest:String::new(),bytes:Default::default(),source:"fn before_fire(ctx) { #{} } fn on_open(ctx) { [] }".into()});
         let mut r=Runtime::new(defs.into());
-        r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{hide_lives:false,hide_round:false,id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false,tower_types:Vec::new(),player:None}});
+        r.widgets.push(OwnedWidget{owner:"a".into(),widget:Widget{bloon_tray:false,hide_lives:false,hide_round:false,id:"launcher".into(),tree:json!({"name":"Open"}),actions:Default::default(),modal:false,tower_types:Vec::new(),player:None}});
         r.scripts[0].muted.insert("before_fire".into());r.reindex();
         assert_eq!(r.intercepts,FIRE);assert_eq!(r.widgets.len(),1);
         r.scripts[1].muted.insert("before_fire".into());r.reindex();

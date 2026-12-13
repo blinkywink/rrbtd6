@@ -41,9 +41,10 @@ one does). Round buttons are off: the mod runs the match itself.
 - **Buying lives.** Ten lives for $400, then $600, $800 and so on.
 - **Sides.** A tower can only go on its owner's side of the map, and only fires at its owner's lane.
 - **The HUD.** The blue and red counters above the lanes show each player's lives.
-  The countdown between them names the next wave. The side panel shows income per
-  payout, six sends and the lives purchase. Temporary messages appear below it.
-  The result includes the total sent and lives lost.
+  The countdown between them names the next wave. Income and incoming alerts appear
+  below your cash. In co-op, press the bloon button beside Go to open the six sends
+  and buy lives. It takes the place of Powers. Press it again to close the tray.
+  Each player opens it independently. The result includes the total sent and lives lost.
   A leak updates the counters on the next one-second tick. The shared life and round
   displays are hidden while this scoreboard is active.
 

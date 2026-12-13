@@ -169,7 +169,11 @@ impl Hud{
             if let Some(pos)=n.find_mut(&format!("{spot}/EmotePosition")){pos.children=node.into_iter().collect();}
         }
         let l=Self::layout();let s=l.scale;let canvas=vec2(screen_width()/s,screen_height()/s);
-        let map=R{min:l.map.point()/s,size:l.map.size()/s};
+        let mut map=R{min:l.map.point()/s,size:l.map.size()/s};
+        if l.bottom && let Some(tray)=self.powers.tray_area {
+            // Keep the player slider and its hit targets beside the tray as it moves.
+            map.size.x=map.size.x.min(tray.min.x-map.min.x-20.0);
+        }
         let mut ctx=Ctx{sprites:&mut self.sprites,fonts:&self.fonts,scale:s,canvas_h:canvas.y,clip:Some(l.map)};
         draw_tree(n,map,&mut ctx);
         // RemoveClicked's popup: Remove sends RunRemovePlayer's action; a player back meanwhile stays.

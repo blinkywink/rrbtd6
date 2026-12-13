@@ -30,6 +30,9 @@ struct Item {
 
 pub struct PowersMenu {
     node: Option<Node>,
+    tray: Option<Node>,
+    pub(crate) tray_area: Option<R>,
+    pub(crate) using_tray: bool,
     /// The data root (the profile's held Powers).
     root: PathBuf,
     runtime: Value,
@@ -116,7 +119,7 @@ impl PowersMenu {
             }
             n
         });
-        let mut menu = Self { node, root: root.to_owned(), runtime, items, open: false, changed: None, wide: false, scroll: 0.0, filter: 0, armed: None, armed_ok: false };
+        let mut menu = Self { node, tray:None, tray_area:None, using_tray:false, root: root.to_owned(), runtime, items, open: false, changed: None, wide: false, scroll: 0.0, filter: 0, armed: None, armed_ok: false };
         if let Some(n) = &mut menu.node {
             crate::frontend::apply_animation(n, &menu.runtime, "PowersSlideOut", "PowersSlideOutIdle", None);
         }
@@ -136,7 +139,7 @@ impl PowersMenu {
     /// The point is on the open menu (its panel), so the shop and map under it don't take it.
     pub fn covers(&self, p: Vec2) -> bool {
         (self.open || self.changed.is_some())
-            && self.node.as_ref().and_then(|n| n.find(UI)).is_some_and(|u| u.active && u.screen.contains(p))
+            && (if self.using_tray {&self.tray} else {&self.node}).as_ref().and_then(|n| n.find(UI)).is_some_and(|u| u.active && u.screen.contains(p))
     }
 }
 
@@ -163,13 +166,30 @@ impl Hud {
     /// Draws the menu over the shop: its slide (PowersSlideOut), each button's count and state.
     pub fn draw_powers(&mut self, game: &crate::game::Game, full: R, canvas_h: f32, s: f32, bottom: bool, out: &mut Vec<crate::hud::Action>) {
         let menu = &mut self.powers;
-        let Some(n) = &mut menu.node else { return };
+        menu.tray_area=None;
+        if menu.using_tray && menu.tray.is_none() {
+            // Keep the native frame, pattern and slide, with no Power items or filters.
+            menu.tray=menu.node.as_ref().and_then(|n|{
+                let mut panel=n.clone();
+                let ui=panel.find_mut(UI)?;
+                ui.children.retain(|c|c.name=="BG" || c.name=="Mask");
+                if let Some(mask)=ui.find_mut("Mask"){
+                    mask.children.clear();
+                    mask.rt.pos.y=-16.0;
+                    mask.rt.size.y=-32.0;
+                }
+                Some(panel)
+            });
+        }
+        let Some(n) = (if menu.using_tray { &mut menu.tray } else { &mut menu.node }) else { return };
         if menu.changed.is_some_and(|_| menu.open) {
             menu.wide = bottom;
         }
         // BasePowersMenu.Open (@0x180ac0460): the Wide clips below 14:9 (ScreenRatio 2).
         // HYPOTHESIS P-POWERSWIDE: ScreenRatio 2 is the clone's bottom-bar layout.
-        let clip = match (menu.open, menu.wide) {
+        // The wide Powers clip ends off the right edge. A custom tray always
+        // slides in from the right, above the bottom shop when present.
+        let clip = match (menu.open, menu.wide && !menu.using_tray) {
             (true, false) => "PowersSlideOutOpen",
             (false, false) => "PowersSlideOutClose",
             (true, true) => "PowersSlideOutWideOpen",
@@ -180,6 +200,20 @@ impl Hud {
             menu.changed = None;
         }
         if !menu.open && menu.changed.is_none() {
+            return;
+        }
+        if menu.using_tray {
+            let mut ctx=Ctx{sprites:&mut self.sprites,fonts:&self.fonts,scale:s,canvas_h,clip:None};
+            let mut area=full;
+            if bottom {
+                let inset=Self::layout().shop.h/s+36.0;
+                area.min.y+=inset;
+                area.size.y-=inset;
+            }
+            draw_tree(n,area,&mut ctx);
+            if let Some(panel)=n.rect(UI){
+                menu.tray_area=Some(R{min:vec2(panel.x/s,canvas_h-panel.bottom()/s),size:vec2(panel.w/s,panel.h/s)});
+            }
             return;
         }
         if menu.open {

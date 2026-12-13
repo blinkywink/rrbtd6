@@ -707,7 +707,23 @@ fn versus_lanes_on(script: Definition, arena: impl Fn(Vec<Definition>) -> (Game,
     };
     run(&mut ga, &mut gb, vec![]);
     let panels: Vec<Option<u8>> = ga.mod_runtime.widgets.iter().map(|w| w.widget.player).collect();
-    assert_eq!(panels, vec![None, None, Some(0), Some(1)], "one send grid, scoreboard and private player stats");
+    assert_eq!(panels, vec![None, None, Some(0), Some(0), Some(1), Some(1)]);
+    let ids = |slot| ga.mod_runtime.widgets.iter()
+        .filter(|w|w.widget.bloon_tray && w.widget.shown_to(slot))
+        .map(|w|w.widget.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids(0),["sends","send0"]);
+    assert_eq!(ids(1),["sends","send1"]);
+    let mut ui = crate::mod_ui::ModUi::load(std::path::Path::new("missing-test-prefabs"));
+    ui.sync(&ga,None,0);
+    assert!(ui.uses_tray());
+    assert_eq!(ui.hidden_readouts(&ga),(true,true));
+    ui.set_tray_open(true);
+    ui.sync(&ga,None,0);
+    assert!(!ui.modal());
+    assert_eq!(ui.hidden_readouts(&ga),(true,true));
+    ui.set_tray_open(false);
+    ui.sync(&ga,None,0);
+    assert!(ui.uses_tray() && !ui.modal());
     let grid = &ga.mod_runtime.widgets[0].widget.tree["children"];
     assert_eq!(grid.as_array().unwrap().len(), 6);
     assert_eq!(grid[0]["children"][0]["comps"][0]["sprite"], "Bloons/Red");

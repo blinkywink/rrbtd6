@@ -142,6 +142,13 @@ fn lane_name(lane: i32, split_x: bool) -> Line {
     if split_x && lane < 2 { return text(format_args!("{}", if lane == 0 { "Left lane" } else { "Right lane" })); }
     match lane { 0 => text(format_args!("Top lane")), 1 => text(format_args!("Bottom lane")), n => text(format_args!("Lane {}", n + 1)) }
 }
+// Both layers share the native tray as their parent.
+fn tray(c: Value) -> Value {
+    c.bool("bloon_tray",true).map("tree").str("name","Send").bool("active",true)
+        .map("rect").nums("anchor_min",&[0.5,0.5]).nums("anchor_max",&[0.5,0.5])
+        .nums("pos",&[0.0,0.0]).nums("size",&[358.0,820.0]).nums("pivot",&[0.5,0.5])
+        .nums("scale",&[1.55,1.55]).end().list("children")
+}
 fn panel(p: usize) {
     let s = st();
     let income: Line = if s.over {
@@ -158,18 +165,29 @@ fn panel(p: usize) {
     let lives: Line = text(format_args!("+{} lives ${}", LIVES_PACK, lives_cost(p)));
     let id = text::<8>(format_args!("send{p}"));
     cmd::ui(|w| {
-        let w = w.str("id", id.as_str()).int("player", p as i64).map("tree").str("name", "Send").bool("active", true);
-        let w = rect(w, 192.0, 0.0, 358.0, 714.0, 0.0)
-            .list("children");
-        let w = label(w, "Income", income.as_str(), 304.0, 326.0, 46.0);
-        let w = button(w, "BuyLives", lives.as_str(), !s.over, 0.0, -300.0, 332.0);
+        let w = tray(w.str("id",id.as_str()).int("player",p as i64));
+        let w = label(w,"Title","Send bloons",355.0,330.0,46.0);
+        let w = button(w,"BuyLives",lives.as_str(),!s.over,0.0,-327.0,322.0);
+        w.end().end().map("actions").str("BuyLives","buy_lives").end()
+    }).send();
+    // Status and incoming warnings must remain visible with the tray closed.
+    let status = text::<8>(format_args!("info{p}"));
+    cmd::ui(|w| {
+        let w=w.str("id",status.as_str()).int("player",p as i64)
+            .map("tree").str("name","Status").bool("active",true)
+            .map("rect").nums("anchor_min",&[0.0,1.0]).nums("anchor_max",&[0.0,1.0])
+            .nums("pos",&[336.0,-209.0]).nums("size",&[0.0,0.0]).nums("scale",&[1.0,1.0]).end().list("children");
+        let bar=rect(w.map("").str("name","Earnings").bool("active",true),0.0,0.0,362.0,83.0,0.5)
+            .list("comps").map("").str("type","Image").bool("enabled",true).str("sprite","SmallSquareWhiteRound").int("m_Type",1)
+            .nums("color",&[0.035,0.09,0.19,0.88]).end().end().list("children");
+        let w=label(bar,"Income",income.as_str(),0.0,330.0,48.0).end().end();
         let w = if note.as_str().is_empty() { w } else {
-            let bar = rect(w.map("").str("name","Notice").bool("active",true),57.0,-410.0,474.0,78.0,0.5)
+            let bar = rect(w.map("").str("name","Notice").bool("active",true),0.0,-96.0,540.0,78.0,0.5)
                 .list("comps").map("").str("type","Image").bool("enabled",true).str("sprite","SmallSquareWhiteRound").int("m_Type",1)
                 .nums("color",&[0.035,0.09,0.19,0.94]).end().end().list("children");
-            label(bar,"Note",note.as_str(),0.0,446.0,38.0).end().end()
+            label(bar,"Note",note.as_str(),0.0,510.0,38.0).end().end()
         };
-        w.end().end().map("actions").str("BuyLives", "buy_lives").end()
+        w.end().end()
     }).send();
 }
 // Both players have the same send buttons. Only rebuild them when an unlock changes.
@@ -179,10 +197,7 @@ fn first_send(wave: u32) -> usize {
 fn send_grid(wave: u32, over: bool) {
     let first = first_send(wave);
     cmd::ui(|w| {
-        let w = w.str("id", "sends").map("tree").str("name", "Sends").bool("active", true);
-        let mut w = rect(w, 192.0, 0.0, 358.0, 714.0, 0.0)
-            .list("comps").map("").str("type", "Image").bool("enabled", true).str("sprite", "SmallSquareWhiteRound").int("m_Type", 1).nums("color", &[0.035,0.09,0.19,0.87]).end().end()
-            .list("children");
+        let mut w = tray(w.str("id","sends"));
         for i in 0..6 {
             let x = if i % 2 == 0 { -83.0 } else { 83.0 };
             w = send_button(w, first + i, x, 184.0 - 172.0 * (i / 2) as f64, wave, over);

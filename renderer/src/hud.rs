@@ -1076,11 +1076,22 @@ impl Hud {
         }
         // Sandbox: the ToggleBloons button opens the bloon menu.
         let tb = format!("{shop_root}/ToggleBloons");
-        self.shop.set_active(&tb, game.sandbox);
+        let tray=self.mod_ui.uses_tray() && !self.review;
+        if tray!=self.powers.using_tray {
+            self.powers.using_tray=tray;
+            self.powers.open=tray && std::env::var_os("RRBTD6_AUTOTEST").is_some()
+                && std::env::var_os("RRBTD6_HUD_POWERS").is_some();
+            self.powers.changed=self.powers.open.then(get_time);
+            self.mod_ui.set_tray_open(false);
+        }
+        self.shop.set_active(&tb, game.sandbox || tray);
         // HYPOTHESIS P-SANDBOXPOWERSBTN: in sandbox ToggleBloons takes the PowersButton's rect (the
         // prefab's two rects coincide) and the bloon menu's SBPowersBtn opens the Powers instead.
-        self.shop.set_active(&format!("{shop_root}/PowersButton"), !game.sandbox);
+        self.shop.set_active(&format!("{shop_root}/PowersButton"), !game.sandbox && !tray);
         self.shop.set_active(&format!("{shop_root}/PowersButton/Strikethrough"), !game.sandbox && game.mode_name == "Clicks");
+        if let Some(began)=self.powers.changed.filter(|_|tray){
+            self.sandbox_flip=Some((self.powers.open,began));
+        }
         if game.sandbox && self.shop.clicked(&tb) {
             self.toggle_sandbox(&mut selected);
             self.sandbox_flip = Some((self.sandbox.open, get_time()));
@@ -1237,12 +1248,13 @@ impl Hud {
         if self.shop.clicked(&go) {
             out.push(Action::Go);
         }
-        if !game.sandbox && self.shop.clicked(&format!("{shop_root}/PowersButton")) {
+        let powers_button=format!("{shop_root}/PowersButton");
+        if !game.sandbox && self.shop.clicked(if tray { &tb } else { &powers_button }) {
             // RightMenu.TogglePowersMenu's clickSound.
             crate::ui_sound::play("RightMenu.clickSound", 1.0, "RightMenu.TogglePowersMenu");
             self.toggle_powers();
         }
-        if let Some(began) = self.powers.changed {
+        if let Some(began) = self.powers.changed.filter(|_|!tray) {
             let clip = if self.powers.open { "AbilityPanelFlip" } else { "AbilityPanelFlipBack" };
             crate::frontend::apply_animation(&mut self.shop, &self.right_runtime, "AbilityPanelFlip", clip, Some((get_time() - began) as f32));
         }
@@ -2088,6 +2100,7 @@ impl Hud {
         crate::uitree::block_input(self.mod_ui.modal());
         self.draw_sandbox(game, full, canvas.y, s, placing.is_some(), &mut out);
         self.draw_powers(game, full, canvas.y, s, l.bottom, &mut out);
+        self.mod_ui.set_tray_open(tray && self.powers.tray_area.is_some());
         {
             let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
             self.helper.draw(full, &mut ctx);

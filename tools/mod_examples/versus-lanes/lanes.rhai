@@ -116,9 +116,12 @@ fn send_grid() {
         actions[s[7]] = s[6];
         i += 1;
     }
-    #{op:"ui", widget:#{id:"sends", tree:#{name:"Sends", active:true, rect:rect(192.0,0.0,358.0,714.0,0.0),
-        comps:[#{type:"Image", enabled:true, sprite:"SmallSquareWhiteRound", m_Type:1, color:[0.035,0.09,0.19,0.87]}],
-        children:kids}, actions:actions}}
+    #{op:"ui", widget:#{id:"sends", bloon_tray:true, tree:tray(kids), actions:actions}}
+}
+fn tray(kids) {
+    let pos = rect(0.0,0.0,358.0,820.0,0.5);
+    pos.scale = [1.55,1.55];
+    #{name:"Send",active:true,rect:pos,children:kids}
 }
 fn lane_name(lane) {
     if lane == 0 { if this.split_x { "Left lane" } else { "Top lane" } }
@@ -136,17 +139,21 @@ fn panel(p) {
         else if this.over { `Sent ${this.sent[key(p)]}   Leaked ${this.leaked[key(p)]}` }
         else { "" };
     let income = if this.over { if this.winners.contains(p) { "You win!" } else if this.winners.len() == 0 { "A draw" } else { "You lose" } } else { `+$${this.income[key(p)]} / ${income_every()}s` };
-    let kids = [
-        label("Income", income, 304.0, 326.0, 46.0),
-        button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -300.0, 332.0)];
+    let buttons = [label("Title","Send bloons",355.0,330.0,46.0),
+        button("BuyLives", `+${lives_pack()} lives $${this.price_of_lives(p)}`, !this.over, 0.0, -327.0, 322.0)];
+    let kids = [#{name:"Earnings",active:true,rect:rect(0.0,0.0,362.0,83.0,0.5),
+        comps:[#{type:"Image",enabled:true,sprite:"SmallSquareWhiteRound",m_Type:1,color:[0.035,0.09,0.19,0.88]}],
+        children:[label("Income",income,0.0,330.0,48.0)]}];
     if note != "" {
-        kids.push(#{name:"Notice",active:true,rect:rect(57.0,-410.0,474.0,78.0,0.5),
+        kids.push(#{name:"Notice",active:true,rect:rect(0.0,-96.0,540.0,78.0,0.5),
             comps:[#{type:"Image",enabled:true,sprite:"SmallSquareWhiteRound",m_Type:1,color:[0.035,0.09,0.19,0.94]}],
-            children:[label("Note",note,0.0,446.0,38.0)]});
+            children:[label("Note",note,0.0,510.0,38.0)]});
     }
-    #{op:"ui", widget:#{id:`send${p}`, player:p,
-        tree:#{name:"Send", active:true, rect:rect(192.0,0.0,358.0,714.0,0.0), children:kids},
-        actions:#{BuyLives:"buy_lives"}}}
+    let pos=rect(336.0,-209.0,0.0,0.0,0.0);
+    pos.anchor_min[1]=1.0;
+    pos.anchor_max[1]=1.0;
+    [#{op:"ui",widget:#{id:`send${p}`,player:p,bloon_tray:true,tree:tray(buttons),actions:#{BuyLives:"buy_lives"}}},
+     #{op:"ui",widget:#{id:`info${p}`,player:p,tree:#{name:"Status",active:true,rect:pos,children:kids}}}]
 }
 // What the panel's last line says for a few seconds.
 fn tell(p, text) {
@@ -181,7 +188,7 @@ fn scoreboard() {
 }
 fn panels() {
     let out = [this.scoreboard()];
-    for p in this.players { out.push(this.panel(p)); }
+    for p in this.players { out += this.panel(p); }
     out
 }
 
@@ -290,10 +297,10 @@ fn send(ctx, i) {
         if q != p {
             out.push(launch([s[0], s[1], s[2], s[8], s[9], s[10]], 0.25, this.track_of(q)));
             this.tell(q, `Incoming: ${s[2]} ${s[1]}`);
-            out.push(this.panel(q));
+            out += this.panel(q);
         }
     }
-    out.push(this.panel(p));
+    out += this.panel(p);
     out
 }
 // Ten lives back, dearer each time.

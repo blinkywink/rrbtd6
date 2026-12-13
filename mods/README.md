@@ -565,6 +565,13 @@ A visible widget can set `hide_lives: true` or `hide_round: true` to replace eit
 readout with its own. These flags only affect the local HUD while the widget is visible.
 Both default to false.
 
+A widget with `bloon_tray: true` opens from the shop's bloon button in co-op.
+It replaces the Powers menu while the widget is available. Anchor the tree inside
+the 600-unit-wide tray. Multiple widgets can share the tray, including private
+`player` widgets. Opening it is local to that player. The widget must be nonmodal
+and cannot require a tower selection. Outside co-op or in sandbox, it uses the
+normal HUD canvas. Keep essential match information in separate HUD widgets.
+
 ### Current limits and performance contract
 
 This is the foundation for broader mechanics, **not unlimited engine access yet**.

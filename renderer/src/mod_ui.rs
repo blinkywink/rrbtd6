@@ -6,6 +6,7 @@ pub struct ModUi {
     revision:Option<(u64,u64,u8)>,
     widgets:Vec<(String,Node,std::collections::BTreeMap<String,String>,bool,Vec<String>)>,
     popup:Option<Node>,open:bool,
+    tray:bool, tray_open:bool,
 }
 impl ModUi {
     pub fn load(root:&Path)->Self{
@@ -14,7 +15,7 @@ impl ModUi {
             n.set_active("AnimatedObject/Layout/Buttons/CancelButton",false);
             n.set_text("AnimatedObject/Layout/Buttons/ConfirmButton/ConfirmText","OK");n
         });
-        Self{revision:None,widgets:Vec::new(),popup,open:false}
+        Self{revision:None,widgets:Vec::new(),popup,open:false,tray:false,tray_open:false}
     }
     /// `slot`: the local co-op slot (0 in single player): widgets, the popup and picks with a
     /// `player` show only to theirs (presentation; the widget list is the same everywhere).
@@ -30,16 +31,20 @@ impl ModUi {
             }
         }
         let sel_def=selected.and_then(|t|g.towers.get(t)).map(|tw|g.tower_defs[tw.def].0.as_str());
-        let expected:Vec<bool>=g.mod_runtime.widgets.iter().map(|w|w.widget.active_default()).collect();
-        let shown:Vec<bool>=g.mod_runtime.widgets.iter().map(|w|w.widget.shown_to(slot)).collect();
-        for (((_,node,_,_,tower_types),def_active),shown) in self.widgets.iter_mut().zip(expected).zip(shown){
-            // (Another player's: never drawn, never modal here.)
-            if !shown{node.active=false;}
-            else if !tower_types.is_empty(){
-                node.active=def_active&&sel_def.is_some_and(|d|tower_types.iter().any(|k|k==d));
+        self.tray=false;
+        for ((_,node,_,_,tower_types),entry) in self.widgets.iter_mut().zip(&g.mod_runtime.widgets){
+            let w=&entry.widget;
+            let visible=w.active_default() && w.shown_to(slot);
+            if w.bloon_tray && g.coop_wallets.is_some() && !g.sandbox {
+                self.tray|=visible;
+                node.active=visible && self.tray_open;
+            } else {
+                node.active=visible && (tower_types.is_empty() || sel_def.is_some_and(|d|tower_types.iter().any(|k|k==d)));
             }
         }
     }
+    pub fn uses_tray(&self)->bool{self.tray}
+    pub fn set_tray_open(&mut self,open:bool){self.tray_open=open;}
     pub fn hidden_readouts(&self,g:&Game)->(bool,bool){
         self.widgets.iter().zip(&g.mod_runtime.widgets)
             .filter(|((_,node,_,_,_),_)|node.active)
@@ -58,7 +63,13 @@ impl Hud {
         for (i,(owner,node,bindings,_,tower_types)) in self.mod_ui.widgets.iter_mut().enumerate(){
             if !node.active{continue;}
             block_input(self.mod_ui.open||top_modal.is_some_and(|top|i!=top));
-            draw_tree(node,full,&mut ctx);
+            let tray=self.mod_ui.tray && g.mod_runtime.widgets[i].widget.bloon_tray;
+            let parent=if tray {
+                let Some(area)=self.powers.tray_area else{continue};
+                if !self.powers.open || self.powers.changed.is_some() {block_input(true);}
+                area
+            }else{full};
+            draw_tree(node,parent,&mut ctx);
             for (path,event) in bindings.iter(){if node.clicked(path){
                 if !tower_types.is_empty(){if let Some(id)=sel_id{out.push(Action::ModTowerEvent(owner.clone(),event.clone(),id));}}
                 else{out.push(Action::ModEvent(owner.clone(),event.clone()));}
