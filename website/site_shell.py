@@ -29,10 +29,8 @@ def shell(path, title, description):
         top, n = re.subn(pattern, lambda m, new=new: m.expand(new), top, count=1)
         if n != 1:
             raise SystemExit(f"site_shell: {pattern} not found in public/index.html")
-    # The menu's link to this page stays lit, as the home page's does for the section being read.
+    # A header link to this page, if the header has one, stays lit.
     link = f'<a href="{path}">'
-    if link not in top:
-        raise SystemExit(f"site_shell: no menu link to {path} in public/index.html")
     top = top.replace(link, f'<a href="{path}" aria-current="page">')
     return top, bottom
 
