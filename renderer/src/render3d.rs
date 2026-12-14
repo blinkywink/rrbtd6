@@ -611,10 +611,7 @@ impl Model {
                 part_mats.push(p["material"].as_str().unwrap_or("").to_string());
                 scene_paths.push(p["path"].as_str().unwrap_or("").to_string());
                 grads.push(grad);
-                // fx.rs looks two dirs above for shaders/: right for models/map_*, not for
-                // models/projectiles/* (its lava balls and beams), so anchor it at their root.
-                let fx_dir = dir.ancestors().find(|a| a.join("shaders").is_dir()).map(|r| r.join("models").join("_")).unwrap_or_else(|| dir.to_path_buf());
-                fxs.push(crate::fx::Fx::new(&fx_dir, p, |f| cache.get(f).cloned().flatten()));
+                fxs.push(crate::fx::Fx::new(dir, p, |f| cache.get(f).cloned().flatten()));
                 budget.checkpoint().await;
             }
         }

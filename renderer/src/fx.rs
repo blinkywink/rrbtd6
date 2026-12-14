@@ -81,7 +81,14 @@ fn factor(m: u64) -> BlendFactor {
 
 impl FxShader {
     fn load(path: &Path) -> Option<FxShader> {
-        let j: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("fx: {} failed to read: {e}", path.display());
+                return None;
+            }
+        };
+        let j: Value = serde_json::from_str(&text).ok()?;
         let (mut vs, mut fs) = (cbs(&j["vs_cbuffers"]), cbs(&j["fs_cbuffers"]));
         for c in &mut vs {
             c.uniform = format!("vs_cb{}", c.uniform);
@@ -211,6 +218,16 @@ fn fill(c: &Cb, props: &Value, tex_size: &HashMap<String, (f32, f32)>) -> Vec<Ve
     regs
 }
 
+/// Resolves `<extracted_root>/shaders/<file>` from a model directory (without traversing `..`
+/// across non-existent placeholder components, which fails with ENOENT on macOS/Linux).
+fn shader_path(models_dir: &Path, file: &str) -> std::path::PathBuf {
+    models_dir
+        .ancestors()
+        .find(|a| a.join("shaders").is_dir())
+        .map(|r| r.join("shaders").join(file))
+        .unwrap_or_else(|| models_dir.join("..").join("..").join("shaders").join(file))
+}
+
 impl Fx {
     /// The part's material, if its shader was translated. `tex` loads a texture file of the model.
     pub fn new(models_dir: &Path, part: &Value, mut tex: impl FnMut(&str) -> Option<Texture2D>) -> Option<Fx> {
@@ -219,7 +236,7 @@ impl Fx {
         if std::env::var("RRBTD6_NOFX").is_ok_and(|x| !x.is_empty() && file.contains(x.as_str())) {
             return None;
         }
-        let shader = shader(&models_dir.join("..").join("..").join("shaders").join(file))?;
+        let shader = shader(&shader_path(models_dir, file))?;
         let props = &part["props"];
         let mut textures = Vec::new();
         let mut sizes = HashMap::new();
@@ -274,5 +291,23 @@ impl Fx {
         gl_use_material(&sh.mat);
         draw_mesh(mesh);
         gl_use_default_material();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shader_path_avoids_nonexistent_parent_traversal() {
+        let root = std::env::temp_dir().join(format!("rrbtd6-fx-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("shaders")).unwrap();
+        std::fs::create_dir_all(root.join("models/projectiles/Wizard")).unwrap();
+        let resolved = shader_path(&root.join("models/_"), "Shader_Graphs_WaterPanning.json");
+        assert_eq!(resolved, root.join("shaders/Shader_Graphs_WaterPanning.json"));
+        let nested = shader_path(&root.join("models/projectiles/Wizard"), "Shader_Graphs_WaterPanning.json");
+        assert_eq!(nested, root.join("shaders/Shader_Graphs_WaterPanning.json"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
