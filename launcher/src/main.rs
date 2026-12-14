@@ -151,14 +151,15 @@ fn app() {
         }
     }
     // Run from a download: install into the recommended folder and continue from there.
-    match standalone_install(&dir) {
-        Ok(true) => return,
-        Ok(false) => {}
+    let dir = match standalone_install(&dir) {
+        Ok(Install::HandedOver) => return,
+        Ok(Install::Here) => dir,
+        Ok(Install::CarryOnIn(folder)) => folder,
         Err(e) => {
             system::ask("RustTD6", &format!("RustTD6 couldn't install itself.\n\n{e}\n\nTry running it again. If it keeps happening, ask for help on Discord: {DISCORD}"), false);
             std::process::exit(1);
         }
-    }
+    };
     open_log(&dir);
     // Listed (and kept current) in Windows' installed apps, so it can be uninstalled from there.
     let mut sizing = uninstall::register(&dir);
@@ -207,9 +208,12 @@ rrbtd6 launcher failed: {error}");
         let mut buttons = vec!["Try again"];
         if problem.pick_folder {
             buttons.insert(0, "Find BTD6 myself");
+            // A Mac: the Steam command, copied, and the console to paste it into.
             #[cfg(target_os = "macos")]
-            buttons.insert(0, "Open Steam console");
+            { buttons.insert(0, "Open Steam console"); buttons.insert(0, "Copy command"); }
         }
+        // What the last press did (the command was copied, or couldn't be), shown under the steps.
+        let mut note = "";
         buttons.extend(["Open setup log", "Close"]);
         loop {
             // The error itself only when it says more than the heading.
@@ -219,6 +223,7 @@ rrbtd6 launcher failed: {error}");
             } else {
                 format!("{}\n\nWhat went wrong: {}", problem.body, short(&detail))
             };
+            let body = if note.is_empty() { body } else { format!("{body}\n\n{note}") };
             let choice = buttons[ui::ask(problem.heading, &body, &buttons)];
             match choice {
                 "Find BTD6 myself" => match system::pick_folder("Choose your Bloons TD 6 folder (the one with BloonsTD6.exe)") {
@@ -229,8 +234,17 @@ rrbtd6 launcher failed: {error}");
                     Some(_) => { ui::ask("That isn't the BTD6 folder", "Choose the folder that has BloonsTD6.exe and GameAssembly.dll in it. In Steam: right-click Bloons TD 6 > Manage > Browse local files.", &["OK"]); }
                     None => {}
                 },
-                "Open Steam console" => {
-                    let _ = Command::new("open").arg("steam://open/console").spawn();
+                // Both copy the command, so opening the console is enough to be ready to paste.
+                "Copy command" | "Open Steam console" => {
+                    let copied = system::copy_text(&depot_command());
+                    if choice == "Open Steam console" {
+                        let _ = Command::new("open").arg("steam://open/console").spawn();
+                    }
+                    note = match (copied, choice) {
+                        (true, "Copy command") => "Copied. Paste it into the Steam console and press Enter.",
+                        (true, _) => "The command is copied. Paste it into the Steam console (Command+V) and press Enter.",
+                        _ => "Couldn't copy the command, so type it into the Steam console.",
+                    };
                 }
                 "Open setup log" => {
                     let _ = Command::new("notepad.exe").arg(dir.join("setup.log")).spawn();
@@ -242,6 +256,11 @@ rrbtd6 launcher failed: {error}");
         attempt = 0;
         ui::stage("Trying again");
     }
+}
+
+/// The Steam console command that downloads BTD6's Windows files (a Mac).
+fn depot_command() -> String {
+    format!("download_depot {} {}", system::BTD6_APP, system::BTD6_WINDOWS_DEPOT)
 }
 
 pub fn unattended() -> bool {
@@ -266,9 +285,9 @@ impl Problem {
             return Problem { heading: "Get BTD6's Windows files", retry: false, pick_folder: true,
                 body: "RustTD6 reads the game's art and sounds from the Windows version of BTD6, which Steam can download on a Mac too (about 3 GB; RustTD6 deletes it again when it's done).
 
-1. Press Open Steam console (Steam must be running).
-2. Type:  download_depot 960090 960091  and press Enter.
-3. Wait until Steam says the depot download is complete, then press Try again." };
+1. Press Open Steam console (Steam must be running). It copies the command below for you.
+2. Paste it there (Command+V) and press Enter:  download_depot 960090 960091
+3. Wait until Steam says the depot download is complete, then press Try again. RustTD6 finds the download by itself." };
         }
         if has(&["couldn't find bloons td 6"]) {
             return Problem { heading: "Couldn't find Bloons TD 6", retry: false, pick_folder: true,
@@ -459,12 +478,12 @@ fn folder_problem(folder: &Path) -> Option<String> {
 
 /// Run from anywhere that isn't an install yet (a download): install into the recommended folder
 /// without asking and carry on from there (shortcuts are offered when setup finishes). If that folder
-/// can't be used, the player picks one. True when this run handed over and should end.
-fn standalone_install(dir: &Path) -> Result<bool> {
+/// can't be used, the player picks one.
+fn standalone_install(dir: &Path) -> Result<Install> {
     let installed = dir.join("rrbtd6.json").exists() || dir.join("version.json").exists() || dir.join(GAME).exists();
-    let Some(mut target) = recommended_dir() else { return Ok(false) };
+    let Some(mut target) = recommended_dir() else { return Ok(Install::Here) };
     if installed || std::env::args().any(|a| a == "--from-installer" || a == "--here") || dir == target {
-        return Ok(false);
+        return Ok(Install::Here);
     }
     // A first install asks where to go (the recommended per-user folder, or the player's own).
     if !target.join(LAUNCHER).is_file() && !unattended() {
@@ -493,7 +512,8 @@ fn standalone_install(dir: &Path) -> Result<bool> {
     let copy = target.join(LAUNCHER);
     // Already installed there: keep that launcher (it updates itself and may be newer than this
     // download) and just start it.
-    if !copy.is_file() {
+    let first_copy = !copy.is_file();
+    if first_copy {
         fs::copy(&me, &copy).map_err(|e| format!("Couldn't copy RustTD6 into {} ({e})", target.display()))?;
         #[cfg(unix)]
         {
@@ -505,9 +525,26 @@ fn standalone_install(dir: &Path) -> Result<bool> {
         #[cfg(target_os = "macos")]
         let _ = Command::new("xattr").args(["-d", "com.apple.quarantine"]).arg(&copy).output();
     }
+    // A Mac's first install: the copy is this same program, so this run carries on in the new
+    // folder and setup stays in the one window that asked where to install. (Starting the copy
+    // would close this window and open a second one.) Later starts still go to the installed
+    // launcher, which may be newer than the app's.
+    if cfg!(target_os = "macos") && first_copy && std::env::set_current_dir(&target).is_ok() {
+        return Ok(Install::CarryOnIn(target));
+    }
     // --here: a folder the player chose isn't the recommended one, and that copy mustn't offer to install again.
     Command::new(&copy).arg("--here").current_dir(&target).spawn()?;
-    Ok(true)
+    Ok(Install::HandedOver)
+}
+
+/// What `standalone_install` decided.
+enum Install {
+    /// This folder is the install (or the run was told to stay): carry on here.
+    Here,
+    /// The installed launcher was started and takes it from here: this run ends.
+    HandedOver,
+    /// Just installed into this folder: this run carries on there.
+    CarryOnIn(PathBuf),
 }
 
 /// "RustTD6" shortcuts to the launcher on the desktop and in the Start menu (a convenience, so

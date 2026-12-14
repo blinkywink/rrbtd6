@@ -37,6 +37,23 @@
   dialog.addEventListener("click", function (e) { if (e.target === dialog) dialog.close(); });
 })();
 
+// A command with its own Copy button (the Mac install steps): the button copies the command beside it.
+(function () {
+  if (!navigator.clipboard) return;
+  document.querySelectorAll(".copy-line").forEach(function (line) {
+    var button = line.querySelector(".copy"), code = line.querySelector("code"), timer;
+    if (!button || !code) return;
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      navigator.clipboard.writeText(code.textContent).then(function () {
+        button.textContent = "Copied";
+        clearTimeout(timer);
+        timer = setTimeout(function () { button.textContent = "Copy"; }, 1600);
+      }, function () {});
+    });
+  });
+})();
+
 // The code window's Copy button copies the code; if the browser refuses, it selects the code instead.
 (function () {
   var button = document.querySelector(".code-window .copy"), code = document.querySelector(".code-window code");
