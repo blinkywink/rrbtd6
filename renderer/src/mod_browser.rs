@@ -64,7 +64,7 @@ const MUTED:Color=Color::new(0.91,0.96,1.0,1.0);
 const GOOD:Color=WHITE;
 const BAD:Color=Color::new(1.0,0.69,0.36,1.0);
 #[derive(Clone)]
-struct Card {key:String,id:Option<String>,name:String,version:String,description:String,error:Option<String>,rules:SandboxRules,settings:SandboxSettings,changes:usize,missing:bool,icon:Option<PathBuf>,
+struct Card {key:String,id:Option<String>,name:String,version:String,description:String,error:Option<String>,rules:SandboxRules,settings:SandboxSettings,changes:usize,#[allow(dead_code)] missing:bool,icon:Option<PathBuf>,
     /// The author, page accent colour and gallery images (manifest; files checked as the icon).
     author:String,accent:Option<String>,gallery:Vec<PathBuf>,
     /// Utility switches (modding::UTILITY_SWITCHES order) with their current choice.

@@ -26,11 +26,13 @@ static LINK: Mutex<(Option<String>, bool)> = Mutex::new((None, false));
 
 const fn four(code: &[u8; 4]) -> u32 { u32::from_be_bytes(*code) }
 
-unsafe fn class(name: &CStr) -> Id { objc_getClass(name.as_ptr()) }
-unsafe fn sel(name: &CStr) -> Sel { sel_registerName(name.as_ptr()) }
+unsafe fn class(name: &CStr) -> Id { unsafe { objc_getClass(name.as_ptr()) } }
+unsafe fn sel(name: &CStr) -> Sel { unsafe { sel_registerName(name.as_ptr()) } }
 unsafe fn send0(target: Id, s: Sel) -> Id {
-    let f: unsafe extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const c_void);
-    f(target, s)
+    unsafe {
+        let f: unsafe extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const c_void);
+        f(target, s)
+    }
 }
 
 /// -handleURL:withReplyEvent: ("GURL"): the link is the event's direct object, a string.

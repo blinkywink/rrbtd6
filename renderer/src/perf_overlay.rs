@@ -375,6 +375,16 @@ pub(crate) fn process_cpu_seconds() -> Option<f64> {
 /// The process's resident memory (MB): the working set on Windows, /proc/self/statm on Linux,
 /// the peak resident size elsewhere (getrusage's ru_maxrss: bytes on Apple systems).
 #[cfg(windows)]
+unsafe fn process_memory_info(c: *mut std::ffi::c_void, size: u32) -> bool {
+    // (psapi's name for it: mem_guard declares kernel32's K32 one with its own struct.)
+    #[link(name = "psapi")]
+    unsafe extern "system" {
+        fn GetProcessMemoryInfo(p: isize, c: *mut std::ffi::c_void, size: u32) -> i32;
+    }
+    unsafe { GetProcessMemoryInfo(CURRENT_PROCESS, c, size) != 0 }
+}
+
+#[cfg(windows)]
 pub(crate) fn rss_mb() -> Option<f64> {
     #[repr(C)]
     #[derive(Default)]
@@ -385,13 +395,9 @@ pub(crate) fn rss_mb() -> Option<f64> {
         working_set: usize,
         rest: [usize; 6],
     }
-    // (psapi's name for it: mem_guard declares kernel32's K32 one with its own struct.)
-    #[link(name = "psapi")]
-    unsafe extern "system" {
-        fn GetProcessMemoryInfo(p: isize, c: *mut Counters, size: u32) -> i32;
-    }
     let mut c = Counters { cb: std::mem::size_of::<Counters>() as u32, ..Default::default() };
-    (unsafe { GetProcessMemoryInfo(CURRENT_PROCESS, &mut c, c.cb) } != 0).then(|| c.working_set as f64 / 1048576.0)
+    unsafe { process_memory_info(&mut c as *mut Counters as *mut std::ffi::c_void, c.cb) }
+        .then(|| c.working_set as f64 / 1048576.0)
 }
 
 /// The process's private memory (MB): Windows' PrivateUsage (what SimRecorder's perf mode logs for
@@ -407,30 +413,15 @@ pub(crate) fn private_mb() -> Option<f64> {
         rest: [usize; 8],
         private_usage: usize,
     }
-    #[link(name = "psapi")]
-    unsafe extern "system" {
-        fn GetProcessMemoryInfo(p: isize, c: *mut CountersEx, size: u32) -> i32;
-    }
     let mut c = CountersEx { cb: std::mem::size_of::<CountersEx>() as u32, ..Default::default() };
-    (unsafe { GetProcessMemoryInfo(CURRENT_PROCESS, &mut c, c.cb) } != 0).then(|| c.private_usage as f64 / 1048576.0)
+    unsafe { process_memory_info(&mut c as *mut CountersEx as *mut std::ffi::c_void, c.cb) }
+        .then(|| c.private_usage as f64 / 1048576.0)
 }
 
 /// Installed physical memory (MB), where the OS says.
 #[cfg(windows)]
 pub(crate) fn total_ram_mb() -> Option<u64> {
-    #[repr(C)]
-    struct MemoryStatus {
-        length: u32,
-        load: u32,
-        total_phys: u64,
-        rest: [u64; 5],
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GlobalMemoryStatusEx(s: *mut MemoryStatus) -> i32;
-    }
-    let mut m = MemoryStatus { length: std::mem::size_of::<MemoryStatus>() as u32, load: 0, total_phys: 0, rest: [0; 5] };
-    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then(|| m.total_phys >> 20)
+    crate::mem_guard::total_ram_mb()
 }
 
 #[cfg(not(windows))]

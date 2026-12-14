@@ -173,6 +173,10 @@ mod os {
         })
     }
 
+    pub fn total_ram_mb() -> Option<u64> {
+        status().map(|s| s.total_phys >> 20)
+    }
+
     pub fn limit_process() {
         let Some(s) = status() else { return };
         let limit = super::process_limit(s.total_page_file as f64 / super::GB);
@@ -200,7 +204,7 @@ pub fn process_limit(total_commit_gb: f64) -> f64 {
 }
 
 #[cfg(windows)]
-pub use os::{limit_process, read};
+pub use os::{limit_process, read, total_ram_mb};
 
 #[cfg(not(windows))]
 pub fn limit_process() {}

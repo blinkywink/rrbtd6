@@ -92,7 +92,7 @@ impl Default for Advanced {
 /// description.
 pub enum Row {
     Toggle(&'static str, bool, &'static str),
-    Slider(&'static str, f32, String, usize, &'static str),
+    Slider(&'static str, f32, String, #[allow(dead_code)] usize, &'static str),
     Dropdown(&'static str, usize, Vec<String>, &'static str),
 }
 

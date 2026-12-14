@@ -1167,7 +1167,7 @@ STEP_VERSIONS["particles"] = 6  # 3: Geraldo's buff effects and the Genie's shot
 STEP_VERSIONS["mapset"] = 2
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
-STEP_VERSIONS["finish"] = 23  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17).
+STEP_VERSIONS["finish"] = 24  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17); 24: rebuilds GLSL 330 shaders with uvec4 temp registers (Metal/OpenGL NaN/FTZ fix).
 for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 12)):
     STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs; 7: the Mod Manager's; 8: the Content Browser; 9: script SpriteReferences (the Content Browser's Create icons); 10: the Creator Hub; 11: the Content Browser's challenge card; 12: its map card
 # extended_towers 3: Geraldo's shop item models.

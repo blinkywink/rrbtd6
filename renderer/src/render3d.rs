@@ -232,8 +232,8 @@ pub async fn verify_sprite_submission(){
     eprintln!("sprite-submission-check: 6 exact GPU comparisons passed");
 }
 
-/// Same submission as macroquad::draw_mesh, borrowing immutable mesh data.
 thread_local!{pub static GEOM_STATS:std::cell::Cell<(usize,usize)>=const{std::cell::Cell::new((0,0))};}
+/// Same submission as macroquad::draw_mesh, borrowing immutable mesh data.
 pub fn draw_geometry(vertices:&[Vertex],indices:&[u16],texture:Option<&Texture2D>){
     GEOM_STATS.with(|c|{let (n,v)=c.get();c.set((n+1,v+vertices.len()));});
     // DrawMode is private in macroquad. Prime the identical public mesh state
@@ -699,6 +699,7 @@ impl Model {
     pub fn draw_map(&self,viewport:Option<(i32,i32,i32,i32)>){self.draw_map_inner(viewport,get_time() as f32);}
     /// Drop immutable buffers before editing a map's vertices, indices or
     /// materials. Visibility changes already use the safe streaming fallback.
+    #[allow(dead_code)]
     pub fn invalidate_map_geometry(&mut self){self.gpu_map=None;}
     fn draw_map_inner(&self,viewport:Option<(i32,i32,i32,i32)>,time:f32)->Option<crate::static_map::DrawStats>{
         let Some(gpu)=self.gpu_map.as_ref().filter(|_|std::env::var_os("RRBTD6_PARTS").is_none())else{self.draw_inner(opaque_batching(),time);return None;};
@@ -1005,6 +1006,7 @@ pub fn draw_oriented(m: &Model, axis: Vec3, at: Vec3, dir: Vec3, scale: f32, tin
 }
 
 /// Half-width of the playable map (`Map.IsPointOnMap`: x within ±150).
+#[allow(dead_code)]
 pub const PLAY_HALF_WIDTH: f32 = 150.0;
 
 /// The in-game layout for a window (logical pixels), as the game builds it:
@@ -1077,6 +1079,7 @@ pub fn map_frame(width:f32,height:f32)->Rect{
 
 /// Full-window projection surrounding the unchanged native camera composition.
 /// Padding is masked after rendering, including when render scale is enabled.
+#[allow(dead_code)]
 pub fn ortho_half_height(target: [f32; 2], aspect: f32) -> f32 {
     let _=target;
     ORTHO_SIZE * ((16.0/9.0)/aspect.max(0.001)).max(1.0)
@@ -1508,7 +1511,6 @@ pub fn bct_path(png: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// The size a texture's usable `.bct` holds.
 pub fn bct_size(png: &std::path::Path) -> Option<(u32, u32)> {
-    use std::io::Read;
     let head = crate::packed::read_head(&bct_path(png)?, 20).ok()?;
     if head.len() < 20 { return None; }
     (&head[0..4] == b"RBCT").then(|| (u32::from_le_bytes(head[12..16].try_into().unwrap()), u32::from_le_bytes(head[16..20].try_into().unwrap())))
@@ -1653,6 +1655,7 @@ pub async fn verify_cooperative_upload(){
 }
 
 /// `tex` for many files at once: decoded in parallel, uploaded here (GL is single-threaded).
+#[allow(dead_code)]
 pub fn tex_batch(paths: &[std::path::PathBuf]) -> Vec<Option<Texture2D>> {
     decode_batch(paths).iter().map(|i| i.as_ref().map(upload)).collect()
 }

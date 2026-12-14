@@ -1530,7 +1530,7 @@ pub async fn verify_prefetch(root:&Path){
         }}}}
     }
     #[test]fn offline_quantization_matches_the_previous_float_runtime(){
-        let values:Vec<f32>=(0..1200).map(|i|((i as f32*0.17).sin()*40.0)).collect();
+        let values:Vec<f32>=(0..1200).map(|i|(i as f32*0.17).sin()*40.0).collect();
         let source:Vec<u8>=values.iter().flat_map(|x|x.to_le_bytes()).collect();
         let mut bytes=Vec::new();let (lo,hi,hash)=write_runtime_quantized(&source,&mut bytes).unwrap();
         assert_eq!(hash,blake3::hash(&bytes));

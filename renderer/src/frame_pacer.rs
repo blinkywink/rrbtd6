@@ -150,12 +150,12 @@ mod tests {
         struct FileTime { low: u32, high: u32 }
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn GetCurrentProcess() -> isize;
             fn GetProcessTimes(process: isize, creation: *mut FileTime, exit: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
         }
         let cpu = || {
             let (mut creation, mut exit, mut kernel, mut user) = (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
-            assert_ne!(unsafe { GetProcessTimes(GetCurrentProcess(), &mut creation, &mut exit, &mut kernel, &mut user) }, 0);
+            // GetCurrentProcess() pseudo-handle is -1; avoids clashing extern declarations.
+            assert_ne!(unsafe { GetProcessTimes(-1, &mut creation, &mut exit, &mut kernel, &mut user) }, 0);
             let ticks = |t: FileTime| ((t.high as u64) << 32) | t.low as u64;
             (ticks(kernel) + ticks(user)) as f64 / 10_000.0
         };

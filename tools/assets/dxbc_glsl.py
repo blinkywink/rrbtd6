@@ -20,8 +20,6 @@ import ctypes
 import re
 import struct
 
-import lz4.block
-
 _d3d = None
 
 
@@ -59,6 +57,7 @@ def blob_entries(t):
     off = off if isinstance(off, list) else [off]
     cl = cl if isinstance(cl, list) else [cl]
     dl = dl if isinstance(dl, list) else [dl]
+    import lz4.block
     for a, b, c in zip(off, cl, dl):
         data = lz4.block.decompress(blob[a:a + b], uncompressed_size=c)
         # count, then (offset, length, segment) per entry.
@@ -127,33 +126,60 @@ class Operand:
             self.swz = swz
         if kind == "cb":
             reg = idx[1:-1]
-            reg = re.sub(r"r(\d+)\.([xyzw])", lambda mm: f"int(floatBitsToUint(r{mm.group(1)}.{mm.group(2)}))", reg)
+            reg = re.sub(r"r(\d+)\.([xyzw])", lambda mm: f"int(r{mm.group(1)}.{mm.group(2)})", reg)
             self.base = f"{stage}_cb{num}[{reg}]"
         elif kind == "icb":
             raise ValueError("immediate constant buffer")
         else:
             self.base = f"{kind}{num}"
 
-    def vec4(self, as_int=False):
-        """The operand as a vec4 whose component i is what destination component i reads."""
+    def _swz4(self):
+        return self.swz if len(self.swz) == 4 else (self.swz * 4)[:4] if len(self.swz) == 1 else (self.swz + self.swz[-1] * 4)[:4]
+
+    def vec4(self):
+        """The operand interpreted as a float vec4 with optional abs/neg."""
         if self.lit is not None:
             vals = self.lit if len(self.lit) == 4 else self.lit * 4
-            comps = []
-            for v in vals:
-                if v.lower().startswith("0x") or (as_int and re.fullmatch(r"-?\d+", v)):
-                    n = int(v, 16) if v.lower().startswith("0x") else int(v)
-                    comps.append(f"uintBitsToFloat({n & 0xFFFFFFFF}u)")
-                else:
-                    comps.append(_flt(v))
+            comps = [
+                f"uintBitsToFloat({int(v, 16) & 0xFFFFFFFF}u)" if v.lower().startswith("0x") else _flt(v)
+                for v in vals
+            ]
             e = f"vec4({', '.join(comps)})"
         else:
-            s = self.swz if len(self.swz) == 4 else (self.swz * 4)[:4] if len(self.swz) == 1 else (self.swz + self.swz[-1] * 4)[:4]
-            e = f"{self.base}.{s}"
+            s = self._swz4()
+            e = f"uintBitsToFloat({self.base}.{s})" if self.kind == "r" else f"{self.base}.{s}"
         if self.abs:
             e = f"abs({e})"
         if self.neg:
-            e = f"(-{e})" if not as_int else f"ineg4({e})"
+            e = f"(-{e})"
         return e
+
+    def uvec4(self, int_neg=False):
+        """The operand as raw 32-bit bits (uvec4), avoiding float storage for masks/ints."""
+        if self.lit is not None:
+            vals = self.lit if len(self.lit) == 4 else self.lit * 4
+            e = f"uvec4({', '.join(_uint_lit(v) for v in vals)})"
+        else:
+            s = self._swz4()
+            e = f"{self.base}.{s}" if self.kind == "r" else f"floatBitsToUint({self.base}.{s})"
+        if self.abs:
+            e = f"fabs4({e})"
+        if self.neg:
+            e = f"ineg4({e})" if int_neg else f"fneg4({e})"
+        return e
+
+
+def _uint_lit(v):
+    if v.lower().startswith("0x") or re.fullmatch(r"-?\d+", v):
+        return f"{(int(v, 16) if v.lower().startswith('0x') else int(v)) & 0xFFFFFFFF}u"
+    f = float(v)
+    if f != f:
+        return "0x7fc00000u"
+    if f in (float("inf"), float("-inf")):
+        return "0x7f800000u" if f > 0 else "0xff800000u"
+    if f == 0.0:
+        return f"0x{struct.unpack('<I', struct.pack('<f', f))[0]:08x}u"
+    return f"floatBitsToUint({_flt(v)})"
 
 
 def _flt(v):
@@ -182,12 +208,17 @@ def split_args(s):
     return out
 
 
+# Temp registers are stored as uvec4 so masks (0xFFFFFFFFu = -NaN) and small integers
+# (0..N = denormals) are never canonicalized or flushed to zero inside float variables on Metal/GL.
 HELPERS = """
-vec4 bmask(bvec4 b) { return uintBitsToFloat(uvec4(b) * 0xFFFFFFFFu); }
-uvec4 ub(vec4 v) { return floatBitsToUint(v); }
-vec4 fb(uvec4 v) { return uintBitsToFloat(v); }
-vec4 ineg4(vec4 v) { return fb(uvec4(-ivec4(ub(v)))); }
-vec4 movc4(vec4 c, vec4 a, vec4 b) { return mix(b, a, vec4(notEqual(ub(c), uvec4(0u)))); }
+uvec4 bmask(bvec4 b) { return uvec4(b) * 0xFFFFFFFFu; }
+uvec4 ineg4(uvec4 v) { return uvec4(-ivec4(v)); }
+uvec4 fneg4(uvec4 v) { return floatBitsToUint(-uintBitsToFloat(v)); }
+uvec4 fabs4(uvec4 v) { return floatBitsToUint(abs(uintBitsToFloat(v))); }
+uvec4 movcu(uvec4 c, uvec4 a, uvec4 b) {
+    uvec4 m = uvec4(notEqual(c, uvec4(0u))) * 0xFFFFFFFFu;
+    return (a & m) | (b & ~m);
+}
 """
 
 
@@ -252,7 +283,7 @@ def translate_program(asm, stage, tex_dims):
         if op in ("if_nz", "if_z"):
             a = Operand(args[0], stage)
             cmp = "!=" if op == "if_nz" else "=="
-            body.append(f"{ind}if (floatBitsToUint({a.vec4()}.x) {cmp} 0u) {{")
+            body.append(f"{ind}if ({a.uvec4()}.x {cmp} 0u) {{")
             indent += 1
             continue
         if op == "else":
@@ -265,14 +296,17 @@ def translate_program(asm, stage, tex_dims):
         if op in ("discard_nz", "discard_z"):
             a = Operand(args[0], stage)
             cmp = "!=" if op == "discard_nz" else "=="
-            body.append(f"{ind}if (floatBitsToUint({a.vec4()}.x) {cmp} 0u) discard;")
+            body.append(f"{ind}if ({a.uvec4()}.x {cmp} 0u) discard;")
             continue
         if op == "sincos":
             src = Operand(args[2], stage).vec4()
             for d, fn in ((args[0], "sin"), (args[1], "cos")):
                 if d != "null":
                     dst = Operand(d, stage)
-                    body.append(f"{ind}{dst.base}.{dst.swz} = {_sat(f'{fn}({src})', sat)}.{dst.swz};")
+                    val = _sat(f"{fn}({src})", sat)
+                    if dst.kind == "r":
+                        val = f"floatBitsToUint({val})"
+                    body.append(f"{ind}{dst.base}.{dst.swz} = {val}.{dst.swz};")
             continue
         if op in ("imul", "umul", "udiv") and args[0] == "null":
             # Two-destination ops (hi / lo, quotient / remainder) with only the second used.
@@ -282,11 +316,20 @@ def translate_program(asm, stage, tex_dims):
         dst = Operand(args[0], stage)
         srcs = [Operand(a, stage) for a in args[1:]]
         int_ops = {"and", "or", "xor", "not", "iadd", "imul", "umul", "ishl", "ishr", "ushr", "ieq", "ine", "ilt", "ige", "ult", "uge",
-                   "itof", "utof", "imax", "imin", "umax", "umin", "movc", "bfi", "ubfe", "ibfe", "udiv"}
-        v = [s.vec4(as_int=op in int_ops and op not in ("itof", "utof", "movc")) for s in srcs]
+                   "itof", "utof", "imax", "imin", "umax", "umin", "bfi", "ubfe", "ibfe", "udiv"}
+        raw_ops = {"mov", "movc"}
+        is_uint = False
+        if op in int_ops:
+            u = [s.uvec4(int_neg=True) for s in srcs]
+        elif op in raw_ops:
+            u = [s.uvec4(int_neg=False) for s in srcs]
+        v = [s.vec4() for s in srcs]
         e = None
         if op == "mov":
-            e = v[0]
+            if sat or dst.kind != "r":
+                e = v[0]
+            else:
+                e, is_uint = u[0], True
         elif op == "add":
             e = f"({v[0]} + {v[1]})"
         elif op == "mul":
@@ -324,45 +367,49 @@ def translate_program(asm, stage, tex_dims):
             e = f"roundEven({v[0]})"
         elif op in ("ge", "lt", "eq", "ne"):
             fn = {"ge": "greaterThanEqual", "lt": "lessThan", "eq": "equal", "ne": "notEqual"}[op]
-            e = f"bmask({fn}({v[0]}, {v[1]}))"
+            e, is_uint = f"bmask({fn}({v[0]}, {v[1]}))", True
         elif op in ("ieq", "ine", "ilt", "ige"):
             fn = {"ieq": "equal", "ine": "notEqual", "ilt": "lessThan", "ige": "greaterThanEqual"}[op]
-            e = f"bmask({fn}(ivec4(ub({v[0]})), ivec4(ub({v[1]}))))"
+            e, is_uint = f"bmask({fn}(ivec4({u[0]}), ivec4({u[1]})))", True
         elif op in ("ult", "uge"):
             fn = {"ult": "lessThan", "uge": "greaterThanEqual"}[op]
-            e = f"bmask({fn}(ub({v[0]}), ub({v[1]})))"
+            e, is_uint = f"bmask({fn}({u[0]}, {u[1]}))", True
         elif op == "and":
-            e = f"fb(ub({v[0]}) & ub({v[1]}))"
+            e, is_uint = f"({u[0]} & {u[1]})", True
         elif op == "or":
-            e = f"fb(ub({v[0]}) | ub({v[1]}))"
+            e, is_uint = f"({u[0]} | {u[1]})", True
         elif op == "xor":
-            e = f"fb(ub({v[0]}) ^ ub({v[1]}))"
+            e, is_uint = f"({u[0]} ^ {u[1]})", True
         elif op == "not":
-            e = f"fb(~ub({v[0]}))"
+            e, is_uint = f"(~{u[0]})", True
         elif op == "iadd":
-            e = f"fb(ub({v[0]}) + ub({v[1]}))"
+            e, is_uint = f"({u[0]} + {u[1]})", True
         elif op == "ishl":
-            e = f"fb(ub({v[0]}) << (ub({v[1]}) & 31u))"
+            e, is_uint = f"({u[0]} << ({u[1]} & 31u))", True
         elif op == "ushr":
-            e = f"fb(ub({v[0]}) >> (ub({v[1]}) & 31u))"
+            e, is_uint = f"({u[0]} >> ({u[1]} & 31u))", True
         elif op == "ishr":
-            e = f"fb(uvec4(ivec4(ub({v[0]})) >> ivec4(ub({v[1]}) & 31u)))"
+            e, is_uint = f"uvec4(ivec4({u[0]}) >> ivec4({u[1]} & 31u))", True
         elif op in ("imax", "imin"):
-            e = f"fb(uvec4({op[1:]}(ivec4(ub({v[0]})), ivec4(ub({v[1]})))))"
+            e, is_uint = f"uvec4({op[1:]}(ivec4({u[0]}), ivec4({u[1]})))", True
         elif op in ("umax", "umin"):
-            e = f"fb({op[1:]}(ub({v[0]}), ub({v[1]})))"
+            e, is_uint = f"{op[1:]}({u[0]}, {u[1]})", True
         elif op in ("imul", "umul"):
-            e = f"fb(ub({v[0]}) * ub({v[1]}))"
+            e, is_uint = f"({u[0]} * {u[1]})", True
         elif op == "itof":
-            e = f"vec4(ivec4(floatBitsToUint({v[0]})))"
+            e = f"vec4(ivec4({u[0]}))"
         elif op == "utof":
-            e = f"vec4(floatBitsToUint({v[0]}))"
+            e = f"vec4({u[0]})"
         elif op == "ftoi":
-            e = f"fb(uvec4(ivec4({v[0]})))"
+            e, is_uint = f"uvec4(ivec4({v[0]}))", True
         elif op == "ftou":
-            e = f"fb(uvec4({v[0]}))"
+            e, is_uint = f"uvec4({v[0]})", True
         elif op == "movc":
-            e = f"movc4({v[0]}, {v[1]}, {v[2]})"
+            e = f"movcu({u[0]}, {u[1]}, {u[2]})"
+            if sat:
+                e = f"uintBitsToFloat({e})"
+            else:
+                is_uint = True
         elif op in ("sample", "sample_b", "sample_l", "sample_d", "sample_c_lz"):
             t = srcs[1]
             coord = srcs[0].vec4()
@@ -387,7 +434,14 @@ def translate_program(asm, stage, tex_dims):
             e = f"(-dFdy({v[0]}))"
         else:
             raise ValueError(f"unsupported instruction {op}: {l}")
-        body.append(f"{ind}{dst.base}.{dst.swz} = {_sat(e, sat)}.{dst.swz};")
+        if is_uint and sat:
+            e, is_uint = f"uintBitsToFloat({e})", False
+        rhs = _sat(e, sat)
+        if dst.kind == "r" and not is_uint:
+            rhs = f"floatBitsToUint({rhs})"
+        elif dst.kind != "r" and is_uint:
+            rhs = f"uintBitsToFloat({rhs})"
+        body.append(f"{ind}{dst.base}.{dst.swz} = {rhs}.{dst.swz};")
     return {"cbs": cbs, "temps": temps, "inputs": sorted(inputs), "outputs": sorted(outputs), "samplers": sorted(samplers),
             "sig": sig, "body": body}
 
@@ -431,7 +485,7 @@ def build(vs_asm, fs_asm):
     out.append("void main() {")
     out.append("    // @rtd6-hook vertex_position position")
     for i in range(vs["temps"]):
-        out.append(f"    vec4 r{i} = vec4(0.0);")
+        out.append(f"    uvec4 r{i} = uvec4(0u);")
     for reg in vs["inputs"]:
         sem = vs["sig"]["in"].get(reg, ("POSITION", 0, "NONE"))
         out.append(f"    vec4 v{reg} = {ATTRIB.get(sem[0], 'vec4(0.0)')};")
@@ -469,7 +523,7 @@ def build(vs_asm, fs_asm):
     out.append(HELPERS)
     out.append("void main() {")
     for i in range(fs["temps"]):
-        out.append(f"    vec4 r{i} = vec4(0.0);")
+        out.append(f"    uvec4 r{i} = uvec4(0u);")
     for reg, e in fin.items():
         out.append(f"    vec4 v{reg} = {e};")
     for reg in fs["outputs"]:

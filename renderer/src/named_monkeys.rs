@@ -132,6 +132,7 @@ impl NamedUi {
     }
 
     /// A new game: no keys or stats yet.
+    #[allow(dead_code)]
     pub fn clear(&mut self) {
         self.keys.clear();
         self.live.clear();

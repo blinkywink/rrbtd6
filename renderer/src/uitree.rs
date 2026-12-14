@@ -151,7 +151,12 @@ pub enum Layout {
 #[derive(Clone, Debug)]
 pub struct CommonPanel {
     pub heading: String,
-    pub money: bool, pub buy_money: bool, pub knowledge: bool, pub buy_knowledge: bool,
+    pub money: bool,
+    #[allow(dead_code)]
+    pub buy_money: bool,
+    pub knowledge: bool,
+    #[allow(dead_code)]
+    pub buy_knowledge: bool,
     pub back: bool, pub change_hero: bool, pub extras: bool,
     /// showModManagerButton (58.0): the foreground's Mod Manager button.
     pub mod_manager: bool,

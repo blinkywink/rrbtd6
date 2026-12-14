@@ -35,6 +35,7 @@ struct Buffer {
 #[derive(Debug)]
 struct ShaderUniform {
     gl_loc: UniformLocation,
+    elem_locs: Vec<UniformLocation>,
     uniform_type: UniformType,
     array_count: i32,
 }
@@ -527,6 +528,27 @@ impl Default for GlContext {
     }
 }
 
+unsafe fn upload_uniform(
+    gl_loc: GLint,
+    uniform_type: UniformType,
+    count: i32,
+    data: *const f32,
+    data_int: *const i32,
+) {
+    use UniformType::*;
+    match uniform_type {
+        Float1 => glUniform1fv(gl_loc, count, data),
+        Float2 => glUniform2fv(gl_loc, count, data),
+        Float3 => glUniform3fv(gl_loc, count, data),
+        Float4 => glUniform4fv(gl_loc, count, data),
+        Int1 => glUniform1iv(gl_loc, count, data_int),
+        Int2 => glUniform2iv(gl_loc, count, data_int),
+        Int3 => glUniform3iv(gl_loc, count, data_int),
+        Int4 => glUniform4iv(gl_loc, count, data_int),
+        Mat4 => glUniformMatrix4fv(gl_loc, count, 0, data),
+    }
+}
+
 impl GlContext {
     pub fn new() -> GlContext {
         unsafe {
@@ -642,8 +664,22 @@ fn load_shader_internal(
 
         #[rustfmt::skip]
         let uniforms = meta.uniforms.uniforms.iter().scan(0, |offset, uniform| {
+            let gl_loc = get_uniform_location(program, &uniform.name);
+            // Query per-element locations for arrays: compilers (notably Apple's Metal GL driver)
+            // strip unused array slots such as [0] or middle elements, causing base-name lookup to
+            // return -1 or multi-element glUniform*v uploads to fail or land at wrong indices.
+            let elem_locs = if uniform.array_count > 1 {
+                let base = uniform.name.strip_suffix("[0]").unwrap_or(&uniform.name);
+                let locs: Vec<_> = (0..uniform.array_count)
+                    .map(|i| get_uniform_location(program, &format!("{base}[{i}]")))
+                    .collect();
+                if locs.iter().any(|l| l.is_some()) { locs } else { Vec::new() }
+            } else {
+                Vec::new()
+            };
             let res = ShaderUniform {
-                gl_loc: get_uniform_location(program, &uniform.name),
+                gl_loc,
+                elem_locs,
                 uniform_type: uniform.uniform_type,
                 array_count: uniform.array_count as _,
             };
@@ -1630,8 +1666,6 @@ impl RenderingBackend for GlContext {
         let mut offset = 0;
 
         for uniform in shader.uniforms.iter() {
-            use UniformType::*;
-
             assert!(
                 offset as i32 <= size as i32 - uniform.uniform_type.size() as i32 / 4,
                 "Uniforms struct does not match shader uniforms layout"
@@ -1641,34 +1675,15 @@ impl RenderingBackend for GlContext {
                 let data = (uniform_ptr as *const f32).add(offset);
                 let data_int = (uniform_ptr as *const i32).add(offset);
 
-                if let Some(gl_loc) = uniform.gl_loc {
-                    match uniform.uniform_type {
-                        Float1 => {
-                            glUniform1fv(gl_loc, uniform.array_count, data);
-                        }
-                        Float2 => {
-                            glUniform2fv(gl_loc, uniform.array_count, data);
-                        }
-                        Float3 => {
-                            glUniform3fv(gl_loc, uniform.array_count, data);
-                        }
-                        Float4 => {
-                            glUniform4fv(gl_loc, uniform.array_count, data);
-                        }
-                        Int1 => {
-                            glUniform1iv(gl_loc, uniform.array_count, data_int);
-                        }
-                        Int2 => {
-                            glUniform2iv(gl_loc, uniform.array_count, data_int);
-                        }
-                        Int3 => {
-                            glUniform3iv(gl_loc, uniform.array_count, data_int);
-                        }
-                        Int4 => {
-                            glUniform4iv(gl_loc, uniform.array_count, data_int);
-                        }
-                        Mat4 => {
-                            glUniformMatrix4fv(gl_loc, uniform.array_count, 0, data);
+                let stride = uniform.uniform_type.size() / 4;
+                if uniform.elem_locs.is_empty() {
+                    if let Some(gl_loc) = uniform.gl_loc {
+                        upload_uniform(gl_loc, uniform.uniform_type, uniform.array_count, data, data_int);
+                    }
+                } else {
+                    for (i, loc) in uniform.elem_locs.iter().enumerate() {
+                        if let Some(gl_loc) = loc {
+                            upload_uniform(*gl_loc, uniform.uniform_type, 1, data.add(i * stride), data_int.add(i * stride));
                         }
                     }
                 }

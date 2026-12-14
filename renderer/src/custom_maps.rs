@@ -62,6 +62,7 @@ pub struct PathData {
     #[serde(default)]
     pub texture_id: i32,
     #[serde(default)]
+    #[allow(dead_code)]
     pub layer: i32,
     #[serde(default)]
     pub order_in_layer: i32,
@@ -98,6 +99,7 @@ pub struct AreaData {
     #[serde(default)]
     pub texture_id: i32,
     #[serde(default)]
+    #[allow(dead_code)]
     pub layer: i32,
     #[serde(default)]
     pub order_in_layer: i32,
@@ -126,6 +128,7 @@ pub struct PropData {
     #[serde(default)]
     pub disable_placement_on_load: bool,
     #[serde(default)]
+    #[allow(dead_code)]
     pub is_animator_enabled: bool,
     #[serde(default)]
     pub is_sight_and_placement_blocking_disabled: bool,
@@ -133,12 +136,14 @@ pub struct PropData {
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
 pub struct StampData {
     pub id: i32,
     pub positional_data: Positional,
     #[serde(default)]
     pub stamp_layer: i32,
     #[serde(default)]
+    #[allow(dead_code)]
     pub layer: i32,
     #[serde(default)]
     pub order_in_layer: i32,
@@ -156,12 +161,16 @@ pub struct CustomMap {
     #[serde(rename = "PropData", default)]
     pub props: Vec<PropData>,
     #[serde(rename = "StampData", default)]
+    #[allow(dead_code)]
     pub stamps: Vec<StampData>,
     #[serde(rename = "TowerData", default)]
+    #[allow(dead_code)]
     pub towers: Vec<Value>,
     #[serde(rename = "PowerData", default)]
+    #[allow(dead_code)]
     pub powers: Vec<Value>,
     #[serde(rename = "musicTrack", default)]
+    #[allow(dead_code)]
     pub music: Option<Value>,
     #[serde(rename = "MapEditorSettingsData", default)]
     pub settings: Option<EditorSettings>,
@@ -319,6 +328,7 @@ pub fn path_width(path: &PathData) -> f32 {
 
 /// MapEditorAreaDataModel.GetAreaModel @0x18144baf0's polygon: a closed spline, resolution 0.5,
 /// spacing 2, its points without node data.
+#[allow(dead_code)]
 pub fn area_polygon(area: &AreaData) -> Vec<[f32; 2]> {
     evenly_spaced(&area.nodes, false, 0.5, 2.0).iter().map(|&(_, p)| [p[0], -((-p[2]) - 0.0)]).collect()
 }
@@ -561,8 +571,10 @@ pub struct EditorArea {
 pub struct EditorProp {
     pub id: i32,
     #[serde(default)]
+    #[allow(dead_code)]
     pub name: String,
     #[serde(default)]
+    #[allow(dead_code)]
     pub prefab: Option<String>,
     /// MapEditorProp.bakedAreas (BakedPropArea.ToModel @0x181626700 copies them as they are).
     #[serde(default)]

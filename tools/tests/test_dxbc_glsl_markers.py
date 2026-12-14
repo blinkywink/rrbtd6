@@ -93,9 +93,41 @@ class MarkerTests(unittest.TestCase):
             if not isinstance(vs, str) or "@rtd6-hook" not in vs + fs:
                 continue
             check(vs, fs)
+            self.assertNotRegex(vs + "\n" + fs, r"\bvec4 r\d+\b", f"{f.name} still declares float temp registers")
             checked += 1
         if not checked:
             self.skipTest("no extracted programs with markers (extract again to check them)")
+
+    def test_uvec4_temps_preserve_masks_and_int_literals(self):
+        bit_ps = """// Input signature:
+// TEXCOORD                 0   xy          1     NONE   float   xy
+// Output signature:
+// SV_Target                0   xyzw        0   TARGET   float   xyzw
+ps_4_0
+dcl_constantbuffer CB0[4], immediateIndexed
+dcl_input_ps linear v1.xy
+dcl_output o0.xyzw
+dcl_temps 2
+ftoi r0.x, v1.x
+xor r0.x, r0.x, l(0x27d4eb2d)
+iadd r0.y, r0.x, l(1)
+utof r0.z, r0.y
+ge r1.x, v1.x, l(0.500000)
+movc r0.w, r1.x, l(1.000000), l(-0.000000)
+and r1.y, r1.x, l(0x3f800000)
+mov o0.x, r0.z
+mov o0.yzw, cb0[r0.y + 0].xyzx
+ret
+"""
+        _, fs, *_ = dxbc_glsl.build(VS, bit_ps)
+        self.assertIn("uvec4 r0 = uvec4(0u);", fs)
+        self.assertNotRegex(fs, r"\bvec4 r\d+\b")
+        self.assertNotIn("movc4(", fs)
+        self.assertIn("uvec4 bmask(bvec4 b)", fs)
+        self.assertIn("uvec4 movcu(", fs)
+        self.assertIn("o0.yzw = fs_cb0[int(r0.y) + 0].xyzx.yzw;", fs)
+        self.assertIn("0x80000000u", fs)
+        self.assertIn("vec4(r0.yyyy)", fs)
 
 
 if __name__ == "__main__":

@@ -78,7 +78,7 @@ pub enum Action {
     MonkeyName(String,String),
     ModDismiss,
     Coop(rrbtd6_coop::Action),
-    Buy(usize),
+    Buy(#[allow(dead_code)] usize),
     /// A tower pulled sideways out of the shop: placed where the mouse is released.
     Drag(usize),
     Go,

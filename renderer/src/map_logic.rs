@@ -42,6 +42,7 @@ pub struct LogicDef {
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct ClickHandlerDef {
     pub id: i64,
+    #[allow(dead_code)]
     pub go: i64,
     pub at: [f32; 2],
     pub clicks: i32,
@@ -76,6 +77,7 @@ pub struct PlatformDef {
     /// map_features_new/map_sanctuary_platforms_r40, the catch-up from the authored pose alone
     /// gives the game's outlines to the bit).
     #[serde(default)]
+    #[allow(dead_code)]
     pub start: usize,
     #[serde(default)]
     pub x: Vec<[f32; 4]>,
@@ -157,6 +159,7 @@ pub struct RegenDef {
     pub id: i64,
     /// Its GameObject's name (the RegenRemovableModel's name).
     #[serde(default)]
+    #[allow(dead_code)]
     pub name: String,
     pub active: bool,
     /// The Area under its GameObject (MapLoader.GatherMapAreasAndBlockers @0x18180e920:
@@ -183,6 +186,7 @@ pub struct RegenCost {
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct RemoveableDef {
     pub id: i64,
+    #[allow(dead_code)]
     pub name: String,
     pub cost: i32,
     pub active: bool,
@@ -813,6 +817,7 @@ impl Game {
     }
 
     /// The map's events have a RotateAreaAction (towers can move with an area).
+    #[allow(dead_code)]
     pub(crate) fn logic_turns_areas(&self) -> bool {
         self.logic.def.events.iter().any(|e| e.actions.iter().any(|a| matches!(a, Action::RotateArea { .. })))
     }
@@ -1569,6 +1574,7 @@ impl Game {
         })
     }
 
+    #[allow(dead_code)]
     pub fn regen(&self, j: usize) -> Option<&RegenDef> {
         self.logic.def.regens.get(j)
     }

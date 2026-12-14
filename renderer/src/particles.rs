@@ -856,7 +856,7 @@ impl EffectDef {
         let mut systems = Vec::new();
         let (mut nodes, mut sprites, mut meshes, mut anims, mut anim_owner, mut clips) = (Vec::<NodeDef>::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut texts = Vec::new();
-        let mut load_tex = |name: &str, textures: &mut HashMap<String, Texture2D>| -> Option<Texture2D> {
+        let load_tex = |name: &str, textures: &mut HashMap<String, Texture2D>| -> Option<Texture2D> {
             if let Some(t) = textures.get(name) {
                 return Some(t.clone());
             }
@@ -1044,7 +1044,7 @@ impl EffectDef {
         let clip_frames = clips
             .iter()
             .map(|(_, c)| {
-                let mut one = |tracks: &[TrackJson], textures: &mut HashMap<String, Texture2D>| -> Vec<Vec<Option<(Texture2D, Vec2, Vec2)>>> {
+                let one = |tracks: &[TrackJson], textures: &mut HashMap<String, Texture2D>| -> Vec<Vec<Option<(Texture2D, Vec2, Vec2)>>> {
                     tracks
                         .iter()
                         .map(|t| t.frames.iter().map(|f| f.as_ref().and_then(|f| load_tex(&f.texture, textures).map(|tx| (tx, Vec2::from_array(f.size), Vec2::from_array(f.pivot))))).collect())

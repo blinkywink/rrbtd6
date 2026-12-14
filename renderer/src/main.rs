@@ -231,32 +231,9 @@ fn marker_at(game: &Game, picking: Option<usize>, selected: Option<usize>, in_ma
 pub fn private_mb() -> u64 {
     #[cfg(windows)]
     {
-        #[repr(C)]
-        #[derive(Default)]
-        struct Counters {
-            cb: u32,
-            page_faults: u32,
-            peak_ws: usize,
-            ws: usize,
-            peak_paged_pool: usize,
-            paged_pool: usize,
-            peak_nonpaged_pool: usize,
-            nonpaged_pool: usize,
-            pagefile: usize,
-            peak_pagefile: usize,
-            private: usize,
-        }
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetCurrentProcess() -> isize;
-            fn K32GetProcessMemoryInfo(p: isize, c: *mut Counters, cb: u32) -> i32;
-        }
-        let mut c = Counters { cb: std::mem::size_of::<Counters>() as u32, ..Default::default() };
-        // SAFETY: c is a valid PROCESS_MEMORY_COUNTERS_EX of the size passed.
-        if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) } != 0 {
-            return (c.private >> 20) as u64;
-        }
+        return crate::perf_overlay::private_mb().map(|mb| mb as u64).unwrap_or(0);
     }
+    #[cfg(not(windows))]
     0
 }
 

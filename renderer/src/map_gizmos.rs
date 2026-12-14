@@ -42,6 +42,7 @@ fn n0(v: i64) -> String {
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
+#[allow(dead_code)]
 pub struct GizmoDef {
     pub id: i64,
     /// Its GameObject's name (MapGizmoModel "MapGizmoModel_<name>").
@@ -91,6 +92,7 @@ impl Game {
         self.logic.def.gizmos.len()
     }
 
+    #[allow(dead_code)]
     pub fn gizmo(&self, i: usize) -> Option<&GizmoDef> {
         self.logic.def.gizmos.get(i)
     }

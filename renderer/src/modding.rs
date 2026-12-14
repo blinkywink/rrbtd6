@@ -1067,12 +1067,15 @@ mod tests{
         // (Room validation reads the base game data.)
         let game=std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted/game"));
         if !game.join("game.json").is_file(){eprintln!("SKIPPED: no locally extracted game data");let _=std::fs::remove_dir_all(&dir);return;}
-        #[cfg(unix)] std::os::unix::fs::symlink(game,root.join("game")).unwrap();
         #[cfg(not(unix))] {eprintln!("SKIPPED: needs a symlink");let _=std::fs::remove_dir_all(&dir);return;}
-        let (packages,_)=room_packages_with_assets(&root,&["predict-walk".into()]).unwrap();
-        let paths:Vec<&str>=packages[0].assets.iter().map(|f|f.path.as_str()).collect();
-        assert!(paths.contains(&"assets/scripts/walk.wasm")&&paths.contains(&"assets/scripts/walk.present.wasm"),"{paths:?}");
-        let _=std::fs::remove_dir_all(&dir);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(game,root.join("game")).unwrap();
+            let (packages,_)=room_packages_with_assets(&root,&["predict-walk".into()]).unwrap();
+            let paths:Vec<&str>=packages[0].assets.iter().map(|f|f.path.as_str()).collect();
+            assert!(paths.contains(&"assets/scripts/walk.wasm")&&paths.contains(&"assets/scripts/walk.present.wasm"),"{paths:?}");
+            let _=std::fs::remove_dir_all(&dir);
+        }
     }
     #[test]
     fn duplicate_ids_are_all_rejected(){
