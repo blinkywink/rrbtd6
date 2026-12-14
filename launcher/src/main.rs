@@ -659,7 +659,7 @@ fn macos_applications_dirs() -> Vec<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn copy_app_bundle(src: &Path, dst: &Path) -> io::Result<()> {
+fn copy_app_bundle(src: &Path, dst: &Path) -> Result<()> {
     let stage = dst.with_extension("app.new");
     let _ = fs::remove_dir_all(&stage);
     preserve_user_tree(src, &stage)?;
@@ -672,7 +672,8 @@ fn copy_app_bundle(src: &Path, dst: &Path) -> io::Result<()> {
     if dst.exists() {
         let _ = fs::remove_dir_all(dst);
     }
-    fs::rename(stage, dst)
+    fs::rename(stage, dst)?;
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
