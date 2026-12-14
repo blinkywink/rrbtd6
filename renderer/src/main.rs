@@ -643,7 +643,13 @@ fn apply_display_mode(a: &advanced::Advanced) {
 /// Advanced > Window Size: the chosen preset (a windowed window only).
 fn apply_window_size(a: &advanced::Advanced) {
     if let (false, Some([w, h])) = (a.fullscreen, a.window_size) {
-        request_new_screen_size(w as f32, h as f32);
+        // macOS sizes a window in points with the title bar (28) counted in, where
+        // request_new_screen_size sends pixels: on a Retina screen that doubled the chosen size.
+        if cfg!(target_os = "macos") {
+            miniquad::window::set_window_size(w, h + 28);
+        } else {
+            request_new_screen_size(w as f32, h as f32);
+        }
     }
 }
 
