@@ -462,8 +462,9 @@ impl Hud {
             }
             return;
         }
+        let in_view = m.in_view("SandboxContainer/Layout/BloonsScroll/Viewport", mouse_position().into());
         for name in &ui.bloons {
-            if m.clicked(&format!("{LIST}/{name}")) {
+            if in_view && m.clicked(&format!("{LIST}/{name}")) {
                 acts.push(SandboxAction::Spawn { bloon: name.into(), camo: ui.camo, regrow: ui.regrow, fortified: ui.fortified, count, spacing });
             }
         }

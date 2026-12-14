@@ -90,6 +90,10 @@ impl Game {
     /// DoorGunner.CanUseAbility (VERIFIED-DECOMP @0x18115dba0: some tower not banned) and
     /// Deploy.CanUseAbility (@0x18115b850: carrying, not already deploying) for ability `a` of `t`.
     pub(super) fn hover_ability_ok(&self, t: usize, a: &crate::data::Ability) -> bool {
+        // Redeploy.CanUseAbility (VERIFIED-DECOMP @0x181184220): some tower not IsBanned.
+        if Self::is_redeploy(a) {
+            return (0..self.towers.len()).any(|o| !self.redeploy_banned(t, o));
+        }
         if a.door_gunner {
             return (0..self.towers.len()).any(|o| !self.door_gunner_banned(t, o));
         }
@@ -97,6 +101,213 @@ impl Game {
             return self.towers[t].hover_carry.is_some() && self.towers[t].hover_deploy.is_none();
         }
         true
+    }
+
+    /// Support Chinook's Redeploy (Heli Pilot 0-4-0 / 0-5-0, AbilityModel_Redeploy), ported from the
+    /// 58.2 decomp (docs/dev/research/sim/redeploy.md). RRBTD6_NO_REDEPLOY: the data's old Darkshift
+    /// stand-in (the heli itself moved).
+    pub(crate) fn is_redeploy(a: &crate::data::Ability) -> bool {
+        a.model == "AbilityModel_Redeploy" && !env_flag!("RRBTD6_NO_REDEPLOY")
+    }
+
+    /// Redeploy.IsBanned (VERIFIED-DECOMP @0x181187020) of tower `target` for heli `h`: gone, a
+    /// paragon, already carried, another player's, not selectable (a sub-tower, "Marine" excepted),
+    /// the .cctor's towerBanList / upgradeBanList (VERIFIED-DISASM @0x181189390: the DoorGunner's
+    /// lists without Sheriff), a TowerExpire tower (not "Marine"), a Darkshift mid-shift, Sauda mid
+    /// Leaping Sword / Sword Charge (HYPOTHESIS: the vtable +0x8f8 slot is IsActive), a pet.
+    pub(crate) fn redeploy_banned(&self, h: usize, target: usize) -> bool {
+        let Some(tw) = self.towers.get(target) else { return true };
+        let name = self.tower_defs[tw.def].0.as_str();
+        tw.paragon.is_some()
+            || tw.redeploying
+            || self.tower_slot(target) != self.tower_slot(h)
+            || (tw.sub.is_some() && name != "Marine")
+            || (Self::HOVER_BANNED.contains(&name) && name != "Sheriff")
+            || Self::HOVER_UPGRADE_BANNED.iter().any(|(n, k)| *n == name && (0..3).all(|i| tw.tiers[i] >= k[i]))
+            || (name != "Marine" && self.power_expiries.iter().any(|x| x.0 == tw.id))
+            || tw.shift.is_some()
+            || (name == "Sauda" && (tw.leap.is_some() || tw.leap_paused))
+    }
+
+    /// The input (AbilityToSimulation.ApplyCustomInputData: the tower and the drop point in one
+    /// CustomInputData, RedeployInput.TowerPlacementSuccess @0x180e0b730) and Ability.Activate ->
+    /// Redeploy.Activate (@0x181184110): the cooldown is spent; TowerManager.GetTowerById, no
+    /// IsBanned here (the UI's list did it; Process checks). StartRedeploy (@0x181188ea0): no area
+    /// at the point (Map.GetAreaAtPoint null) stops it there; else the placeholder at the point and
+    /// HeliMovement.SetCustomMovement(target, ignoreTargeting false, dontStrafe false,
+    /// onlyMoveDuringRound false).
+    pub(crate) fn ability_redeploy(&mut self, h: usize, name: &str, target: usize, p: [f32; 2]) -> bool {
+        let Some(a) = self.tier(h).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { return false };
+        if !Self::is_redeploy(&a) || self.towers[h].ability_cd.get(name).copied().unwrap_or(0.0) > 0.0 || !self.ability_ready(h, &a) {
+            return false;
+        }
+        self.tower_ability_used(h, &a);
+        let Some(tp) = self.towers.get(target).map(|x| x.pos) else { return true };
+        if self.area_at_point(p).is_none() {
+            return true;
+        }
+        let id = self.towers[target].id;
+        let tw = &mut self.towers[h];
+        tw.rd_target = Some(id);
+        tw.rd_ph = Some(p);
+        if let Some(a) = tw.air.as_mut() {
+            a.hm_custom = Some(HmCustom { pos: tp, pause: false, dont_strafe: false, only_round: false });
+        }
+        true
+    }
+
+    /// Redeploy.EnableTower (VERIFIED-DECOMP @0x181185dc0) for carried tower `c`: its attacks and
+    /// abilities run again (DisableTower's pauses undone).
+    pub(crate) fn redeploy_enable(&mut self, c: usize) {
+        let tw = &mut self.towers[c];
+        tw.rd_paused = false;
+        tw.redeploying = false;
+    }
+
+    /// The heli's own attacks DisableTower pauses (GetPauseableAttacks @0x181186a30): those whose
+    /// AttackModel name isn't in the .cctor's pausableAttackList.
+    fn redeploy_heli_attacks(&self, h: usize) -> Vec<String> {
+        const KEEP: [&str; 6] = ["AttackCash", "AttackLives", "firstAttack", "secondAttack", "Downdraft", "Spawner"];
+        self.tier(h).map_or(Vec::new(), |tr| {
+            // (List.Contains on AttackModel._name (+0x20), the full "AttackModel_Downdraft_Downdraft":
+            // no heli attack is one of the bare names, so its Downdraft pauses too; recordings
+            // pending/chinook ch_sub_*: 8 fewer Downdraft shots over the carry.)
+            // P-REDEPLOYPAUSEALL; RRBTD6_NO_REDEPLOYPAUSEALL: matched on the bare name (Downdraft kept).
+            let bare = env_flag!("RRBTD6_NO_REDEPLOYPAUSEALL");
+            tr.attacks.iter().map(|a| a.model_name.clone()).filter(|m| {
+                let n = if bare { m.strip_prefix("AttackModel_").unwrap_or(m).split('_').next().unwrap_or(m) } else { m.as_str() };
+                !KEEP.contains(&n)
+            }).collect()
+        })
+    }
+
+    /// Redeploy.Process (VERIFIED-DECOMP @0x181188320) in heli `h`'s turn, after the Hovercraft's.
+    /// Fetching: the target gone or banned ends it (EndRedeploy); within 2D distance^2 < 16 (strict,
+    /// constant 0x1843efd2c) PickupTower (@0x1811879d0): the heli flies on to the placeholder, the
+    /// target disabled (attacks and abilities paused), isBeingRedeployed, off its area, at the
+    /// heli's spot (Process doesn't move it again), the heli's own attacks paused; then Map.CanPlace
+    /// at the placeholder for the target's model: refused, the placeholder goes back to where the
+    /// tower stood and DeployTower at once (RRBTD6_NO_REDEPLOYBACK: dropped at the point anyway).
+    /// Carrying: the tower gone ends it; within 16 of the placeholder DeployTower (@0x181184970):
+    /// placed there (its area), enabled, the placeholder gone, EndCustomMovement.
+    pub(super) fn redeploy_turn(&mut self, h: usize) {
+        if env_flag!("RRBTD6_NO_REDEPLOY") || self.towers[h].air.is_none() || self.towers[h].rd_ph.is_none() {
+            return;
+        }
+        self.towers[h].rd_step = self.sim_elapsed;
+        let heli = self.towers[h].air.as_ref().map_or([0.0; 2], |a| a.pos);
+        let near = |p: [f32; 2]| (p[0] - heli[0]) * (p[0] - heli[0]) + (p[1] - heli[1]) * (p[1] - heli[1]) < 16.0;
+        let end = |g: &mut Game| {
+            let tw = &mut g.towers[h];
+            tw.rd_target = None;
+            tw.rd_carry = None;
+            tw.rd_ph = None;
+            if let Some(a) = tw.air.as_mut() {
+                a.hm_custom = None;
+            }
+        };
+        if let Some(id) = self.towers[h].rd_target {
+            let Some(o) = self.towers.iter().position(|x| x.id == id).filter(|&o| !self.redeploy_banned(h, o)) else {
+                end(self);
+                return;
+            };
+            let p = self.towers[o].pos;
+            if !near(p) {
+                if let Some(c) = self.towers[h].air.as_mut().and_then(|a| a.hm_custom.as_mut()) {
+                    c.pos = p;
+                }
+                return;
+            }
+            let ph = self.towers[h].rd_ph.unwrap_or(p);
+            {
+                let tw = &mut self.towers[h];
+                tw.rd_target = None;
+                tw.rd_carry = Some(id);
+                if let Some(a) = tw.air.as_mut() {
+                    a.hm_custom = Some(HmCustom { pos: ph, pause: false, dont_strafe: false, only_round: false });
+                }
+            }
+            if !env_flag!("RRBTD6_NO_REDEPLOYPAUSE") {
+                let names = self.redeploy_heli_attacks(h);
+                self.towers[h].paused_attacks.extend(names);
+            }
+            let tw = &mut self.towers[o];
+            tw.redeploying = true;
+            tw.rd_paused = true;
+            tw.area_on = None;
+            tw.deck = None;
+            tw.pos = heli;
+            // (Map.CanPlace at the placeholder, the placeholder itself and the carried tower out of it.)
+            let def = self.towers[o].def;
+            self.towers[h].rd_ph = None;
+            let ok = self.can_place(def, ph);
+            self.towers[h].rd_ph = Some(ph);
+            if !ok && !env_flag!("RRBTD6_NO_REDEPLOYBACK") {
+                self.towers[h].rd_ph = Some(p);
+                self.redeploy_drop(h, o);
+            }
+            return;
+        }
+        let Some(cid) = self.towers[h].rd_carry else { return };
+        let Some(c) = self.towers.iter().position(|x| x.id == cid) else {
+            self.redeploy_unpause_heli(h);
+            end(self);
+            return;
+        };
+        if self.towers[h].rd_ph.is_some_and(near) {
+            self.redeploy_drop(h, c);
+        }
+    }
+
+    /// The end of heli `h`'s own turn while it redeploys (P-REDEPLOYAFTERMOVE): its HeliMovement
+    /// now (move_helis skips it this frame), then Redeploy.Process.
+    pub(super) fn redeploy_end_turn(&mut self, h: usize) {
+        if env_flag!("RRBTD6_NO_REDEPLOYAFTERMOVE") || h >= self.towers.len() || self.towers[h].rd_ph.is_none() {
+            return;
+        }
+        let now = self.sim_elapsed;
+        if !self.tier(h).and_then(|tr| tr.air.as_ref()).is_some_and(|x| x.heli.is_some()) || self.towers[h].rd_step == now {
+            return;
+        }
+        if self.towers[h].air.as_ref().is_some_and(|a| a.hm_step != now) {
+            let helis: Vec<(usize, [f32; 2])> = (0..self.towers.len())
+                .filter(|&o| self.tier(o).and_then(|tr| tr.air.as_ref()).is_some_and(|a| a.heli.is_some()))
+                .filter_map(|o| self.towers[o].air.as_ref().map(|a| (o, a.pos)))
+                .collect();
+            self.move_one_heli(h, &helis);
+        }
+        self.redeploy_turn(h);
+    }
+
+    fn redeploy_unpause_heli(&mut self, h: usize) {
+        for n in self.redeploy_heli_attacks(h) {
+            if let Some(k) = self.towers[h].paused_attacks.iter().position(|x| *x == n) {
+                self.towers[h].paused_attacks.remove(k);
+            }
+        }
+    }
+
+    /// Redeploy.DeployTower (VERIFIED-DECOMP @0x181184970) of carried tower `c` at heli `h`'s
+    /// placeholder: AreaPlacedOn the placeholder's area, PositionTower there, EnableTower (the heli's
+    /// paused attacks too), the placeholder destroyed, EndCustomMovement.
+    fn redeploy_drop(&mut self, h: usize, c: usize) {
+        let Some(p) = self.towers[h].rd_ph else { return };
+        let def = self.towers[c].def;
+        let hit = self.deck_hit(def, p).filter(|x| x.3);
+        let deck = hit.map(|(sh, hh, _, _)| (self.towers[sh].id, hh));
+        let area_on = hit.map(|(sh, _, k, _)| (self.towers[sh].id, k));
+        let tw = &mut self.towers[c];
+        tw.pos = p;
+        tw.deck = deck;
+        tw.area_on = area_on;
+        self.redeploy_enable(c);
+        self.redeploy_unpause_heli(h);
+        let tw = &mut self.towers[h];
+        tw.rd_carry = None;
+        tw.rd_ph = None;
+        if let Some(a) = tw.air.as_mut() {
+            a.hm_custom = None;
+        }
     }
 
     /// DoorGunner.Activate / StartMovingToTower (VERIFIED-DECOMP @0x18115db00 / @0x181160a10):

@@ -348,8 +348,10 @@ impl Lobby{
         let hit=|n:&Node,p:&str|n.rect(p).is_some_and(|r|r.contains(pointer));
         if self.update_offer&&hit(node,&format!("{BASE}/LoadingObject")){update_through_launcher();return;}
         if let Some(which)=self.open{
-            let path=format!("{}/Template/Viewport/Content",drop_path(which));
-            let choice=(0..self.choices(which).len()).find(|i|hit(node,&format!("{path}/Option{i}")));
+            let vp=format!("{}/Template/Viewport",drop_path(which));
+            let in_view=node.in_view(&vp,pointer);
+            let path=format!("{vp}/Content");
+            let choice=in_view.then(||(0..self.choices(which).len()).find(|i|hit(node,&format!("{path}/Option{i}")))).flatten();
             if let Some(i)=choice{match which{
                 0=>{self.difficulty=i;self.mode=0;},
                 // (Picking CHIMPS turns Monkey Knowledge off, as the mode has it; the host may
@@ -436,9 +438,15 @@ mod tests{
         fn enable(n:&mut Node){n.active=true;for c in &mut n.children{enable(c);}}
         enable(&mut node);
         let mut lobby=Lobby::new(&mut node);lobby.difficulty=2;lobby.mode=6;lobby.open=Some(0);lobby.refresh(&mut node);
-        let row=format!("{SETTINGS}/DiffDropdown/Template/Viewport/Content/Option0");
+        let vp=format!("{SETTINGS}/DiffDropdown/Template/Viewport");
+        let row=format!("{vp}/Content/Option0");
+        node.find_mut(&vp).unwrap().screen=Rect::new(0.0,100.0,200.0,120.0);
         node.find_mut(&row).unwrap().screen=Rect::new(10.0,10.0,100.0,40.0);
         lobby.click(&mut node,vec2(20.0,20.0));
+        assert_eq!((lobby.difficulty,lobby.mode),(2,6),"option outside viewport must not select");
+        lobby.open=Some(0);lobby.refresh(&mut node);
+        node.find_mut(&row).unwrap().screen=Rect::new(10.0,120.0,100.0,40.0);
+        lobby.click(&mut node,vec2(20.0,130.0));
         assert_eq!((lobby.difficulty,lobby.mode),(0,0));assert!(lobby.open.is_none());
         assert_eq!(node.find(&format!("{SETTINGS}/GameModeDropdown/Template/Viewport/Content")).unwrap().children.len(),3);
         assert!(!node.find(&format!("{SETTINGS}/DiffDropdown/Template")).unwrap().active);

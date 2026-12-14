@@ -4994,7 +4994,15 @@ def data_key(root):
 
 def default_sources():
     """The game's persistent data folder (BTD6_SAVE_DIR overrides): drafts and added mods."""
-    base = os.environ.get("BTD6_SAVE_DIR") or os.path.join(os.path.expanduser("~"), "AppData", "LocalLow", "Ninja Kiwi", "BloonsTD6")
+    base = os.environ.get("BTD6_SAVE_DIR")
+    if not base:
+        home = os.path.expanduser("~")
+        if sys.platform == "darwin":
+            base = os.path.join(home, "Library", "Application Support", "unity.Ninja Kiwi.BloonsTD6")
+        elif sys.platform.startswith("linux"):
+            base = os.path.join(home, ".config", "unity3d", "Ninja Kiwi", "BloonsTD6")
+        else:
+            base = os.path.join(home, "AppData", "LocalLow", "Ninja Kiwi", "BloonsTD6")
     out = []
     if os.path.isdir(base):
         out += [os.path.join(base, d) for d in sorted(os.listdir(base)) if d.startswith("PlayerCreations_")]

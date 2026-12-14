@@ -68,8 +68,10 @@ enum Focus { Name, Description, Search, Value }
 
 /// What closing the editor did.
 pub enum Closed {
-    /// Closed (saved, deleted or left as it was).
+    /// Closed (saved or left as it was).
     Done,
+    /// Deleted the saved created mod (with any imported mod folder IDs removed).
+    Deleted(Vec<String>),
 }
 
 /// An entity open in the entity view.
@@ -204,20 +206,18 @@ impl ModEditor {
             fr.set_active("BG/OverlayDismissBackdrop", false);
             t_row = fr.find_mut("BG/SidePanelRoot/ModEditorSidePanel/ScrollRect/Viewport/ModListContent").and_then(|c| std::mem::take(&mut c.children).into_iter().next());
             // The page's way back (the game's is the foreground's back button, under this screen):
-            // the editor's back arrow, top left.
+            // the editor's back arrow, cleanly in the top-left corner of ModPackageView.
             if let Some(mut back) = fr.find("BG/ScrollBreadcrumbs/BackButton").cloned() {
                 back.name = "CloseBtn".into();
                 back.active = true;
-                place(&mut back, vec2(0.0, 1.0), vec2(0.5, 0.5), vec2(20.0, -20.0), vec2(180.0, 180.0));
-                if let Some(bg) = mp.find_mut("Panel/Background") {
-                    bg.children.push(back);
-                }
+                place(&mut back, vec2(0.0, 1.0), vec2(0.0, 1.0), vec2(44.0, -36.0), vec2(150.0, 150.0));
+                mp.children.push(back);
             }
             if let Some(b) = fr.find_mut("BG/ScrollBreadcrumbs/Mask/Content") {
                 b.children.truncate(1);
             }
-            let mut status = text_node(STATUS, 54.0);
-            place(&mut status, vec2(0.5, 0.0), vec2(0.5, 0.0), vec2(0.0, 18.0), vec2(3600.0, 90.0));
+            let mut status = text_node(STATUS, 38.0);
+            place(&mut status, vec2(0.5, 0.0), vec2(0.5, 0.0), vec2(0.0, 8.0), vec2(3600.0, 50.0));
             let mut root_node = Node::from_json(&serde_json::json!({"name": "ModEditorRoot", "active": true}));
             mp.name = "ModPackageView".into();
             fr.name = "GameEditorEntityView".into();
@@ -419,6 +419,7 @@ impl ModEditor {
             self.bind_manifest(&mut n);
         } else {
             self.bind_frame(&mut n);
+            n.set_active("GameEditorEntityView/BG/OverlayDismissBackdrop", self.side || self.param.is_some());
             if self.rebuild {
                 if let Some(c) = n.find_mut(COMP) {
                     c.children.clear();
@@ -703,7 +704,12 @@ impl ModEditor {
         text_of(n, &format!("{image}/SwitchVisualButton/SwitchLabel"), if self.show_icon {"Portrait"} else {"Switch Icon"});
         n.set_active(&format!("{image}/PathBGImage"), target.kind == Kind::Tower);
         let [a,b,c] = target.tiers;
-        text_of(n, &format!("{image}/PathBGImage/PathTxt"), &format!("{a}-{b}-{c}"));
+        let path_badge = match &self.sel {
+            Some(Sel::Tower { family, tier }) if family.tiers[*tier].paragon => self.text("Paragon", "Paragon"),
+            Some(Sel::Tower { family, .. }) if self.is_hero(family) => format!("{} {a}", self.text("Level", "Level")),
+            _ => format!("{a}-{b}-{c}"),
+        };
+        text_of(n, &format!("{image}/PathBGImage/PathTxt"), &path_badge);
         n.set_img_color(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage"), WHITE);
         if let Some(img) = n.find_mut(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage")).and_then(|x| x.img.as_mut()) {
             img.preserve = true;
@@ -1032,8 +1038,8 @@ impl ModEditor {
             r.name = format!("R{i}");
             r.set_text("ModListLabel", &text);
             r.set_text_color("ModListLabel", color);
-            let lines = 1 + text.chars().count() / 38;
-            r.le_pref = vec2(-1.0, 70.0 * lines as f32 + 30.0);
+            let lines = 1 + text.chars().count() / 34;
+            r.le_pref = vec2(-1.0, 68.0 * lines as f32 + 28.0);
             r.rt.size.y = r.le_pref.y;
             if let Some(t) = r.find_mut("ModListLabel") {
                 t.rt.amin = Vec2::ZERO;
@@ -1043,8 +1049,8 @@ impl ModEditor {
                 if let Some(t) = &mut t.txt {
                     t.wrap = true;
                     t.auto = true;
-                    t.min = 34.0;
-                    t.max = 50.0;
+                    t.min = 38.0;
+                    t.max = 58.0;
                     t.h = 1;
                 }
             }
@@ -1141,6 +1147,21 @@ impl ModEditor {
         }
         self.side = false;
         self.open_param(&field);
+    }
+
+    fn open_seed(&mut self, index: usize) {
+        let Some(seed) = self.draft.seeds.get(index).cloned() else { return };
+        if !self.open_edited_entity(seed.target.kind, &seed.target.base, &seed.target.name) {
+            return;
+        }
+        if let Some(Sel::Tower { family, tier }) = &self.sel {
+            let weapons = &family.tiers[*tier].weapons;
+            if let Some(tab) = weapons.iter().position(|w| w.projectile.as_ref() == Some(&seed.segs) || w.seg == seed.segs) {
+                self.tab = tab;
+            }
+        }
+        self.side = false;
+        self.rebuild = true;
     }
 
     fn set_tier(&mut self, tiers: [i64; 3], paragon: bool) {
@@ -1263,18 +1284,44 @@ impl ModEditor {
         }
         self.rebuild = true;
     }
-    fn delete(&mut self) -> bool {
-        if let Some(path) = self.saved.as_ref() {
-            if let Err(e) = std::fs::remove_file(path) {
+    fn delete(&mut self) -> Option<Closed> {
+        let mut removed = Vec::new();
+        if let Some(path) = self.saved.take() {
+            if let Err(e) = std::fs::remove_file(&path) {
                 if e.kind() != std::io::ErrorKind::NotFound {
+                    self.saved = Some(path);
                     self.status = format!("Couldn't delete this mod: {e}");
-                    return false;
+                    return None;
                 }
             }
-            self.saved = None;
+            if let Some(file_name) = path.file_name() {
+                let is_this = |s: &str| {
+                    let p = Path::new(s);
+                    p.file_name() == Some(file_name) && pkg::is_created_source(p)
+                };
+                let mods = crate::modding::directory(&self.root);
+                for e in std::fs::read_dir(&mods).into_iter().flatten().flatten() {
+                    let ok = std::fs::read(e.path().join(".btd6_official.json"))
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                        .is_some_and(|m| is_this(m["source"].as_str().unwrap_or_default()));
+                    if ok && std::fs::remove_dir_all(e.path()).is_ok() {
+                        removed.push(e.file_name().to_string_lossy().into_owned());
+                    }
+                }
+                let report = mods.join(".btd6_official_import.json");
+                if let Some(mut v) = std::fs::read(&report).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) {
+                    for key in ["skipped", "imported"] {
+                        if let Some(a) = v[key].as_array_mut() {
+                            a.retain(|s| !is_this(s["source"].as_str().unwrap_or_default()));
+                        }
+                    }
+                    let _ = std::fs::write(&report, serde_json::to_vec_pretty(&v).unwrap_or_default());
+                }
+            }
             crate::official_mods::refresh_in_background(&self.root);
         }
-        true
+        Some(Closed::Deleted(removed))
     }
 
     // ---- input ------------------------------------------------------------------------------------
@@ -1300,10 +1347,13 @@ impl ModEditor {
         };
         let before = text.clone();
         for c in typed.chars() {
+            if c.is_control() {
+                continue;
+            }
             if numeric && !(c.is_ascii_digit() || c == '.' || c == '-') {
                 continue;
             }
-            if text.chars().count() < limit && (c != '\n') {
+            if text.chars().count() < limit {
                 text.push(c);
             }
         }
@@ -1333,10 +1383,10 @@ impl ModEditor {
     }
 
     /// Scrolls `content` inside `viewport` with the wheel (offset in canvas units, kept in range).
-    fn scroll_area(n: &mut Node, viewport: &str, content: &str, offset: &mut f32, k: f32) {
+    fn scroll_area(n: &mut Node, viewport: &str, content: &str, offset: &mut f32, k: f32, wheel_enabled: bool) {
         let (Some(v), Some(c)) = (n.find(viewport).map(|x| x.screen), n.find(content).map(|x| x.unclipped_screen)) else { return };
         let (mx, my) = mouse_position();
-        let wheel = crate::hud::wheel_notches();
+        let wheel = if wheel_enabled { crate::hud::wheel_notches() } else { 0.0 };
         if wheel != 0.0 && v.contains(vec2(mx, my)) {
             *offset -= wheel * 250.0;
         }
@@ -1400,13 +1450,10 @@ impl ModEditor {
             self.portrait = None;
             if let Some(Sel::Tower {family, tier}) = &self.sel {
                 let t = &family.tiers[*tier];
-                let [a,b,c] = t.tiers3();
-                let key = if t.paragon { "Paragon-".into() } else { format!("{a}{b}{c}-") };
-                let dir = self.root.join("ui/portraits").join(&family.id);
-                if let Some(path) = std::fs::read_dir(dir).into_iter().flatten().flatten()
-                    .map(|e|e.path()).find(|p|p.extension().is_some_and(|e|e=="png") &&
-                        p.file_name().is_some_and(|s|s.to_string_lossy().starts_with(&key))) {
-                    let sprite = format!("mod-editor/portrait/{}-{key}",family.id);
+                let hero = self.is_hero(family);
+                if let Some(path) = find_tower_portrait(&self.root, &family.id, t, hero) {
+                    let stem = path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
+                    let sprite = format!("mod-editor/portrait/{}-{stem}", family.id);
                     if !ctx.sprites.has(&sprite) { ctx.sprites.register_file(&sprite, &path, MOD_ICON); }
                     self.portrait = Some(sprite);
                 }
@@ -1415,16 +1462,17 @@ impl ModEditor {
         self.bind();
         let Some(mut node) = self.node.take() else { return None };
         let k = ctx.scale;
+        let overlay = self.side || self.param.is_some();
         match self.view {
-            View::Browse => Self::scroll_area(&mut node, &format!("{GSCROLL}/Viewport"), GLIST, &mut self.scroll[0], k),
+            View::Browse => Self::scroll_area(&mut node, &format!("{GSCROLL}/Viewport"), GLIST, &mut self.scroll[0], k, !overlay),
             View::Entity => {
-                Self::scroll_area(&mut node, &format!("{TV}/ScrollRect/Mask"), EDITS, &mut self.scroll[1], k);
-                Self::scroll_area(&mut node, &format!("{TV}/ModDisplay/Mask"), LEFT, &mut self.scroll[2], k);
+                Self::scroll_area(&mut node, &format!("{TV}/ScrollRect/Mask"), EDITS, &mut self.scroll[1], k, !overlay);
+                Self::scroll_area(&mut node, &format!("{TV}/ModDisplay/Mask"), LEFT, &mut self.scroll[2], k, !overlay);
             }
             View::Manifest => {}
         }
         if self.side {
-            Self::scroll_area(&mut node, &format!("{SIDE}/ScrollRect/Viewport"), SIDE_LIST, &mut self.scroll[3], k);
+            Self::scroll_area(&mut node, &format!("{SIDE}/ScrollRect/Viewport"), SIDE_LIST, &mut self.scroll[3], k, self.param.is_none());
         }
         crate::uitree::block_input(false);
         draw_tree(&mut node, full, ctx);
@@ -1478,7 +1526,10 @@ impl ModEditor {
 
     fn click(&mut self, n: &mut Node) -> Option<Closed> {
         let (mx, my) = mouse_position();
-        let at = vec2(mx, my);
+        self.click_at(n, vec2(mx, my))
+    }
+
+    fn click_at(&mut self, n: &mut Node, at: Vec2) -> Option<Closed> {
         let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
         let was_focus = self.focus.take();
         // (A click elsewhere commits what was being typed.)
@@ -1505,11 +1556,11 @@ impl ModEditor {
             } else if hit(&format!("{MP}/Content/SecondaryActionsLeft/DeleteBtn")) {
                 if self.confirm_delete || self.saved.is_none() {
                     self.confirm_delete = false;
-                    return self.delete().then_some(Closed::Done);
+                    return self.delete();
                 }
                 self.confirm_delete = true;
                 self.status = "Click Delete again to delete this mod.".into();
-            } else if hit(&format!("{MP}/Background/CloseBtn")) {
+            } else if hit("ModPackageView/CloseBtn") {
                 return self.leave();
             }
             if !hit(&format!("{MP}/Content/SecondaryActionsLeft/DeleteBtn")) {
@@ -1526,6 +1577,9 @@ impl ModEditor {
         }
         if hit(&format!("{TOP}/ModListBtn")) {
             self.side = !self.side;
+            if self.side {
+                self.param = None;
+            }
             self.rebuild = true;
             return None;
         }
@@ -1555,24 +1609,7 @@ impl ModEditor {
             self.rebuild = true;
             return None;
         }
-        if self.side {
-            if hit(&format!("{SIDE}/TopGroup/CloseBtn")) {
-                self.side = false;
-                return None;
-            }
-            if hit(SIDE) {
-                let in_list = hit(&format!("{SIDE}/ScrollRect/Viewport"));
-                if in_list {
-                    for i in 0..self.draft.changes.len() {
-                        if hit(&format!("{SIDE_LIST}/R{}", i + 1)) {
-                            self.open_change(i);
-                            break;
-                        }
-                    }
-                }
-                return None;
-            }
-        }
+        // Parameter editor renders above SidePanelRoot: clicks inside edit/cycle; outside dismisses.
         if self.param.is_some() {
             if self.param_click(n, at, was_focus) {
                 return None;
@@ -1585,6 +1622,34 @@ impl ModEditor {
                 self.param = None;
                 self.rebuild = true;
             }
+            return None;
+        }
+        if self.side {
+            if hit(&format!("{SIDE}/TopGroup/CloseBtn")) {
+                self.side = false;
+                return None;
+            }
+            if hit(SIDE) {
+                let in_list = hit(&format!("{SIDE}/ScrollRect/Viewport"));
+                if in_list {
+                    for i in 0..self.draft.changes.len() {
+                        if hit(&format!("{SIDE_LIST}/R{}", i + 1)) {
+                            self.open_change(i);
+                            return None;
+                        }
+                    }
+                    let seed_start = 1 + self.draft.changes.len();
+                    for j in 0..self.draft.seeds.len() {
+                        if hit(&format!("{SIDE_LIST}/R{}", seed_start + j)) {
+                            self.open_seed(j);
+                            return None;
+                        }
+                    }
+                }
+                return None;
+            }
+            // Outside the side panel (on OverlayDismissBackdrop): dismiss instead of clicking through.
+            self.side = false;
             return None;
         }
         if self.view == View::Entity && hit(&format!("{CRUMBS}/BackButton")) {
@@ -1674,26 +1739,31 @@ impl ModEditor {
             self.filter_changed();
             return;
         }
-        let sections = n.find(GLIST).map(|c| c.children.len()).unwrap_or(0);
-        for s in 0..sections {
-            if let Some(i) = (0..self.tiles.len()).find(|i| hit(&format!("{GLIST}/S{s}/ComponentGrid/T{i}"))) {
-                let tile = self.tiles[i].clone();
-                self.open_entity(&tile);
-                return;
+        let in_viewport = n.rect(&format!("{GSCROLL}/Viewport")).filter(|r| r.w > 0.0 && r.h > 0.0).is_none_or(|r| r.contains(at));
+        if in_viewport {
+            let sections = n.find(GLIST).map(|c| c.children.len()).unwrap_or(0);
+            for s in 0..sections {
+                if let Some(i) = (0..self.tiles.len()).find(|i| hit(&format!("{GLIST}/S{s}/ComponentGrid/T{i}"))) {
+                    let tile = self.tiles[i].clone();
+                    self.open_entity(&tile);
+                    return;
+                }
             }
         }
     }
 
     fn entity_click(&mut self, n: &Node, at: Vec2) {
         let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
+        let in_mask = |p: &str| n.rect(p).filter(|r| r.w > 0.0 && r.h > 0.0).is_none_or(|r| r.contains(at));
         let Some((target, fields)) = self.entity_fields() else { return };
-        if hit(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage/SwitchVisualButton")) {
+        let in_left = in_mask(&format!("{TV}/ModDisplay/Mask"));
+        if in_left && hit(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage/SwitchVisualButton")) {
             self.show_icon = !self.show_icon;
             self.rebuild = true;
             return;
         }
         // Tiers.
-        if let Some(Sel::Tower { family, tier }) = self.sel.clone() {
+        if in_left { if let Some(Sel::Tower { family, tier }) = self.sel.clone() {
             if hit(&format!("{LEFT}/TowerUpgradeButtons/BaseTowerButton")) {
                 return self.set_tier([0; 3], false);
             }
@@ -1724,6 +1794,9 @@ impl ModEditor {
                 self.rebuild = true;
                 return;
             }
+        } }
+        if !in_mask(&format!("{TV}/ScrollRect/Mask")) {
+            return;
         }
         let stats: Vec<Field> = fields.iter().filter(|f| (f.g == "Stats" || f.g == "Upgrade") && !f.is_bool()).cloned().collect();
         for (i, f) in stats.iter().enumerate() {
@@ -1975,5 +2048,140 @@ mod tests {
         let e = ModEditor::load(&root, HashMap::new());
         assert!(e.available());
         assert!(e.t_slider.is_some() && e.t_tag.is_some() && e.t_tile.is_some() && e.t_upgrade.is_some());
+        assert!(e.node.as_ref().and_then(|n| n.find("ModPackageView/CloseBtn")).is_some());
     }
+
+    #[test]
+    fn clicking_outside_side_panel_dismisses_instead_of_clicking_through() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        if !root.join("ui/prefabs/ComponentTowerView.json").is_file() {
+            return;
+        }
+        let mut editor = ModEditor::load(&root, HashMap::new());
+        editor.view = View::Browse;
+        editor.side = true;
+        editor.bind();
+        let mut tree = editor.node.take().unwrap();
+        assert!(tree.rect("GameEditorEntityView/BG/OverlayDismissBackdrop").is_some());
+        tree.find_mut(SIDE).unwrap().screen = Rect::new(0., 100., 300., 500.);
+        // RailBloonBtn sits inside the viewport, but outside `SIDE`; it must NOT fire when `side` is open.
+        tree.find_mut(&format!("{RAIL}/RailBloonBtn")).unwrap().screen = Rect::new(500., 200., 120., 60.);
+        assert_eq!(editor.rail, Rail::Monkeys);
+        assert!(editor.click_at(&mut tree, vec2(520., 220.)).is_none());
+        assert!(!editor.side, "outside click should dismiss the side panel");
+        assert_eq!(editor.rail, Rail::Monkeys, "outside click must not click through to browse rail");
+        editor.node = Some(tree);
+    }
+
+    #[test]
+    fn opening_a_seed_from_side_panel_targets_its_entity_and_closes_side_panel() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let dir = pkg::catalog_dir(&root);
+        let Some(catalog) = Catalog::load(&dir) else { return };
+        let Some(family) = Family::load(&dir, "DartMonkey") else { return };
+        let t = &family.tiers[0];
+        let Some(proj) = t.weapons.first().and_then(|w| w.projectile.clone()) else { return };
+        let target = Target { kind: Kind::Tower, name: t.name.clone(), base: family.id.clone(), guid: t.guid.clone(), tiers: t.tiers3() };
+        let mut editor = ModEditor::load(&root, HashMap::new());
+        editor.catalog = Some(catalog);
+        editor.draft = Draft::new("Seed jump test");
+        editor.draft.toggle_seed(&target, &proj, "behaviors", "homing", false, Reach::Direct);
+        editor.side = true;
+        editor.open_seed(0);
+        assert!(!editor.side);
+        assert!(matches!(editor.sel, Some(Sel::Tower { ref family, tier: 0 }) if family.id == "DartMonkey"));
+    }
+
+    #[test]
+    fn portraits_resolve_for_heroes_and_all_paragon_naming_styles() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let dir = pkg::catalog_dir(&root);
+        if !root.join("ui/portraits/Quincy/QuincyPortrait.png").is_file() {
+            return;
+        }
+        if let Some(quincy) = Family::load(&dir, "Quincy") {
+            let lvl1 = find_tower_portrait(&root, "Quincy", &quincy.tiers[0], true).unwrap();
+            assert_eq!(lvl1.file_name().unwrap().to_string_lossy(), "QuincyPortrait.png");
+            let lvl10 = quincy.tiers.iter().find(|t| t.tiers3()[0] == 10).unwrap();
+            let p10 = find_tower_portrait(&root, "Quincy", lvl10, true).unwrap();
+            assert_eq!(p10.file_name().unwrap().to_string_lossy(), "QuincyPortraitLvl10.png");
+        }
+        for tower in ["BoomerangMonkey", "EngineerMonkey", "SpikeFactory", "WizardMonkey"] {
+            if let Some(fam) = Family::load(&dir, tower) {
+                if let Some(paragon) = fam.tiers.iter().find(|t| t.paragon) {
+                    let p = find_tower_portrait(&root, tower, paragon, false);
+                    assert!(p.is_some(), "missing paragon portrait for {tower}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deleting_a_created_mod_removes_its_imported_folder_and_report_entry() {
+        let base = std::env::temp_dir().join(format!("rrbtd6-mod-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("local_extracted");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut editor = ModEditor::load(&root, HashMap::new());
+        let mut draft = Draft::new("Delete Test");
+        draft.id = "deleteme123".into();
+        let created_path = draft.save(&root).unwrap();
+        let mods = crate::modding::directory(&root);
+        let imported_dir = mods.join("btd6-delete-test");
+        std::fs::create_dir_all(&imported_dir).unwrap();
+        std::fs::write(imported_dir.join(".btd6_official.json"), json!({"source": created_path.to_string_lossy()}).to_string()).unwrap();
+        std::fs::write(mods.join(".btd6_official_import.json"), json!({"imported": [{"id": "btd6-delete-test", "source": created_path.to_string_lossy()}], "skipped": []}).to_string()).unwrap();
+        editor.saved = Some(created_path.clone());
+        editor.draft = draft;
+        let closed = editor.delete();
+        assert!(matches!(closed, Some(Closed::Deleted(ref ids)) if ids == &vec!["btd6-delete-test".to_owned()]));
+        assert!(!created_path.exists());
+        assert!(!imported_dir.exists());
+        let report: serde_json::Value = serde_json::from_slice(&std::fs::read(mods.join(".btd6_official_import.json")).unwrap()).unwrap();
+        assert!(report["imported"].as_array().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// Resolves the UI portrait PNG path for a tower, paragon, or hero level.
+fn find_tower_portrait(root: &Path, family_id: &str, t: &Tier, hero: bool) -> Option<PathBuf> {
+    let dir = root.join("ui/portraits").join(family_id);
+    let pngs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "png"))
+        .collect();
+    if t.paragon {
+        return pngs.into_iter().find(|p| {
+            p.file_name().is_some_and(|s| {
+                let s = s.to_string_lossy();
+                s.contains("Paragon") && !s.contains("SentryParagon")
+            })
+        });
+    }
+    let [a, b, c] = t.tiers3();
+    if hero {
+        let base_stem = format!("{family_id}Portrait");
+        let lvl_prefix = format!("{base_stem}Lvl");
+        return pngs
+            .into_iter()
+            .filter_map(|p| {
+                let stem = p.file_stem()?.to_string_lossy();
+                let lvl = if stem == base_stem {
+                    1
+                } else if let Some(rest) = stem.strip_prefix(&lvl_prefix) {
+                    rest.parse::<i64>().ok()?
+                } else {
+                    return None;
+                };
+                (lvl <= a).then_some((lvl, p))
+            })
+            .max_by_key(|(lvl, _)| *lvl)
+            .map(|(_, p)| p);
+    }
+    let key = format!("{a}{b}{c}-");
+    pngs.into_iter()
+        .find(|p| p.file_name().is_some_and(|s| s.to_string_lossy().starts_with(&key)))
 }

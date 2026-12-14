@@ -1,0 +1,1 @@
+{"name": "mapmech_frozenover_bomb_203_r30", "map": "FrozenOver", "difficulty": "Hard", "mode": "Standard", "round": 30, "until_round": 34, "lives": 1000000000, "frames": 60000, "seed": 777204, "towers": [{"id": "BombShooter-203", "x": 100.0, "y": 50.0}], "quit": true, "cash": 10000000}

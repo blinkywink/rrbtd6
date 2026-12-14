@@ -1,0 +1,1 @@
+{"name": "ch_druid_000", "frames": 2400, "towers": [{"id": "HeliPilot-040", "x": 0.0, "y": 0.0, "abilities": [{"frame": 600, "name": "Redeploy", "target": 1, "point": [40.0, -40.0], "ui": true}]}, {"id": "Druid-000", "x": -40.0, "y": 20.0}], "seed": 812345, "quit": true, "map": "Blons", "difficulty": "Hard", "mode": "Standard", "round": 40, "cash": 10000000, "spec_index": true}

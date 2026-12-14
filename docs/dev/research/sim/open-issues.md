@@ -992,9 +992,136 @@
     every frame, the game never (no AB line); rt 262 -25 from the Far / Medium SpiritOfTheForest DoTs.
   - sniper_005 rt 540: Retaliation's auto-cast frame (game AB 539) skips a hit in the game.
   - engineer_paragon rt 1308 (ProjectileAtEnd 1012, 100, made 1307), spike_050 rt 1050 (one spike, 10),
-    ice_paragon rt 5462 (IceParagon:Eclipse mutator never added in the clone).
+    ice_paragon rt 5462 (FIXED P-ABILITYSLOWZONE, below).
   - Cash/children at the BAD's pop: sniper_paragon rt 292, wizard_paragon rt 567, super_050 rt 2395,
     bucc_paragon rt 950 (pierce 28 vs 10).
+
+- Fixed 3 (2026-12-10): VERIFIED-DECOMP P-ABILITYSLOWZONE (ActivateSlowZoneOnAbility: Activate @0x181143090 makes a
+  zone, FilterBloon @0x1811433c0 = IsImmuneByTowerSet, the zone's filters, then bloonTag / bloonTags / inclusive as
+  SlowBloonsZone; BloonEnter @0x181143260 adds the mutator, BloonExit @0x181143330 removes it, Process @0x1811439b0
+  destroys the zone once its timer reaches lifetime x 60). The Ice Paragon's Eclipse of Fimbulwinter has three
+  (IceParagon:Eclipse: BAD x0.9, Boss x0.95, the rest x0.7, 25 s). Timing from ice_paragon_bad: cast at rt 5460,
+  the mutator on the BAD at 5461, the first slowed move at 5462, the last at 6960 (activation + 1500).
+  RRBTD6_NO_ABILITYSLOWZONE; data tools/rec/patch_ability_slow_zone.py (patched on the PC and the shared Mac data;
+  build_game_data.py exports `slow_zones`). ice_paragon_bad bloon frames 1939 -> 0, still DIFF on 78 position
+  frames: from rt 965 the Shard ring the paragon's spawner makes on expiry (CreateProjectileOnExpireModel,
+  ArcEmission 6 / offset 45, useRotation false) starts at -4.4767 deg in the game, -4.537 in the clone. Set counts
+  unchanged (bad + types_t* + lives + hero_levels 3787/4438, the 183 Ice recordings 166).
+- Fixed 4 (2026-12-10): VERIFIED-DECOMP P-PICKUPTRAVEL (Pickup.Process 58.2 @0x180ff5180 runs before
+  ArriveAtTarget.Process @0x180face00, which places the projectile absolutely on its curve until arrivedAtTarget:
+  a cursor-found cash pickup still flying counts its collect frames but shows the 0.25 lerp only once arrived;
+  village_005_bad rt 52-73, a Monkeyopolis crate; RRBTD6_NO_PICKUPTRAVEL). VERIFIED-DECOMP P-STEPPERCASH
+  (Bloon.RecieveDamage @0x1812f43d0 passes the distribute flag to BloonDegradeStepper.UpdateDamageResult
+  @0x181308e40; a bloon whose children differ in total health (the BAD) goes to
+  UpdateDamageResultForDifferentTotalHealths @0x1813088b0: each damage point takes 1 off every current step, a
+  step at 0 counts and adds its children's steps; cash = GetCashForLayers(model, count, lowest) @0x181307330, its
+  own cash + each child's for count - 1. A BAD popped through its DDTs pays its whole tree, the untouched ZOMGs
+  included: bomb_050_bad rt 2602 +1334.6; RRBTD6_NO_STEPPERCASH). Newly match village_005_bad, bomb_050_bad,
+  bananafarm_001/002 in t17, t20 and t22 (bad + types_t* + lives + hero_levels + 363 farm / village / heli
+  recordings: 8 newly match, none newly differ).
+- Fixed 5 (2026-12-10): VERIFIED-DECOMP P-WILLDESTROYMOAB (Bloon.WillDestroyBloon 58.2 @0x1812f6770 is false
+  for an isMoab bloon unless the DamageModel has overrideDistributeBlocker, so SpawnZombieOnBloonDestroyed makes
+  no zombie on a MOAB pop: wizard_paragon_bad rt 566, 17 zombies on 31 popped MOABs popped 52 Ceramics; bloon
+  and weapon frames now all match, only 106 projectile position frames (1e-5 drift from rt 5);
+  RRBTD6_NO_WILLDESTROYMOAB). VERIFIED-DECOMP P-TADUNINIT (TrackTargetAfterDelay's completedIntialDelay is false
+  from creation: shrapnel made in a collision pass, before its first Process, meet nothing; sniper_paragon_bad
+  rt 292, four Shrapnel no longer pop DDT 776 at their spawn point; bloon frames 297 -> 0, one Ceramic health
+  frame at rt 588 and shrapnel position drift left; RRBTD6_NO_TADUNINIT). VERIFIED-DECOMP P-WITHINANGLE
+  (FilterBloonsToWithinAngle.FilterBloon @0x180e16520, the Buccaneer Paragon turrets' attack filter: origin the
+  tower position (useTowerOrigin, set once), Vector2.forward turned by originDegrees, |AngleBetween| <=
+  angleDegrees x 0.5 (0.5 = 0x3f000000 @0x1843efc28); the axis is fitted to the recording: (1, 0)
+  counter-clockwise in the recorder frame; data: tools/rec/patch_within_angle.py, build_game_data.py
+  `within_angle`; RRBTD6_NO_WITHINANGLE). bucc_paragon_bad: Right1-3 / Left1-2 now hold fire as the game's do;
+  TurretLeft3 still fires at rt 942 (the game's never takes the BAD: check the Target position FilterTarget
+  gives for a MOAB, a collision circle?). Its first state diff (rt 950, a pierce 28 vs 10 at the BAD) is a
+  separate cause. Before/after: bad + types_t* + lives + hero_levels + Wizard / Sniper / Buccaneer recordings
+  (4769 + 217): nothing newly differs.
+- Fixed 6 (2026-12-10): VERIFIED-DECOMP P-SUPPORTZONEACTIVE (ActivateTowerSupportZone.IsActive @0x180b34430 =
+  isActive +0x80, set by Activate @0x181145400 with the start time, cleared by Process @0x181145d80 once the
+  model's lifespan frames < time - start; Ability.IsReady refuses meanwhile): ice_050's Absolute Zero forced at
+  120 keeps its 10 s rate zone, cooldown ready at 495, ability_auto's cast at 720. ice_050_bad, ninja_050_bad,
+  sky_050_bad and 7 types_t* 0-5-0s now match. CallToArms left out (its own class). RRBTD6_NO_SUPPORTZONEACTIVE.
+  VERIFIED-DECOMP P-ALTOVERTIME (AlternateProjectile.GetEmission @0x180c69170 makes and keeps its own Emission,
+  +0x78): each alternate's EmissionOverTime has its own delayCompleted. dand_l20: the 2-shot alternate's first
+  volley (thrown 274) made at 275 / 278, its next (334) at once; the 3-shot one's first (304) at 305. First diff
+  rt 304 -> 606. RRBTD6_NO_ALTOVERTIME.
+  dand_l20 next: Transform's morph abilities (Warcry, LeapingSmash) go off at 577 in the clone, right as the
+  15 s Transform ends; the game's Warcry is at 891 (2700 x 0.33), LeapingSmash at 1613.
+- Fixed 7 (2026-12-10): more IsActive classes that keep Ability.IsReady refusing after the scenario's forced cast
+  (compare the game's AB lines with DBGE's DBGAB: same cast, 0.33 x cooldown in the clone, cast + lifespan in
+  the game). VERIFIED-DECOMP P-FLIGHTBOOSTACTIVE (FlightBoostAbility.IsActive @0x181167ac0: time < lifespanFrames
+  + activation time), P-CTAACTIVE (CallToArms.IsActive: lifespan +0x78 > 0, Process @0x18114d720 counts it
+  down), P-DMGTYPEACTIVE (ChangeDamageType.IsActive @0x181156590: its mutatorId on the tower; Churchill's Armor
+  Piercing Shells, 1050 frames), P-UCAVACTIVE (UCAV.IsActive = isActive +0x74, cleared by Process @0x1811a29c0 at
+  activatedAt + lifespan: etienne_l20's UCAV casts now at 1599 / 6099). P-ROSAEJECT: Rosalia's Scatter Missile weapon has no FireFromAirUnit, so its
+  OriginProjectile starts at the tower's spot. P-BOOSTRECAST: Mutable.AddMutator resets a boost of the same id
+  on a recast. HYPOTHESIS P-BARRAGESTACK: a MOAB Barrage recast keeps the earlier bloon behaviour too (churchill
+  rt 597 / 654 hit cadences). rosalia_l20_bad and village_050_bad now match; churchill_l20 first diff 597 -> 879.
+  Left: churchill_l20 rt 879: every Churchill L20 MachineGunProjectile hit on a DdtCamo is 24 in the game (bad and
+  types_t93/churchill_l20_t93, barraged or not), 16 + 4 in the clone; CeramicRegrowCamo / Bfb / Moab / Zomg / Bad
+  get 20 / 16 / 16 / 16 / 16 in both. Ruled out: the barrage mutator, BloonModel/Tag enum (58.2 values are single
+  bits, Ddt 0x800, Lead 0x2: no combined value), BloonModel.HasTag(string) @0x1814b78c0 (plain tags array;
+  DdtCamo's raw tags are Ddt / Moabs / Camo, bloonProperties 3), DamageModifierForTagModel.DoesApplyBonus
+  @0x18152eb80 special cases ("Grow" with "Lych", "Camo" via Bloon.ReceivesCamoBonusDamage). Next: the raw
+  MachineGunProjectile's behaviour list (a modifier the extractor drops?) and the Stun state mod (+4, must_mod). heli_050: the
+  ability_auto Marine at 499 stands at (-34.08, 7.90), 10 from the heli at (2.4, -9.7), while the forced and the
+  1995 ones stand 10 straight up (CreateTower.Exhausted @0x180caef70: no valid Target, so the projectile's spot
+  + the model's +0x38 offset; the recorder sets no preset); the clone reuses the forced cast's spot. sniper_050:
+  the game's Supply Drop auto-cast is at 5519 (119 + 5400), the clone's at 5400 (cooldown from rt 0, full start);
+  IsReady / IsActive / ActivateAbilitiesOnAbility (other towers only) don't explain it. etienne_l20: Drone Swarm
+  (game 2062 / 5062, clone 990 / 3990) is DroneSwarm.IsActive (+0x74, same stub), set by Activate @0x181160c70 and
+  cleared only when the drones are back (Process @0x181161350 / StartMovingBack @0x181162390), 1662 frames after
+  the forced 400; needs the return flight (P-SWARMACTIVE from the visuals session is on master: check whether
+  what's left is the flight itself). scrapper_050: game AB 4619 (ScrapCash only), clone 1485 for both abilities.
+  The game's 0-5-0 ScrapCash cast times vary with play: mkt_military 906 (no forced cast), r33 1484, types_t42
+  1299, t44 1403, t60 3163, t62 3044; ScrapProjectile is never auto-cast in bad/types. The clone lacks
+  BloonscrapperAbilityBehavior.ModifyAbilityCooldownScale (VERIFIED-DECOMP 58.2 @0x18114c4d0): while
+  Bloonscrapper.scrap (+0x78) > BloonscrapperModel.maxCapacity (+0x30) and overfillPercentage (+0x64) != 0,
+  scale += (int)((scrap - maxCapacity) / (MaxCapacityWithOverfill - maxCapacity) / percentThreshold (+0x30) x 100)
+  x percentCooldownPerThreshold (+0x34) / 100 (overfill only, so not the BAD case). ScrapToCash.AbilityAvailable
+  (@0x18118b9f0) is cashMultiplier != 0 (always). sniper_050 / scrapper_050 bad both look like a full cooldown
+  from rt 119 (5519 = 119 + 5400, 4619 = 119 + 4500) though Ability.Activate(true) @0x1811248c0 doesn't set it.
+  heli_050 Marine: TowerManager.CreateTower @0x180e1f3d0 doesn't move an overlapping tower; the 499 Marine's spot
+  (10 from the heli, the first Marine still at the 10-up spot) has no source in the recording yet.
+
+### GAPS_LOS SET (pending/gaps_los: Tack / Bomb / Boomer / Wizard / Ninja 2-0-0 on every map, 410/410, 2026-12-10)
+- FIXED (P-QUATMULVEC, VERIFIED-DUMP) spillway_* (all 5): not a LOS rule but the track points, 1 ulp off from
+  Spillway's rotated "Curve" levels (localRotation (0, 0.70710683, 0, 0.70710683), scale (-1, 1, -1) / (1, 1, 1)).
+  SimRecorder's `node` lines (b7287d65: every path node's Transform.position bits, recorded with
+  los_probe/spillway_nodes) settle it: Unity's native quatMulVec in f32, u + u.x m0 + u.y m1 + u.z m2 with
+  m0..m2 the columns of (R - I), per level (p x scale, rotated, + localPosition): 0 of 270 node components
+  off (C#'s Quaternion * Vector3 matrix 15, the old double rotation more); with the exact nodes the spline
+  gives 0 of 1959 points off. export_map.qrot_f32; RRBTD6_NO_QUATMULVEC. Also fixes area corners against the
+  dumps on Ascent (3), Dark Path (22), Mushroom Grotto (33). rounds_maps 8 / map_mechanics 19 re-export the 7
+  maps with a rotated level (extract_all.QUATMULVEC_MAPS); local data patched with only the changed values.
+  Spillway recordings: 30 / 31 match (map_spillway_silas_l10_r40 differs as before, a Silas lead).
+- FIXED (P-THROWCACHEZ, VERIFIED-DECOMP) coveredgarden_boomer / _ninja and los_probe/coveredgarden_boomerang_0..5:
+  not the eject rule. The towers stand on WindowLowerLeft (type 3, isDisabled but active, 200 high), so
+  Position.z = 200 (Map.GetAreaAtPoint 58.2 @0x181297940 never checks isDisabled). Attack keeps its
+  PathSegmentInRange list (FindTarget @0x1810d6030 rebuilds it only while isThrowCacheInitialised is unset;
+  Initialise, UpdatedModel, Tower.UpdateThrowCache from Map.BlockersChanged / UpdateActivePaths / ... clear it).
+  At rt 1260 the window goes: Map.DestroyArea (@0x181295230) sets the towers' z to 0 but calls BlockersChanged
+  only when blockers went, so the 200-high lines of sight stay and the 30-high HedgeBlocking never blocks
+  (75 of 210 probe throws on segments behind it). Height term (vtable 0x228) =
+  TowerModel.GetPrimaryWeaponThrowMarkerHeight @0x1814ff900: the first attack's first weapon's ejectZ when
+  WeaponModel.UseThrowMarker (@0x18151ec00: eject != 0), as the clone had. Tower.los_z; RRBTD6_NO_THROWCACHEZ.
+- FIXED P-FIRSTBRACKETSORT (VERIFIED-DECOMP): encrypted_ninja and los_probe/encrypted_ninja_0..4. A placed tower's
+  First / Last brackets come from Attack.SetVisiblePathSegments (58.2 @0x1810d8ca0): GetPathSegmentsInRange
+  (paths in order, segments ascending) LINQ OrderBy (stable) by distanceUntilLeak (b__48_0 @0x1810ea560), Last
+  that list backwards. Encrypted's 3 paths share a length, so equal segments go path 0 first (rt 2883 Black 795
+  over path 1's Pink 835; rt 3013 Black 827 over Green 1466); the clone broke ties by path-list rank. An
+  on-the-move tower's GetPathSegmentsInRangeFast (@0x1810d6270) uses List.Sort (dotnet_sort). Only with more
+  than one path. RRBTD6_NO_FIRSTBRACKETSORT.
+- FIXED P-STARTWROT: geared_tack rt 715. The recorder's start tower on Geared's caught-up gear has Tower.Rotation
+  -1530.0001 (W lines); the clone took its position from the first W line but kept rotation 0, so the 2-0-0's
+  tack ring went out at exact angles (low bits off). The rotation comes from the W line too (test harness only).
+  RRBTD6_NO_STARTWROT.
+- FIXED HYPOTHESIS P-SEEKROUTESEG: bloonariusprime_wizard rt 1470. For TrackTarget's GetClosestTarget a bloon a
+  route took to another path this frame is still on its old path's segment (Path.Process @0x1812af4b0 refiles
+  by path and distance; projectiles see the lists from before the move), while a tower attack sees it on the new
+  path (P-ROUTESEG, pending_574 map_balance_benjamin rt 3140: Black 953 routed that frame at 0.6 is among the
+  Trojan's targets). The bolt, with no target, doesn't turn for Black 421 just routed from path 1's end to
+  path 2's start 6 from it. Bloon.routed_from; RRBTD6_NO_SEEKROUTESEG.
 
 ### TYPE SETS (pending/types_t<round>, one single-path tier or hero level 10/20 per recording on Tutorial, abilities auto, 2026-12-10)
 - Sets: types_t17 (regrow), types_t20 (black),
@@ -1035,6 +1162,14 @@
   MOAB-class bloons: a cancelIfNoTargets ability (MOAB Assassin / Eliminator) waits for a MOAB in sight; bomb_040/050_t60
   first auto-cast at 238, not 199; RRBTD6_NO_MOABCANCEL).
 - Open, leads:
+  - scrapper_* in t62 / t93 / t33. FIXED part (P-SECLINK): the x-x-3/x-x-4 SuctionProjectile (the
+    MultiEmission's secondary) has its own LinkProjectileRadiusToTowerRange, so its radius is the tower's
+    range (60), not the model's 30 (game suction hits reach 59.99 past the bloon's edge; game_data 33
+    range_radius on the secondary). First difference now scrapper_003_t62 rt 96 (was 8), _t33 rt 2167 (was
+    2078). Next lead: the third held pair (Purples 528/536, sucked in at rt 43-44) is shredded at rt 97 in
+    the game, rt 96 in the clone (pairs at 61 / 79 match, 54 frames after the suction hit): compare the
+    held bloon's move to the suction centre (game WC lines) with ScrapperBloonBehavior's Move / the
+    arrival frame (+0x90). The 0-x-x scrapper diffs (030, 040, 050, 300-500) are something else.
   - ice_004 / ice_005 (t44, t46). Mutable.AddMutator (58.2 @0x180f34f20) on an id already there resets it to that
     mutator's own total (+0x28), and a copied mutator's total is what was left at the copy; Bloon.AddMutator
     (@0x180fb0520) cascades to childrenCreatedOut. That explains Black copy 682's 45 but not the White copies' fresh 90.: a hit on a frozen Rainbow (ice_004_t46 rt 287, Ice:Regular:Freeze 45 left): the
@@ -1052,7 +1187,8 @@
   - Alchemist, every tier in t20 (5-6 state frames): the potion's target is popped by the helper Dart in the
     same frame (alchemist_001_t20 rt 553): the game expires the potion and makes its AcidSplash that frame
     (pierce 15 at the bloon's spot), the clone jumps the potion there (ArriveAtTarget.OnBloonDestroyEvent) and
-    splashes a frame later. Not a type rule; the exhaust order vs the Dart's collision.
+    splashes a frame later. Not a type rule; the exhaust order vs the Dart's collision. FIXED 2026-12-10 by
+    P-ARRIVENOW (58-leads.md); the t20 set was not re-run.
   - sky_400_t20 rt 244: Windlash re-blows Yellow 698 (a copy made by a 2-layer hit on Black 653 at 213, WI
     lines for both) 30 frames later; the clone doesn't re-blow the copy (windlash_step / wl state of copies).
   - ezili_l10_t17: Heartstopper's auto-cast shot is one frame early in the clone (3188 vs 3189: the game's

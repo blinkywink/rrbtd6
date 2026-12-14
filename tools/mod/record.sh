@@ -105,7 +105,7 @@ record_one() {
   # (The log line can come before the recording is on disk: give it a moment.)
   if [ -n "$ok" ]; then for w in 1 2 3 4 5; do [ -f "$UD/$name.rec" ] && break; sleep 2; done; fi
   if [ -n "$ok" ] && [ -f "$UD/$name.rec" ]; then
-    cp "$UD/$name.rec" "$OUT/"
+    mv -f "$UD/$name.rec" "$OUT/"
     cp "$UD"/*.map "$OUT/" 2>/dev/null || true
     # Effect captures (Scenario.fx / shots): <name>.fx and <name>_<frame>.png.
     cp "$UD/$name.fx" "$OUT/" 2>/dev/null || true
@@ -156,7 +156,7 @@ trap 'rm -f "$UD/scenario.json" "$UD/speed.txt"; rm -rf "$LOCK" "$UD/batch"' EXI
 # Copy one finished recording's files out (a batch run's "SimRecorder finished <name>: ..." line).
 copy_out() {
   name=$1
-  cp "$UD/$name.rec" "$OUT/" 2>/dev/null || return 1
+  mv -f "$UD/$name.rec" "$OUT/" 2>/dev/null || return 1
   cp "$UD"/*.map "$OUT/" 2>/dev/null || true
   cp "$UD"/CustomMap_*_bake.png "$OUT/" 2>/dev/null || true
   cp "$UD/$name.fx" "$OUT/" 2>/dev/null || true
@@ -203,7 +203,8 @@ record_batch() {
       done
       running || break
       cur=$(ls "$BD"/*.json 2>/dev/null | head -1); cur=$(basename "${cur:-x}" .json); cur=${cur#*_}
-      size=$(( $(stat -c %s "$UD/$cur.rec" 2>/dev/null || echo 0) + $(stat -c %s "$GAME/MelonLoader/Latest.log" 2>/dev/null || echo 0) + $(stat -c %s "$UD/$cur.perf" 2>/dev/null || echo 0) ))
+      size=$(( $(stat -c %s "$UD/$cur.rec" 2>/dev/null || echo 0) + $(grep -cv "on screen:" "$GAME/MelonLoader/Latest.log" 2>/dev/null || echo 0) + $(stat -c %s "$UD/$cur.perf" 2>/dev/null || echo 0) ))
+      # (The log counts in lines, without the "on screen:" ones a menu stuck behind a popup keeps printing.)
       if [ "$size" = "$last" ]; then still=$((still + 3)); else still=0; last=$size; fi
       if [ "$still" -ge "$STALL" ]; then echo "$cur: stalled ${STALL}s, killing the game"; kill_game; break; fi
       sleep 3

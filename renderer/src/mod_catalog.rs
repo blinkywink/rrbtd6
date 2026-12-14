@@ -96,7 +96,7 @@ pub fn parse_index(bytes: &[u8]) -> Result<Index, String> {
             && m.description.len() <= 1024 && m.author.len() <= 64 && m.tags.len() <= 16 && m.tags.iter().all(|t| t.len() <= 32)
             && url_ok(&m.download) && hex64(&m.sha256) && m.size > 0 && m.size <= MAX_ZIP
             && m.icon.as_ref().is_none_or(art_ok) && m.gallery.len() <= crate::modding::MAX_GALLERY && m.gallery.iter().all(art_ok)
-            && [&m.name, &m.version, &m.description, &m.author].iter().all(|s| !s.chars().any(char::is_control) || s.as_str() == m.description.as_str())
+            && [&m.name, &m.version, &m.description, &m.author].iter().all(|s| !s.chars().any(|c| c.is_control() && (s.as_str() != m.description.as_str() || !matches!(c, '\n' | '\r' | '\t'))))
     });
     let mut seen = std::collections::HashSet::new();
     index.mods.retain(|m| seen.insert(m.id.clone()));
@@ -339,11 +339,12 @@ mod tests {
 
     #[test]
     fn index_parses_and_bad_entries_are_left_out() {
-        let good = r#"{"id":"a","name":"A","version":"1.0.0","api_version":1,"folder":"a","download":"https://github.com/o/r/releases/download/t/a.zip","size":10,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0","icon":{"url":"https://raw.githubusercontent.com/o/r/main/i.png","size":5,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0"}}"#;
+        let good = r#"{"id":"a","name":"A","version":"1.0.0","api_version":1,"folder":"a","download":"https://github.com/o/r/releases/download/t/a.zip","size":10,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0","description":"Line1\nLine2","icon":{"url":"https://raw.githubusercontent.com/o/r/main/i.png","size":5,"sha256":"5267937e5b95ec25066536979fb9a24e0f2468f726142d55531d19d9a041d8a0"}}"#;
+        let ctrl = good.replace("Line1\\nLine2", "Bad\\u0007Text").replace("\"id\":\"a\"", "\"id\":\"ctrl\"");
         let elsewhere = good.replace("\"id\":\"a\"", "\"id\":\"b\"").replace("https://github.com/", "https://evil.example/");
         let api2 = good.replace("\"id\":\"a\"", "\"id\":\"c\"").replace("\"api_version\":1", "\"api_version\":3");
         let two = good.replace("\"id\":\"a\"", "\"id\":\"d\"").replace("\"api_version\":1", "\"api_version\":2");
-        let text = format!(r#"{{"index_version":1,"mods":[{good},{elsewhere},{api2},{two}]}}"#);
+        let text = format!(r#"{{"index_version":1,"mods":[{good},{ctrl},{elsewhere},{api2},{two}]}}"#);
         let index = parse_index(text.as_bytes()).unwrap();
         assert_eq!(index.mods.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a", "d"]);
         assert!(index.mods[0].icon.is_some());

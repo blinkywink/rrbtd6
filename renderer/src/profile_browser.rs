@@ -219,7 +219,7 @@ impl Browser {
         }
         if CATEGORIES.len()>1 && !self.open && node.rect(DROPDOWN).is_some_and(|r|r.contains(pointer)){self.open_categories(node);return true;}
         let hit=|node:&Node,path:&str|node.rect(path).is_some_and(|r|r.contains(pointer));
-        if !self.open{
+        if !self.open && node.in_view(&format!("{BASE}/Stats/NamedMonkeysMenu/OptionScroll"),pointer){
             let path=format!("{BASE}/Stats/NamedMonkeysMenu/OptionScroll/Content");
             let selected=node.find(&path).and_then(|list|list.children.iter().enumerate().find(|(_,row)|hit(node,&format!("{path}/{}",row.name))).map(|(i,_)|i));
             if let Some(index)=selected{self.select_named(node,index);return true;}
@@ -228,7 +228,8 @@ impl Browser {
         if !self.open && hit(node,&format!("{BASE}/Stats/Own/PublicSwapButton")) {
             self.public_stats=!self.public_stats;self.stats_view(node);return true;
         }
-        if !self.open && !self.public_stats && super::account_preview::is_local(){
+        if !self.open && !self.public_stats && super::account_preview::is_local()
+            && node.in_view(&format!("{BASE}/Stats/OverallStats/ConfigureStats"),pointer) {
             let list=format!("{BASE}/Stats/OverallStats/ConfigureStats/PlayerStats/Stats");
             let clicked=node.find(&list).and_then(|n|n.children.iter().find(|r|hit(node,&format!("{list}/{}/Toggle",r.name)))).map(|n|n.name.trim_start_matches("AccountStat_").to_owned());
             if let Some(key)=clicked {
@@ -261,9 +262,10 @@ impl Browser {
         for (name,banners) in [("Avatars",false),("Banners",true)]{
             if hit(node,&format!("{MODAL}/Panel/Tabs/{name}")){self.tab(node,banners);return true;}
         }
-        let (category,group)=if self.banners{("banners","ScrollBanner/BannerGroup")}else{("avatars","ScrollAvatar/AvatarGroup")};
+        let (category,scroll,group)=if self.banners{("banners","ScrollBanner","ScrollBanner/BannerGroup")}else{("avatars","ScrollAvatar","ScrollAvatar/AvatarGroup")};
         let path=format!("{MODAL}/Panel/Container/{group}");
-        let selected=self.catalog[category].as_array().into_iter().flatten().enumerate().find_map(|(i,_)|hit(node,&format!("{path}/Cosmetic{i}")).then_some(i));
+        let selected=node.in_view(&format!("{MODAL}/Panel/Container/{scroll}"),pointer).then(||
+            self.catalog[category].as_array().into_iter().flatten().enumerate().find_map(|(i,_)|hit(node,&format!("{path}/Cosmetic{i}")).then_some(i))).flatten();
         if let Some(i)=selected {
             self.selected=Some(i);self.refresh_cards(node);
         }
@@ -300,5 +302,28 @@ mod tests {
         assert!(node.find(MODAL).unwrap().active);
         assert!(browser.dismiss(&mut node));
         assert!(browser.began.is_none());
+    }
+    #[test]
+    fn scroll_lists_and_cosmetic_grid_clip_clicks_to_viewports(){
+        let mut browser=Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),
+            catalog:serde_json::json!({"avatars":[{},{}],"banners":[]}),runtime:Value::Null,
+            open:true,banners:false,selected:None,began:None,closing:false,equipped:[None,None],
+            overall:None,named:None,stats_changed:false};
+        let mut node=Node::from_json(&serde_json::json!({"name":"Scene","active":true,"children":[{"name":"Canvas","active":true,"children":[
+            {"name":"PlayerStatsScreen","active":true,"children":[{"name":"SettingsMenu","active":true,"children":[
+                {"name":"Panel","active":true,"children":[{"name":"Container","active":true,"children":[
+                    {"name":"ScrollAvatar","active":true,"children":[{"name":"AvatarGroup","active":true,"children":[
+                        {"name":"Cosmetic0","active":true},{"name":"Cosmetic1","active":true}
+                    ]}]}
+                ]}]}
+            ]}]}
+        ]}]}));
+        node.find_mut(&format!("{MODAL}/Panel/Container/ScrollAvatar")).unwrap().screen=Rect::new(0.0,100.0,300.0,200.0);
+        node.find_mut(&format!("{MODAL}/Panel/Container/ScrollAvatar/AvatarGroup/Cosmetic1")).unwrap().screen=Rect::new(10.0,10.0,50.0,50.0);
+        assert!(browser.click(&mut node,vec2(20.0,20.0)));
+        assert_eq!(browser.selected,None);
+        node.find_mut(&format!("{MODAL}/Panel/Container/ScrollAvatar/AvatarGroup/Cosmetic1")).unwrap().screen=Rect::new(10.0,120.0,50.0,50.0);
+        assert!(browser.click(&mut node,vec2(20.0,130.0)));
+        assert_eq!(browser.selected,Some(1));
     }
 }

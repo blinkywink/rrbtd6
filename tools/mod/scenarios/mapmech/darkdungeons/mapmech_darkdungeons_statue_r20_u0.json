@@ -1,0 +1,1 @@
+{"name": "mapmech_darkdungeons_statue_r20_u0", "map": "DarkDungeons", "difficulty": "Hard", "mode": "Standard", "round": 20, "until_round": 23, "lives": 1000000000, "frames": 60000, "seed": 777305, "quit": true, "cash": 10000000, "towers": [{"id": "DartMonkey-205", "x": -48.0, "y": 20.0}], "map_actions": [{"frame": 300, "kind": "buy", "name": "StatueGizmo"}]}

@@ -869,6 +869,7 @@ impl ChallengeEditor {
         let (mx, my) = mouse_position();
         let at = vec2(mx, my);
         let hit = |n: &Node, p: &str| n.rect(p).is_some_and(|r| r.contains(at));
+        let main_view = n.in_view(VIEWPORT, at);
         let click = is_mouse_button_pressed(MouseButton::Left);
         // The modifiers' info panel names the one under the pointer.
         if self.sub == Sub::Modifiers {
@@ -892,19 +893,21 @@ impl ChallengeEditor {
             }
             for (i, (panel, lo, hi)) in SLIDER_RANGES.iter().enumerate() {
                 let s = format!("{SLIDERS}/{panel}");
-                if click && hit(n, &format!("{s}/Slider")) {
-                    self.drag = Some(i);
-                }
-                if click && hit(n, &format!("{s}/LeftBtn")) {
-                    let v = slider_get(&self.rules, i);
-                    slider_set(&mut self.rules, i, v.saturating_sub(1));
-                }
-                if click && hit(n, &format!("{s}/RightBtn")) {
-                    let v = slider_get(&self.rules, i);
-                    slider_set(&mut self.rules, i, v + 1);
-                }
-                if click && hit(n, &format!("{s}/DefaultBtn")) {
-                    slider_set(&mut self.rules, i, 100);
+                if main_view {
+                    if click && hit(n, &format!("{s}/Slider")) {
+                        self.drag = Some(i);
+                    }
+                    if click && hit(n, &format!("{s}/LeftBtn")) {
+                        let v = slider_get(&self.rules, i);
+                        slider_set(&mut self.rules, i, v.saturating_sub(1));
+                    }
+                    if click && hit(n, &format!("{s}/RightBtn")) {
+                        let v = slider_get(&self.rules, i);
+                        slider_set(&mut self.rules, i, v + 1);
+                    }
+                    if click && hit(n, &format!("{s}/DefaultBtn")) {
+                        slider_set(&mut self.rules, i, 100);
+                    }
                 }
                 if self.drag == Some(i) {
                     if let Some(r) = n.rect(&format!("{s}/Slider/Handle Slide Area")) {
@@ -919,8 +922,12 @@ impl ChallengeEditor {
             let before = self.focus.as_ref().map(|f| f.0);
             match self.sub {
                 Sub::Main => {
-                    let clicked_input = INPUTS.iter().position(|(p, _)| hit(n, &format!("{RULES}/{p}")))
-                        .or_else(|| (self.rules.special != 0 && hit(n, SPECIAL_INPUT)).then_some(5));
+                    let clicked_input = if main_view {
+                        INPUTS.iter().position(|(p, _)| hit(n, &format!("{RULES}/{p}")))
+                            .or_else(|| (self.rules.special != 0 && hit(n, SPECIAL_INPUT)).then_some(5))
+                    } else {
+                        None
+                    };
                     if clicked_input != before {
                         self.commit_focus();
                     }
@@ -929,24 +936,24 @@ impl ChallengeEditor {
                             let v = input_get(&self.rules, i);
                             self.focus = Some((i, if v < 0 { String::new() } else { v.to_string() }));
                         }
-                    } else if hit(n, &format!("{RULES}/SpecialConditionsDropdown")) {
+                    } else if main_view && hit(n, &format!("{RULES}/SpecialConditionsDropdown")) {
                         self.rules.special = (self.rules.special + 1) % SPECIAL.len() as u8;
                         if self.rules.special == 0 {
                             self.rules.special_amount = -1;
                         }
-                    } else if !round_set_options(&self.mods, &self.picked).is_empty() && hit(n, &format!("{RULES}/RoundSetDropdown")) {
+                    } else if main_view && !round_set_options(&self.mods, &self.picked).is_empty() && hit(n, &format!("{RULES}/RoundSetDropdown")) {
                         let options = round_set_options(&self.mods, &self.picked);
                         self.rules.round_sets = next_round_set(self.rules.round_sets.last(), &options).into_iter().collect();
-                    } else if hit(n, &format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay/EditBtn")) {
+                    } else if main_view && hit(n, &format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay/EditBtn")) {
                         self.sub = Sub::Modifiers;
-                    } else if hit(n, &format!("{}/EditBtn", self.mod_row)) || hit(n, &format!("{}/AddBtn", self.mod_row)) {
+                    } else if main_view && (hit(n, &format!("{}/EditBtn", self.mod_row)) || hit(n, &format!("{}/AddBtn", self.mod_row))) {
                         self.sub = Sub::Mods;
-                    } else if let Some(i) = (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_STRIP}/C{i}/RemoveBtn"))) {
+                    } else if let Some(i) = main_view.then(|| (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_STRIP}/C{i}/RemoveBtn")))).flatten() {
                         let id = self.mods[i].id.clone();
                         self.picked.retain(|p| *p != id);
-                    } else if hit(n, &format!("{MAIN}/CollapsibleArea/Towers/TowerScrollRect/AddMonkeyButton")) {
+                    } else if main_view && hit(n, &format!("{MAIN}/CollapsibleArea/Towers/TowerScrollRect/AddMonkeyButton")) {
                         self.sub = Sub::Towers;
-                    } else if hit(n, &format!("{MAIN}/CollapsibleArea/Towers/TowerScrollRect/AddRestrictionsButton")) {
+                    } else if main_view && hit(n, &format!("{MAIN}/CollapsibleArea/Towers/TowerScrollRect/AddRestrictionsButton")) {
                         // (On a tower still available.)
                         let inc = self.included();
                         if !inc.contains(&self.restricting) || self.towers.get(self.restricting).is_some_and(|t| t.2) {
@@ -978,7 +985,8 @@ impl ChallengeEditor {
                     }
                 }
                 Sub::Mods => {
-                    let i = (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_SLOTS}/ExcludedSlots/M{i}")) || hit(n, &format!("{MOD_SLOTS}/IncludedSlots/M{i}")));
+                    let mods_view = n.in_view(&format!("{MOD_SCREEN}/Content/ScrollRect"), at);
+                    let i = mods_view.then(|| (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_SLOTS}/ExcludedSlots/M{i}")) || hit(n, &format!("{MOD_SLOTS}/IncludedSlots/M{i}")))).flatten();
                     if let Some(i) = i {
                         let m = &self.mods[i];
                         if let Some(at) = self.picked.iter().position(|id| *id == m.id) {
@@ -995,9 +1003,15 @@ impl ChallengeEditor {
                 Sub::Towers => {
                     let base = SELECT;
                     let inc = self.included();
+                    let inc_view = n.in_view(&format!("{base}/IncludedBg/ScrollRect/Viewport"), at);
+                    let exc_view = n.in_view(&format!("{base}/ExcludedBg/ScrollRect/Viewport"), at);
                     let tile = (0..self.towers.len()).find(|i| {
-                        let grid = if inc.contains(i) { "IncludedBg/ScrollRect/Viewport/Content/IncludedTowers" } else { "ExcludedBg/ScrollRect/Viewport/Content/ExcludedTowers" };
-                        hit(n, &format!("{base}/{grid}/T{i}"))
+                        let (view, grid) = if inc.contains(i) {
+                            (inc_view, "IncludedBg/ScrollRect/Viewport/Content/IncludedTowers")
+                        } else {
+                            (exc_view, "ExcludedBg/ScrollRect/Viewport/Content/ExcludedTowers")
+                        };
+                        view && hit(n, &format!("{base}/{grid}/T{i}"))
                     });
                     let grid_of = |i: usize| if inc.contains(&i) { "IncludedBg/ScrollRect/Viewport/Content/IncludedTowers" } else { "ExcludedBg/ScrollRect/Viewport/Content/ExcludedTowers" };
                     if hit(n, &format!("{base}/MaxMonkeysBanner/MaxTowersInput")) {
@@ -1195,5 +1209,26 @@ mod tests {
         let u1 = n.find(&format!("{RESTRICT}/Paths/Path 1/Handle Slide Area/Upgrades/Upgrade (1)/UpgradeButton")).unwrap();
         assert!(u1.find("UpgradeIcon").unwrap().active, "restriction upgrade icon must be bound");
         assert!(u1.find("UpgradeIcon").unwrap().img.as_ref().and_then(|i| i.sprite.as_deref()).is_some());
+    }
+
+    #[test]
+    fn tower_lists_clip_to_viewport_while_keeping_layout_structure() {
+        let mk = |name: &str| Node::from_json(&serde_json::json!({"name": name, "active": true}));
+        let mut leaf = mk("SpecialConditionsDropdown");
+        leaf.screen = Rect::new(20.0, 20.0, 80.0, 40.0);
+        let mut n = ["Canvas", "ChallengeEditor", "Container", "ScrollArea", "Viewport", "Content", "Everything", "TopArea", "GameModeRules"]
+            .iter().rev().fold(leaf, |child, &name| {
+                let mut p = mk(name);
+                p.children.push(child);
+                p
+            });
+        let mut root = mk("Scene");
+        root.children.push(n);
+        n = root;
+        n.find_mut(VIEWPORT).unwrap().screen = Rect::new(0.0, 100.0, 500.0, 300.0);
+        let at = vec2(40.0, 30.0);
+        let hit = |n: &Node, p: &str| n.rect(p).is_some_and(|r| r.contains(at));
+        assert!(!n.in_view(VIEWPORT, at));
+        assert!(hit(&n, &format!("{RULES}/SpecialConditionsDropdown")));
     }
 }

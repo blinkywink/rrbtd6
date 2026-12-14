@@ -346,6 +346,8 @@ pub struct Bloon {
     pub effects: Vec<Effect>,
     /// Camo removed (RemoveBloonModifiersModel); children inherit it.
     pub decamo: bool,
+    /// PhayzeBehaviorModel's AddCamoMutator is on (a Phayze boss; game/bosses.rs P-PHAYZECAMO).
+    pub camo_mut: bool,
     /// Index into `Game::tracks`.
     pub path: u8,
     /// Length of the tracks it has already run along (splitter routing).
@@ -398,6 +400,9 @@ pub struct Bloon {
     pub cell_next: Option<[f32; 2]>,
     /// The frame (sim_elapsed + 1) a route jumped it to another spot (Ancient Portal), 0 never.
     pub jumped: u64,
+    /// Where a route took it from this frame: (sim_elapsed + 1, old path, old frame-start
+    /// distance), for TrackTarget's search (P-SEEKROUTESEG); 0 never.
+    pub routed_from: (u64, u8, f32),
     /// Bloon.trackSpeedMultiplier: the path's speed multiplier where it was last processed.
     pub track_mult: f32,
     /// Its place in the bloon list a collision grid bucket fills from (creation order; a
@@ -430,6 +435,9 @@ pub struct Bloon {
     /// offTrackCount from a boss's SpawnDeathAnim (its entrance) or a boss spawn's flight to its
     /// track spot: not a target, not on the path's segments.
     pub boss_off: bool,
+    /// BloonModel.speed of its own model copy (SpawnTombstoneBloonsAction.SpawnBloon sets it on the
+    /// clone it spawns); None: the kind's.
+    pub speed_set: Option<f32>,
     /// Made its first Bloon.Move this frame (it was `unplaced` until then).
     pub first_move: bool,
     /// MoveWithWind on it (offTrackCount > 0): carried at this x its speedFrames toward its
@@ -1290,6 +1298,9 @@ pub enum EffectKind {
     /// KnockOutOfBounds (Portable Lake Pro 0-3-0): off the track, `speed` a frame along `dir`
     /// until off the map, then destroyed for `tower`.
     OutOfBounds { dir: [f32; 2], speed: f32 },
+    /// MoveToBoss (ThrowBloonsAction's "MoveToBoss" mutator, a Phayze's throw): off the track
+    /// (offTrackCount), carried at speedFrames x `mult` to its track spot (see move_to_boss_step).
+    MoveToBoss { mult: f32, min: f32, max: f32 },
     /// No effect: blocks the effect id `id` minus "Cooldown" until it runs out.
     #[expect(dead_code, reason = "no effect makes one yet; co-op hashing already lists it")]
     Cooldown,
@@ -1346,8 +1357,70 @@ fn rand_pos_offsets(m: &crate::data::RandomPos) -> Vec<[f32; 2]> {
 /// index count / 2. Slow and AddBehaviorToBloon mutators are all priority 1 (BehaviorMutator
 /// ctor @0x180f310c0 from SlowMutator @0x1811ff250 / AddBehaviorToBloonModel.Mutator
 /// @0x1811cbd20).
-fn mutator_slot(effects: &[Effect]) -> usize {
-    effects.len() / 2
+/// P-MORPHLINKCD (MorphTowerModel.UpdateMutatorAndSaveAbilityData): each ability `a` of a
+/// LinkedAbilityCooldowns pair takes the remaining cooldown (and round count) the linked one `b` had.
+fn morph_link_cooldowns(tw: &mut Tower, links: &[(String, String)]) {
+    if env_flag!("RRBTD6_NO_MORPHLINKCD") {
+        return;
+    }
+    let cd = tw.ability_cd.clone();
+    let rounds = tw.ability_round.clone();
+    for (a, b) in links {
+        if let Some(&v) = cd.get(b) {
+            tw.ability_cd.insert(a.clone(), v);
+        }
+        if let Some(&r) = rounds.get(b) {
+            tw.ability_round.insert(a.clone(), r);
+        }
+    }
+}
+
+fn mutator_slot(effects: &[Effect], new: &Effect) -> usize {
+    // Mutable.mutators is a SortedListLite by descending BehaviorMutator.priority (+0x34). Its Add
+    // (VERIFIED-DECOMP 58.2 @0x1825c0700) inserts at the recursive binary search's index
+    // (@0x180181fa0): mid = lo + (hi - lo) / 2 over [0, len); equal -> mid; the probed one higher ->
+    // right half (hi when no half is left), lower -> left half (lo). All equal: len / 2.
+    // P-MUTPRIO (2026-12-10 before/after: silas_l20 x6 and ace_00{1..4}_t17 newly match): FreezeModel.get_mutator (VERIFIED-DECOMP 58.2 @0x181534d90) makes its
+    // mutator with priority 5; the others the clone keeps here use 1 (KnockbackMutator @0x18153f220,
+    // RemoveBloonPropertyMutator @0x181360200, SlowMutator's BehaviorMutatorWithFilters @0x18154c8c0,
+    // AddBonusDamagePerHitToBloonModel), so a freeze goes ahead of them (recording
+    // gaps_abil/silas_l20: Mutable.GetTimedMutatorByKey("Freeze") finds the newer Silas freeze
+    // first). RRBTD6_NO_MUTPRIO.
+    mutator_slot_p(effects, mutator_prio(new))
+}
+
+fn mutator_prio(e: &Effect) -> i32 {
+    if matches!(e.kind, EffectKind::Freeze { .. }) { 5 } else { 1 }
+}
+
+fn mutator_slot_p(effects: &[Effect], p: i32) -> usize {
+    if env_flag!("RRBTD6_NO_MUTPRIO") {
+        return effects.len() / 2;
+    }
+    let prio = mutator_prio;
+    let (mut lo, mut hi) = (0usize, effects.len());
+    if hi == 0 {
+        return 0;
+    }
+    loop {
+        let half = (hi - lo) / 2;
+        let mid = lo + half;
+        let c = p - prio(&effects[mid]);
+        if c == 0 {
+            return mid;
+        }
+        if c < 0 {
+            if half == 0 {
+                return hi;
+            }
+            lo = mid;
+        } else {
+            if half == 0 {
+                return lo;
+            }
+            hi = mid;
+        }
+    }
 }
 
 /// What a popped layer's mutators pass on to its children (`moab_pop`: a MOAB-class pop, which
@@ -1367,7 +1440,7 @@ fn inherit_effects(effects: &[Effect], moab_pop: bool) -> Vec<Effect> {
 fn copy_order(effects: Vec<Effect>) -> Vec<Effect> {
     let mut out: Vec<Effect> = Vec::new();
     for e in effects {
-        let at = out.len() / 2;
+        let at = mutator_slot(&out, &e);
         out.insert(at, e);
     }
     out
@@ -1482,7 +1555,7 @@ impl Bloon {
     }
 
     pub fn camo(&self, def: &BloonDef) -> bool {
-        def.is_camo && !self.decamo
+        (def.is_camo || self.camo_mut) && !self.decamo
     }
 
     /// DamageModifierForBloonStateModel states this prototype tracks. INFERRED names: "Ice"
@@ -1519,7 +1592,7 @@ impl Bloon {
     /// .Initialise adds one, the walk back to its track spot takes it off).
     pub fn off_track(&self) -> bool {
         self.wind.is_some() || self.held || self.boss_off || self.squeeze.is_some() || self.scrap.is_some() || self.mod_hold.is_some()
-            || self.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq) || matches!(e.kind, EffectKind::OutOfBounds { .. }))
+            || self.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq) || matches!(e.kind, EffectKind::OutOfBounds { .. } | EffectKind::MoveToBoss { .. }))
     }
 
     /// KnockOutOfBoundsMutator.Mutate (VERIFIED-DECOMP @0x18153e890): BloonModel.isInvulnerable.
@@ -1605,6 +1678,11 @@ impl Bloon {
         } else {
             speed
         }
+    }
+
+    /// Its BloonModel.speed: the kind's, or its own model copy's (`speed_set`).
+    pub fn def_speed(&self, def: &BloonDef) -> f32 {
+        self.speed_set.unwrap_or(def.speed)
     }
 
     /// The bloon model speed after KnockbackMutator.Mutate.
@@ -2501,6 +2579,10 @@ pub struct Tower {
     /// Position.z Map.DestroyArea gave it (the area under it then, else 0); Map.CreateArea leaves
     /// towers alone (P-BASESKIPID).
     pub z_area: Option<f32>,
+    /// P-THROWCACHEZ: the Position.z its attacks' cached path segments (lines of sight) were
+    /// worked out at, while that differs from its z now, with the tiers / paragon degree the cache
+    /// was built for (a new model rebuilds it): see `los_z`.
+    pub los_z: Option<(f32, [u8; 3], Option<u32>)>,
     pub id: u64,
     /// Each mod's bytes and timers on this tower (mod API 2), kept through upgrades.
     pub mod_data: crate::mod_refs::ModSlots,
@@ -2654,12 +2736,24 @@ pub struct Tower {
     pub mute: f32,
     /// Frames left of a boss's TowerFreezeMutator (StunTowersInRadiusAction): its weapons don't fire.
     pub boss_stun: f32,
+    /// ApplyTowerFreeze (Glacial Trail): the round index (+ 1, as RoundEnd compares it) its next
+    /// freeze comes at (-1: none), and the rounds its TowerFreezeMutator has left.
+    pub freeze_next: i32,
+    pub map_freeze: u32,
+    /// Tower.IsSuspended (+0xbc, VERIFIED-DECOMP ChangeSuspendedState 58.2 @0x180d09d80): set by
+    /// SuspendTowersOnAreaAction (Polyphemus's eye, `logic_suspend`). Weapon.Process returns while
+    /// its tower is suspended, and Tower.OnRoundStart / OnRoundComplete do nothing.
+    pub suspended: bool,
     /// PauseOtherAttacks (VERIFIED-DECOMP ProjectilesCreated @0x180c802d0, Process @0x180c80270):
     /// the attack index whose weapon paused the others, and the roundTime it fired at.
     pub pause_others: Option<(usize, i64)>,
     /// Overclock / Take Aim on this tower: (interval multiplier, Village range multiplier, range
     /// multiplier, frames left).
     pub overclock: Option<(f32, f32, f32, f32)>,
+    /// Blood Sacrifice's BloodSacrificeBuff (BloodSacrificeMutator.Mutate VERIFIED-DECOMP 58.2
+    /// @0x1815d5030): (weapon rate multiplier 1 - (bonus + rateBonusMultiplier), range fraction
+    /// bonus + rangeBonusMultiplier, frames left).
+    pub blood: Option<(f32, f32, f32)>,
     /// The boost's buffDisplayPath, shown on it while `overclock` lasts.
     pub overclock_fx: Option<String>,
     /// The boost mutator's buff icon (iconName, buffName) while `overclock` lasts.
@@ -2688,6 +2782,8 @@ pub struct Tower {
     pub hit_damage: f32,
     /// Support zones switched on by abilities, with frames left.
     pub temp_supports: Vec<(crate::data::Support, f32, u64)>,
+    /// Slow zones an ability made (ActivateSlowZoneOnAbility): (zone, the step it was made).
+    pub ability_slow_zones: Vec<(crate::data::Zone, u64)>,
     /// Timed mutators other towers' projectiles put on it (PierceUpTowers, HeatItUpDamageBuff):
     /// (mutator id, kind, value, frames left).
     pub timed_muts: Vec<(String, String, f32, i64)>,
@@ -2788,6 +2884,19 @@ pub struct Tower {
     /// (isDeployingTower; the placeholder tower's spot).
     pub hover_target: Option<u64>,
     pub hover_carry: Option<u64>,
+    /// Support Chinook's Redeploy (VERIFIED-DECOMP 58.2, docs/dev/research/sim/redeploy.md; RRBTD6_NO_REDEPLOY):
+    /// on the heli, the tower it flies to (targetTower while isMovingToTower), the tower it carries
+    /// (isRedeployingTower), the placeholder's spot (the drop point, the target's footprint
+    /// reserved there), and where the carried tower stood.
+    pub rd_target: Option<u64>,
+    pub rd_carry: Option<u64>,
+    pub rd_ph: Option<[f32; 2]>,
+    /// On the carried tower: Redeploy.DisableTower's attacks pauseCount + 1 (all of them).
+    pub rd_paused: bool,
+    /// The frame (sim_elapsed) Redeploy.Process last ran for this heli.
+    pub rd_step: u64,
+    /// P-SELPOINTZERO: a startWithClosestTrackPoint attack found no segment; its buff when it looked.
+    pub sel_zero: Option<(f32, String)>,
     pub hover_deploy: Option<[f32; 2]>,
     /// Tower.isBeingRedeployed (carried by a Hovercraft: abilities paused, DoorGunnerMutator's
     /// footprint blocks nothing).
@@ -3139,6 +3248,9 @@ pub struct HoverState {
     pub shred_mult: f32,
     /// sim_elapsed of its last Process.
     pub moved: u64,
+    /// Display only (no sim effect, not in the co-op hash): ApplyMovement's currentTilt (degrees),
+    /// the bank of the AirUnit's display about its forward axis.
+    pub tilt: f32,
 }
 
 #[derive(Clone)]
@@ -3942,6 +4054,8 @@ pub struct Projectile {
     effect_back: Option<[f32; 2]>,
     /// Where its last lightning jump ended (visual).
     bolt_from: Option<[f32; 2]>,
+    /// CarryBloon.target (TrackedBloon): the bloon this shot carries, by id.
+    pub carry_target: Option<u64>,
     /// Arrive-and-stay projectiles (caltrops): frames until they reach their spot and stop.
     moving: f32,
     /// Pickup.farmerPickup: a CollectCashZone pulled it in this frame (no other zone does until
@@ -4172,6 +4286,8 @@ pub struct KcState {
     /// Layers it touched where this frame left it and the bloons, collided with in the next
     /// frame's CollisionChecker (P-KCPIERCE).
     pend: Vec<u64>,
+    /// `pend` has been worked out at least once (P-KCPENDREST).
+    pended: bool,
 }
 
 /// NinjaKiwi.Common.SeededRandom (VERIFIED-DISASM): Lehmer, seed = |seed x 16807 mod (2^31 - 1)|.
@@ -4279,7 +4395,7 @@ fn moab_class(name: &str) -> Option<&'static str> {
 }
 
 /// Combined support buffs on one tower (see `data::Support`).
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Buff {
     /// Damage multiplier (Sub Commander), applied before `damage_add`.
     pub damage_mult: f32,
@@ -4696,6 +4812,28 @@ impl Buff {
             fan(&mut q, fc.immune);
         }
         q.speed *= 1.0 + self.speed_mult;
+        // VERIFIED-DECOMP P-SPEEDDESC: ProjectileSpeedSupportMutator.Mutate (58.2 @0x1810ad450) scales
+        // every TravelStraitModel (set_Speed, +0x38), FollowPathModel (+0x4c) and LinearTravelModel
+        // (+0x3c) among the tower model's GetDescendants, child projectiles included: recording
+        // gaps_stack/bombshooter_training rt 27, a Primary-Training 3-0-2's frags fly 6.25 a frame, not 5.
+        // (Children here: their TravelStrait speeds.) RRBTD6_NO_SPEEDDESC.
+        if self.speed_mult != 0.0 && !env_flag!("RRBTD6_NO_SPEEDDESC") {
+            fn kids(p: &mut Proj, m: f32) {
+                for c in &mut p.on_contact {
+                    if c.projectile.travel_strait {
+                        c.projectile.speed *= m;
+                    }
+                    kids(&mut c.projectile, m);
+                }
+                for e in &mut p.on_exhaust {
+                    if e.projectile.travel_strait {
+                        e.projectile.speed *= m;
+                    }
+                    kids(&mut e.projectile, m);
+                }
+            }
+            kids(&mut q, 1.0 + self.speed_mult);
+        }
         if q.travel_strait {
             q.speed += self.speed_add;
         }
@@ -5155,6 +5293,9 @@ pub struct Game {
     pub queued_items: Vec<(usize, [f32; 2])>,
     /// Gizmos bought (UnityToSimulation.OnInteractWithGizmo, queued): bought as the next step starts.
     pub queued_gizmos: Vec<(usize, Option<u8>)>,
+    /// Removeable / RegenRemovable sales the recording harness queues (`# mapbuy`): sold in the
+    /// next step after the map's SimTime triggers, before the towers (HYPOTHESIS P-MAPSALESTEP).
+    pub queued_map_sales: Vec<usize>,
     /// SmallUpgradeable theme buttons (UnityToSimulation.PerformTsmThemeAction, queued): the
     /// tower id's HasUpgradeableProjectiles upgrade (upgrade_projectile) as the next step starts.
     pub queued_themes: Vec<(u64, Option<u8>)>,
@@ -5321,6 +5462,9 @@ pub struct Game {
     /// destroyed this frame: (spot, that place). See P-LATEKILL.
     turn_cseq: Option<u64>,
     destroyed_late: FastMap<u64, ([f32; 2], u64)>,
+    /// Those bloons as they were (P-LATEKILLSEEK).
+    destroyed_late_snap: Vec<(u64, Bloon)>,
+    late_gone: Option<Bloon>,
     /// The objects live projectiles held as the frame began (only kept while a spawner needs it).
     proj_objs_start: FastSet<u32>,
     /// EmissionOverTime on an air unit's attack, per (tower id, weapon index): its shots left.
@@ -5423,6 +5567,11 @@ pub struct Game {
     /// The projectile loop's position (those up to it have moved this frame); usize::MAX
     /// outside it.
     proj_cursor: usize,
+    /// P-ARRIVENOW: ArriveAtTarget shots (uids) already moved in the main collision pass, retimed
+    /// onto a bloon the pass destroyed and due at once; they expire as the pass ends.
+    arrive_now: Vec<u64>,
+    /// Shots a DestroyProjectilesInRadius took during the collision pass: Expired at the sweep after it.
+    boss_expire: Vec<u64>,
     /// TravelAlongPath path changes this pass (projectile uid, old path, new path) of projectiles
     /// with an OnPathChangedCallback, run as soon as the projectile's Process ends.
     charge_events: Vec<(u64, usize, usize)>,
@@ -5437,6 +5586,9 @@ pub struct Game {
     /// The tower id the damage being dealt is from (Bloon.Damage's tower: its pop cash is staged
     /// on it, `pay_pop`); None pays at once.
     hit_tower: Option<u64>,
+    /// The current hit's originalImmuneBloonProperties (Bloon.Damage's argument; 0 outside a
+    /// projectile hit): what OverheatTrigger.GetModifiedDamage reads (P-BLASTHEAT).
+    hit_orig_imm: u32,
     /// The hitting projectile's DamageModifierForTag models, for Bloon.ExecuteDamageTask's armour
     /// pass (CalculateExtraTagDamageForArmour); set only while it hits an armoured boss.
     armour_mods: Vec<crate::data::TagMod>,
@@ -5489,6 +5641,8 @@ pub struct Game {
     effect_dying: Vec<u64>,
     /// The born stamp of each exhaust entry the collision pass's retire_projectile made, in order.
     retire_born: Vec<u64>,
+    /// In the main collision pass (CollisionChecker.Process): the shots haven't moved yet in the game.
+    pub(crate) in_collide: bool,
     /// P-EXPIREORDER: lifespan-expiry exhaust spawns from the collision pass, with their projectile's
     /// born stamp, made in towers_phase before the first tower newer than it.
     expire_queue: Vec<(([f32; 2], f32, crate::data::Exhaust, [u8; 3], (u64, u64, Origin, u64), Option<u64>, (Option<f32>, f32, f32)), u64)>,
@@ -6753,6 +6907,11 @@ macro_rules! collide_pass {
                 // until completedIntialDelay; after it, while its Target is valid only that bloon
                 // (recording sniper_paragon_r40 rt 233: shrapnel on its way to 794 passes a Green).
                 || pr.tad.as_ref().is_some_and(|t| !t.0)
+                // (completedIntialDelay is false from the projectile's creation, before its first
+                // Process sets up the random: shrapnel made by a hit meet nothing in their first
+                // collision pass; recording bad/sniper_paragon_bad rt 292, four Shrapnel would pop
+                // DDT 776 at their spawn point. P-TADUNINIT, RRBTD6_NO_TADUNINIT.)
+                || (pr.tad.is_none() && !env_flag!("RRBTD6_NO_TADUNINIT") && pr.spec.adora.as_ref().is_some_and(|a| a.after_delay.is_some()))
                 || (pr.tad.as_ref().is_some_and(|t| t.0) && pr.seek.is_some_and(|sid| sid != b.id && bloon_idx(&$s.bloons, &$s.bidx, sid).is_some()))
                 || pr.carrier == b.id
                 // Projectile.IsCollisionValid (VERIFIED-DISASM @0xcac350): with
@@ -6770,6 +6929,10 @@ macro_rules! collide_pass {
                 // until it moves; rt 481, a MOAB's Ceramic in the tunnel is still met.)
                 || (!pr.spec.ignore_nontarget && $s.bloon_nontarget_now(b))
                 || pr.spec.exclude_bloons.iter().any(|x| $s.names[b.kind].starts_with(x.as_str()))
+                // CarryBloon.FilterCollision (VERIFIED-DECOMP 58.2 @0x180fbe9e0): until its target
+                // TrackedBloon IsSet (once taken, even gone; @0x18131cb70), only bloons with one of
+                // bloonTags (the MoabSmack: "Moab"). P-CARRYBLOON.
+                || pr.spec.carry.as_ref().is_some_and(|c| !env_flag!("RRBTD6_NO_CARRYBLOON") && pr.carry_target.is_none() && !c.tags.iter().any(|t| d.tags.contains(t)))
                 // FilterMutatedTarget.FilterBloon (VERIFIED-DISASM @0x180c20240): recording
                 // ice_005, icicles never hit a bloon carrying Ice:Icicles.
                 || pr.spec.skip_mutated.iter().any(|m| b.mutated_by(m))
@@ -6825,6 +6988,24 @@ macro_rules! collide_pass {
                 if !(c as f64 > draw) {
                     k += 1;
                     continue;
+                }
+            }
+            // IncreasePierceConsumption.PreCollision (VERIFIED-DECOMP 58.2 @0x181353e30), the
+            // Tombstone's: for a valid collision not yet in collidedWith, a projectile with a
+            // DamageModel and pierce above 0 loses `addition` (99999; the model's damageTypes are
+            // empty: any damage type), kept at least 1.0 (literal @0x1843efc30), so the hit itself
+            // spends the rest. Not modelled: its IsCollisionValid's own FilterWithChance draw.
+            // CollideBloon (@0x180fb0f30) calls it before its canCollideWithBloons check, so a shot in
+            // CreateProjectileOnExhaustPierce's gap (refused below) still loses it (recording lych_dartling_050
+            // rt 2044: M.A.D. rocket 6409 hits a Black, then Tombstone1 refused at pierce 1).
+            // P-LYCHTOMBPIERCE, RRBTD6_NO_LYCHTOMBPIERCE.
+            if let Some(add) = $s.boss_pierce_add($s.bloons[i].kind) {
+                let pr = &mut $s.projectiles[$p];
+                if pr.spec.damage_model && pr.pierce > 0.0 {
+                    pr.pierce -= add;
+                    if pr.pierce < 1.0 {
+                        pr.pierce = 1.0;
+                    }
                 }
             }
             // DelayBloonChildrenSpawning.Collide: the WindMutator on every layer, so the children the
@@ -7328,6 +7509,12 @@ macro_rules! collide_pass {
                     $s.projectiles[$p].frames_left = 0.0;
                     immune_destroyed = true;
                 }
+                // Bloon.Damage's immune branch (VERIFIED-DECOMP 58.2 @0x1812ef7f0) then runs every
+                // bloon behaviour's OnImmuneFromHit: the Blastapopoulos's OverheatTrigger adds
+                // immuneHeat. P-BLASTHEAT.
+                if $s.projectiles[$p].spec.damage_model {
+                    $s.boss_heat_immune(id);
+                }
                 if let Some(re) = $s.projectiles[$p].spec.rod_emit.clone() {
                     $s.rod_emit_hit(id, $p, dmg, &re);
                 }
@@ -7356,7 +7543,7 @@ macro_rules! collide_pass {
             // children. P-WINDFIRSTPUSH, RRBTD6_NO_WINDFIRSTPUSH.)
             let first_pushed = !env_flag!("RRBTD6_NO_WINDFIRSTPUSH") && pre_roll.is_some();
             if first_pushed {
-                let w = $s.projectiles[$p].spec.wind.clone().unwrap();
+                let w = $s.blowback_wind($s.projectiles[$p].spec.wind.clone().unwrap(), $s.projectiles[$p].owner);
                 if pre_roll.is_some_and(|r| r <= w.chance as f64) {
                     $s.wind_push_hit(i, &w);
                 }
@@ -7369,7 +7556,14 @@ macro_rules! collide_pass {
             if let Some(z) = $s.projectiles[$p].spec.zombie.clone().filter(|_| !immune) {
                 let owner = $s.projectiles[$p].owner;
                 let by = $s.projectiles[$p].emitted_by;
-                if $s.bird_will_destroy(i, dmg) {
+                // P-WILLDESTROYMOAB: Bloon.WillDestroyBloon (VERIFIED-DECOMP 58.2 @0x1812f6770) is
+                // false for an isMoab bloon unless the DamageModel has overrideDistributeBlocker (a
+                // MOAB degrade keeps its children: recording bad/wizard_paragon_bad rt 566, 31 MOABs
+                // popped into Ceramics, no zombie). RRBTD6_NO_WILLDESTROYMOAB.
+                let moab_blocked = !env_flag!("RRBTD6_NO_WILLDESTROYMOAB")
+                    && $s.defs[$s.bloons[i].kind].is_moab
+                    && !$s.projectiles[$p].spec.distribute_override;
+                if !moab_blocked && $s.bird_will_destroy(i, dmg) {
                     if let Some(o) = $s.towers.iter().position(|t| t.id == owner).and_then(|t| $s.magus_owner(t)) {
                         if let Some(m) = $s.tier(o).and_then(|tr| tr.magus.clone()) {
                             if $s.towers[o].magus_pool >= z.cost as f32 {
@@ -7414,7 +7608,19 @@ macro_rules! collide_pass {
                 // one Collide skips the test; recording mortar_205_village_r102 rt 1354, the Shattering
                 // Shells' StripExplosion halves a DdtFortifiedCamo to a DdtCamo.)
                 if cleanse && (dmg >= 0.5 || !spec.decamo_needs_damage || !spec.damage_model) {
-                    if spec.decamo {
+                    // RemoveBloonModifiers.GetCleansed (VERIFIED-DECOMP 58.2 @0x180ffbc10): with
+                    // cleanseCamo, a bloon (not Reanimated) whose BloonModel.baseId is "Phayze" gets
+                    // PhayzeBehavior.RemoveCamo (@0x18135c930: nothing while isInCamoImmunityPhase,
+                    // else its AddCamoMutator off) in place of the "Camo" cut (recording
+                    // x_boss_phayze: the Shimmer hits it from rt 182, the camo goes at 918, after the
+                    // 12 s phase). P-PHAYZECAMO, RRBTD6_NO_PHAYZE.
+                    let phayze = spec.decamo && !env_flag!("RRBTD6_NO_PHAYZE") && $s.defs[$s.bloons[i].kind].base_id == "Phayze"
+                        && !$s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Reanimated");
+                    if phayze {
+                        if !$s.boss_game.as_ref().is_some_and(|b| b.phayze.immune) {
+                            $s.bloons[i].camo_mut = false;
+                        }
+                    } else if spec.decamo {
                         $s.bloons[i].decamo = true;
                     }
                     // RemoveBloonModifiers.Collide (@0xcd5820): Mutable.UpdateRootModel to
@@ -7527,7 +7733,9 @@ macro_rules! collide_pass {
                 if $s.boss_armoured($s.bloons[i].id) && $s.projectiles[$p].spec.damage_model {
                     $s.armour_mods = $s.projectiles[$p].spec.tag_mods.clone();
                 }
+                $s.hit_orig_imm = $s.projectiles[$p].spec.immune_orig.unwrap_or($s.projectiles[$p].spec.immune);
                 let mut n = $s.damage_from(|g| g.mod_proj_hit($p, hit_seen), i, rd, &mut $kids);
+                $s.hit_orig_imm = 0;
                 $s.armour_mods.clear();
                 // ProjectileCreateShieldOnPop.OnBloonDegrade (VERIFIED-DISASM @0x180cd1c80): with
                 // canAddExtraShield (the knowledge Mana Shield), shield + shieldPerPop x the layers
@@ -7807,7 +8015,7 @@ macro_rules! collide_pass {
                         let b = &mut $s.bloons[j];
                         b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Knock { m: [kb.light, kb.heavy, kb.moab] }, id: "Knockback".into(), frames_left: (kb.lifespan * FPS).round(), total: (kb.lifespan * FPS).round(), added: $s.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
                         if b.dist != b.prev_dist {
-                            let s = speed_frames(b.model_speed(&$s.defs[b.kind], b.frozen_speed(&$s.defs[b.kind], $s.defs[b.kind].speed)));
+                            let s = speed_frames(b.model_speed(&$s.defs[b.kind], b.frozen_speed(&$s.defs[b.kind], b.def_speed(&$s.defs[b.kind]))));
                             b.dist = (b.prev_dist + s * b.track_mult * $s.map_speed * b.mult).dmax(0.0);
                             b.pos = $s.tracks[b.path as usize].bloon_pos(b.dist);
                         }
@@ -7859,6 +8067,7 @@ macro_rules! collide_pass {
             // (A bloon this hit destroyed isn't IsBloonValidForPushback (isDestroyed); a
             // degraded one is the same object, found by its id.)
             if let (Some(w), Some(i)) = ($s.projectiles[$p].spec.wind.clone(), bloon_idx(&$s.bloons, &$s.bidx, id)) {
+                let w = $s.blowback_wind(w, $s.projectiles[$p].owner);
                 let is_moab = $s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Moabs");
                 // Wind.Collide (VERIFIED-DISASM @0xcf7fd0): syncedRandom.NextDouble <= chance;
                 // MoveWithWind.Attatched (@0xffec70): NextDouble x (max - min) + min back.
@@ -7950,6 +8159,32 @@ macro_rules! collide_pass {
             if let (Some(sc), Some(i)) = ($s.projectiles[$p].spec.psi_scream.clone(), bloon_idx(&$s.bloons, &$s.bidx, id)) {
                 $s.psi_scream_hit(i, $p, &sc);
             }
+            // CarryBloon.Collide (VERIFIED-DECOMP 58.2 @0x180fbe820): before its target IsSet the bloon
+            // it meets becomes it (nothing else); after, while it lives, meeting a bloon with a bloonToDamageTags
+            // tag does Bloon.Damage(damageToBloonOnCollide) to the target (recording
+            // gaps_abil/dand_l20_a0_early: MOAB 508 taken at 183, 164 -> 112 by the sword and the
+            // smack; at 189 the smack's re-hit takes 40 + 20). P-CARRYBLOON, RRBTD6_NO_CARRYBLOON.
+            if let Some(cb) = $s.projectiles[$p].spec.carry.clone().filter(|_| !env_flag!("RRBTD6_NO_CARRYBLOON")) {
+                match $s.projectiles[$p].carry_target.map(|t| bloon_idx(&$s.bloons, &$s.bidx, t)) {
+                    None => $s.projectiles[$p].carry_target = Some(id),
+                    Some(None) => {}
+                    Some(Some(ti)) => {
+                        if cb.damage_tags.iter().any(|t| $s.defs[hit_kind].tags.contains(t)) {
+                            let owner = $s.projectiles[$p].owner;
+                            $s.hit_cash = $s.hit_cash_for(owner);
+                            $s.hit_tower = Some(owner);
+                            let mut ck = Vec::new();
+                            let n = $s.damage(ti, cb.damage as i32, &mut ck);
+                            $s.hit_cash = (1.0, 0.0);
+                            $s.hit_tower = None;
+                            if let Some(tw) = $s.towers.iter_mut().find(|t| t.id == owner) {
+                                tw.pops += n;
+                                $s.stats.pops += n;
+                            }
+                        }
+                    }
+                }
+            }
             // PushBack.Collide (VERIFIED-DISASM @0xcf29a0): pushAmount x the class multiplier,
             // through Bloon.Move(-amount), which keeps it from trailing the entrance by more than
             // 1.25 x its radius (recording boomerang_005: a MOAB pressed back to 157.35 moves on
@@ -7958,7 +8193,16 @@ macro_rules! collide_pass {
             // boomerang_paragon_r98: a pressed BFB that pops goes back 1, a MOAB's push).
             // (Not on a boss or a bloon with BadImmunityModel: recording
             // boomerang_paragon_r98, the press leaves a BAD where it is.)
-            if let Some(pb) = $s.projectiles[$p].spec.push.clone().filter(|pb| !(pb.only_if_damaged && (immune || dmg < 1.0))) {
+            // VERIFIED-DECOMP P-PUSHWILL: PushBack.Collide (58.2 @0x180ff9d30) with onlyIfDamaged asks
+            // Bloon.WillDamageBloon of the bloon as it is after the DamageModel: a Ceramic a bomb pops
+            // to Zebras isn't pushed (recording gaps_stack/bombshooter_brew rt 1461, a Berserker-Brewed
+            // 3-0-2's hit leaves the Zebra at 470.945, not 20 back). RRBTD6_NO_PUSHWILL.
+            let will_now = env_flag!("RRBTD6_NO_PUSHWILL")
+                || bloon_idx(&$s.bloons, &$s.bidx, id).is_some_and(|j| {
+                    let b = &$s.bloons[j];
+                    $s.projectiles[$p].spec.immune & $s.boss_hit_props(b.id, b.properties(&$s.defs[b.kind])) == 0
+                });
+            if let Some(pb) = $s.projectiles[$p].spec.push.clone().filter(|pb| !(pb.only_if_damaged && (immune || dmg < 1.0 || !will_now))) {
                 if let Some(i) = bloon_idx(&$s.bloons, &$s.bidx, id) {
                     let d = &$s.defs[$s.bloons[i].kind];
                     if !d.bad_immunity && !d.tags.iter().any(|t| t == "Boss") && (pb.tag.is_empty() || d.tags.contains(&pb.tag)) {
@@ -8929,6 +9173,7 @@ impl Game {
             queued_powers: Vec::new(),
             queued_items: Vec::new(),
             queued_gizmos: Vec::new(),
+            queued_map_sales: Vec::new(),
             queued_themes: Vec::new(),
             mk_hero_injection: d.mk_sim.iter().find(|x| x["type"] == "HeroXpInjectionModModel")
                 .map(|x| (x["levels"].as_i64().unwrap_or(0) as u8, x["amount"].as_f64().unwrap_or(0.0) as f32)),
@@ -9023,6 +9268,8 @@ impl Game {
             destroyed_now: Default::default(),
             turn_cseq: None,
             destroyed_late: Default::default(),
+            destroyed_late_snap: Vec::new(),
+            late_gone: None,
             proj_objs_start: Default::default(),
             over_time: Default::default(),
             over_time_seq: 0,
@@ -9074,6 +9321,7 @@ impl Game {
             effect_late: Vec::new(),
             effect_dying: Vec::new(),
             retire_born: Vec::new(),
+            in_collide: false,
             expire_queue: Vec::new(),
             instant_out: Default::default(),
             sim_elapsed: 0,
@@ -9223,11 +9471,14 @@ impl Game {
             pop_after_move: false,
             pop_in_process: false,
             proj_cursor: usize::MAX,
+            arrive_now: Vec::new(),
+            boss_expire: Vec::new(),
             charge_events: Vec::new(),
             charge_late: Vec::new(),
             distribute: (true, false),
             hit_cash: (1.0, 0.0),
             hit_tower: None,
+            hit_orig_imm: 0,
             armour_mods: Vec::new(),
             hit_acc: (0.0, 0.0, 1.0),
             hit_mark: 1.0,
@@ -10211,6 +10462,12 @@ impl Game {
 
     fn spawn_on(&mut self, kind: usize, dist: f32, path: u8) -> u64 {
         let dist = self.held_at_spawn(kind, path, dist);
+        self.spawn_on_unheld(kind, dist, path)
+    }
+
+    /// `spawn_on` without the hold at the entrance: Bloon.SetPath (VERIFIED-DECOMP 58.2
+    /// @0x1812f4c10) takes the distance as it is; the bloon's first Bloon.Move clamps it.
+    pub(super) fn spawn_on_unheld(&mut self, kind: usize, dist: f32, path: u8) -> u64 {
         let id = self.spawn_at(kind, dist, path, Birth::New);
         let pos = self.bloons.last().map_or([0.0; 2], |b| b.pos);
         if !self.bloons.is_empty() {
@@ -10263,7 +10520,7 @@ impl Game {
         let grow_ceiling = self.defs[kind].layer_number;
         let obj = self.fact_create();
         self.bidx.get_mut().insert(id, self.bloons.len() as u32);
-        self.bloons.push(Bloon { ice_zone: false, barrage: Vec::new(), mod_hold: None, mod_tags: None, mod_data: None, hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_end_hold: false, psi_active: false, scrap: None, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false });
+        self.bloons.push(Bloon { ice_zone: false, barrage: Vec::new(), mod_hold: None, mod_tags: None, mod_data: None, hex_last: -1, held: false, squeeze: None, haunt: None, psi: None, psi_destroy: None, psi_since: 0, psi_end_hold: false, psi_active: false, scrap: None, held_at: 0, held_prev: pos, galv: (0, 0), galv_chain: None, galv_zone: Vec::new(), galv_zone_skip: 0, galv_seq: 0, chill: (0, 0), wl: None, id, kind, dist, pos, hp: self.defs[kind].max_health, effects: Vec::new(), decamo: false, camo_mut: false, path, base: 0.0, grow_t, grow_ceiling, grow_colors: None, grow_fresh: true, fresh: false, prev: pos, prev_dist: dist, seg_dist: dist, mult: 1.0, cell_pos: pos, cell_kind: kind, cell_dist: dist, processed: false, coll_hold: None, cell_next: None, jumped: 0, track_mult, order: id, lineage: None, layer: { self.next_layer += 1; self.next_layer }, rot: self.path_rot(path, dist).unwrap_or(0.0), born: self.sim_elapsed * 4 + self.phase as u64, height: 0.0, unplaced: false, first_move: false, wind: None, wind_new: false, wind_end: u64::MAX, wind_since: 0, wind_seg: None, wind_direct: false, wind_model: None, wind_seq: 0, grave_zone: (false, false), cseq: { self.create_seq += 1; self.create_seq }, obj, spawn_round: if self.apopalypse { self.emit_round } else { self.round } as u32, lowest: self.defs[kind].layer_number, ign_checked: Vec::new(), ign_added: false, spawner: false, boss_off: false, speed_set: None, routed_from: (0, 0, 0.0) });
         // (Bloon.SetPath calls SetRotation: the model's shared collision offsets take the new
         // bloon's rotation; recording quincy_l19_r80 rt 2893, a BFB's MOABs.)
         if self.defs[kind].rotate_to_follow_path {
@@ -10766,6 +11023,28 @@ impl Game {
                 (Some(wh), None) => box_circle(aabb(p, wh), t.pos, er),
                 (Some(a), Some(b)) => {
                     let (x, y) = (aabb(p, a), aabb(t.pos, b));
+                    x.0[0] < y.1[0] && y.0[0] < x.1[0] && x.0[1] < y.1[1] && y.0[1] < x.1[1]
+                }
+            };
+            if hit {
+                return true;
+            }
+        }
+        // (Support Chinook's placeholder: TowerManager.CreateAreaPlaceholderTower @0x180e1f190, a
+        // tower with the target's footprint at the drop point while the heli fetches and carries.)
+        for h in &self.towers {
+            let Some(q) = h.rd_ph else { continue };
+            let Some(o) = h.rd_target.or(h.rd_carry).and_then(|id| self.towers.iter().find(|x| x.id == id)) else { continue };
+            let (er, ef) = (self.tower_defs[o.def].1.radius, self.tower_defs[o.def].1.foot.clone().unwrap_or_default());
+            if ef.no_block || er <= 0.0 {
+                continue;
+            }
+            let hit = match (my_foot.rect, ef.rect) {
+                (None, None) => (r + er) * (r + er) > (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2),
+                (None, Some(wh)) => box_circle(aabb(q, wh), p, r),
+                (Some(wh), None) => box_circle(aabb(p, wh), q, er),
+                (Some(a), Some(b)) => {
+                    let (x, y) = (aabb(p, a), aabb(q, b));
                     x.0[0] < y.1[0] && y.0[0] < x.1[0] && x.0[1] < y.1[1] && y.0[1] < x.1[1]
                 }
             };
@@ -11694,7 +11973,8 @@ impl Game {
         // (Target.Position: the bloon's plus the collision circle it was aimed through; recording
         // adora_l10_r40 rt 33, four bolts turning for a MOAB's front circle, 6.3 ahead.)
         let off = self.projectiles[p].seek_off.unwrap_or([0.0; 2]);
-        let q = self.projectiles[p].seek.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j])).map(|b| if b.born > born || (b.born == born && b.cseq > cseq) { b.prev } else { b.pos }).or(leaked_q).or_else(|| { let now = self.sim_elapsed; self.projectiles[p].seek.and_then(|id| self.leaked_now.iter().find(|x| x.0 == id && x.2 == now)).map(|x| x.1) }).map(|q| [q[0] + off[0], q[1] + off[1]]);
+        let late = |id: u64| if env_flag!("RRBTD6_NO_LATEKILLSEEK") { None } else { self.destroyed_late_snap.iter().find(|x| x.1.id == id && x.0 > cseq).map(|x| &x.1) };
+        let q = self.projectiles[p].seek.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).or_else(|| late(id))).map(|b| if b.born > born || (b.born == born && b.cseq > cseq) { b.prev } else { b.pos }).or(leaked_q).or_else(|| { let now = self.sim_elapsed; self.projectiles[p].seek.and_then(|id| self.leaked_now.iter().find(|x| x.0 == id && x.2 == now)).map(|x| x.1) }).map(|q| [q[0] + off[0], q[1] + off[1]]);
         let pr = &mut self.projectiles[p];
         let (mut vel, mut acc, mut dir, last) = pr.adora.unwrap();
         // Vector2.AngleBetween (VERIFIED-DECOMP @0x180f45550): -(atan2(b) - atan2(a)), wrapped,
@@ -11739,7 +12019,6 @@ impl Game {
                     c = sp.rotation;
                 }
             }
-            if env_flag!("DBGADORA") { eprintln!("DBGADORA uid {} pos {:?} q {:?} to {:?} dir {:?} a {} c {} vel {}", pr.uid, pr.pos, q, t, dir, a, c, vel); }
             // Vector2.Rotate (by -c degrees).
             let (sn, cs) = crt_sin_cos(DEG2RAD * -c);
             dir = [cs * dir[0] - sn * dir[1], cs * dir[1] + sn * dir[0]];
@@ -12186,7 +12465,14 @@ impl Game {
         // on its segment when the projectile processes (recordings map_ancientportal_adora rt 2873:
         // bolt 5452 takes Yellow 5478 as it leaks off PathRight; map_luminouscove_adora rt 3587).
         let now = self.sim_elapsed;
-        let leaked_newer: Vec<&Bloon> = if env_flag!("RRBTD6_NO_SEEKLEAKED") { Vec::new() } else { self.leaked_snap.iter().filter(|x| x.0 == now && (x.1.born > pr.born || (x.1.born == pr.born && x.1.cseq > pr.cseq))).map(|x| &x.1).collect() };
+        let mut leaked_newer: Vec<&Bloon> = if env_flag!("RRBTD6_NO_SEEKLEAKED") { Vec::new() } else { self.leaked_snap.iter().filter(|x| x.0 == now && (x.1.born > pr.born || (x.1.born == pr.born && x.1.cseq > pr.cseq))).map(|x| &x.1).collect() };
+        // HYPOTHESIS P-LATEKILLSEEK: likewise one a tower later in the process list destroyed this
+        // frame is still there, on its segment, for a new search (recording
+        // types_t17/adora_l10_t17 rt 415: Adora's new bolt 882 pops Green 875, then the older
+        // bolt 823's AdoraTrackTarget takes 875). RRBTD6_NO_LATEKILLSEEK.
+        if !env_flag!("RRBTD6_NO_LATEKILLSEEK") {
+            leaked_newer.extend(self.destroyed_late_snap.iter().filter(|x| x.0 > pr.cseq).map(|x| &x.1));
+        }
         let mut best: Option<(f32, u64, Option<u8>)> = None;
         for (pi, sg) in self.track_segs.iter().enumerate() {
             for (k, q) in sg.iter().enumerate() {
@@ -12208,7 +12494,17 @@ impl Game {
                     .bloons
                     .iter()
                     .chain(leaked_newer.iter().copied())
-                    .filter(|b| b.path as usize == pi && (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize == k)
+                    .filter(|b| {
+                        // HYPOTHESIS P-SEEKROUTESEG: for TrackTarget's GetClosestTarget a bloon a route took
+                        // to another path this frame is still on its old path's segment (Path.Process
+                        // (@0x1812af4b0) files Path.bloonsList by each bloon's path and distance; the
+                        // projectiles look at the lists from before the move), though a tower's attack sees
+                        // it on the new one (P-ROUTESEG). Recording gaps_los/bloonariusprime_wizard rt 1470:
+                        // the 2-0-0's bolt, with no target, doesn't turn for Black 421 just routed from
+                        // path 1's end onto path 2's start 6 from it. RRBTD6_NO_SEEKROUTESEG.
+                        let (p, d) = if b.routed_from.0 == self.sim_elapsed + 1 && !env_flag!("RRBTD6_NO_SEEKROUTESEG") { (b.routed_from.1, b.routed_from.2) } else { (b.path, b.wind_seg.unwrap_or(b.prev_dist)) };
+                        p as usize == pi && (d / 7.0).dmax(0.0) as usize == k
+                    })
                     .filter(|b| !self.boss_unfiled(b))
                     // (A tranced one is on no segment: see closest_target.)
                     .filter(|b| !b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Trance(t) if t.in_seq)))
@@ -12290,7 +12586,7 @@ impl Game {
         // @0x180dacc30) hands Map.IsTargetLineClear (@0x180f5c3b0: blockers taller than from.z)
         // a 3D point at the eject height; recording map_mushroomgrotto_dart_205_mk rt 1508, the
         // Dart's z-9 darts clear the 4-high RemoveableAreaTriggerMushroom_Main.)
-        let z = self.stand_z(pos) + los.eject_z;
+        let z = self.los_z(pos) + los.eject_z;
         if !self.line_clear(pos, z, q) {
             return false;
         }
@@ -12320,6 +12616,29 @@ impl Game {
     /// LandRight, itself a blocker, shoots past the 50-high Blocking areas). STAND-IN: the entity
     /// height term (vtable 0x228) the origin adds is taken as 0, and z is taken where the tower is
     /// now, not kept from its placement.
+    /// P-THROWCACHEZ: the z a tower's lines of sight to path segments start from. Attack keeps
+    /// its PathSegmentInRange list (isThrowCacheInitialised: Attack.FindTarget VERIFIED-DECOMP 58.2
+    /// @0x1810d6030 calls UpdateThrowCache -> InitTargetPathSegments only when unset); it is
+    /// rebuilt by Initialise, UpdatedModel and Tower.UpdateThrowCache (from Map.BlockersChanged,
+    /// Map.UpdateActivePaths, ...), not when Map.DestroyArea (@0x181295230) moves the tower's
+    /// Position.z onto a new area without blockers going (BlockersChanged only when
+    /// DestroyBlockers returned some). Covered Garden: a Boomerang on WindowLowerLeft (z 200) keeps
+    /// seeing past the 30-high HedgeBlocking after the window goes at rt 1260 (recordings
+    /// los_probe/coveredgarden_boomerang_0..5: 75 of 210 throws on segments behind the hedge).
+    /// RRBTD6_NO_THROWCACHEZ: from the z now.
+    pub(crate) fn los_z(&self, p: [f32; 2]) -> f32 {
+        if !env_flag!("RRBTD6_NO_THROWCACHEZ") {
+            if let Some(t) = self.towers.iter().find(|t| t.pos == p && t.sub.is_none()) {
+                if let Some((z, tiers, para)) = t.los_z {
+                    if tiers == t.tiers && para == t.paragon.as_ref().map(|q| q.0) {
+                        return z;
+                    }
+                }
+            }
+        }
+        self.stand_z(p)
+    }
+
     /// A tower's Position.z from where it stands: its fixed z, else the terrain height there.
     pub(crate) fn stand_z(&self, p: [f32; 2]) -> f32 {
         if let Some(z) = self.towers.iter().find(|t| t.pos == p && t.sub.is_none()).and_then(|t| t.z_fixed) {
@@ -12943,8 +13262,56 @@ impl Game {
         self.free_towers.iter().filter(|(n, _)| n == name).map(|(_, c)| *c).sum()
     }
 
+    /// Glacial Trail's tower freeze at a round end. Tower.OnRoundComplete (Simulation.RoundEnd
+    /// @0x180bf7d60 runs it over every tower before the round-end events) ->
+    /// Mutable.UpdateRoundMutators (VERIFIED-DISASM 58.2 @0x181277950): a timed mutator with
+    /// roundsRemaining >= 0 counts one down and goes at <= 0. Then ApplyTowerFreeze.RoundEnd
+    /// (VERIFIED-DECOMP 58.2 @0x18125b080, an OnEarlyRoundEnd delegate, r the next round): each
+    /// FreezeInfo whose nextFreezeRound == r + 1 gets FreezeTower(stunDurationRounds) and
+    /// nextFreezeRound = r + 1 + stunFrequencyRounds. FreezeTower (@0x181259ec0): not on ignoreStun /
+    /// cantBeFrozen towers; a "Spirit-Tower" is destroyed instead; else the TowerFreezeMutator with
+    /// its sub-towers (AddMutatorIncludeSubTowers, roundsRemaining = stunDurationRounds), which
+    /// stuns its weapons as the bosses' does. Recording map_glacialtrail_freeze_std_r1 (Hard, a Dart
+    /// placed before round index 2 is set back to 0): no throws through round indices 11 and 12.
+    /// P-GLACIALFREEZE, RRBTD6_NO_GLACIALFREEZE.
+    pub(crate) fn glacial_round_end(&mut self, complete_suspended: &[u64]) {
+        let Some(fz) = self.logic.def.tower_freeze.clone() else { return };
+        if env_flag!("RRBTD6_NO_GLACIALFREEZE") {
+            return;
+        }
+        for tw in &mut self.towers {
+            // (Tower.OnRoundComplete, VERIFIED-DECOMP 58.2 @0x180d11100: no UpdateRoundMutators
+            // while suspended.)
+            if tw.map_freeze > 0 && !complete_suspended.contains(&tw.id) {
+                tw.map_freeze -= 1;
+                // (The mutator's removal remakes the behaviours, as the bosses' stun.)
+                if tw.map_freeze == 0 {
+                    if let Some(a) = tw.air.as_mut() {
+                        a.pm_switch = true;
+                    }
+                }
+            }
+        }
+        let r = self.round as i32 + 1;
+        for t in 0..self.towers.len() {
+            if self.towers[t].freeze_next != r || self.towers[t].sub.is_some() {
+                continue;
+            }
+            self.towers[t].freeze_next = r + fz.every;
+            let id = self.towers[t].id;
+            for k in 0..self.towers.len() {
+                if self.towers[k].id == id || self.towers[k].sub.as_ref().is_some_and(|s| s.parent == id && !s.pet) {
+                    self.towers[k].map_freeze = fz.rounds;
+                    if let Some(a) = self.towers[k].air.as_mut() {
+                        a.pm_switch = true;
+                    }
+                }
+            }
+        }
+    }
+
     /// MonkeyCity.OnRoundPassed (VERIFIED-DECOMP @0x180d3dc70, an OnEarlyRoundEnd delegate):
-    /// ++roundCount; from roundsTillMultiplier (1) on, unless the tower IsSuspended (never here),
+    /// ++roundCount; from roundsTillMultiplier (1) on, unless the tower IsSuspended,
     /// TowerInventory.AddFreeTowers(towerId, 1, "") (@0x180fa8fc0: an entry with the same towerId,
     /// upgrades string and flag gets the count, else a new entry): one free Dart Monkey per city
     /// tower per round end, kept until used. (MonkeyCityModel.multiplier is read by nothing.)
@@ -12952,6 +13319,9 @@ impl Game {
         for t in 0..self.towers.len() {
             let Some(ft) = self.tier(t).and_then(|tr| tr.free_tower.clone()) else { continue };
             self.towers[t].city_rounds += 1;
+            if self.towers[t].suspended {
+                continue;
+            }
             if self.towers[t].city_rounds < ft.rounds {
                 continue;
             }
@@ -13151,6 +13521,8 @@ impl Game {
                 self.logic_placed_on_caught_area(id);
                 // (GeraldoShopInventory.OnTowerCreated: a Geraldo unlocks his shop's items.)
                 self.geraldo_unlock_items(t, self.round as i32, false);
+                // (TowerPlacedTrigger.OnTowerCreated: map_logic.rs logic_tower_placed.)
+                self.logic_tower_placed(t);
             }
         }
         placed
@@ -13302,6 +13674,7 @@ impl Game {
             ent_rots: Vec::new(),
             z_fixed: None,
             z_area: None,
+            los_z: None,
             face_ids: Vec::new(), face_offs: Vec::new(),
             ability_round: HashMap::new(),
             temp: Vec::new(),
@@ -13323,6 +13696,7 @@ impl Game {
             focus: false,
             look: None,
             overclock: None,
+            blood: None,
             overclock_fx: None,
             overclock_icon: None,
             ultra_icon: None,
@@ -13333,12 +13707,16 @@ impl Game {
             ultra: (0, 1.0, 1.0),
             mute: 0.0,
             boss_stun: 0.0,
+            freeze_next: -1,
+            map_freeze: 0,
+            suspended: false,
             pause_others: None,
             rage: (0, 0.0, 0, 0),
             state_pierce: None,
             rounds_passed: 0,
             hit_damage: 0.0,
             temp_supports: Vec::new(),
+            ability_slow_zones: Vec::new(),
             timed_muts: Vec::new(),
             ammo: None,
             xp: 0.0,
@@ -13347,6 +13725,12 @@ impl Game {
             area_on,
             hover_target: None,
             hover_carry: None,
+            rd_target: None,
+            rd_carry: None,
+            rd_ph: None,
+            rd_paused: false,
+            rd_step: u64::MAX,
+            sel_zero: None,
             hover_deploy: None,
             redeploying: false,
             items: Vec::new(),
@@ -13420,6 +13804,17 @@ impl Game {
                     self.towers[t].tiers[0] = (1 + x.0).dmin(max);
                     self.towers[t].xp += x.1;
                 }
+            }
+        }
+        // ApplyTowerFreeze.OnTowerCreated (VERIFIED-DECOMP 58.2 @0x18125a710): a tower whose baseId is
+        // not in ignoreList, not a power tower and not cantBeFrozen gets a FreezeInfo with
+        // nextFreezeRound = Simulation.GetCurrentRound() + stunFrequencyRounds. (A sub-tower is skipped
+        // unless its parent's virtual check passes: not modelled, sub-towers aren't placed here.)
+        // P-GLACIALFREEZE, RRBTD6_NO_GLACIALFREEZE.
+        if let Some(fz) = self.logic.def.tower_freeze.as_ref().filter(|_| !env_flag!("RRBTD6_NO_GLACIALFREEZE")) {
+            let base = self.tower_defs[def].0.as_str();
+            if !fz.ignore.iter().any(|x| x == base) && !self.power_tower_defs.values().any(|&d| d == def) {
+                self.towers[t].freeze_next = self.round as i32 + fz.every;
             }
         }
         self.init_air(t);
@@ -15191,9 +15586,20 @@ impl Game {
         let now = self.sim_elapsed;
         for &(t, _) in &helis {
             if self.towers[t].air.as_ref().is_some_and(|a| a.hm_step == now) {
+                // P-REDEPLOYAFTERMOVE: Redeploy.Process (an ability behaviour the 0-4-0 upgrade adds)
+                // after the heli's attacks and its HeliMovement, so the pick-up / drop distance is
+                // from where it went this frame (recordings pending/chinook ch_sub_*: the drop at rt
+                // 1023, d^2 14.5 after the move, 17.5 before; the Downdraft back at 1024).
+                // RRBTD6_NO_REDEPLOYAFTERMOVE: at the start of the heli's turn.
+                if !env_flag!("RRBTD6_NO_REDEPLOYAFTERMOVE") && self.towers[t].rd_step != now {
+                    self.redeploy_turn(t);
+                }
                 continue;
             }
             self.move_one_heli(t, &helis);
+            if !env_flag!("RRBTD6_NO_REDEPLOYAFTERMOVE") && self.towers[t].rd_step != now {
+                self.redeploy_turn(t);
+            }
         }
     }
 
@@ -15859,7 +16265,7 @@ impl Game {
                 // (A bloon made after the bird is processed after it: its move is this frame.)
                 if b.born > st.stamp && !destroyed {
                     let (kind, path, dist) = (b.kind, b.path, b.dist);
-                    let step = speed_frames(self.defs[kind].speed) * b.speed_mult(&self.defs[kind]) * self.map_speed;
+                    let step = speed_frames(b.def_speed(&self.defs[kind])) * b.speed_mult(&self.defs[kind]) * self.map_speed;
                     let d = self.held_at_spawn(kind, path, dist + step);
                     let q = self.tracks[path as usize].bloon_pos(d);
                     let b = bloon_idx(&self.bloons, &self.bidx, h).map(|j| &mut self.bloons[j]).unwrap();
@@ -16631,7 +17037,7 @@ impl Game {
             let (dx, dy, dz) = (to[0] - b.pos[0], to[1] - b.pos[1], tz - z);
             let l = (dx * dx + dy * dy + dz * dz).sqrt();
             if l > 1e-5 {
-                let sf = speed_frames(b.frozen_speed(d, d.speed));
+                let sf = speed_frames(b.frozen_speed(d, b.def_speed(d)));
                 let (nx, ny, nz) = (dx / l, dy / l, dz / l);
                 let b = &mut self.bloons[i];
                 b.pos = [b.pos[0] + nx * sf, b.pos[1] + ny * sf];
@@ -17400,6 +17806,7 @@ impl Game {
             ent_rots: Vec::new(),
             z_fixed: None,
             z_area: None,
+            los_z: None,
             face_ids: Vec::new(), face_offs: Vec::new(),
             ability_round: HashMap::new(),
             temp: Vec::new(),
@@ -17421,6 +17828,7 @@ impl Game {
             focus: false,
             look: None,
             overclock: None,
+            blood: None,
             overclock_fx: None,
             overclock_icon: None,
             ultra_icon: None,
@@ -17431,12 +17839,16 @@ impl Game {
             ultra: (0, 1.0, 1.0),
             mute: 0.0,
             boss_stun: 0.0,
+            freeze_next: -1,
+            map_freeze: 0,
+            suspended: false,
             pause_others: None,
             rage: (0, 0.0, 0, 0),
             state_pierce: None,
             rounds_passed: 0,
             hit_damage: 0.0,
             temp_supports: Vec::new(),
+            ability_slow_zones: Vec::new(),
             timed_muts: Vec::new(),
             ammo: None,
             xp: 0.0,
@@ -17445,6 +17857,12 @@ impl Game {
             area_on: None,
             hover_target: None,
             hover_carry: None,
+            rd_target: None,
+            rd_carry: None,
+            rd_ph: None,
+            rd_paused: false,
+            rd_step: u64::MAX,
+            sel_zero: None,
             hover_deploy: None,
             redeploying: false,
             items: Vec::new(),
@@ -19134,6 +19552,35 @@ impl Game {
         })
     }
 
+    /// Support Chinook's Redeploy: a tower, then its drop point (RedeployInput).
+    pub fn ability_is_redeploy(&self, name: &str) -> bool {
+        (0..self.towers.len()).any(|t| self.tier(t).is_some_and(|tr| tr.abilities.iter().any(|a| a.name == name && Self::is_redeploy(a))))
+    }
+
+    /// RedeployInput's drop (Update @0x180e0b860 -> InputManager.TryPlace @0x180dbe8f0 ->
+    /// TowerPlacementSuccess @0x180e0b730): the picked tower's model placeable at `p` (itself
+    /// ignored), then the first ready heli with ability `name` takes it there.
+    pub fn activate_redeploy(&mut self, name: &str, target: usize, p: [f32; 2]) -> bool {
+        if target >= self.towers.len() || !self.redeploy_drop_ok(target, p) {
+            return false;
+        }
+        for t in 0..self.towers.len() {
+            if !self.redeploy_banned(t, target) && self.ability_redeploy(t, name, target, p) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The drop's placement check (the UI's), the picked tower itself ignored.
+    pub fn redeploy_drop_ok(&mut self, target: usize, p: [f32; 2]) -> bool {
+        let from = self.towers[target].pos;
+        self.towers[target].pos = [f32::MAX, f32::MAX];
+        let ok = self.can_place(self.towers[target].def, p);
+        self.towers[target].pos = from;
+        ok
+    }
+
     pub fn ability_targets_point(&self, name: &str) -> bool {
         (0..self.towers.len()).any(|t| self.tier(t).is_some_and(|tr| tr.abilities.iter().any(|a| a.name == name && (a.darkshift.is_some() || a.place_at.is_some() || a.ambush_radius.is_some() || a.deploy))))
     }
@@ -19152,6 +19599,9 @@ impl Game {
     /// One tower's point ability `name` at `p` (activate_ability_at's; co-op uses it per tower).
     pub(crate) fn ability_at_tower(&mut self, t: usize, name: &str, p: [f32; 2]) -> bool {
             let Some(a) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { return false };
+            if Self::is_redeploy(&a) {
+                return false;
+            }
             if self.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) > 0.0 || !self.ability_ready(t, &a) {
                 return false;
             }
@@ -19328,7 +19778,7 @@ impl Game {
 
     /// The ability is used on a tower the player picks (Overclock).
     pub fn ability_targets_tower(&self, name: &str) -> bool {
-        (0..self.towers.len()).any(|t| self.tier(t).is_some_and(|tr| tr.abilities.iter().any(|a| a.name == name && (a.overclock.is_some() || a.tech_link.is_some() || a.tech_unlink || a.door_gunner))))
+        (0..self.towers.len()).any(|t| self.tier(t).is_some_and(|tr| tr.abilities.iter().any(|a| a.name == name && (a.overclock.is_some() || a.blood_sac.is_some() || a.tech_link.is_some() || a.tech_unlink || a.door_gunner))))
     }
 
     /// Tower `target` can be picked for tower-targeted ability `name`: a Tech Bot's Link (a tower
@@ -19337,6 +19787,10 @@ impl Game {
     pub fn ability_target_valid(&self, name: &str, target: usize) -> bool {
         if target >= self.towers.len() {
             return false;
+        }
+        // (Redeploy: RedeployCIData.validTowerIds, the towers not IsBanned for a heli with it.)
+        if let Some(h) = (0..self.towers.len()).find(|&t| self.tier(t).is_some_and(|tr| tr.abilities.iter().any(|a| a.name == name && Self::is_redeploy(a)))) {
+            return !self.redeploy_banned(h, target);
         }
         let id = self.towers[target].id;
         let mut tech = false;
@@ -19356,6 +19810,11 @@ impl Game {
             } else if a.door_gunner {
                 tech = true;
                 if !self.door_gunner_banned(t, target) {
+                    return true;
+                }
+            } else if a.blood_sac.is_some() {
+                tech = true;
+                if !self.blood_sac_banned(t, target) {
                     return true;
                 }
             }
@@ -19397,8 +19856,78 @@ impl Game {
 
     /// One tower's tower-targeted ability `name` on `target` (activate_ability_on's, past
     /// tap_target_valid; co-op uses it per tower).
+    /// BloodSacrifice (VERIFIED-DECOMP 58.2): ApplyCustomInputData (@0x18114b640) sets
+    /// selectedTowerId; IsBanned (@0x18114bd50) refuses another owner's tower, a sub-tower (but a
+    /// RareQuincyActionFigure), a paragon (TowerModel.isParagon), a hero, a baseId in
+    /// towerBanList ("Adora", .cctor @0x18114c370). Activate (@0x18114aea0): the effect at the
+    /// tower; value = Tower.worth (RareQuincyActionFigure: its sale value); Hero.AddXp(value x
+    /// xpMultiplier); TowerManager.TowerSacrificed and DestroyTower; then on Adora the
+    /// BloodSacrificeBuff (GetMutator @0x1815d4940: bonusCount = min((int)(value /
+    /// bonusSacrificeAmount), maxBonusCount)) for buffDurationFrames, and the same on every
+    /// SuperMonkey with tiers[0] >= 3 within Adora's range (TowerManager.GetTowersInRange,
+    /// AddMutatorIncludeSubTowers). HYPOTHESIS P-BLOODSAC (no recording yet: adora_sac set).
+    /// OPEN: IsBanned's Tower +0xbc flag, an IceMonkey behaviour check and the TowerSacrificed
+    /// listeners are not modelled. RRBTD6_NO_BLOODSAC.
+    /// BloodSacrifice.IsBanned (see `blood_sacrifice`).
+    fn blood_sac_banned(&self, t: usize, target: usize) -> bool {
+        let tw = &self.towers[target];
+        let name = &self.tower_defs[tw.def].0;
+        target == t || (tw.sub.is_some() && name != "RareQuincyActionFigure") || tw.paragon.is_some() || self.hero_def(tw.def).is_some() || name == "Adora"
+    }
+
+    fn blood_sacrifice(&mut self, t: usize, a: &crate::data::Ability, bs: &crate::data::BloodSac, target: usize) -> bool {
+        if target >= self.towers.len() || self.towers[t].ability_cd.get(&a.name).copied().unwrap_or(0.0) > 0.0 || !self.ability_ready(t, a) {
+            return false;
+        }
+        // P-BLOODSACANY: Activate (VERIFIED-DECOMP 58.2 @0x18114aea0) takes the selectedTowerId's tower
+        // (GetTowerById, unless destroyed) with no IsBanned check; IsBanned only feeds CanUseAbility
+        // (@0x18114b650: some tower it doesn't refuse) and the UI's list. Recordings
+        // adora_sac_l20_self_refused / l12_refused_then_ok: the recorder's input on Adora herself
+        // (UI valid 0) sacrifices her. RRBTD6_NO_BLOODSACANY: the target's own IsBanned refuses.
+        if if env_flag!("RRBTD6_NO_BLOODSACANY") { self.blood_sac_banned(t, target) } else { !(0..self.towers.len()).any(|o| !self.blood_sac_banned(t, o)) } {
+            return false;
+        }
+        let name = self.tower_defs[self.towers[target].def].0.clone();
+        self.tower_ability_used(t, a);
+        let value = if name == "RareQuincyActionFigure" { self.sale_value(target) as f32 } else { self.towers[target].invested as f32 };
+        self.add_hero_xp(t, value * bs.xp_mult);
+        let aid = self.towers[t].id;
+        self.sell_or_destroy(target, false);
+        let Some(t) = self.towers.iter().position(|x| x.id == aid) else { return true };
+        // P-BLOODSACLEVEL: Hero.AddXp levels Adora first, and the level's Tower.UpdatedModel gives
+        // the BloodSacrifice behaviour the new model, whose GetMutator / buffDurationFrames make the
+        // buff (recordings adora_sac_l07_super500 / l16_wizard025: the T5's XP takes her to 20, and
+        // the buff is level 20's, 40 at most for 3600 frames). RRBTD6_NO_BLOODSACLEVEL.
+        let bs = if env_flag!("RRBTD6_NO_BLOODSACLEVEL") {
+            bs.clone()
+        } else {
+            self.tier(t).and_then(|tr| tr.abilities.iter().find(|x| x.name == a.name)).and_then(|x| x.blood_sac.clone()).unwrap_or_else(|| bs.clone())
+        };
+        let bs = &bs;
+        let count = ((value / bs.amount) as i32).min(bs.max);
+        let bonus = count as f32 * bs.per;
+        let buff = Some((1.0 - (bonus + bs.rate), bonus + bs.range, bs.frames as f32));
+        self.towers[t].blood = buff;
+        self.buffs = self.compute_buffs();
+        // (Adora's range as the mutator left it.)
+        let base = self.tier(t).map_or(0.0, |tr| tr.range);
+        let r = self.buffs.get(t).map_or(base, |b| b.range(base));
+        let c = self.towers[t].pos;
+        let supers: Vec<u64> = self.towers.iter().filter(|o| o.sub.is_none() && self.tower_defs[o.def].0 == "SuperMonkey" && o.tiers[0] >= 3 && (o.pos[0] - c[0]).powi(2) + (o.pos[1] - c[1]).powi(2) <= r * r).map(|o| o.id).collect();
+        for o in self.towers.iter_mut() {
+            if supers.contains(&o.id) || o.sub.as_ref().is_some_and(|s| supers.contains(&s.parent) && !s.spec.no_parent_mutators) {
+                o.blood = buff;
+            }
+        }
+        self.buffs = self.compute_buffs();
+        true
+    }
+
     pub(crate) fn ability_tower_on(&mut self, t: usize, name: &str, target: usize) -> bool {
             let Some(a) = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.name == name)).cloned() else { return false };
+            if Self::is_redeploy(&a) {
+                return false;
+            }
             if a.door_gunner {
                 if self.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) > 0.0 || !self.ability_ready(t, &a) || self.door_gunner_banned(t, target) {
                     return false;
@@ -19413,6 +19942,9 @@ impl Game {
                 }
                 self.tower_ability_used(t, &a);
                 return true;
+            }
+            if let Some(bs) = a.blood_sac.clone().filter(|_| !env_flag!("RRBTD6_NO_BLOODSAC")) {
+                return self.blood_sacrifice(t, &a, &bs, target);
             }
             let Some(oc) = &a.overclock else { return false };
             if self.towers[t].ability_cd.get(name).copied().unwrap_or(0.0) > 0.0 || !self.ability_ready(t, &a) {
@@ -19648,6 +20180,19 @@ impl Game {
             if a.toggled_off || !self.leap_can_use(t, &a) || !self.activate_can_target(t, &a) {
                 return false;
             }
+            // BloodSacrifice.CanUseAbility (VERIFIED-DECOMP 58.2 @0x18114b650): some tower that
+            // IsBanned (@0x18114bd50) doesn't refuse; it refuses heroes (TowerModel.IsHero),
+            // paragons (isParagon) and sub-towers (isSubTower, one named model excepted), among
+            // others. P-BLOODSACNONE (recording types_t17/adora_l10_t17: Adora alone, her Ball of
+            // Light out; ability_auto never uses Blood Sacrifice). HYPOTHESIS: the other refusals
+            // (another player's tower, Tower +0xbc, the model's banned list, behaviours) aren't
+            // modelled. RRBTD6_NO_BLOODSACNONE.
+            if a.model.contains("BloodSacrifice")
+                && !env_flag!("RRBTD6_NO_BLOODSACNONE")
+                && !self.towers.iter().any(|x| x.sub.is_none() && x.paragon.is_none() && !self.tower_tiers.get(x.def).and_then(|d| d.as_ref()).is_some_and(|d| d.hero.is_some()))
+            {
+                return false;
+            }
             // IsReady: at most maxActivationsPerRound a round; Activate counts it.
             if a.per_round > 0 && self.towers[t].ability_round.get(name).copied().unwrap_or(0) as i32 >= a.per_round {
                 return false;
@@ -19768,6 +20313,34 @@ impl Game {
         if a.switch.as_ref().is_some_and(|s| s.display.is_some()) && self.towers[t].look.is_some() && !env_flag!("RRBTD6_NO_SWITCHACTIVE") {
             return true;
         }
+        // P-LONGARMACTIVE: LongArmOfLight.IsActive (VERIFIED-DECOMP 58.2 @0x18116f9d0): while the
+        // tower carries a mutator with its mutatorId ("LongArmOfLight", lifespan 10 s), so
+        // Ability.IsReady refuses (recording types_t17/adora_l10_t17: the recorder's forced
+        // Activate(true) at 400 sets it going, the cooldown ready at 892, ability_auto's use at
+        // 998 as the 10 s end; the clone stacked a second x2 pierce). The clone's LongArmOfLight
+        // boost is the only ProjBoost with a pierce multiplier. RRBTD6_NO_LONGARMACTIVE.
+        if a.boosts.iter().any(|b| b.pierce_mult != 1.0) && self.towers[t].boosts.iter().any(|x| x.0.pierce_mult != 1.0 && x.1 > 0.0) && !env_flag!("RRBTD6_NO_LONGARMACTIVE") {
+            return true;
+        }
+        // P-SWARMACTIVE: DroneSwarm.IsActive (VERIFIED-DECOMP 58.2 @0x1808d70e0, isActive +0x74) and
+        // CanUseAbility (@0x1811609e0, !IsActive): set by Activate, cleared by Process
+        // (@0x181161350) once the moving-back drones are all removed. Recording
+        // gaps_abil/etienne_l20_a0_sold: the swarm from the forced cast at 400 is still out at
+        // 900, the second forced cast adds no drones. RRBTD6_NO_SWARMACTIVE.
+        if a.create_tower.iter().any(|c| c.drone.is_some() && c.lifespan > 0.0) && !env_flag!("RRBTD6_NO_SWARMACTIVE") {
+            let id = self.towers[t].id;
+            if self.towers.iter().any(|x| x.sub.as_ref().is_some_and(|s| s.parent == id && !s.pet && s.spec.drone.is_some() && s.spec.lifespan > 0.0)) {
+                return true;
+            }
+        }
+        // P-DMGTYPEACTIVE: ChangeDamageType.IsActive (VERIFIED-DECOMP 58.2 @0x181156590): while the tower
+        // carries a mutator with its mutatorId, so Ability.IsReady refuses (recording
+        // pending/bad/churchill_l20_bad: the scenario's Armor Piercing Shells at 400, its 1050-frame
+        // ChangeDamageType, the cooldown ready at 594, ability_auto's next one at 1449 as the end).
+        // RRBTD6_NO_DMGTYPEACTIVE.
+        if a.boosts.iter().any(|b| b.immune.is_some()) && self.towers[t].boosts.iter().any(|x| x.0.immune.is_some() && x.1 > 0.0) && !env_flag!("RRBTD6_NO_DMGTYPEACTIVE") {
+            return true;
+        }
         // P-TURBOBLOCK: Turbo.IsActive (VERIFIED-DECOMP 58.2 @0x1811a16b0): unless the model's
         // dontBlockActivation (+0x40; only DanD's Transform), while the tower carries its mutator,
         // so Ability.IsReady (@0x181126900, IsActive even for Activate(true)) refuses (recording
@@ -19775,6 +20348,49 @@ impl Game {
         // leaves it, the 7 s ending at 812; the clone renewed it to 819). RRBTD6_NO_TURBOBLOCK.
         if a.turbo.as_ref().is_some_and(|tb| !tb.dont_block) && self.towers[t].turbo.is_some() && !env_flag!("RRBTD6_NO_TURBOBLOCK") {
             return true;
+        }
+        // P-SUPPORTZONEACTIVE: ActivateTowerSupportZone.IsActive (VERIFIED-DECOMP 58.2 @0x180b34430:
+        // isActive +0x80) is set by Activate (@0x181145400, with the start time +0x70) and cleared by
+        // Process (@0x181145d80) once GetLifespan (@0x18113fa60, the model's lifespan frames) < time -
+        // start, so Ability.IsReady refuses while an Activate*SupportZone lasts (recording
+        // pending/bad/ice_050_bad: the scenario's Absolute Zero at 120, its 10 s rate zone; the cooldown
+        // ready at 495, ability_auto's next one at 720). Not CallToArms (its own class).
+        // RRBTD6_NO_SUPPORTZONEACTIVE.
+        if !a.supports.is_empty() && !env_flag!("RRBTD6_NO_SUPPORTZONEACTIVE") {
+            if self.towers[t].temp_supports.iter().any(|(sp, f, _)| sp.kind != "cta" && *f > -1.0 && a.supports.iter().any(|x| x.id == sp.id)) {
+                return true;
+            }
+        }
+        // P-CTAACTIVE: CallToArms.IsActive (VERIFIED-DECOMP 1.0 @0x180c75890, 58.2 @0x180f9a970): lifespan
+        // (+0x78) > 0, which Process (@0x18114d720) counts down a frame at a time, so Ability.IsReady
+        // refuses while Call to Arms / Homeland Defense lasts (recording pending/bad/village_050_bad: the
+        // scenario's Homeland Defense at 120, the cooldown ready at 891, ability_auto's next one at 1319
+        // as the 20 s end). RRBTD6_NO_CTAACTIVE.
+        if !a.supports.is_empty() && !env_flag!("RRBTD6_NO_CTAACTIVE") {
+            if self.towers[t].temp_supports.iter().any(|(sp, f, _)| sp.kind == "cta" && *f > 0.0 && a.supports.iter().any(|x| x.id == sp.id)) {
+                return true;
+            }
+        }
+        // P-UCAVACTIVE: UCAV.IsActive (VERIFIED-DECOMP 58.2 @0x1808d70e0: isActive +0x74), set by Activate
+        // and cleared once Process (@0x1811a29c0) sees time >= activatedAt + the model's lifespan, so
+        // Ability.IsReady and its CanUseAbility (@0x1811a20d0) refuse while the ability's UCAV is out
+        // (recording pending/bad/etienne_l20_bad: the scenario's UCAV at 400, the cooldown ready at 1485,
+        // ability_auto's next one at 1599 as the 20 s end). RRBTD6_NO_UCAVACTIVE.
+        if a.create_tower.iter().any(|c| c.ucav) && !env_flag!("RRBTD6_NO_UCAVACTIVE") {
+            let id = self.towers[t].id;
+            if self.towers.iter().any(|o| o.sub.as_ref().is_some_and(|s| s.parent == id && s.spec.ucav && s.spec.lifespan > 0.0)) {
+                return true;
+            }
+        }
+        // P-FLIGHTBOOSTACTIVE: FlightBoostAbility.IsActive (VERIFIED-DECOMP 58.2 @0x181167ac0): Simulation.time
+        // < the model's lifespanFrames (+0x34) + the Ability's activation time (+0x88), forced or not, so
+        // Ability.IsReady refuses (and its CanUseAbility @0x1811677b0) meanwhile (recording
+        // pending/bad/rosalia_l20_bad: the scenario's Flight Boost at 400, the cooldown ready at 594,
+        // ability_auto's next one at 1599 as the 20 s end). RRBTD6_NO_FLIGHTBOOSTACTIVE.
+        if a.flight_boost.is_some() && !env_flag!("RRBTD6_NO_FLIGHTBOOSTACTIVE") {
+            if self.towers[t].air.as_ref().and_then(|x| x.rm_boost).is_some_and(|end| self.round_clock < end) {
+                return true;
+            }
         }
         // LeapingSword.IsActive (VERIFIED-DECOMP @0x180e39210): isPendingStart or finishAt != -1.
         if a.leap.is_some() && self.towers[t].leap.is_some() {
@@ -20068,6 +20684,13 @@ impl Game {
             // at rt 120, the Caltrops' points remade at 122.)
             tw.temp_supports.push((sp.clone(), sp.lifespan * FPS, self.steps as u64));
         }
+        // P-ABILITYSLOWZONE: ActivateSlowZoneOnAbility.Activate (VERIFIED-DECOMP 58.2 @0x181143090)
+        // destroys the zone it had and makes a new one, its timer 0. RRBTD6_NO_ABILITYSLOWZONE.
+        if !a.slow_zones.is_empty() && !env_flag!("RRBTD6_NO_ABILITYSLOWZONE") {
+            let now = self.steps as u64;
+            tw.ability_slow_zones.retain(|(z, _)| !a.slow_zones.iter().any(|y| y.id == z.id && y.tag == z.tag && y.inclusive == z.inclusive));
+            tw.ability_slow_zones.extend(a.slow_zones.iter().map(|z| (z.clone(), now)));
+        }
         if let Some(am) = &a.ammo {
             tw.ammo = Some((am.delay * FPS, am.shots, am.clone()));
         }
@@ -20094,6 +20717,15 @@ impl Game {
             if let Some(r) = &a.range_up {
                 tw.range_up = Some((r.mult, r.add, r.frames));
             }
+        }
+        // P-BOOSTRECAST: MutateProjectileOnAbility / ChangeDamageType add a timed mutator with the
+        // model's mutatorId, and Mutable.AddMutator (VERIFIED-DECOMP 58.2 @0x180f34f20) on an id already
+        // there resets that one instead of adding a second (recording pending/bad/churchill_l20_bad rt
+        // 635: MOAB Barrage's +3 Explosion once after the recast at 593, not twice). The same ability's
+        // earlier boosts stand for the same ids, dropped before this cast adds its own. RRBTD6_NO_BOOSTRECAST.
+        if !env_flag!("RRBTD6_NO_BOOSTRECAST") {
+            let same = |x: &crate::data::ProjBoost, b: &crate::data::ProjBoost| x.frames == b.frames && x.damage == b.damage && x.immune == b.immune && x.proj_id == b.proj_id && x.pierce_mult == b.pierce_mult && x.radius_mult == b.radius_mult && x.tag_mods.len() == b.tag_mods.len();
+            self.towers[t].boosts.retain(|x| !a.boosts.iter().any(|b| same(&x.0, b)));
         }
         for b in &a.boosts {
             let tw = &mut self.towers[t];
@@ -20184,7 +20816,15 @@ impl Game {
                     until: self.sim_elapsed + br.duration_frames as u64, owner,
                 };
                 let b = &mut self.bloons[i];
-                b.barrage.retain(|x| x.owner != owner);
+                // HYPOTHESIS P-BARRAGESTACK: a recast keeps the earlier MoabBarrageBloonBehavior going beside
+                // the new one. MoabBarrage.Activate (VERIFIED-DECOMP 58.2 @0x181171a60) adds the tower's one
+                // cached mutator (MoabBarrageModel.GetMutatorForTower @0x1815e2ad0) again with
+                // Bloon.AddMutatorForNumLayers; AddBehaviorToBloonMutator's Undo not traced (recording
+                // pending/bad/churchill_l20_bad: the scenario's barrage at 400 hitting every 30 frames from 477
+                // to 837, the auto one at 593 hitting from 654 in between). RRBTD6_NO_BARRAGESTACK.
+                if env_flag!("RRBTD6_NO_BARRAGESTACK") {
+                    b.barrage.retain(|x| x.owner != owner);
+                }
                 b.barrage.push(st);
             }
         }
@@ -20321,7 +20961,12 @@ impl Game {
                 used[j] = true;
                 order.push(found[j]);
             }
-            self.burials.push((id, fb.delay - fb.per + self.round_clock, order, fb));
+            // (The clock: Simulation +0x30 +0x10, the elapsed frame count, not roundTime (+0x38):
+            // FrozenBurial.Activate VERIFIED-DECOMP @0x180e33420; recording
+            // gaps_abil/silas_l20_a1_moab, a wall every 4 frames through the round change at rt
+            // 457 (elapsed 457, 461, 465). P-BURIALELAPSED, RRBTD6_NO_BURIALELAPSED.)
+            let clock = if env_flag!("RRBTD6_NO_BURIALELAPSED") { self.round_clock } else { self.sim_elapsed as i64 };
+            self.burials.push((id, fb.delay - fb.per + clock, order, fb));
         }
         // ActivateAbilitiesOnAbilityModel: the named ability goes too (on its own cooldown).
         if let Some(other) = a.also.as_ref().filter(|o| **o != a.name) {
@@ -20711,6 +21356,19 @@ impl Game {
                 self.cash_pops.push((pr.pos, pr.value));
                 continue;
             }
+            // P-PICKUPTRAVEL: Pickup.Process (VERIFIED-DECOMP 58.2 @0x180ff5180) runs before the
+            // projectile's ArriveAtTarget.Process (@0x180face00), which places it absolutely on its
+            // curve until arrivedAtTarget (set the frame perc reaches 1; with stopOnTargetReached it
+            // returns early after): the lerp only shows once it has arrived, the collect frames
+            // count from the find (recording bad/village_005_bad: a Monkeyopolis crate within 50
+            // of the cursor from rt 52 lands at 67, flies at 68, is picked up at 73).
+            // RRBTD6_NO_PICKUPTRAVEL.
+            if let (Some((t0, _, _)), false) = (pr.arrive_at, env_flag!("RRBTD6_NO_PICKUPTRAVEL")) {
+                if pr.arrive_time > 0.0 && ((now.saturating_sub(1).saturating_sub(t0)) as f32) * (1.0f32 / 60.0) / pr.arrive_time < 1.0 {
+                    i += 1;
+                    continue;
+                }
+            }
             pr.moving = 0.0;
             pr.vel = [0.0, 0.0];
             pr.arrive_at = None;
@@ -21046,6 +21704,25 @@ impl Game {
                 }
                 if land_pet && !self.track_within(c, r) {
                     return None;
+                }
+            }
+        }
+        // VERIFIED-DECOMP P-PIRANHAWATER: BeastHandlerUpgradeLock.IsUpgradeBlocked (58.2 @0x181029ea0)
+        // on the Piranha path (literal 0x1856d7988) above tier 1: with no Piranha beast
+        // (BeastHandlerLeash.GetMatchingBeast) and none lost through contribution, the water test
+        // again (IsWithinRangeOfWater). Recording gaps_midact/beast_300_up2: a 3-0-0 on Tutorial
+        // (no water) is never upgraded (cash unchanged). OPEN, not modelled: a beast lost through
+        // contribution caps the tier at the lost model's, and a pet model's requiredCount (3 at
+        // tiers 4 / 5) needs that many contributions (GetCurrentContributionsByBeast at tier - 1).
+        // RRBTD6_NO_PIRANHAWATER.
+        if cur >= 1 && !env_flag!("RRBTD6_NO_PIRANHAWATER") {
+            if let Some(nt) = tt.tiers.get(&format!("{}{}{}", next[0], next[1], next[2])) {
+                let piranha = nt.pets.iter().any(|p| p.id == "Piranha" && p.areas.contains(&1));
+                if piranha && path == 0 && self.matching_pet(t, "Piranha").is_none() && !self.beast_lost(tw.id, "Piranha") {
+                    let (c, r) = (tw.pos, self.tier(t).map_or(0.0, |x| x.attacks.iter().find(|a| a.model_name.contains("PetSpawnerAttack")).map_or(x.range, |a| a.range)));
+                    if !self.areas.iter().any(|a| a.kind == 1 && Self::circle_hits_poly(c, r, &a.points)) {
+                        return None;
+                    }
                 }
             }
         }
@@ -21537,6 +22214,8 @@ impl Game {
         let id = self.towers[t].id;
         self.temple_upgraded(t, was_temple);
         let Some(t) = self.towers.iter().position(|o| o.id == id) else { return true };
+        // (TowerPlacedTrigger.OnTowerUpgraded: map_logic.rs logic_tower_placed.)
+        self.logic_tower_placed(t);
         let s = self.tier_sounds(t);
         self.sound(&s.upgrade, None);
         self.sound(&s.attached, None);
@@ -21935,8 +22614,14 @@ impl Game {
         if self.towers.len()!=count{if let Some(event)=event{self.mod_event_payload("on_tower_sold",None,event);}}
     }
     fn sell_native(&mut self, t: usize) {
+        self.sell_or_destroy(t, true);
+    }
+
+    /// TowerManager.SellTower (`sold`) or DestroyTower alone (Blood Sacrifice): no sale cash,
+    /// sound or SellEffect, the rest the same.
+    pub(crate) fn sell_or_destroy(&mut self, t: usize, sold: bool) {
         // DisableSellTowerModModel (CHIMPS); deck towers still go with their ship.
-        if self.no_sell && self.towers[t].deck.is_none() && self.towers.iter().all(|o| o.deck.is_none_or(|(s, _)| s != self.towers[t].id)) {
+        if sold && self.no_sell && self.towers[t].deck.is_none() && self.towers.iter().all(|o| o.deck.is_none_or(|(s, _)| s != self.towers[t].id)) {
             return;
         }
         // (Co-op: a sold tower's pops and damage stay its owner's.)
@@ -21946,9 +22631,11 @@ impl Game {
             st.damage += self.towers[t].damage;
         }
         let s = self.tier_sounds(t);
-        self.sound(&s.sell, None);
+        if sold {
+            self.sound(&s.sell, None);
+        }
         // CreateEffectOnSellModel: every tower's is SellEffect.
-        if self.towers[t].sub.is_none() {
+        if sold && self.towers[t].sub.is_none() {
             self.place_fx.push((self.towers[t].pos, "SellEffect".into(), 1.0));
         }
         // (A Hovercraft's passenger: EndPickup sells it, and so does selling its Lake: recording
@@ -21957,21 +22644,48 @@ impl Game {
         if let Some(c) = self.towers[t].hover_carry.take() {
             if let Some(o) = self.towers.iter().position(|x| x.id == c) {
                 self.towers[o].redeploying = false;
-                self.sell_native(o);
+                self.sell_or_destroy(o, sold);
+            }
+        }
+        // (Support Chinook: Redeploy.OnDestroy @0x1811877f0 -> EnableTower, EndRedeploy @0x1811864f0:
+        // a tower it carries is sold (TowerManager.SellTower); one it was still flying to stays.
+        // RRBTD6_NO_REDEPLOYSELL.)
+        if let Some(t) = self.towers.iter().position(|x| x.id == lid) {
+            self.towers[t].rd_target = None;
+            self.towers[t].rd_ph = None;
+            if let Some(c) = self.towers[t].rd_carry.take() {
+                if let Some(o) = self.towers.iter().position(|x| x.id == c) {
+                    self.redeploy_enable(o);
+                    if !env_flag!("RRBTD6_NO_REDEPLOYSELL") {
+                        self.sell_native(o);
+                    }
+                }
             }
         }
         let Some(t) = self.towers.iter().position(|x| x.id == lid) else { return };
         // destroyTowersOnAreaWhenSold: towers on its deck go too (STAND-IN: sold, not lost).
         let id = self.towers[t].id;
         while let Some(o) = self.towers.iter().position(|x| x.deck.is_some_and(|(s, _)| s == id)) {
-            self.sell_native(o);
+            self.sell_or_destroy(o, sold);
         }
         let Some(t) = self.towers.iter().position(|x| x.id == id) else { return };
         let sale = self.sale_value(t);
         self.fire_on_destroy(t, true);
         // (Off the process list by an ordered RemoveAt, as an expired one: RootObject.Destroy.)
         let tw = self.towers.remove(t);
-        self.cash += sale;
+        if sold {
+            self.cash += sale;
+        }
+        // VERIFIED-DECOMP P-SCRAPSELLPROJ: Bloonscrapper.OnDestroy (58.2 @0x18102c480) destroys its
+        // shredHitProjectile (+0xa8, RootObject.Destroy) and removes the scrap mutator from every
+        // bloon in it (left to scrap_bloon_step: its scrapper gone). Recording
+        // gaps_midact/scrapper_030_sold: the standing projectile 402 is destroyed on the sale
+        // frame. RRBTD6_NO_SCRAPSELLPROJ.
+        if !env_flag!("RRBTD6_NO_SCRAPSELLPROJ") {
+            if let Some(u) = self.scrappers.get_mut(&tw.id).and_then(|s| s.proj.take()) {
+                self.projectiles.retain(End::Removed, |q| q.uid != u);
+            }
+        }
         // TowerManager.SellTower (VERIFIED-DECOMP @0x180c2d0f0): AddCash(the sell value), then
         // DestroyTower, whose Bank.OnDestroy (@0x180ceddb0) runs Bank.Collect: the balance goes
         // through AddCash like a collect (unfloored).
@@ -21979,7 +22693,12 @@ impl Game {
             self.earn_for(tw.id, tw.bank as f64);
             self.cash_pops.push((tw.pos, tw.bank as f64));
         }
-        self.towers.retain(|o| !o.sub.as_ref().is_some_and(|s| (s.pet || s.spec.with_parent) && s.parent == tw.id));
+        // P-SWARMSELL: DroneSupport.OnDestroy (VERIFIED-DECOMP 58.2 @0x18104aa60) DestroyTowers every
+        // tower in its drones list, Drone Swarm's too (DroneSwarm keeps them there: RemoveDrone in
+        // Process @0x181161350). Recording gaps_abil/etienne_l20_a0_sold: the four swarm drones go
+        // with Etienne at rt 960. RRBTD6_NO_SWARMSELL.
+        let swarm_sell = !env_flag!("RRBTD6_NO_SWARMSELL");
+        self.towers.retain(|o| !o.sub.as_ref().is_some_and(|s| (s.pet || s.spec.with_parent || (swarm_sell && s.spec.drone.is_some())) && s.parent == tw.id));
         if self.merges.iter().any(|m| m.0 == tw.id || m.2 == tw.id) {
             self.unmerge_handler(tw.id);
         }
@@ -22284,12 +23003,15 @@ impl Game {
         // (@0x180d06500) returns when canCurrentlyBuff: none for a sub tower (TowerModel
         // +0x100) or a paragon (+0x12c), else Vector2.DistanceSquared(zone tower, this tower)
         // <= the zone tower's TowerModel.range squared (its mutated model: Tower.UpdatedModel).
-        // (Its source not IsSuspended and an empty baseIds filter always hold here.)
+        // Its source not IsSuspended (an empty baseIds filter always holds here).
         let target_skipped = self.towers[t].paragon.is_some() || self.towers[t].sub.as_ref().is_some_and(|s| s.spec.is_sub);
         if !target_skipped {
             let p = self.towers[t].pos;
             for (o, tw, cb) in self.towers.iter().enumerate().filter_map(|(o, tw)| self.tier_of(tw).map(|tr| (o, tw, tr))).flat_map(|(o, tw, tr)| tr.cashback.iter().chain(tr.cashback_more.iter()).map(move |cb| (o, tw, cb))) {
                 let Some(icon) = &cb.icon else { continue };
+                if tw.suspended {
+                    continue;
+                }
                 let r = self.range(o);
                 if (tw.pos[0] - p[0]).powi(2) + (tw.pos[1] - p[1]).powi(2) <= r * r {
                     queries.push((icon.clone(), cb.buff_name.clone(), cb.buff_max, 1, 0, true));
@@ -22509,12 +23231,14 @@ impl Game {
     /// INFERRED: the factory's order is the towers' order (it only splits equal tiers past the
     /// cap). Groups by mutatorId: Trade Empire "TradeEmpire", the Paragon "TradeEmpireParagon";
     /// the last tower of a group in process order (tower order) adds the group's mutators.
-    /// (Suspension isn't modelled anywhere in the clone: no tower is suspended.)
     fn trade_empire_mutators(&self) -> Vec<Vec<(crate::data::TradeEmpire, f32, u32)>> {
         let mut out: Vec<Vec<(crate::data::TradeEmpire, f32, u32)>> = vec![Vec::new(); self.towers.len()];
         let mut groups: Vec<(crate::data::TradeEmpire, usize)> = Vec::new();
         for t in 0..self.towers.len() {
             let Some(te) = self.tier(t).and_then(|tr| tr.trade_empire.clone()) else { continue };
+            if self.towers[t].suspended {
+                continue;
+            }
             match groups.iter_mut().find(|g| g.0.id == te.id) {
                 Some(g) => {
                     g.0 = te;
@@ -22526,7 +23250,7 @@ impl Game {
         if groups.is_empty() {
             return out;
         }
-        let mut ships: Vec<usize> = (0..self.towers.len()).filter(|&o| self.tier(o).is_some_and(|tr| tr.merchant)).collect();
+        let mut ships: Vec<usize> = (0..self.towers.len()).filter(|&o| self.tier(o).is_some_and(|tr| tr.merchant) && !self.towers[o].suspended).collect();
         // (OrderByDescending is a stable sort.)
         ships.sort_by(|&a, &b| self.towers[b].tiers[2].cmp(&self.towers[a].tiers[2]));
         let per_ship = if self.chimps() { 0.0 } else { 1.0 };
@@ -22817,6 +23541,23 @@ impl Game {
                         b.rate_mult *= m.rate_mult;
                     }
                 }
+                // PhayzeBehavior.RefreshTowerRateDebuff / AddSlowDebuff (VERIFIED-DECOMP 58.2
+                // @0x18135c430 / @0x18135b990): from the boss's first skull every tower it tracks
+                // (range 99999: all) has the RateSupportMutator of powerLevels[skulls - 1]
+                // (CreateDebuffMutators @0x1814c78c0); a paragon's as a paragon mutator.
+                // P-PHAYZERATE, RRBTD6_NO_PHAYZERATE.
+                if let Some(m) = self.phayze_rate_debuff() {
+                    b.rate_mult *= m;
+                }
+                // RangeReductionZone (Blastapopoulos; VERIFIED-DECOMP 58.2 AddDebuff @0x18135fce0,
+                // RangeMutator.Mutate @0x1814e1290, ZoneRange @0x181050b30 = 99999: every tower):
+                // range + base range x rangeMultiplier, each attack without fixedRange the same and
+                // its first TravelStrait's lifespan + base lifespan x rangeMultiplier, as RangeSupport;
+                // a BeastHandler isn't changed. P-BLASTRANGE, RRBTD6_NO_BLASTRANGE.
+                if let Some(m) = self.boss_range_debuff(t) {
+                    b.range_mult += m;
+                    b.range_life_mult += m;
+                }
                 // TurboModel (Turbo Charge): interval x multiplier, +extraDamage.
                 // (Its last frame the mutator is already off when the weapons go, as for brews:
                 // recording combo2_abilities rt 720, a Turbo Charge from 120 lets the Boomerang's
@@ -22851,6 +23592,12 @@ impl Game {
                 }
                 // Overclock / Ultraboost (P-OVERCLOCK: Village range for the Village only).
                 let village = self.tower_defs[self.towers[t].def].0 == "MonkeyVillage";
+                // BloodSacrificeMutator.Mutate: each weapon's rate x (1 - (bonus + rate)), the
+                // tower's range and each non-fixedRange attack's + (bonus + range) x its range.
+                if let Some((rate, range, _)) = self.towers[t].blood {
+                    b.rate_mult *= rate;
+                    b.range_mult += range;
+                }
                 if let Some((rate, vr, range, _)) = self.towers[t].overclock {
                     b.rate_mult *= rate;
                     b.range_mult += range - 1.0;
@@ -23019,7 +23766,7 @@ impl Game {
     }
 
     /// TowerManager.GetZoneDiscount (VERIFIED-DECOMP @0x180c2bd90): every DiscountZone in the
-    /// game (tower order) whose tower isn't suspended (always here) passes:
+    /// game (tower order) whose tower isn't suspended (+0xbc) passes:
     /// - unless isGlobal: Vector2.DistanceSquared(zone tower, p) <= its TowerModel.range^2
     ///   (the mutated model), and a zone on that very spot (d^2 <= 1.4e-45) only with affectSelf;
     /// - for an upgrade (path >= 0): not (0 < tierCap < tier); always tierMin <= tier;
@@ -23036,6 +23783,9 @@ impl Game {
         let mut groups: Vec<Vec<(usize, crate::data::DiscountZone)>> = vec![Vec::new(); keys.len()];
         for (o, tw) in self.towers.iter().enumerate() {
             let Some(tr) = self.tier_of(tw) else { continue };
+            if tw.suspended {
+                continue;
+            }
             for z in &tr.discount_zones {
                 if !z.global {
                     let r = self.range(o);
@@ -23112,6 +23862,57 @@ impl Game {
         own + self.child_kinds[k].iter().map(|&c| self.cash_in_paid(c, lowest)).sum::<f64>()
     }
 
+    /// BloonDegradeStepper.GetTotalHealthForBloonModel: the model's health and its children's totals.
+    fn total_health(&self, k: usize) -> i64 {
+        self.defs[k].max_health as i64 + self.child_kinds[k].iter().map(|&c| self.total_health(c)).sum::<i64>()
+    }
+
+    /// Whether a bloon kind's children differ in total health (the step flag that sends
+    /// UpdateDamageResult to UpdateDamageResultForDifferentTotalHealths; P-STEPPERCASH).
+    fn children_totals_differ(&self, k: usize) -> bool {
+        let mut t = self.child_kinds[k].iter().map(|&c| self.total_health(c));
+        let Some(first) = t.next() else { return false };
+        t.any(|x| x != first)
+    }
+
+    /// UpdateDamageResultForDifferentTotalHealths' layer count (P-STEPPERCASH): `dmg` points, each
+    /// off every current step; a step at 0 counts and its children's steps (their health) come in
+    /// from the next point. Whole runs between pops at once; the count stops at 64 (more than
+    /// any tree is deep, all GetCashForLayers can use).
+    fn stepper_layers(&self, kind: usize, hp: i32, dmg: i32) -> u32 {
+        let mut cur: Vec<(usize, i64)> = vec![(kind, hp as i64)];
+        let mut left = dmg as i64;
+        let mut k = 0u32;
+        while !cur.is_empty() && k < 64 {
+            let m = cur.iter().map(|x| x.1).min().unwrap();
+            if m > left {
+                break;
+            }
+            left -= m;
+            let mut next = Vec::with_capacity(cur.len());
+            for (c, h) in cur {
+                if h == m {
+                    k += 1;
+                    next.extend(self.child_kinds[c].iter().map(|&x| (x, self.defs[x].max_health as i64)));
+                } else {
+                    next.push((c, h - m));
+                }
+            }
+            cur = next;
+        }
+        k
+    }
+
+    /// BloonDegradeStepper.GetCashForLayers (VERIFIED-DECOMP 58.2 @0x181307330): nothing under 1
+    /// layer; the model's cash when its layerNumber <= `lowest`, then each child's for `n` - 1.
+    fn cash_for_layers(&self, k: usize, n: u32, lowest: u32) -> f64 {
+        if n < 1 {
+            return 0.0;
+        }
+        let own = if self.defs[k].layer_number <= lowest { self.defs[k].cash as f64 + self.extra_cash[k] } else { 0.0 };
+        own + if n > 1 { self.child_kinds[k].iter().map(|&c| self.cash_for_layers(c, n - 1, lowest)).sum::<f64>() } else { 0.0 }
+    }
+
     fn income_mult_for(&self, round: u32) -> f32 {
         let Some(set) = &self.income_set else { return 1.0 };
         set.thresholds.iter().find(|t| (round as i32) < t.0).map_or(set.final_mult, |t| t.1)
@@ -23169,6 +23970,12 @@ impl Game {
         }
         if self.boss_armour_damage(i, dmg) {
             return 0;
+        }
+        // (OverheatTrigger.GetModifiedDamage: heat for a hit whose pass no HealthPercentTrigger
+        // cut. INFERRED: not on a 0 hit, as DamageReduction. P-BLASTHEAT.)
+        if dmg > 0 && self.boss_anim(self.bloons[i].id).is_some() && !self.boss_damage_cut(i, dmg) {
+            let orig = self.hit_orig_imm;
+            self.boss_heat_hit(i, orig);
         }
         let dmg = if self.boss_anim(self.bloons[i].id).is_some() { self.boss_modified_damage(i, dmg) } else { dmg };
         if self.boss_anim(self.bloons[i].id).is_some() {
@@ -23249,7 +24056,30 @@ impl Game {
             self.hit_mark = 1.0;
             self.hit_layers = 0;
         }
+        // P-STEPPERCASH: Bloon.RecieveDamage (VERIFIED-DECOMP 58.2 @0x1812f43d0) passes the
+        // distribute flag (bloonModel.distributeDamageToChildren | the caller's) to
+        // BloonDegradeStepper.UpdateDamageResult (@0x181308e40); for a bloon whose step has children
+        // of different total healths (the BAD: ZOMGs and DDTs) that goes to
+        // UpdateDamageResultForDifferentTotalHealths (@0x1813088b0): each damage point takes 1 off
+        // every current step, a step reaching 0 counts a layer and puts its children's steps on, and
+        // the cash is GetCashForLayers(the hit bloon's model, that count, lowestLayerNumber)
+        // (@0x181307330: its own cash, then each child's for count - 1). Popped through its DDTs the
+        // BAD pays its whole tree, the ZOMGs it leaves whole included (recording bad/bomb_050_bad
+        // rt 2602: +1334.6, the DDTs alone 114.4). RRBTD6_NO_STEPPERCASH.
+        let stepper_cash = (top && !self.no_pop_cash && !env_flag!("RRBTD6_NO_STEPPERCASH")).then(|| {
+            let b = &self.bloons[i];
+            let (kind, hp, lowest) = (b.kind, b.hp, b.lowest);
+            let (dist_on, dist_override) = self.distribute;
+            let flag = dist_on && (self.defs[kind].distribute_damage_to_children || dist_override || self.dist_set);
+            (flag && dmg > hp && self.children_totals_differ(kind)).then(|| {
+                let k = self.stepper_layers(kind, hp, dmg);
+                self.cash_for_layers(kind, k, lowest) as f32
+            })
+        }).flatten();
         let n = self.damage_wl(i, dmg, out_children);
+        if let (Some(c), true) = (stepper_cash, n > 0) {
+            self.hit_acc.0 = c;
+        }
         if top {
             // Bloon.Degrade (VERIFIED-DECOMP @0x180fb1ad0; RecieveDamage calls it only when the
             // damage reaches the health) runs every bloon behaviour's PreDegrade before the
@@ -23769,6 +24599,10 @@ impl Game {
         }
         // (Its WindlashBehavior carries on in the first child or goes: see damage.)
         self.bloons[i].wl = None;
+        // (P-LATEKILLSEEK: as it was, for bloon_destroyed.)
+        if self.phase == 1 && self.turn_cseq.is_some() && !env_flag!("RRBTD6_NO_LATEKILLSEEK") {
+            self.late_gone = Some(self.bloons[i].clone());
+        }
         self.remove_bloon(i);
         // BloonDegradeStepper.GetCashForLayers (VERIFIED-DECOMP @0x180fe5ba0): a layer pays only
         // when its model's layerNumber <= the bloon's lowestLayerNumber: a regrown layer pays
@@ -23857,6 +24691,16 @@ impl Game {
             let finals: Vec<usize> = ids.iter().filter_map(|id| at.get(id).copied()).collect();
             let sp = (26.7f32 / finals.len().dmax(1) as f32).dmin(8.6);
             for (k, &j) in finals.iter().enumerate() {
+                // (A MoveToBoss copy: the final list's new objects take the mutator and are
+                // Attatched then, one draw each (recording phayze_ninja_500 rt 1444: a BlackCamo
+                // popped to one YellowCamo copy at the boss's 247.67 + 1 + 0.7546 x 9, one R line);
+                // the parent object keeps its distance. See move_to_boss_copy.)
+                if !env_flag!("RRBTD6_NO_PHAYZETHROW") && self.bloons[j].effects.iter().any(|e| matches!(e.kind, EffectKind::MoveToBoss { .. })) {
+                    if self.bloons[j].id != parent_id {
+                        self.move_to_boss_copy(j, pp0);
+                    }
+                    continue;
+                }
                 let c = self.bloons[j].kind;
                 let d0 = (start_dist - k as f32 * sp).dmax(0.0);
                 let d1 = if moved && k == 0 { (d0 + speed_frames(self.defs[c].speed) * parent_tm * self.map_speed * mult).dmax(0.0) } else { d0 };
@@ -24479,6 +25323,13 @@ impl Game {
                 child.prev = parent_prev;
             }
             child.cell_next = if n == 0 { parent_next } else { None };
+            // (A copy takes the MoveToBoss mutator (CopyMutatorsFrom): a new MoveToBoss, Attatched
+            // again; see move_to_boss_attach.)
+            // (With pop_nested only the final list's are new objects: see damage.)
+            if n > 0 && !self.pop_nested {
+                let c = self.bloons.len() - 1;
+                self.move_to_boss_copy(c, pp0);
+            }
             // Path.bloonsList (VERIFIED by recording): popped bloons leave by swapping in the last
             // one, new ones are appended, and the first child is the parent object, still in its
             // place.
@@ -24567,7 +25418,7 @@ impl Game {
                     // [Medium, Far, Close, Close, Far].)
                     if inside && !was && has {
                         let old = self.bloons[i].effects.iter().find(|e| *e.id == **id && e.owner == owner).cloned().unwrap();
-                        let at = mutator_slot(&self.bloons[i].effects);
+                        let at = mutator_slot(&self.bloons[i].effects, &old);
                         self.bloons[i].effects.insert(at, old);
                     } else if inside && !was {
                         let seq = self.effect_seq;
@@ -24575,7 +25426,8 @@ impl Game {
                         // (Mutable.AddMutator, `mutator_slot`: Far, Middle, Close entering together
                         // make [Middle, Close, Far], copied to a child as [Close, Far, Middle];
                         // recording druid_050 rt 154, the MOAB's Ceramics tick Close then Far.)
-                        let at = mutator_slot(&self.bloons[i].effects);
+                        // (A DamageOverTime: priority 1, like any non-freeze; `mutator_slot`.)
+                        let at = mutator_slot_p(&self.bloons[i].effects, 1);
                         let src = self.mod_effect_source(owner);
                         self.bloons[i].effects.insert(at, Effect {
                             src,
@@ -26395,9 +27247,13 @@ impl Game {
     fn bloon_destroyed(&mut self, id: u64, at: [f32; 2], z: f32) {
         #[cfg(test)] let _destroy_timer=sim_profile::Timer::new(5);
         let (now, cursor) = (self.sim_elapsed, self.proj_cursor);
+        let mut arrive_now = Vec::new();
         self.destroyed_now.insert(id, at);
         if let (1, Some(c)) = (self.phase, self.turn_cseq) {
             self.destroyed_late.insert(id, (at, c));
+            if let Some(b) = self.late_gone.take().filter(|b| b.id == id) {
+                self.destroyed_late_snap.push((c, b));
+            }
         }
         for (q, pr) in self.projectiles.iter_mut().enumerate() {
             if pr.aim != Some(id) {
@@ -26442,8 +27298,21 @@ impl Game {
                 let np = [o[0] + (at[0] - o[0]) * e, o[1] + (at[1] - o[1]) * e];
                 pr.vel = [np[0] - pr.pos[0], np[1] - pr.pos[1]];
                 pr.pos = np;
+                // VERIFIED-DECOMP P-ARRIVENOW: the CollisionChecker is first in the process list
+                // (Simulation.Simulate, 58.2 @0x180bf99d0), so a bloon its pass destroys is gone
+                // before the shot's own Process that frame: OnBloonDestroyEvent (58.2 @0x180facb50)
+                // -> SetTarget (@0x180fad7e0) retimes it, then ArriveAtTarget.Process (@0x180face00)
+                // finds perc >= 1, arrives and, with expireOnArrival (+0x49), expires that frame
+                // (recording pending/gaps_stack/wizardmonkey_stimulant rt 172: potion 741's Green 698
+                // popped by the newer bolt 750, its AcidSplash made the same frame at the Green's
+                // spot). RRBTD6_NO_ARRIVENOW.
+                if cursor != usize::MAX && perc >= 1.0 && ar.expire && !env_flag!("RRBTD6_NO_ARRIVENOW") {
+                    pr.frames_left = 0.0;
+                    arrive_now.push(pr.uid);
+                }
             }
         }
+        self.arrive_now.extend(arrive_now);
     }
 
     /// The towers' attacks for a frame (Simulation.Simulate's tower processes), or with
@@ -26565,11 +27434,21 @@ impl Game {
                     inited.push(self.towers[pt].id);
                     self.spirit_grow(pt);
                     self.drone_turn_move(pt);
+                    // (P-REDEPLOYAFTERMOVE: while it redeploys, the heli moves at the end of its own
+                    // turn and Redeploy runs then, before the next tower acts: recordings
+                    // pending/chinook ch_sub_dartling_aim, the Dartling picked up at rt 940 and
+                    // dropped at 1023 before its own attack those frames.)
+                    self.redeploy_end_turn(pt);
                 }
             }
             if only_temp.is_none() {
                 self.tech_bot_turn(t);
                 self.hover_turn(t);
+                // (RRBTD6_NO_REDEPLOYAFTERMOVE: Redeploy here, before the heli's attacks and move; else
+                // in move_helis, P-REDEPLOYAFTERMOVE.)
+                if env_flag!("RRBTD6_NO_REDEPLOYAFTERMOVE") {
+                    self.redeploy_turn(t);
+                }
                 self.interval_ability_turn(t);
                 self.camo_bananas_turn(t);
                 self.banker_turn(t);
@@ -26732,8 +27611,13 @@ impl Game {
                 // (@0x180dfafc0) takes 1 / (1 - it) a frame.
                 // (TechLinkCooldownScale's mutator: + abilityCooldownSpeedScale - 1 on a linked tower.)
                 let tech_cd = if self.tech_links.is_empty() { 0.0 } else { self.tech_cd_scale(t) };
+                // (AbilityCooldownZone's CooldownMutator: + multiplier while a Blastapopoulos is
+                // out, P-BLASTCOOLDOWN.)
+                let tech_cd = tech_cd + self.boss_cooldown_debuff();
                 let ab_scales: Vec<(String, f32)> = self.tier(t).map(|tr| tr.abilities.iter().filter(|a| a.speed_scale + tech_cd != 0.0)
                     .map(|a| (a.name.clone(), a.speed_scale + tech_cd)).collect()).unwrap_or_default();
+                // (The base tier's LinkedAbilityCooldowns, for an ending morph: P-MORPHLINKCD.)
+                let morph_links: Vec<(String, String)> = if self.towers[t].morph.is_some() { self.tower_tiers[self.towers[t].def].as_ref().and_then(|tt| tt.tiers.get(&self.towers[t].tier_key())).and_then(|b| b.abilities.iter().find_map(|a| a.morph_self.as_ref())).map(|m| m.links.clone()).unwrap_or_default() } else { Vec::new() };
                 let tw = &mut self.towers[t];
                 if tw.attack_t < f32::MAX {
                     tw.attack_t += 1.0 / FPS;
@@ -26838,6 +27722,12 @@ impl Game {
                 }
                 tw.boosts.retain(|b| b.1 > 0.0);
                 tw.biohacked = (tw.biohacked - 1.0).dmax(0.0);
+                if let Some((_, _, f)) = &mut tw.blood {
+                    *f -= 1.0;
+                    if *f <= 0.0 {
+                        tw.blood = None;
+                    }
+                }
                 if let Some((_, _, _, f)) = &mut tw.overclock {
                     *f -= 1.0;
                     if *f <= 0.0 {
@@ -26875,6 +27765,9 @@ impl Game {
                     *f -= 1.0;
                     if *f <= 0.0 {
                         tw.morph = None;
+                        // (EndMorph: the same save-and-link the other way, P-MORPHLINKCD.)
+                        let links = morph_links.clone();
+                        morph_link_cooldowns(tw, &links);
                         // (Its own weapons come back new, ready: recording alch_052, the Dart
                         // Monkey's lastEmission is int.MinValue at 1320.)
                         tw.weapons.clear();
@@ -26925,7 +27818,11 @@ impl Game {
             let extra_slots: Vec<usize> = self.towers[t].temp.iter().map(|x| x.slot).collect();
             // (FinalStrike.StartCountdown pauses the tower's Attacks till EndCountdown: recording
             // map_lotusisland_sub_paragon_040_r40, the Navarch throws nothing from rt 700.)
-            let paused = self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mute > 0.0 || self.towers[t].boss_stun > 0.0 || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused
+            // A suspended tower's weapons don't process: Weapon.Process (VERIFIED-DISASM 58.2
+            // @0x180f42111..0x180f4213e) returns when attack.<tower proxy>.IsSuspended
+            // (ICommonBehaviorProxy slot 7) holds (recordings mapmech_polyphemus_suspend_*: the
+            // water Sub and Buccaneer throw nothing from the eye's opening at rt 4002).
+            let paused = self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mute > 0.0 || self.towers[t].boss_stun > 0.0 || self.towers[t].map_freeze > 0 || self.towers[t].suspended || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused || self.towers[t].rd_paused
                 || self.towers[t].morph_wait.is_some()
                 // ParagonTower's pause starts after its first frame: an attack with a target in range
                 // then throws once (recordings boomerang_paragon_r63 / r90: at the purchase, then
@@ -26940,6 +27837,12 @@ impl Game {
                     let tw = &mut self.towers[t];
                     tw.morph_wait = None;
                     tw.morph = Some((ms.tier.clone(), ms.display.clone(), if ms.lifespan < 0.0 { f32::INFINITY } else { ms.lifespan * FPS + 1.0 }));
+                    // P-MORPHLINKCD: MorphTowerModel.UpdateMutatorAndSaveAbilityData (VERIFIED-DECOMP 58.2
+                    // @0x1815e43f0) saves each ability's CooldownRemaining (and +0x7c / +0x98) by name before
+                    // the morph, then each new ability named in LinkedAbilityCooldowns takes its linked
+                    // one's (Warcry Battlecry's, LeapingSmash Teleport's; dand_l20 Warcry at 891 = Battlecry's
+                    // 2700 x 0.33). RRBTD6_NO_MORPHLINKCD.
+                    morph_link_cooldowns(tw, &ms.links);
                     // (The new model's weapon behaviours are new objects: an AlternateProjectile counts
                     // from 0 again, the Weapon keeps its lastEmission; recording dand_l03_r20 rt 1436,
                     // the second throw after the morph a plain sword, not the 4th-throw lightning.)
@@ -27408,7 +28311,7 @@ impl Game {
                 let fresh_attack = self.towers[t].paragon.is_some() && self.sim_elapsed < self.towers[t].paragon_active_at
                     && !self.towers[t].paragon_kept.contains(&attack.model_name);
                 let paused = paused && (self.towers[t].paragon.is_none() || self.towers[t].paragon_kept.contains(&attack.model_name)
-                    || self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mute > 0.0 || self.towers[t].boss_stun > 0.0 || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused);
+                    || self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mute > 0.0 || self.towers[t].boss_stun > 0.0 || self.towers[t].map_freeze > 0 || self.towers[t].suspended || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused || self.towers[t].rd_paused);
                 // At zero health, bloons keep moving but neither base nor temporary ability attacks
                 // may start or release shots; timers above still advance. Weapon.Process (VERIFIED-DECOMP
                 // 58.2 @0x180f41f80: Simulation.get_Health <= 0 returns) in any mode, not only Sandbox
@@ -27592,6 +28495,44 @@ impl Game {
                     }
                     dotnet_sort(&mut segs, &|a: &(u8, usize, f32), b: &(u8, usize, f32)| if a.2 < b.2 { -1 } else { (b.2 < a.2) as i32 });
                     close_rank = segs.iter().enumerate().map(|(r, s)| ((s.0, s.1), r)).collect();
+                }
+                // VERIFIED-DECOMP P-FIRSTBRACKETSORT: a placed tower's First / Last brackets are the lists
+                // Attack.SetVisiblePathSegments (58.2 @0x1810d8ca0) builds from Attack.GetPathSegmentsInRange
+                // (paths in order, segments ascending): First is LINQ OrderBy (stable) by
+                // <>c.<SetVisiblePathSegments>b__48_0 (@0x1810ea560: PathSegment +0x38 distanceUntilLeak),
+                // Last that list walked backwards; each segment's bloons in list order. On a map whose
+                // paths share a length, equal distances go path 0 first for First and the last path first
+                // for Last, not by the bloons' path-list ranks (recording los_probe/encrypted_ninja_0 rt
+                // 2883 / 3013: the 2-0-0 takes path 0's Black 795 over path 1's Pink 835 on segment 98,
+                // path 0's Black 827 over path 1's Green 1466 on segment 105). With useOnTheMoveTargetting,
+                // GetPathSegmentsInRangeFast (@0x1810d6270) sorts each frame with List.Sort (IntroSort,
+                // unstable: dotnet_sort) by CompareBracketFirst (@0x1810cede0). Only with more than one
+                // path. RRBTD6_NO_FIRSTBRACKETSORT.
+                let mut bracket_rank: HashMap<(u8, usize), usize> = HashMap::new();
+                if matches!(mode, TargetMode::First | TargetMode::Last) && self.tracks.len() > 1 && !env_flag!("RRBTD6_NO_FIRSTBRACKETSORT") {
+                    let reach = range + if no_moab { 0.0 } else { 40.0 };
+                    let mut segs: Vec<(u8, usize, f32)> = Vec::new();
+                    for (pi, sg) in self.track_segs.iter().enumerate() {
+                        for (k, q) in sg.iter().enumerate() {
+                            let ok = self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false);
+                            if ok && (q[0] - pos[0]).powi(2) + (q[1] - pos[1]).powi(2) <= reach * reach {
+                                segs.push((pi as u8, k, self.seg_until_leak(pi as u8, k)));
+                            }
+                        }
+                    }
+                    let last = mode == TargetMode::Last;
+                    if self.towers[t].on_the_move {
+                        dotnet_sort(&mut segs, &|a: &(u8, usize, f32), b: &(u8, usize, f32)| {
+                            let (x, y) = if last { (b.2, a.2) } else { (a.2, b.2) };
+                            if x < y { -1 } else { (y < x) as i32 }
+                        });
+                    } else {
+                        segs.sort_by(|a, b| a.2.total_cmp(&b.2));
+                        if last {
+                            segs.reverse();
+                        }
+                    }
+                    bracket_rank = segs.iter().enumerate().map(|(r, s)| ((s.0, s.1), r)).collect();
                 }
                 // (Last: the same with the last bloon and Attack.CompareBracketLast, VERIFIED-DISASM
                 // @0xdcb6f0: segments furthest from the exit first; recording dart_420_last, the
@@ -28005,11 +28946,17 @@ impl Game {
                         // order bloons; recording dart_002_camo_r37.)
                         let len = self.leak_dist(b.path as usize) as f64;
                         let until_leak = len - (seg_idx as f64 * 7.0 + 3.5);
-                        prio * 1e12 + if lead[b.path as usize].is_some_and(|(l, _, _)| l == bi) { 1e9 } else { -until_leak * 1e4 - self.path_rank.get(&b.id).map_or(1e6, |r| r.1 as f64) * 1e-3 }
+                        prio * 1e12 + if lead[b.path as usize].is_some_and(|(l, _, _)| l == bi) { 1e9 } else if !bracket_rank.is_empty() {
+                            let rank = bracket_rank.get(&(b.path, seg_idx)).map_or(9e3, |&r| r as f64);
+                            -rank * 1e7 - self.path_rank.get(&b.id).map_or(1e6, |r| r.1 as f64)
+                        } else { -until_leak * 1e4 - self.path_rank.get(&b.id).map_or(1e6, |r| r.1 as f64) * 1e-3 }
                     } else if mode == TargetMode::Last && (seg_in || supplier) {
                         let len = self.leak_dist(b.path as usize) as f64;
                         let until_leak = len - (seg_idx as f64 * 7.0 + 3.5);
-                        prio * 1e12 + if lead[b.path as usize].is_some_and(|(l, _, _)| l == bi) { 1e9 } else { until_leak * 1e4 - self.path_rank.get(&b.id).map_or(1e6, |r| r.1 as f64) * 1e-3 }
+                        prio * 1e12 + if lead[b.path as usize].is_some_and(|(l, _, _)| l == bi) { 1e9 } else if !bracket_rank.is_empty() {
+                            let rank = bracket_rank.get(&(b.path, seg_idx)).map_or(9e3, |&r| r as f64);
+                            -rank * 1e7 - self.path_rank.get(&b.id).map_or(1e6, |r| r.1 as f64)
+                        } else { until_leak * 1e4 - self.path_rank.get(&b.id).map_or(1e6, |r| r.1 as f64) * 1e-3 }
                     } else if mode == TargetMode::Elite {
                         prio * 1e12 + base as f64
                     } else {
@@ -28446,6 +29393,27 @@ impl Game {
                 if mode.aims_at_point() {
                     if attack.point_start_track && self.towers[t].point.is_none() {
                         self.towers[t].point = self.start_track_point(t, &attack, range);
+                        // P-SELPOINTZERO: with no segment found, Process leaves findPathSegment off; the next
+                        // TargetSelectedPoint.ThrowCacheUpdated (VERIFIED-DECOMP 58.2 @0x18111d570) then sets
+                        // hasValidPoint from the targetPoint it never set, (0, 0): always without
+                        // lockToInsideTowerRange, else when IsPointInRangeOfAttack. HYPOTHESIS: the clone's
+                        // stand-in for that throw-cache update (Tower.UpdatedModel) is the attack's weapon rate
+                        // mutator changing, e.g. RoundStartRate ending (recordings pending/overclock oc_*: an Engineer 0-3-0+ at (0, 0) on Blons,
+                        // 124 from the track, sprays Cleansing Foam at its feet from rt 59, as its
+                        // first-second boost ends). RRBTD6_NO_SELPOINTZERO.
+                        if self.towers[t].point.is_none() && !env_flag!("RRBTD6_NO_SELPOINTZERO") {
+                            let p = self.towers[t].pos;
+                            let ok = !attack.point_lock || p[0] * p[0] + p[1] * p[1] <= range * range;
+                            let br = self.towers[t].weapons.get(wi).map_or(1.0, |w| w.buff_rate);
+                            // Any mutator on the tower (village, hero, brew...): the whole buff, unless
+                            // RRBTD6_NO_SELPOINTANYBUFF (then only the weapon rate).
+                            let sig = if env_flag!("RRBTD6_NO_SELPOINTANYBUFF") { String::new() } else { format!("{:?}", buff) };
+                            match &self.towers[t].sel_zero {
+                                None => self.towers[t].sel_zero = Some((br, sig)),
+                                Some((r, g)) if ok && (*r != br || *g != sig) => self.towers[t].point = Some([0.0, 0.0]),
+                                _ => {}
+                            }
+                        }
                         self.towers[t].point_z = self.towers[t].point.map_or(2.0, |q| self.seg_point_height(q));
                     }
                     aim_z = self.towers[t].point_z;
@@ -28454,9 +29422,7 @@ impl Game {
                     // positionOverride is set: per-gun turners (rotateTower off) with no cursor and
                     // no point hold their angle and fire along it (recording long_mixed_r1_mk: the
                     // cursor active on the first frame only; BADS's rt-18 volley leaves along the
-                    // rt-1 turn). The tower-turning branch keeps turning for its forward point
-                    // (recording map_sanctuary_dartling_500_r40 needs it: who sets positionOverride
-                    // isn't found).
+                    // rt-1 turn). The tower-turning branch holds too (P-PTRHOLDTURN below).
                     let hold = mode == TargetMode::Pointer && !env_flag!("RRBTD6_NO_RECPOINTER") && self.coop_pointer(self.towers[t].id).is_none() && self.towers[t].point.is_none();
                     let tw = &self.towers[t];
                     let fwd = [pos[0] + tw.angle.dcos() * 40.0, pos[1] + tw.angle.dsin() * 40.0];
@@ -28508,7 +29474,24 @@ impl Game {
                         attack_rot = Some(tw.aim_rots[ai].0);
                         turning = true;
                     } else if let Some(rate) = attack.turn_rate.map(|r| r * swivel) {
-                        if !turned && !attack.turn_on_emit {
+                        // VERIFIED-DECOMP P-PTRHOLDTURN: RotateToPointer.Process (58.2 @0x18110b270)
+                        // returns before turning while the InputManager's cursor is inactive (+0x78) or
+                        // ignored (+0x79) and positionOverride (+0x78 of the behaviour) is unset, for the
+                        // tower-turning branch too: recording gaps_abil/dartling_050_a0_moab, the cursor
+                        // inactive from rt 69, the 0-5-0 holds 76.378136 (the clone drifted to 0 after
+                        // its forward point and shot the MOAB at rt 124). With no cursor ever, the
+                        // tower keeps its placement rotation 0 (dartling_011, map_sanctuary_dartling_500_r40:
+                        // W rot 0 throughout). RRBTD6_NO_PTRHOLDTURN.
+                        // (Held, the tower keeps its rotation: 0 from placement, angle -pi/2.)
+                        let hold_turn = hold && !env_flag!("RRBTD6_NO_PTRHOLDTURN");
+                        if hold_turn && !turned && !attack.turn_on_emit {
+                            let tw = &mut self.towers[t];
+                            let r = tw.game_rot.unwrap_or(0.0);
+                            tw.game_rot = Some(r);
+                            tw.angle = (r - 90.0) * DEG2RAD;
+                            turned = true;
+                        }
+                        if !turned && !attack.turn_on_emit && !hold_turn {
                             // RotateToPointer.Process (VERIFIED-DISASM @0xdd6270): the point raised by
                             // weaponEjectZ in camera space (Vector2.AdjustHeightInCameraSpace), its
                             // rotation from the tower, then SmoothDampAngle with smoothTime = the angle
@@ -29818,6 +30801,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // @0xc69510): the weapon's own count + 1 each throw, back to 1 past interval;
                             // the throw where it equals interval is the alternate (recording ninja_003:
                             // Flash Bomb every 2nd shuriken of that weapon, not of the tower).
+                            // (Which alternate this throw is, for its own EmissionOverTime: P-ALTOVERTIME.)
+                            let mut alt_pick: usize = 0;
                             let (proj, emission) = if weapon.alternates.len() > 1 {
                                 // AlternateProjectile.GetProjectile (VERIFIED-DECOMP @0x180c69510), in
                                 // behaviour order, each passing the projectile on: at its count's
@@ -29844,7 +30829,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     eprintln!("DBGALT rt {} tower {} w {} counts {:?} pick {:?}", self.round_clock, t, w, st.alt_counts, pick);
                                 }
                                 match pick {
-                                    Some(i) => (&weapon.alternates[i].projectile, &weapon.alternates[i].emission),
+                                    Some(i) => {
+                                        alt_pick = i + 1;
+                                        (&weapon.alternates[i].projectile, &weapon.alternates[i].emission)
+                                    }
                                     None => (&weapon.projectile, &weapon.emission),
                                 }
                             } else {
@@ -29861,7 +30849,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     emits - st.alt_from.unwrap().1
                                 };
                                 match weapon.alternate.as_ref().filter(|a| a.interval > 0 && n % a.interval == 0) {
-                                    Some(a) => (&a.projectile, &a.emission),
+                                    Some(a) => {
+                                        alt_pick = 1;
+                                        (&a.projectile, &a.emission)
+                                    }
                                     None => (&weapon.projectile, &weapon.emission),
                                 }
                             };
@@ -30122,7 +31113,11 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // Weapon.GetEjectPosition (VERIFIED-DECOMP @0x180c4f390): onto the tower's
                             // position unless an EmitPosition behaviour (FireFromAirUnit) gives the air
                             // unit's (recording ace_040 rt 120: Ground Zero's bomb at the tower).
-                            let pos = if tier.air.as_ref().is_some_and(|x| !x.patterns.is_empty() || x.heli.is_some()) && !weapon.from_air { self.towers[t].pos } else { pos };
+                            // (Rosalia too, P-ROSAEJECT: her Scatter Missile ability's weapon has no
+                            // FireFromAirUnit, so its OriginProjectile starts at the tower's spot; recording
+                            // pending/bad/rosalia_l20_bad rt 892, at (-112.8, -30.9) with Rosalia at (-34.2,
+                            // -18.9). RRBTD6_NO_ROSAEJECT.)
+                            let pos = if tier.air.as_ref().is_some_and(|x| !x.patterns.is_empty() || x.heli.is_some() || (x.rosalia.is_some() && !env_flag!("RRBTD6_NO_ROSAEJECT"))) && !weapon.from_air { self.towers[t].pos } else { pos };
                             // (A UseParentEject weapon's eject turns with the parent Weapon's transform.)
                             // (rotateTower off: the first Attack's own stored rotation.)
                             let parent_rot = if weapon.parent_eject { Some(self.towers[t].ent_rots.first().copied().flatten().or(self.towers[t].game_rot).unwrap_or(0.0)) } else { None };
@@ -30230,7 +31225,18 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     // when its _name equals the linked model's (BaseProjectile here). Recordings 58.2
                                     // ice_050/052/250, _complex/ability_ice_050, late_ice_050_r98: the pulse freezes
                                     // bloons 50-73 away; the Dec 2 (older build) ones had it in the blast's range.)
-                                    self.emit(&Origin::Tower, from, dir, &single, sec, None, tiers, owner);
+                                    // P-SECLINK: ...unless a link model names the secondary itself: the
+                                    // Bloonscrapper x-x-3's SuctionProjectile has its own (recordings
+                                    // scrapper_003_t62 / _t33: suction hits up to 60 past the bloon's edge,
+                                    // its model's 30 is re-radiused to the tower's range). RRBTD6_NO_SECLINK.
+                                    match sec.range_radius.filter(|_| !env_flag!("RRBTD6_NO_SECLINK")) {
+                                        Some(o) => {
+                                            let mut q = (**sec).clone();
+                                            q.radius = self.range(t) + o;
+                                            self.emit(&Origin::Tower, from, dir, &single, &q, None, tiers, owner);
+                                        }
+                                        None => self.emit(&Origin::Tower, from, dir, &single, sec, None, tiers, owner),
+                                    }
                                 }
                                 self.emit_z = 0.0;
                                 self.emit_target = None;
@@ -30343,7 +31349,14 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     // (recording dand_l10_r40: the Macaque's alternate thrown at 133,
                                     // BaseProjectile 513 made at 134, 521 at 137, both flying -36.83 at
                                     // MOAB 488; thrown at 223, 547 made with it, 555 at 226).
+                                    // VERIFIED-DECOMP P-ALTOVERTIME: each AlternateProjectile makes its own Emission
+                                    // from its model's emission on first use and keeps it (GetEmission @0x180c69170,
+                                    // +0x78), so its own EmissionOverTime and delayCompleted; recording pending/bad/dand_l20_bad: the
+                                    // 2-shot alternate's first volley thrown at 274 made at 275 / 278, its next at
+                                    // 334 at once; the 3-shot one's first, thrown at 304, at 305 / 308 / 311.
+                                    // RRBTD6_NO_ALTOVERTIME.
                                     let now = self.sim_elapsed as i64;
+                                    let wi = if alt_pick > 0 && !env_flag!("RRBTD6_NO_ALTOVERTIME") { wi | (alt_pick << 32) } else { wi };
                                     let key = (self.towers[t].id, wi);
                                     let (started, done) = self.over_time.get(&key).map_or((now, false), |o| (o.started, o.done));
                                     self.over_time.insert(key, OverTime {
@@ -31589,6 +32602,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             inited.push(self.towers[pt].id);
             self.spirit_grow(pt);
             self.drone_turn_move(pt);
+            self.redeploy_end_turn(pt);
         }
         // (Simulation.DestroyTower for Monkeyopolis's farms: gone, no refund; their sub-towers
         // with them.)
@@ -31998,6 +33012,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             }
             return false;
         }
+        if self.move_to_boss_hold(i) {
+            return false;
+        }
         let b = &mut self.bloons[i];
         if let Some(k) = b.effects.iter().position(|e| matches!(e.kind, EffectKind::Trance(_))) {
             if self.trance_step(i, k) {
@@ -32069,7 +33086,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // (A SlowMutator sets the model's speed too: recording combo7_ninja_paragon rt 1203, a
             // Ceramic under the Ascended Shadow's Sabotage carried back at half its speed.)
             let slow = b.speed_mult(&self.defs[b.kind]);
-            let sf = speed_frames(b.frozen_speed(&self.defs[b.kind], self.defs[b.kind].speed) * slow);
+            let sf = speed_frames(b.frozen_speed(&self.defs[b.kind], b.def_speed(&self.defs[b.kind])) * slow);
             let to = self.tracks[b.path as usize].bloon_pos(b.dist);
             // In 3D (VERIFIED-DECOMP @0x180ffeeb0): to the path point whose z
             // Path.DistanceToPointInfoBloon (@0x180f6e030) makes 180 for isBoss, 120 for isMoab,
@@ -32135,7 +33152,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // a SlowMutator (Mutate @0x18121e5a0): BloonModel.set_Speed(multiplier x speed), so
             // speedFrames = (multiplier x speed) x 1/60 (recording sky_003 rt 2603: a chilled
             // Pink's step rounds that way as its distance passes 256).
-            let step = speed_frames(b.model_speed(&self.defs[b.kind], b.frozen_speed(&self.defs[b.kind], self.defs[b.kind].speed)) * mult) * b.track_mult * self.map_speed;
+            let step = speed_frames(b.model_speed(&self.defs[b.kind], b.frozen_speed(&self.defs[b.kind], b.def_speed(&self.defs[b.kind]))) * mult) * b.track_mult * self.map_speed;
             moved = Some(step);
             b.seg_dist = b.dist;
             // HYPOTHESIS P-KNOCKROUTE: a bloon moving backwards (Knockback) past its path's start goes on to the path
@@ -32184,6 +33201,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // At its track's end, a bloon with an exit splitter goes on to the splitter's next
         // path (Splitter.Rout: round-robin, counter per splitter), keeping the overflow.
         let mut routed = false;
+        let from = (b.path, b.prev_dist);
         loop {
             let k = b.path as usize;
             let len = self.tracks[k].length();
@@ -32206,6 +33224,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // its frame-start distance is the new one, not the old path's; recording
         // hero_maps2/map_balance_benjamin_l10_r40 rt 3140, a Black routed onto PathLHEnd (123 long) at
         // 0.6 is among the Trojan's targets.)
+        if routed {
+            b.routed_from = (self.sim_elapsed + 1, from.0, from.1);
+        }
         if routed && !env_flag!("RRBTD6_NO_ROUTESEG") {
             b.prev_dist = b.dist;
             b.seg_dist = b.dist;
@@ -32340,6 +33361,14 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             };
             self.took_leak_damage |= !mod_cancel;
             self.lives -= lost;
+            // (Health is set through set_Health, which holds it to maxHealth as AddHealth's does:
+            // recording map_glacialtrail_freeze_std_r1 rt 21480, `# lives` 1e9 down to the
+            // recorder's maxHealth 1e6 at the first leak. P-LEAKHEALTHCAP, RRBTD6_NO_LEAKHEALTHCAP.)
+            if let Some(m) = self.lives_max.filter(|_| !env_flag!("RRBTD6_NO_LEAKHEALTHCAP")) {
+                if self.lives > m {
+                    self.lives = m;
+                }
+            }
             self.logic.lives_lost += lost;
             self.leaked = true;
             let kind = leak_kind;
@@ -33105,6 +34134,57 @@ impl Game {
     /// MoveWithWind.Attatched (VERIFIED-DECOMP @0x180ffec70) on the bloon a Wind hit: a
     /// distanceMax over 99999 is the bloon's distanceTraveled (recordings super_400 / super_500:
     /// a MOAB at 260.47 blown 54.31 back, not to the entrance).
+    /// BuffBlowbackZone (DanD level 15+, BuffBlowbackZoneModel multiplier 1.4, range 9999999):
+    /// TowerEnter (VERIFIED-DECOMP 58.2 @0x18102e500) adds its mutator to every tower in the zone
+    /// (AddMutatorIncludeSubTowers), and those towers' WindModel distances come out x multiplier.
+    /// HYPOTHESIS P-BLOWBACKZONE: the mutator's Mutate is unread, so the distanceMin / distanceMax
+    /// scaling (the same float as scaling the drawn distance, recording gaps_abil/dand_l20_a0_moab
+    /// rt 192: MOAB 501 from 241.20334 to 227.5675, (0.94798 x 100 + 100) x 0.05 x 1.4) and the zone's
+    /// range check from the owner's position are inferred; one zone counts (mutationId wind_buff).
+    /// RRBTD6_NO_BLOWBACKZONE.
+    fn blowback_wind(&self, mut w: crate::data::Wind, owner: u64) -> crate::data::Wind {
+        if env_flag!("RRBTD6_NO_BLOWBACKZONE") {
+            return w;
+        }
+        let Some(o) = self.towers.iter().position(|x| x.id == owner) else { return w };
+        let at = self.towers[o].pos;
+        let mult = (0..self.towers.len()).find_map(|z| {
+            let [m, r] = self.tier(z)?.blowback?;
+            let p = self.towers[z].pos;
+            ((p[0] - at[0]).hypot(p[1] - at[1]) <= r).then_some(m)
+        });
+        if let Some(m) = mult {
+            w.min *= m;
+            w.max *= m;
+        }
+        w
+    }
+
+    /// CarryBloon.Process (VERIFIED-DECOMP 58.2 @0x180fbeb30): the live target's distanceTraveled
+    /// goes -carrySpeed / 60, kept from trailing the entrance by more than 1.25 x its radius.
+    /// HYPOTHESIS P-CARRYBLOON (its place): after the frame's collisions (recording
+    /// gaps_abil/dand_l20_a0_early rt 183: MOAB 508 237.04 - 12 pushed - 3.33 carried = 221.70 the
+    /// frame the smack takes it; then back 2.8125 a frame, 200 / 60 less its 0.5208).
+    /// RRBTD6_NO_CARRYBLOON.
+    fn carry_step(&mut self) {
+        if env_flag!("RRBTD6_NO_CARRYBLOON") {
+            return;
+        }
+        let carried: Vec<(u64, f32)> = self.projectiles.iter().filter(|p| p.frames_left > 0.0).filter_map(|p| Some((p.carry_target?, p.spec.carry.as_ref()?.speed))).collect();
+        for (id, sp) in carried {
+            let Some(i) = bloon_idx(&self.bloons, &self.bidx, id) else { continue };
+            let r = self.defs[self.bloons[i].kind].radius;
+            self.push_back(i, sp / 60.0);
+            if let Some(sd) = self.track_ends.get(self.bloons[i].path as usize).and_then(|e| e.0) {
+                let lim = sd - r * 1.25;
+                let b = &mut self.bloons[i];
+                if b.dist <= lim && lim != b.dist {
+                    b.dist = lim;
+                }
+            }
+        }
+    }
+
     fn wind_push_hit(&mut self, i: usize, w: &crate::data::Wind) {
         let wmax = if w.max > 99999.0 { self.bloons[i].dist } else { w.max };
         let mut back = (self.synced_double() as f32) * (wmax - w.min) + w.min;
@@ -33243,7 +34323,7 @@ impl Game {
     /// nearest left), its Target that point, through the emission (recording silas_l10_r40: at
     /// rt 399 + 31 the first, nearest Silas).
     fn burial_step(&mut self) {
-        let now = self.round_clock;
+        let now = if env_flag!("RRBTD6_NO_BURIALELAPSED") { self.round_clock } else { self.sim_elapsed as i64 };
         let mut k = 0;
         while k < self.burials.len() {
             let owner = self.burials[k].0;
@@ -33819,6 +34899,25 @@ impl Game {
     /// ace_paragon_r40: the Paragon's Red Tipped Darts, a 60 degree cone ahead of the plane,
     /// first fire at rt 322 at a Black ahead of it).
     fn target_angle_ok(&self, t: usize, attack: &crate::data::Attack, bp: [f32; 2]) -> bool {
+        // FilterBloonsToWithinAngle.FilterBloon (VERIFIED-DECOMP 58.2 @0x180e16520): the origin is
+        // Vector2.zero, or with useTowerOrigin the tower's position (set once); Vector2.forward
+        // Rotate-d by originDegrees, and |AngleBetween(it, bloon - origin)| <= angleDegrees x 0.5
+        // (recording bad/bucc_paragon_bad rt 942: only TurretLeft1 / Left2 take the BAD).
+        // P-WITHINANGLE, RRBTD6_NO_WITHINANGLE.
+        if let (Some([deg, ang, tower]), false) = (attack.within_angle, env_flag!("RRBTD6_NO_WITHINANGLE")) {
+            let o = if tower != 0.0 { self.towers[t].pos } else { [0.0; 2] };
+            // (Vector2.forward here is (1, 0) in the recorder's frame, turned counter-clockwise:
+            // recording bad/bucc_paragon_bad rt 942, TurretRight1 (135) never takes the BAD at
+            // 91.4 degrees off, TurretLeft1 (225) at 1.4 and Left2 (270) at 43.6 do.)
+            let (sn, cs) = crt_sin_cos(DEG2RAD * deg);
+            let d = [cs, -sn];
+            let v = [bp[0] - o[0], bp[1] - o[1]];
+            let l = (v[0] * v[0] + v[1] * v[1]).sqrt();
+            let v = if l > 1e-5 { [v[0] / l, v[1] / l] } else { [0.0; 2] };
+            if angle_between([d[0], -d[1]], [v[0], -v[1]]).abs() > ang * 0.5 {
+                return false;
+            }
+        }
         let Some([fov, off, ignore]) = attack.target_angle else { return true };
         let air = self.towers[t].air.as_ref();
         let rot = air.map_or(self.towers[t].game_rot.unwrap_or(0.0), |a| a.air_rot());
@@ -34564,12 +35663,26 @@ impl Game {
             _ => TargetMode::First,
         };
         let radius = if h.stay_in_range { range } else { 99999.0 };
-        let mut dest = self.typed_target_from(tp, radius, mode, &ok).and_then(|id| bloon_idx(&self.bloons, &self.bidx, id)).map_or(tp, |i| self.bloons[i].pos);
+        // P-HOVERTAGS: Process (VERIFIED-DECOMP 58.2 @0x18105ced0) builds the destination's
+        // BloonFilter from the hover's attack, so its AttackFilter tags count too (0-0-3's
+        // AttackAirUnit FilterOutTag "Moabs": recording scrapper_003_hover_view, the game's hover
+        // keeps circling the tower while a MOAB passes in range; the clone chased it from rt 81).
+        // RRBTD6_NO_HOVERTAGS: camo and offscreen only.
+        let (req, exc) = self.tier(t).and_then(|tr| tr.attacks.first()).map_or((Vec::new(), Vec::new()), |a| (a.require_tags.clone(), a.exclude_tags.clone()));
+        let no_tags = env_flag!("RRBTD6_NO_HOVERTAGS");
+        let ok_dest = move |g: &Self, b: &Bloon| {
+            let d = &g.defs[b.kind];
+            ok(g, b) && (no_tags || (tags_required(&req, &d.tags) && !exc.iter().any(|x| d.tags.contains(x))))
+        };
+        let mut dest = self.typed_target_from(tp, radius, mode, &ok_dest).and_then(|id| bloon_idx(&self.bloons, &self.bidx, id)).map_or(tp, |i| self.bloons[i].pos);
         if dest == s.pos {
             dest = [dest[0], dest[1] + 1.0];
         }
         if dest != s.pos {
             self.hover_apply(&h, &mut s, dest, tp, range);
+        }
+        if env_flag!("DBGHOVERPOS") {
+            eprintln!("DBGHOVERPOS elapsed {} rt {} pos {:?} heading {} tilt {} speed {} dest {:?} tp {:?} range {} off {}", self.sim_elapsed, self.round_clock, s.pos, s.heading, s.tilt, s.speed, dest, tp, range, offscreen);
         }
         self.towers[t].hover = Some(s);
     }
@@ -34602,6 +35715,11 @@ impl Game {
         let t = (s.speed / h.max_speed).clamp(0.0, 1.0);
         let turn = (h.min_turn - h.max_turn) * t + h.max_turn;
         s.heading = move_towards_angle(head, target, turn * dt);
+        // (Visual only, docs/dev/research/towers/bloonscrapper.md: targetTilt = turn / (maxTurn -
+        // minTurn) x maxTiltAngle, negated when the signed DeltaAngle is below 0; currentTilt =
+        // Lerp(currentTilt, targetTilt, dt').)
+        let tt = turn / (h.max_turn - h.min_turn) * h.max_tilt * if delta < 0.0 { -1.0 } else { 1.0 };
+        s.tilt += (tt - s.tilt) * dt.clamp(0.0, 1.0);
         let acc = if h.decelerate_angle * 0.5 < delta.abs() { -h.deceleration } else { h.acceleration };
         let sp = acc * dt + s.speed;
         s.speed = if h.min_speed <= sp { if h.max_speed < sp { h.max_speed } else { sp } } else { h.min_speed };
@@ -34866,7 +35984,7 @@ impl Game {
         let d = &self.defs[b.kind];
         let pct = b.hp as f32 / d.max_health as f32;
         let f5 = 1.0 - ((100.0 - pct * 100.0) * 0.25) as i32 as f32 / 100.0;
-        let sf = speed_frames(b.model_speed(d, b.frozen_speed(d, d.speed)) * b.speed_mult(d)) * b.track_mult * self.map_speed;
+        let sf = speed_frames(b.model_speed(d, b.frozen_speed(d, b.def_speed(d))) * b.speed_mult(d)) * b.track_mult * self.map_speed;
         let dist = -(sf * frames as f32 * f5 * m.moab_dist_mult);
         let w = crate::data::Wind { first: false, min: dist, max: dist, chance: 0.0, moabs: true, tag_scale: 0.0, tags: Vec::new(), speed_mult: 1.0, tag_filter: Vec::new(), tag_inclusive: false, constant_speed: m.suction_speed };
         self.scrap_eject(i, &w);
@@ -35682,13 +36800,13 @@ impl Game {
                 let mut e = eff;
                 e.seq = next_seq;
                 next_seq += 1;
-                let at = mutator_slot(&b.effects);
+                let at = mutator_slot(&b.effects, &e);
                 b.effects.insert(at, e);
                 continue;
             }
             if unique {
                 if let Some(first) = b.effects.iter().position(|x| x.id == eff.id) {
-                    let at = mutator_slot(&b.effects);
+                    let at = mutator_slot(&b.effects, &eff);
                     if at > first {
                         let mut e = eff;
                         e.seq = next_seq;
@@ -35778,7 +36896,7 @@ impl Game {
                     let mut eff = eff;
                     eff.seq = next_seq;
                     next_seq += 1;
-                    let at = mutator_slot(&b.effects);
+                    let at = mutator_slot(&b.effects, &eff);
                     b.effects.insert(at, eff);
                 }
             }
@@ -36515,7 +37633,15 @@ impl Game {
             let mut newly = std::mem::take(&mut st.pend);
             // (Deploying or attached, from where the last frame left it against the bloons now:
             // rosalia_l11_r60 rt 401.)
-            if !st.flying {
+            // HYPOTHESIS P-KCPENDREST: resting / deploying, the touch is also the next frame's
+            // CollisionChecker against where this frame's Bloon.Move left the bloons (the clone's
+            // bloons have moved before this step), so it goes through `pend` too (recording
+            // gaps_abil/rosalia_l20_a0_early rt 477: Black 672 reaches the resting charge 580 at
+            // 9.94, pierce 9999998 from 478). RRBTD6_NO_KCPENDREST.
+            let pend_rest = !env_flag!("RRBTD6_NO_KCPENDREST");
+            // (A charge made between frames has no `pend` yet: its first frame keeps the check,
+            // rosalia_l11_r60 rt 401.)
+            if !st.flying && !(pend_rest && st.attached.is_none() && st.pended) {
                 let pp = self.projectiles[p].pos;
                 for b in &self.bloons {
                     let d = &self.defs[b.kind];
@@ -36637,7 +37763,7 @@ impl Game {
             }
         }
         // (Flying, where its own Process left it this frame: rosalia_l10_r40 rt 479.)
-        if kc_pierce && st.flying && st.attached.is_none() {
+        if kc_pierce && (st.flying || !env_flag!("RRBTD6_NO_KCPENDREST")) && st.attached.is_none() {
             let pp = self.projectiles[p].pos;
             let mut newly = Vec::new();
             for b in &self.bloons {
@@ -36649,6 +37775,7 @@ impl Game {
                 }
             }
             st.pend = newly;
+            st.pended = true;
         }
         if let Some(b) = self.projectiles[p].kc.as_mut() {
             **b = st;
@@ -36821,6 +37948,7 @@ impl Game {
         let reach = range + if no_moab { 0.0 } else { 40.0 };
         let takes = |b: &Bloon| b.hp > 0 && !b.hit_by(&pr.hit) && pr.spec.cant_hit & b.properties(&self.defs[b.kind]) == 0;
         let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
+        let pre_move = !env_flag!("RRBTD6_NO_INTVPREMOVE");
         for (pi, sg) in self.track_segs.iter().enumerate() {
             for (k, q) in sg.iter().enumerate() {
                 if !self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false) {
@@ -36839,10 +37967,16 @@ impl Game {
                     .filter(|b| {
                         near || {
                             let d = &self.defs[b.kind];
+                            // (HYPOTHESIS P-INTVPREMOVE: the process list runs in creation order,
+                            // so a bloon newer than the projectile hasn't moved yet when its
+                            // CreateProjectileOnInterval looks; recording gaps_abil/dand_l20_a0_early,
+                            // the Macaque's LightningSpawner from rt 1 takes MOAB 508 (made at 30) at
+                            // 48, not 47. RRBTD6_NO_INTVPREMOVE.)
+                            let bp = if pre_move && b.born > pr.born && b.prev[0].is_finite() { b.prev } else { b.pos };
                             d.is_moab
                                 && (0..d.circles.len()).any(|ci| {
                                     let o = self.circle_off(b, ci);
-                                    let c = [b.pos[0] + o[0] - pos[0], b.pos[1] + o[1] - pos[1]];
+                                    let c = [bp[0] + o[0] - pos[0], bp[1] + o[1] - pos[1]];
                                     c[0] * c[0] + c[1] * c[1] < (range + d.circles[ci][2]) * (range + d.circles[ci][2])
                                 })
                         }
@@ -37728,6 +38862,7 @@ impl Game {
                 target_moved: false,
                 effect_back: None,
                 bolt_from: None,
+                carry_target: None,
                 moving: 0.0,
                 farmer_pickup: false,
                 cursor_point: None,
@@ -37771,6 +38906,18 @@ impl Game {
                 exhaust_done: 0,
                 aim: None,
             });
+            // TravelAlongPath.SetTarget (VERIFIED-DECOMP 58.2 @0x18101bb00): a shot emitted at a Target
+            // takes its bloon's path and distanceTraveled (the Masqued Macaque's MoabSmack: emitted at
+            // MOAB 508 at 236.52, at 233.18 the next frame; recording gaps_abil/dand_l20_a0_early rt
+            // 183). P-TRAVELTARGET, RRBTD6_NO_TRAVELTARGET.
+            if let Some(tt) = spec.track_travel.as_ref().filter(|_| spec.carry.is_some() && !env_flag!("RRBTD6_NO_TRAVELTARGET")) {
+                if let Some((bp, bd)) = self.emit_target.and_then(|id| bloon_idx(&self.bloons, &self.bidx, id)).map(|j| (self.bloons[j].path, self.bloons[j].dist)) {
+                    let lf = tt.lifespan_frames();
+                    let pr = self.projectiles.last_mut().unwrap();
+                    pr.on_track = Some((bp, bd));
+                    pr.frames_left = lf;
+                }
+            }
         }
     }
 
@@ -38060,6 +39207,18 @@ impl Game {
         self.steps += 1;
         self.late_made.clear();
         self.logic_sim_time(self.steps as u32, self.round_clock as u32);
+        // HYPOTHESIS P-MAPSALESTEP: a queued map sale (UnityToSimulation.SellRemoveable /
+        // SellRegenRemovable) is done in the step after the click, after the map's SimTime
+        // triggers and before the towers: recording mapmech_polyphemus_suspend_lid_late_r45, the
+        // lid's sale unsuspends the water towers and they throw in the frame the cash moves (rt
+        // 8998); map_castlerevenge_engine_tw, the engine's sale works in the step its 4500-frame
+        // SimTime trigger activates it (rt 4501). RRBTD6_NO_MAPBUYPRE: sold between the steps.
+        // (A player's input: what it emits takes the input clock, P-INPUTCLOCK in logic_emit.)
+        for i in std::mem::take(&mut self.queued_map_sales) {
+            self.in_step = false;
+            self.sell_removeable(i);
+            self.in_step = true;
+        }
         // RRBTD6_BFLOG: Factory<Bloon>'s list as the frame starts ("BFC rt id,..." with x for a dead
         // entry), against a recording's BF lines.
         if env_flag!("RRBTD6_BFLOG") {
@@ -38069,6 +39228,7 @@ impl Game {
         }
         self.destroyed_now.clear();
         self.destroyed_late.clear();
+        self.destroyed_late_snap.clear();
         // Simulation.Simulate: roundTime counts only while rounds are active (always in sandbox).
         if self.rounds_active() {
             self.round_clock += 1;
@@ -38106,6 +39266,22 @@ impl Game {
                     // ~50 from the hover, not slowed by the 40 zone.)
                     let c = self.towers[t].hover.as_ref().filter(|_| !env_flag!("RRBTD6_NO_HOVERZONE")).map_or(self.towers[t].pos, |h| h.pos);
                     zones.push((c, r, z.clone()));
+                }
+            }
+            // P-ABILITYSLOWZONE: an ability's zone (ActivateSlowZoneOnAbility; GetRange @0x181143630
+            // as SlowBloonsZone's). Its BloonEnter adds the mutator in the zone's own Process, after
+            // that frame's moves: the first slowed move is two frames after the activation
+            // (recording bad/ice_paragon_bad: Eclipse at rt 5460, IceParagon:Eclipse on the BAD at
+            // 5461, its step 0.9 at 5462). Process (@0x1811439b0) counts a frame and destroys the
+            // zone (BloonExit drops the mutator) once the count reaches lifetime x 60: the last
+            // slowed move is lifetime x 60 frames after the activation (same recording, 25 s: 6960
+            // slowed, 6961 not).
+            let now = self.steps as u64;
+            self.towers[t].ability_slow_zones.retain(|(z, s0)| now <= s0 + (z.lifetime * 60.0).round() as u64);
+            for (z, s0) in &self.towers[t].ability_slow_zones {
+                if now >= s0 + 2 {
+                    let r = if z.bind { self.range(t) + z.offset } else { z.radius };
+                    zones.push((self.towers[t].pos, r, z.clone()));
                 }
             }
         }
@@ -38237,7 +39413,21 @@ impl Game {
         self.retire_born.clear();
         self.rod_snap.clear();
         self.rod_snap.extend(self.projectiles.iter().filter(|q| q.spec.rod.is_some() && q.frames_left > 0.0).map(|q| (q.uid, q.owner, q.pos, q.z)));
+        self.arrive_now.clear();
+        self.in_collide = true;
         collide_pass!(None::<&[u64]>, self, p, kids, exhausted, subs, contacts, cand, sim_now);
+        self.in_collide = false;
+        // (P-ARRIVENOW, see `bloon_destroyed`: they expire in their Process, after the pass.)
+        for uid in std::mem::take(&mut self.arrive_now) {
+            let Some(k) = self.projectiles.iter().position(|q| q.uid == uid && q.frames_left <= 0.0) else { continue };
+            let pr = self.projectiles.remove(k, End::Expired);
+            let (mut ex, sub) = self.retire_projectile(&pr);
+            for _ in 0..ex.len() {
+                self.retire_born.push(pr.born);
+            }
+            exhausted.append(&mut ex);
+            subs.extend(sub);
+        }
         let retire_born = std::mem::take(&mut self.retire_born);
         // HYPOTHESIS P-EFFECTPOOL: GetPositionOfTarget reads the Target's pooled Bloon object, which a
         // bloon made in this frame's collisions may already hold again (recording mk_t5/monkeysub_050_mk
@@ -38276,9 +39466,10 @@ impl Game {
             }
         }
         self.proj_cursor = usize::MAX;
-        self.boss_sweep();
+        // (After the grid is back: the sweep's P-BOSSDESTROYEXPIRE children may make instant hits.)
         self.grid_off();
         self.grid_cand = cand;
+        self.boss_sweep();
         // The Spirit of the Forest zones (Zoned.Run: BloonEnter / BloonExit) run in their tower's turn,
         // after the collision pass and before the bloons move: a copy a pop made in the pass enters
         // the zones it is in this frame, and a bloon popped in the pass never enters (recording
@@ -38697,6 +39888,7 @@ impl Game {
                 p += 1;
             }
         }
+        self.carry_step();
         // Instant.Process (VERIFIED-DISASM @0x180cc1b30) with destroyIfInvalid: a shot whose Target is
         // gone goes now, after this frame's collisions (recording desperado_050 rt 120: the mark shot
         // on a bloon the execution popped that frame is gone at the frame's end).
@@ -38872,7 +40064,11 @@ impl Game {
             let bonus = if env_flag!("RRBTD6_NO_DOTBONUS") { 0.0 } else { self.bloons[i].bonus_damage() };
             // (Moab Barrage's explosions are an ability's, not a damage-over-time mutator.)
             let cause = if &*dots[k].5 == "MoabBarrage" { crate::mod_events::ABILITY } else { crate::mod_events::DOT };
+            // (INFERRED: DamageOverTime.DealDamage passes its own immuneBloonProperties as the
+            // original too; P-BLASTHEAT.)
+            self.hit_orig_imm = immune;
             let n = self.damage_from(|g| g.mod_effect_hit(i, &dots[k].5, owner, cause), i, (damage + bonus).round() as i32, &mut kids);
+            self.hit_orig_imm = 0;
             self.hit_cash = (1.0, 0.0);
             self.hit_tower = None;
             (self.pop_after_move, self.distribute) = (false, (true, false));
@@ -39028,6 +40224,10 @@ impl Game {
                 self.area_spawn_step(u);
             }
         }
+        // MoveToBoss.Process (a Phayze's throw), its own place in the process list (made at the
+        // throw): after the bloons' DamageOverTime ticks and the seekers' TrackTarget; see
+        // move_to_boss_pass.
+        self.move_to_boss_pass();
         // RetargetOnContact.Process (VERIFIED-DISASM @0xcf6c20): delayFrames after the last
         // collision, which resets startFrame each hit, this frame's included since Simulate
         // collides everything before Process (recording boomerang_300: hits at 2309..2318 turn
@@ -39340,7 +40540,14 @@ impl Game {
                 }
             }
         }
+        // Simulation.RoundEnd (VERIFIED-DECOMP 58.2 @0x180bf7d60) runs Tower.OnRoundComplete over
+        // every tower (the factory's) before the round-end delegates and the map's events, so a
+        // tower suspended by this round end's SuspendTowersOnAreaAction still completes the round
+        // (recordings mapmech_polyphemus_suspend_*: the Buccaneer's Merchantman cash at rt 3855,
+        // as the eye opens). RRBTD6_NO_SUSPENDORDER: the state after the events.
+        let complete_suspended: Vec<u64> = self.towers.iter().filter(|tw| tw.suspended).map(|tw| tw.id).collect();
         self.logic_round_end();
+        let complete_suspended: Vec<u64> = if env_flag!("RRBTD6_NO_SUSPENDORDER") { self.towers.iter().filter(|tw| tw.suspended).map(|tw| tw.id).collect() } else { complete_suspended };
         // P-ACTIVATEROUNDEND: ActivateAttack.OnRoundEnd (VERIFIED-DISASM 58.2 @0x18112a920) is
         // RemoveProcess (@0x18112ad30): an ability's attacks whose ActivateAttackModel has
         // endOnRoundEnd (+0x3b; Spike Storm, Tsar Bomba) stop with the round (recordings spike_140 /
@@ -39386,7 +40593,12 @@ impl Game {
             // drops its dead entries that frame), not the bloon factory: recording
             // sub_paragon_r40, a Zebra popped as round 41 ends keeps its object out of the pool
             // (a strike's Target on it stays empty), and round 42's first Rainbow takes another.
-            if !self.boss_game.as_ref().is_some_and(|b| b.round_ending) {
+            // Spawner.CheckForRoundEnd (VERIFIED-DECOMP 58.2 @0x1812b1a70): any round that ended
+            // there (IsRoundOver) -> RoundEnd, then FactoryFactory.Flush + FlushProcessList, a boss
+            // out or not (recordings gaps_boss/vortex_bananafarm_005 rt 2046, dreadbloon_bomb_050 rt
+            // 918, bloonarius_spike_005 rt 223: the dead entries leave the list as round 40 ends with
+            // the boss out). P-BOSSROUNDFLUSH, RRBTD6_NO_BOSSROUNDFLUSH (the older stand-in: no flush).
+            if !self.boss_game.as_ref().is_some_and(|b| b.round_ending) || !env_flag!("RRBTD6_NO_BOSSROUNDFLUSH") {
                 self.plist_flush();
             }
             // Simulation.RoundEnd -> DistributeXp(completed round index): heroes get the round's
@@ -39433,6 +40645,10 @@ impl Game {
             // calculateInterestFrom = cash; autoCollect collects only a full bank.
             for t in 0..self.towers.len() {
                 if let Some(bank) = self.tier(t).and_then(|tr| tr.bank.clone()) {
+                    // (Bank.PayInterest returns while the tower is suspended, Tower +0xbc.)
+                    if self.towers[t].suspended {
+                        continue;
+                    }
                     let tw = &mut self.towers[t];
                     let mut c = tw.bank_from * bank.interest + tw.bank;
                     if bank.capacity <= c {
@@ -39446,6 +40662,7 @@ impl Game {
                 }
             }
             self.monkey_city_round_end();
+            self.glacial_round_end(&complete_suspended);
             self.items_round_end();
             self.necro_decay();
             // CreateSoundOnEndOfRound (Rare Quincy action figure).
@@ -39529,6 +40746,11 @@ impl Game {
             }
             // PerRoundCashBonusTowerModel: each tower's per-round cash, shown over it.
             for t in 0..self.towers.len() {
+                // Tower.OnRoundComplete (VERIFIED-DECOMP 58.2 @0x180d11100) runs its behaviours'
+                // OnRoundComplete only while the tower isn't suspended (+0xbc).
+                if complete_suspended.contains(&self.towers[t].id) {
+                    continue;
+                }
                 // PerRoundCashBonusTower.OnRoundComplete (VERIFIED-DECOMP @0x180d5a0a0): (round + 1)
                 // x cashRoundBonusMultiplier (0 in every model) + cashPerRound, f32, paid when > 0.
                 // cashPerRound is the mutated model's: ChimpsModModel zeroes it (VERIFIED-DECOMP
@@ -39934,7 +41156,7 @@ mod tests {
             (b.id, b.kind, b.dist.to_bits(), b.pos[0].to_bits(), b.pos[1].to_bits(), b.prev[0].to_bits(), b.prev[1].to_bits()).hash(&mut h);
             (b.hp, b.layer, b.obj, b.fresh, b.order, b.cseq, b.born).hash(&mut h);
             (b.lowest, b.seg_dist.to_bits(), b.cell_pos[0].to_bits(), b.cell_pos[1].to_bits(), b.cell_kind, b.cell_dist.to_bits(), b.processed).hash(&mut h);
-            (b.unplaced, b.track_mult.to_bits(), b.height.to_bits(), b.grow_t, b.grow_ceiling, b.held_at, b.spawn_round).hash(&mut h);
+            (b.unplaced, b.track_mult.to_bits(), b.height.to_bits(), b.grow_t, b.grow_ceiling, b.held_at, b.spawn_round, b.speed_set.map(f32::to_bits)).hash(&mut h);
             (b.cell_next.map(|p| (p[0].to_bits(), p[1].to_bits())), b.coll_hold.map(|p| (p[0].to_bits(), p[1].to_bits())), b.galv, b.chill, &b.galv_zone, b.galv_zone_skip, b.galv_seq, b.grave_zone, b.ign_added, &b.ign_checked).hash(&mut h);
             b.lineage.as_deref().hash(&mut h);
             for e in &b.effects {
@@ -40685,6 +41907,7 @@ mod tests {
 
     /// One recording: see `compare_recording`.
     fn compare_one(path: &str, verbose: bool) {
+        let pre_buys = !env_flag!("RRBTD6_NO_MAPBUYPRE");
         // Streamed line by line: a long recording (rounds 1-100+, several GB) never sits in memory whole.
         // A gzipped recording (magic 1f 8b; kept under its .rec name on the Mac to save space) is
         // read through the decoder.
@@ -40809,7 +42032,7 @@ mod tests {
         #[allow(clippy::type_complexity)]
         let mut stats: Vec<(Option<f64>, Option<f64>, Vec<(String, u32, i64)>, Vec<(u32, u32, u32)>)> = Vec::new();
         // Each tower id's first W line: (frame index, its position), for UsePresetTarget below.
-        let mut first_w: Vec<(u64, usize, [f32; 2])> = Vec::new();
+        let mut first_w: Vec<(u64, usize, [f32; 2], f32)> = Vec::new();
         // Per frame: Path.bloonsList as (type, distance), when recorded.
         let mut lists: Vec<Option<Vec<(String, u32)>>> = Vec::new();
         // (Per id every B line in turn: a boss game's first emitted bloon can share the boss's
@@ -40872,6 +42095,7 @@ mod tests {
                         current: None,
                         tiers: std::sync::Arc::new(crate::boss_logic::load(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted")))),
                         curves: std::sync::Arc::new(crate::boss_logic::load_curves(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted")))),
+                        minions: std::sync::Arc::new(crate::boss_logic::load_minions(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted")))),
                         ..Default::default()
                     })
                 }
@@ -40986,7 +42210,7 @@ mod tests {
                     *cursors.last_mut().unwrap() = Some([f[1].parse().unwrap(), -f[2].parse::<f32>().unwrap()]);
                 }
                 Some("W") if !frames.is_empty() && f.len() >= 10 && !first_w.iter().any(|x| x.0.to_string() == f[1]) => {
-                    first_w.push((f[1].parse().unwrap(), frames.len() - 1, [f[8].parse().unwrap(), -f[9].parse::<f32>().unwrap()]));
+                    first_w.push((f[1].parse().unwrap(), frames.len() - 1, [f[8].parse().unwrap(), -f[9].parse::<f32>().unwrap()], f[7].parse().unwrap_or(0.0)));
                     frames.last_mut().unwrap().2.push((f[1].parse().unwrap(), f[2].parse().unwrap(), f[3].parse().unwrap()));
                 }
                 Some("W") if !frames.is_empty() => frames.last_mut().unwrap().2.push((f[1].parse().unwrap(), f[2].parse().unwrap(), f[3].parse().unwrap())),
@@ -41080,11 +42304,18 @@ mod tests {
         // map_geared_dart_205_r40: a tower on Geared's turning gear starts 90 degrees round).
         // (Only where the map's logic turns areas: elsewhere a first W line can be a sub-tower's,
         // recording beast_010's beast.)
-        let start_w: Vec<[f32; 2]> = if g.logic_turns_areas() { first_w.iter().filter(|w| w.1 == 0).map(|w| w.2).collect() } else { Vec::new() };
+        let start_w: Vec<([f32; 2], f32)> = if g.logic_turns_areas() { first_w.iter().filter(|w| w.1 == 0).map(|w| (w.2, w.3)).collect() } else { Vec::new() };
         let place_tower = |g: &mut Game, ti: usize| {
             let (id, x, y) = &towers[ti];
+            // (And its rotation, Tower.Rotation, the W line's: the catch-up turned it with the gear;
+            // recording gaps_los/geared_tack, the 2-0-0's ring at rt 714 goes out from -1530.0001
+            // degrees, its tacks' low bits off at 0. RRBTD6_NO_STARTWROT.)
+            let mut start_rot: Option<f32> = None;
             let (xv, yv): (f32, f32) = match start_w.get(ti).filter(|_| start_w.len() == towers.len()) {
-                Some(w) if (w[0] - *x).abs() > 0.5 || (-w[1] - *y).abs() > 0.5 => (w[0], -w[1]),
+                Some((w, r)) if (w[0] - *x).abs() > 0.5 || (-w[1] - *y).abs() > 0.5 => {
+                    start_rot = Some(*r);
+                    (w[0], -w[1])
+                }
                 _ => (*x, *y),
             };
             let (x, y) = (&xv, &yv);
@@ -41109,6 +42340,9 @@ mod tests {
             // Paragon counts only the upgrades bought after (dart_paragon_deg_r40: degree 5).)
             if let Some(t) = g.towers.iter().rposition(|t| t.sub.is_none()) {
                 g.towers[t].invested = 0.0;
+                if let Some(r) = start_rot.filter(|r| *r != 0.0 && !env_flag!("RRBTD6_NO_STARTWROT")) {
+                    g.towers[t].game_rot = Some(r);
+                }
             }
             let t = g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
             let rt_forced = forced.is_empty() && probe_forced.is_none() && !env_flag!("RRBTD6_NO_PROBEFORCED") && !env_flag!("RRBTD6_NO_RTFORCED") && {
@@ -41148,6 +42382,11 @@ mod tests {
             // (A hero keeps the level 1 it is placed at.)
             if g.hero_def(def).is_none() {
                 g.towers[t].tiers = [tiers[0], tiers[1], tiers[2]];
+                // (CreateTowerAt makes it at this tier: TowerPlacedTrigger.OnTowerCreated sees
+                // these tiers; place_at saw the base tier. Recording
+                // mapmech_luminouscove_cave_clicks_first_r40: the third tier-5 Mermonkey at 1320
+                // readies the door, tapped at 2100.)
+                g.logic_tower_placed(t);
             }
             // (Made at this tier in one go: the base tier's shuffles didn't happen.)
             g.synced = rng_before;
@@ -41408,6 +42647,37 @@ mod tests {
                     }
                 }
             }
+            // Map purchases (`# mapbuy`) of removeables and regens, queued before this frame's step
+            // (`Game::queued_map_sales`, P-MAPSALESTEP). RRBTD6_NO_MAPBUYPRE: sold after the step,
+            // as before (the same cash frame, the towers a frame later).
+            for (kind, name, at, model) in map_buys.iter().filter(|_| pre_buys) {
+                if *at != fi || kind == "gizmo" {
+                    continue;
+                }
+                // The game's k-th removeable of that name -> the clone's k-th of that name.
+                let found = if kind == "removeable" {
+                    model.and_then(|i| {
+                        let want = game_removeables.get(i)?;
+                        let k = game_removeables[..i].iter().filter(|n| *n == want).count();
+                        // (Else the same index: map.json names some by their GameObject, Cracked's
+                        // "Rock" is the model "CrackedRemovableRock".)
+                        (0..).map_while(|j| g.removeable(j)).enumerate().filter(|(_, r)| &r.name == want).nth(k).map(|(j, _)| j).or(Some(i).filter(|i| g.removeable(*i).is_some()))
+                    })
+                } else if kind == "regen" {
+                    // By name (Ancient Portal's two switches are the other way round in map.json).
+                    model.and_then(|i| {
+                        let want = game_regens.get(i)?;
+                        (0..).map_while(|j| g.regen(j)).position(|r| &r.name == want).map(|j| (0..).map_while(|k| g.removeable(k)).count() + j)
+                    })
+                } else {
+                    None
+                };
+                let ok = found.map(|i| { g.queued_map_sales.push(i); true });
+                if verbose {
+                    let clone = found.and_then(|i| g.removeable(i)).map(|r| r.name.clone()).unwrap_or_default();
+                    eprintln!("    map buy {kind} {name} (model {model:?}, clone {clone:?}) at frame {fi}: {}", match ok { Some(o) => format!("{o}"), None => "no clone support / no such removeable".into() });
+                }
+            }
             // Frame by frame on the game's own count (roundTime repeats on the frame between
             // rounds, which the next round starts at the end of: Simulation.Simulate,
             // BossBloonManager.AutoStartNextRound).
@@ -41492,7 +42762,7 @@ mod tests {
                 // (By AbilityModel name first: Turbo Charge's is plain "AbilityModel_Ability".)
                 let abs: Vec<(String, String)> = g.tier(t).map(|tr| tr.abilities.iter().map(|a| (a.name.clone(), a.model.clone())).collect()).unwrap_or_default();
                 let names: Vec<String> = abs.iter().map(|a| a.0.clone()).collect();
-                let by_model = abs.iter().find(|a| !a.1.is_empty() && a.1 == *model).map(|a| a.0.clone());
+                let by_model = abs.iter().find(|a| !a.1.is_empty() && a.1.replace(' ', "_") == *model).map(|a| a.0.clone());
                 let Some(name) = by_model.or_else(|| names.iter().find(|n| m.contains(&n.replace(' ', "").to_lowercase())).cloned()) else {
                     if verbose {
                         eprintln!("    tower ability {model} of tower {k}: no clone ability in {names:?}");
@@ -41549,7 +42819,7 @@ mod tests {
                 // (A gizmo is queued after `at` - 1, so it is bought as the step to `at` starts, like
                 // a Geraldo item: recording map_workshop_powercore_tw, the ReverseMotor's bloon speed
                 // shows at rt 1800 and its 1800 frames end at 3599; the PowerCore's cash at 2700.)
-                if *at != fi + (kind == "gizmo") as usize {
+                if *at != fi + (kind == "gizmo") as usize || (kind != "gizmo" && pre_buys) {
                     continue;
                 }
                 // A gizmo (`- cost C`, no model index): the clone's of that name (the recorded index is
@@ -41609,14 +42879,17 @@ mod tests {
                 // (By AbilityModel name first: Turbo Charge's is plain "AbilityModel_Ability".)
                 let abs: Vec<(String, String)> = g.tier(t).map(|tr| tr.abilities.iter().map(|a| (a.name.clone(), a.model.clone())).collect()).unwrap_or_default();
                 let names: Vec<String> = abs.iter().map(|a| a.0.clone()).collect();
-                let by_model = abs.iter().find(|a| !a.1.is_empty() && a.1 == *model).map(|a| a.0.clone());
+                let by_model = abs.iter().find(|a| !a.1.is_empty() && a.1.replace(' ', "_") == *model).map(|a| a.0.clone());
                 let Some(name) = by_model.or_else(|| names.iter().find(|n| m.contains(&n.replace(' ', "").to_lowercase())).cloned()) else {
                     if verbose {
                         eprintln!("    targeted ability {model} of tower {k}: no clone ability in {names:?}");
                     }
                     continue;
                 };
-                let ok = if *target >= 0 {
+                let redeploy = g.tier(t).is_some_and(|tr| tr.abilities.iter().any(|a| a.name == name && Game::is_redeploy(a)));
+                let ok = if *target >= 0 && redeploy {
+                    main(&g, *target as usize).is_some_and(|tt| g.ability_redeploy(t, &name, tt, *p))
+                } else if *target >= 0 {
                     main(&g, *target as usize).is_some_and(|tt| g.ability_tower_on(t, &name, tt))
                 } else {
                     g.ability_at_tower(t, &name, *p)
@@ -41711,8 +42984,8 @@ mod tests {
                     eprintln!("  rt {rt} clone darts {:?}", g.projectiles.iter().map(|p| (p.pos, p.vel, p.pierce, p.frames_left, p.grot, p.z, g.blocker_hit(p.prev, p.spec.vs_blocker_radius, p.z), p.target.is_some(), p.aim, p.seek, p.seek_t)).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone arrive {:?}", g.projectiles.iter().map(|p| (p.uid, p.arrive_at, p.target, p.spec.arrive.as_ref().map(|a| a.time))).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone towerpos {:?}", g.towers.iter().map(|t| (t.pos[0], -t.pos[1])).collect::<Vec<_>>());
-                    // (DBGVIS: tower 0's first attack: its spot, the segments it sees, and which bloons.)
-                    if env_flag!("DBGVIS") { if let Some(at) = g.tier(0).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(0); let r = g.buffs.get(0).map_or(at.range, |b| b.attack_range(&at)); eprintln!("  rt {rt} DBGVIS mode {:?} aims {:?}", g.towers[0].target, g.towers[0].aims); eprintln!("  rt {rt} DBGVIS at {pos:?} z {} areas {:?} range {r} segs {:?} visible {:?}", g.stand_z(pos), g.areas.iter().enumerate().filter(|(_, ar)| Game::in_area(pos, ar)).map(|(i, ar)| (i, ar.kind, ar.height, ar.is_blocker)).collect::<Vec<_>>(), g.visible_segments(pos, r, false, Los::of(&at)), g.bloons.iter().filter(|b| g.visible_spot(b, pos, r, true, false, &at).is_some()).map(|b| b.id).collect::<Vec<_>>()); } } if env_flag!("DBGVIS2") { if let Some(at) = g.tier(0).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(0); for b in &g.bloons { let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize; let q = g.track_segs[b.path as usize].get(k).copied(); eprintln!("  rt {rt} DBGVIS2 {} path {} k {} q {:?} ok {:?} minr {} angle {} clear {:?} centre {:?} z {} eject {:?} tags {:?}/{:?}", b.id, b.path, k, q, g.track_seg_ok[b.path as usize].get(k), at.min_range, g.target_angle_ok(0, &at, b.pos), q.map(|q| g.seg_line_clear(&at, pos, q)), q.map(|q| g.line_clear(pos, g.stand_z(pos), q)), g.stand_z(pos), Los::of(&at).eject, at.require_tags, at.exclude_tags); } } }
+                    // (DBGVIS: tower DBGVIST's (else 0's) first attack: its spot, the segments it sees, and which bloons.)
+                    let vt: usize = std::env::var("DBGVIST").ok().and_then(|v| v.parse().ok()).unwrap_or(0); if env_flag!("DBGVIS") { if let Some(at) = g.tier(vt).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(vt); let r = g.buffs.get(vt).map_or(at.range, |b| b.attack_range(&at)); eprintln!("  rt {rt} DBGVIS mode {:?} aims {:?}", g.towers[vt].target, g.towers[vt].aims); eprintln!("  rt {rt} DBGVIS at {pos:?} z {} areas {:?} range {r} segs {:?} visible {:?}", g.stand_z(pos), g.areas.iter().enumerate().filter(|(_, ar)| Game::in_area(pos, ar)).map(|(i, ar)| (i, ar.kind, ar.height, ar.is_blocker)).collect::<Vec<_>>(), g.visible_segments(pos, r, false, Los::of(&at)), g.bloons.iter().filter(|b| g.visible_spot(b, pos, r, true, false, &at).is_some()).map(|b| b.id).collect::<Vec<_>>()); } } if env_flag!("DBGVIS2") { if let Some(at) = g.tier(vt).and_then(|tr| tr.attacks.first()).cloned() { let pos = g.attack_pos(vt); for b in &g.bloons { let k = (b.wind_seg.unwrap_or(b.prev_dist) / 7.0).dmax(0.0) as usize; let q = g.track_segs[b.path as usize].get(k).copied(); eprintln!("  rt {rt} DBGVIS2 {} path {} k {} q {:?} ok {:?} minr {} angle {} clear {:?} centre {:?} z {} eject {:?} tags {:?}/{:?}", b.id, b.path, k, q, g.track_seg_ok[b.path as usize].get(k), at.min_range, g.target_angle_ok(vt, &at, b.pos), q.map(|q| g.seg_line_clear(&at, pos, q)), q.map(|q| g.line_clear(pos, g.stand_z(pos), q)), g.stand_z(pos), Los::of(&at).eject, at.require_tags, at.exclude_tags); } } }
                     eprintln!("  rt {rt} clone towers {:?}", g.towers.iter().enumerate().map(|(i, t)| (t.game_rot, t.base_rot, g.range(i), t.weapons.iter().map(|w| (w.last, w.anim, w.rate_frames)).collect::<Vec<_>>(), t.orbit.as_ref().map(|o| (o.speed, o.angle, o.seen)))).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone hits {:?} layers {:?}", g.projectiles.iter().map(|p| (p.hit.small.clone(), p.clear_t, p.clear_hits_next)).collect::<Vec<_>>(), g.bloons.iter().map(|b| (b.id, b.layer, b.lineage.clone())).collect::<Vec<_>>());
                     eprintln!("  rt {rt} clone air {:?}", g.towers.iter().filter_map(|t| t.air.as_ref().map(|a| (t.id, a.pos[0], -a.pos[1]))).collect::<Vec<_>>());
@@ -41861,7 +43134,6 @@ mod tests {
         for k in keys {
             let (a, b) = (throws_game.get(&k).cloned().unwrap_or_default(), throws_clone.get(&k).cloned().unwrap_or_default());
             let first = (0..a.len().dmax(b.len())).find(|&i| a.get(i) != b.get(i));
-            if std::env::var("DBGTHROWS").is_ok() { eprintln!("THROWS {:?} game {:?}\nTHROWS {:?} clone {:?}", k, a, k, b); }
             if let Some(i) = first {
                 throws_ok = false;
                 throw_report.push(format!("tower {} weapon {}: {} vs {} throws, #{i} game {:?} clone {:?}", k.0, k.1, a.len(), b.len(), a.get(i), b.get(i)));
@@ -43078,6 +44350,41 @@ mod beast_tests {
 
     /// Tower.get_SaleValue: (int)Math.Ceiling of the f32 sale value (a $215 Dart sells for 151,
     /// 0.7f x 215 = 150.5f), and TowerModel.sellbackModifierAdd (Banana Farm x-x-2+: +0.1).
+    /// Blood Sacrifice (P-BLOODSAC): the tower goes, Adora gains worth x 4 XP and the buff with
+    /// bonusCount (int)(worth / 100) x 0.01 on top of 0.1; she herself is refused.
+    #[test]
+    fn blood_sacrifice_effect() {
+        let mut g = tests_support::game();
+        g.cash = 1e9;
+        let adora = g.tower_defs.iter().position(|(x, _)| x == "Adora").unwrap();
+        let dart = g.tower_defs.iter().position(|(x, _)| x == "DartMonkey").unwrap();
+        let mut placed = Vec::new();
+        'outer: for y in (-200..200).step_by(30) {
+            for x in (-300..300).step_by(30) {
+                if g.place(if placed.is_empty() { adora } else { dart }, [x as f32, y as f32]) {
+                    placed.push(g.towers.len() - 1);
+                    if placed.len() == 2 {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        assert_eq!(placed.len(), 2);
+        let (a, d) = (placed[0], placed[1]);
+        g.towers[a].tiers[0] = 7;
+        g.towers[a].xp = 0.0;
+        g.towers[a].ability_cd.clear();
+        g.towers[d].invested = 550.0;
+        assert!(!g.ability_tower_on(a, "Blood Sacrifice", a));
+        let dart_id = g.towers[d].id;
+        assert!(g.ability_tower_on(a, "Blood Sacrifice", d));
+        assert!(!g.towers.iter().any(|t| t.id == dart_id));
+        let a = g.towers.iter().position(|t| g.tower_defs[t.def].0 == "Adora").unwrap();
+        assert!(g.towers[a].tiers[0] > 7 || g.towers[a].xp > 0.0);
+        let (rate, range, frames) = g.towers[a].blood.unwrap();
+        assert!((rate - (1.0 - 0.15)).abs() < 1e-6 && (range - 0.15).abs() < 1e-6 && frames == 600.0, "{rate} {range} {frames}");
+    }
+
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn sale_value_ceiling_and_sellback() {

@@ -1,0 +1,1 @@
+{"name": "mapmech_floodedvalley_reveal_r40", "map": "FloodedValley", "difficulty": "Hard", "mode": "Standard", "round": 40, "lives": 1000000000, "frames": 5400, "seed": 777416, "quit": true, "cash": 10000000, "towers": [{"id": "DartMonkey-205", "x": -60.0, "y": -20.0}], "map_actions": [{"frame": 300, "kind": "click", "name": "ButtonSequence1 (1)"}]}

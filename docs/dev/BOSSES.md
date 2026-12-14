@@ -139,11 +139,20 @@ projectile positions differ (from rt 358, see Open). What `Game` does (`BossGame
 - A spawn flies from the boss + its curve's offset at 0 (game/anim_curves.json, below) to its track
   spot, Lerp over animationLength (90 frames), off-track and invulnerable; on the track at frame 90,
   moving from 91. animIndex cycles the action's animCurveIds.
-- Rounds: a boss (spawnRound -1) doesn't hold a round open; with a boss out the next round is sent
-  once the round's own bloons are gone (AutoStartNextRound -> CanSendNextRound: no round active), but
-  without the round-end work (no list flush, XP: the game's current round stays 39 all run).
-  STAND-IN P-BOSSROUNDEND: when that work happens is open. The harness auto-starts ignoring
-  spawnRound -1 bloons.
+- Rounds: a boss (spawnRound -1) doesn't hold a round open; with a boss out the round still ends in
+  Spawner.CheckForRoundEnd (VERIFIED-DECOMP 58.2 @0x1812b1a70: IsRoundOver -> Simulation.RoundEnd,
+  currentRound = the first active round or spawnedRound + 1, then FactoryFactory.Flush + FlushProcessList),
+  and the next round is sent after it (Simulate -> BossBloonManager.AutoStartNextRound @0x181289630:
+  !gameWon, !gameLost, !checkForVictory, CanSendNextRound = !Spawner.AreRoundsActive, gameStarted; then
+  Spawner.StartRound). P-BOSSROUNDFLUSH (`RRBTD6_NO_BOSSROUNDFLUSH`): the path lists flush at that round
+  end too (gaps_boss: vortex_bananafarm_005 rt 2046, dreadbloon_bomb_050 rt 918, bloonarius_spike_005
+  rt 223; the game's round goes 39 -> 40 there). The older boss recordings (x_boss_*_long,
+  x_boss_bloonarius_leak, pending/boss dart_204 / super_300) are not evidence for this: every boss-out
+  round end in them has a missing recorder frame just before it (vortex_long rt 195, dart_204 rt 897,
+  dreadbloon_long rt 238 / 3150 / 3946, ...) and the round stays 39 all run, i.e. the game's frame was
+  aborted inside RoundEnd after the bonus (no currentRound update, no flush). x_boss_dreadbloon_long
+  (rt 3947) and x_boss_bloonarius_leak (rt 7620) differ in list order only for that reason. The harness
+  auto-starts ignoring spawnRound -1 bloons.
 
 Open: rt 358, the Dart's first throw at the boss leaves at rotation 26.427 in the game, 26.494 in the
 clone (Target at the boss's centre, z 180, ATP (-105.95, -22.9)); the 75 / 50 / 25 % skull actions (spew
@@ -165,10 +174,18 @@ Decompiles for every boss behaviour type are in `research/dumps/decomp/<Type>/` 
 | `SetInvulnerableAction`: InvulnerableMutator -> model isInvulnerable (no damage, no valid collision) | @0x18131f3b0, @0x18135a370 | `RRBTD6_NO_BOSSINVULN` |
 | `SetSpeedPercentAction`: revert removes "SetSpeedPercent"; time or distance 0: percent for ever; else (distance / time) / speed for (int)(time x 60) frames (Vortex's knockback) | @0x1813364e0, SpeedPercentMutator.Mutate @0x1814d3950 | `RRBTD6_NO_BOSSSPEED` |
 | A spawn's lowestLayerNumber = 0: `DistributeCash.PostDegrade` pays nothing for it | SpawnBloon @0x1813369a0, @0x18132eca0; dart_204 rt 722 | `RRBTD6_NO_BOSSSPAWNCASH` |
-| A round's own bloons gone with the boss out: the round's end work runs (bonus 100 + round), without the path-list flush. STAND-IN P-BOSSROUNDEND (from recordings; the call path isn't decompiled) | dart_204 rt 898 (+140), super_300 rt 272 / 3148 (+141 / +142) | `RRBTD6_NO_BOSSROUNDEND` |
+| A round's own bloons gone with the boss out: the round's end work runs (bonus 100 + round; its flush: P-BOSSROUNDFLUSH below). P-BOSSROUNDEND (Spawner.CheckForRoundEnd -> RoundEnd) | dart_204 rt 898 (+140), super_300 rt 272 / 3148 (+141 / +142) | `RRBTD6_NO_BOSSROUNDEND` |
+| The boss-out round end flushes the path lists (Spawner.CheckForRoundEnd, VERIFIED-DECOMP 58.2 @0x1812b1a70). P-BOSSROUNDFLUSH | gaps_boss vortex_bananafarm_005 rt 2046, dreadbloon_bomb_050 rt 918, bloonarius_spike_005 rt 223 (+63 gaps_boss matches) | `RRBTD6_NO_BOSSROUNDFLUSH` |
+| DestroyProjectilesInRadius expires each shot it takes (vtable 0x808 = slot 109 = Projectile.Expire @0x180fb1d20: Expired(false), Exhausted), so its expire / exhaust children are made where it was; from a collision pass (main or instant) at the next sweep (INFERRED). P-BOSSDESTROYEXPIRE | PerformAction @0x18130e260; gaps_boss vortex_bomb_005 rt 300 (eight shells leave eight pierce-24 blasts) | `RRBTD6_NO_BOSSDESTROYEXPIRE` |
+| HYPOTHESIS: run from the boss's own Process (TimeTrigger), a shot made after the boss hasn't moved this frame: tested and expired at `prev`. P-BOSSDESTROYUNMOVED | gaps_boss vortex_dart_500 rt 300 (Ultra-Juggernaut balls one move short), vortex_bomb_005 rt 600 | `RRBTD6_NO_BOSSDESTROYUNMOVED` |
 | Leak: the current boss leaking sets gameLost and `SetHealth(0)` (game over) | BloonLeaked @0x18128ebf0 | `RRBTD6_NO_BOSSLEAK` |
 | Aim order (harness): towers aim at the boss where it is when their Attack runs (`Target.GetPosition`, live Position); the boss is made after the towers, so it moves after they aim. The harness made the boss before setting the clock, so it read as older; it now gets the first step's stamp | RotateToTarget.ApplyRotation @0x181111150; super_300 rt 266 / dart_204 rt 358 | `RRBTD6_NO_BOSSBORN` |
 | `HealthPercentTrigger.GetModifiedDamage` with preventFallthrough (Vortex, Dreadbloon, Phayze, Blastapopoulos): a hit crossing the next skull is cut to Math.Max(1, health - (int)(max x p)); repeating: k from 1/p - 1 down | VERIFIED-DISASM 58.2 @0x1813522e0 (same code as the 58.1 decompile @0x1813582a0; constants 1.0 / -1.0) | `RRBTD6_NO_BOSSFALLTHROUGH` |
+| Blastapopoulos `RangeReductionZone`: every tower (ZoneRange 99999) gets RangeMutator(rangeMultiplier) while the boss is out (tower range, attack ranges without fixedRange, TravelStrait lifespans; not a BeastHandler) | VERIFIED-DECOMP 58.2 AddDebuff @0x18135fce0, RangeMutator.Mutate @0x1814e1290; blastapopoulos_* 7 -> 30/99 | `RRBTD6_NO_BLASTRANGE` |
+| The zone reaches the towers from the boss's frame + 3 (P-BLASTZONELATE) | HYPOTHESIS: obyn_l20 rt 1, spike_050 rt 2-3 | `RRBTD6_NO_BLASTZONELATE` |
+| `AbilityCooldownZone`: ability cooldown speed + (multiplier) while the boss is out | VERIFIED-DECOMP 58.2 CooldownMutator (first loop only; its second loop's model type not identified) | `RRBTD6_NO_BLASTCOOLDOWN` |
+| `RemoveAllDotAction` (TimeTrigger 2 s): removes every DoT effect; if any went, glue slows too | VERIFIED-DECOMP 58.2 RemoveAllDotAction.PerformAction; blastapopoulos_* 30 -> 34/99 (alch_005/050/500, ninja_005) | `RRBTD6_NO_BLASTREMOVEDOT` |
+| `OverheatTrigger` heat: a hit no HealthPercentTrigger cut adds damagedHeat (originalImmune & 8: immuneHeat; & 4: -ice); OnImmuneFromHit adds immuneHeat; Process decays after idleDelay, overheats at max; `AddHeatAction` adds heatPercent x max (P-BLASTHEAT). Overheat's PerformHeatActions (tower stun 4 s, OverheatMutator burnup zone, ability cooldown +) not ported yet | VERIFIED-DECOMP 58.2 OverheatTrigger.GetModifiedDamage / Process / OnImmuneFromHit, AddHeatAction @0x181305f40 | `RRBTD6_NO_BLASTHEAT` |
 | MOAB-class spawns take moabAnimCurveIds with their own index | SpawnBloon @0x1813369a0 | `RRBTD6_NO_BOSSMOABCURVE` |
 | Round limit: a round ending with the boss out at or past GetBossMustBeDefeatedByRound (next tier's spawn round - 1; last tier: spawn + 19) loses the game | OnRoundEnd @0x18128f890, @0x18128ef40 | `RRBTD6_NO_BOSSROUNDLIMIT` |
 | Spawn curves (`game/anim_curves.json`, `tools/assets/export_anim_curves.py`: the AnimCurves ScriptableObject in game_data_assets_all, AnimCurve.GetAnimCurveData by id). Offset = Vector3(curvePosX, -curvePosZ, curvePosY), x/y Vector2.Rotate-d by the boss's TransformBehavior.rotation + 180 (game frame); curvePosY is the height. With animateToTrackPosition (spawnTrackMax > 0, the bleeds) the offset at 0 is added to startPos once (Initialise), then the Lerp; without (the spew) the position is startPos + the offset at t = animTimer / animLengthFrames each frame | MoveWithAnimator.Initialise / Process 58.2 @0x1813599b0 / @0x181359cc0; SpawnBloon 58.2 @0x181330ad0 (startRotation: bloon +0xa0 -> +0x60 -> +0x10) | `RRBTD6_NO_BOSSCURVES` |
@@ -267,25 +284,63 @@ The game can give a boss game's first emitted bloon the boss's own Bloon.Id (lea
 | A boss action's Spawner emission goes after the round's own due the same frame (AddEmissions appends to the round's list) | VERIFIED-DECOMP 58.2 @0x1812b14c0; x_boss_dreadbloon rt 604 (Black before the rock) | `RRBTD6_NO_BOSSROCKS` |
 | DamageReduction: the bloon-behaviour pass takes DamageReductionModel.amount off each hit (in behaviour order, before the HealthPercentTrigger), none with armour on; Dreadbloon tiers 2-5 and elites (1, 2, 3) | VERIFIED-DECOMP 58.2 @0x1813245e0; x_boss_dreadbloon_elite rt 293 (80 + Cripple 5 takes 84). INFERRED: not on a 0 hit (rt 385, Bloon Crush bombs) | `RRBTD6_NO_BOSSDMGREDUCE` |
 | Rocks hold no round: IsRoundOver's bloon loop skips TypedTagsBitmask 0x80 (Rock); the Dreadbloon's rocks are emitted with the current round (SpawnBloonsUntilArmourBreaks.Process: AddEmissions(.., GetCurrentRound)) | VERIFIED-DECOMP 58.2 @0x1812b3a30; x_boss_dreadbloon_long rt 3947 (round 40 ends with rocks out) | `RRBTD6_NO_ROUNDROCK` |
+| Phayze shield: GenerateShieldAction.OnSpawn (and the CamoShield skull action) is AddArmour: a layer of (int)amount (2375; elite 4750), properties 0, no slow, through AddArmourLayer as the Dreadbloon's | VERIFIED-DECOMP 58.2 @0x18136f440 / @0x18136f230; x_boss_phayze (9500 held under hits to the break at rt 933) | `RRBTD6_NO_PHAYZESHIELD` |
+| Phayze speed: PhayzeBehavior.Process's UpdateShieldSpeed puts the model's SpeedMutator (SpeedPercentMutator(shieldSpeedBoost, "ShieldSpeedBoost")) on while armoured and takes it off without | VERIFIED-DECOMP 58.2 Process @0x18135c260, UpdateShieldSpeed @0x181363360, get_SpeedMutator @0x1814c8030; x_boss_phayze (0.021667 a frame from rt 182 = 0.8 x 1.3 / 48; off at 933) | `RRBTD6_NO_PHAYZESHIELD` |
+| Phayze camo: Process's first run RestoreCamo (AddCamoMutator: BloonModel.isCamo, Camo tag); PhayzeTimerAction restore (TimerEffectsOff, the 24 s TimeTrigger, immediate) sets isInCamoImmunityPhase + RestoreCamo, the other (12 s later) clears it; RemoveBloonModifiers.GetCleansed on baseId "Phayze" runs RemoveCamo, nothing during the phase. Bloon.camo_mut. Not ported: the Camo tag (tag damage), UpdateCamoDetectionRemoval's tower mutator (x_boss_phayze: Ice and Shimmer still fire at it from rt 182) | VERIFIED-DECOMP 58.2 @0x18135caf0, @0x18135c930, GetCleansed @0x180ffbc10, PhayzeTimerAction 58.1 @0x181319740, AddCamoMutator @0x1814b59b0; x_boss_phayze (Dart / Sniper / Bomb / Sub first throw at 918, the Shimmer's hit after the phase) | `RRBTD6_NO_PHAYZE` |
+| Phayze rate debuff: from a skull, every tower gets the RateSupportMutator of powerLevels[skulls - 1] (RefreshTowerRateDebuff / AddSlowDebuff); not yet seen in a matching stretch | VERIFIED-DECOMP 58.2 @0x18135c430 / @0x18135b990, CreateDebuffMutators @0x1814c78c0 | `RRBTD6_NO_PHAYZERATE` |
+| Lych timers: LychBossSuperScript.Process: each of drain / regrow / tombstone, while its duration is above 0, loses the frames since the last Process, then (pauseCount < 1, enabled, not ethereal, Bloon.IsInvulnerable false, duration < 1) its Trigger runs: duration += (int)(interval x 60), its actions in behaviour order; the drain also sets regrowEnabled and lifts regrowDuration to (int)(regrowDrainInterval x 60). Initialise: (int)(initial interval x 60) each | VERIFIED-DISASM 58.2 Process @0x1813565c0, Initialise @0x181355e50, Trigger* @0x181356d20 / @0x181356ee0 / @0x181357020; lych_dart_500 (first drain rt 182, heals 361 + 540k, tombstones 601 + 1080k) | `RRBTD6_NO_LYCH` |
+| Lych regrow heal: HealSelfAction = (int)((currentSkull x bossSkullIncreasePercent + 1) x healPercent x maxHealth) + healAmount, at most the health missing | VERIFIED-DECOMP 58.2 @0x1813121e0, GetCurrentBossSkull @0x181311d70; lych_tack_050 rt 901 (+210), x_boss_lych_long rt 2490 (+252 after a skull) | `RRBTD6_NO_LYCH` |
+| Lych tombstone: LychTombstoneSpawnAction queues now + 1; its Process puts childModel with maxHealth (int)tombstoneHealthOverride at the boss's distance + spawnDistAhead (SetPath), lowestLayer 0. INFERRED: not in the CollisionGrid before its first Bloon.Move (`unplaced`). The tombstone's own behaviours: next row | VERIFIED-DECOMP 58.2 @0x181312480, @0x1813125e0, @0x1813126d0, @0x181312a60; lych_dart_500 rt 601 (189.00008, 1120), lych_ace_500 rt 602 (no hit at 5.9) | `RRBTD6_NO_LYCH`, `RRBTD6_NO_LYCHTOMBUNPLACED` |
+| Lych tombstone spawner (game/boss_minions.json, export_bosses.py): TombstoneSpawner.Initialise: spawnInterval (int)(spawnInitialInterval x 60), enabled, tier 0; Process: the interval, while above 0, loses the frames since the last Process; enabled and at most 0: += (int)(spawnInterval x 60), spawnActionIds (RegularSpawn). SpawnTombstoneBloonsAction.PerformAction: childModel = bloonTypePerTombstoneTier[Min(count - 1, tier)], spawn times now + (int)(i x spawnOverTime x 60) + 1; Process: due ones SpawnBloon at the tombstone's distance: health from the Lych model's tombstoneMoab / Bfb / ZomgHealthOverride (by baseId), speed x tombstoneSpawnSpeedModifier + speed (`Bloon.speed_set`), the tombstone's spawn round, lowestLayer 0, `unplaced`. TriggerTombstoneAbility first IncreaseTier-s every "Tombstone"-tagged bloon: at rushTier, disabled, rushActionIds (RushSpawn 3 / 5 six frames apart, DestroySelfAction 38 frames on: no pop) | VERIFIED-DECOMP 58.2 TombstoneSpawner @0x181363bb0 / @0x181363ca0 (VERIFIED-DISASM) / @0x181363e50 / @0x181363a70, SpawnTombstoneBloonsAction @0x181331ca0 / @0x181331ea0 / @0x181331f90 (Attatched / GetBossTier 58.0 @0x181337350 / @0x1813374c0), health overrides MoveNext @0x1814e62c0, LychBossSuperScript @0x181357020, DestroySelfAction @0x18130e840 / @0x18130e8d0; lych_ice_500 rt 782 (UndeadMoab 628 at 189.00008, 100, 0.7333 a frame) | `RRBTD6_NO_LYCHTOMBSPAWNER` |
+| Tombstone IncreasePierceConsumption.PreCollision: a valid, not yet collided projectile with a DamageModel and pierce above 0 loses addition (99999), kept at least 1.0: the hit spends the rest. Not modelled: its own IsCollisionValid's FilterWithChance draw | VERIFIED-DECOMP 58.2 @0x181353e30, CollideBloon @0x180fb0f30 (pierce - 1.0, literal @0x1843efc30) | `RRBTD6_NO_LYCHTOMBPIERCE` |
+| Lych ethereal: GetModifiedDamage / Damage are a HealthPercentTrigger over etherealHealthPercentageValues (cut Mathf.Max(1, health - (int)(max x v))); EnterEtherealState: "IceParagon" mutators off, etherealActive, enter actions (SpeedDown, RemoveMutators, MiniLych souls), invulnerable; ProcessEthereal: exit due when the MiniLych health sum is below 1 (or 301 frames with no souls), ExitEtherealState 61 frames on: exit actions, durations to drain 30 / regrow 180 / tombstone 120. Not ported: the soul armour layer, Damage's rush branch | VERIFIED-DECOMP 58.2 @0x1813557e0 (tail VERIFIED-DISASM), @0x181354c40, @0x1813551b0, @0x1813560c0, @0x1813554d0; x_boss_lych rt 260 (souls drawn at 260), x_boss_lych_long (tombstone 88 frames before the heal after an exit) | `RRBTD6_NO_LYCH` |
+| Boss spawns (SpawnBloonsAction) are placed by Bloon.SetPath, which doesn't hold them at the entrance; their first Bloon.Move does. INFERRED: not in the CollisionGrid before that move | VERIFIED-DECOMP 58.2 SetPath @0x1812f4c10; x_boss_lych rt 261 / 262 (MiniLych1 at 121.46, then 133.6; 7924 unhit at 262) | `RRBTD6_NO_BOSSSPAWNUNHELD`, `RRBTD6_NO_BOSSSPAWNUNPLACED` |
 | Emission times are absolute: AddEmissions stores f32((float)Simulation.time.elapsed + time) and Process compares with the clock, so a time just past a whole frame (round 44's 1010.00006) loses the fraction once the clock is in the thousands (all rounds, not only bosses) | VERIFIED-DECOMP 58.2 @0x1812b14c0, @0x1812b3e60; x_boss_dreadbloon_long rt 5600 | `RRBTD6_NO_EMITABS` |
 
 Where each stands (first differences, --one on the Mac):
+- gaps_boss (594, 58.2, each boss vs every tier 5 / level-20 hero): 250 match on 2026-12-10 after P-BOSSDESTROYEXPIRE / P-BOSSDESTROYUNMOVED (Phayze 49, Dreadbloon 51, Vortex 44 (was 32), Bloonarius 43, Blastapopoulos 34, Lych 29; none worse; game_data 33 needs build_game_data 8044caf3's boss cash 0). Before: 139 match after P-BOSSROUNDFLUSH (Bloonarius 43, Dreadbloon 51, Vortex 32, Phayze 6, Blastapopoulos 7 (34 after the 2026-12-10 port), Lych 0; 29 after the TombstoneSpawner port, P-LYCHTOMBSPAWNER / P-LYCHTOMBPIERCE). Lych left: scattered (Lych1 / MiniLych health from rt 182, tower-specific pierce and cash), tombstone hits the clone misses or adds (glue_500 rt 616, spike_050 rt 1040, ace_005 rt 1138, quincy_l20 rt 1201; dartling_050 rt 2837: the game never calls CollideBloon for a M.A.D. rocket over Tombstone1 8421, the clone does and spends its pierce), a 1-ulp UndeadMoab-era position at (-50.8, -56.453053) in 6 (tack_500 rt 580...).
 - Bloonarius (+ elite): rt 294 / 288. The Sun God temple ring noted above (a 9-shot 40-degree ring from (-100.4, -48.0),
   base 37.214 game vs 5.067 clone) and from rt 295 one Green spawn's distance (every synced draw matches in value and
   frame; the use order differs). Open.
-- Lych (+ elite): rt 260 / 287: the Lych family (MiniLych spawn, the stop and the damage cut at its skull). Not ported.
-- Blastapopoulos (+ elite): rt 411: family (heat / fireballs). Not ported.
-- Vortex: MATCH (all 3600 frames, through its death at rt 3211). Elite: bloon-exact (0 bloon frames), 216 projectile
-  position frames from rt 1386. OPEN: the 50% skull's DestroyProjectilesInRadius (radius 60), reached by a hit in the
-  collision pass, destroys Sun Temple blast 9785 at its rt-1385 spot (58.2 away; 60.5 after its move), yet in x_boss_vortex
-  rt 1263 keeps blasts 11212 / 11221 at their moved spots (83.5 away; 53.7 at the frame start). Measuring every projectile
-  at its frame-start spot fixes the elite to rt 2471 and breaks x_boss_vortex. One reading that fits both: projectiles with
-  ids above the hitter's had moved, those below hadn't; it needs the 58.2 order of Projectile.Process / CollisionChecker
-  before it goes in.
+- Lych (+ elite): LychBossSuperScript ported (drain / regrow / tombstone timers, the heal, the tombstone, the ethereal state and its MiniLych souls). x_boss_lych now first differs at rt 561 (a MiniLych1 soul survives a frame too long), elite at 289 (MiniLychElite1 health), the tombstone's TombstoneSpawner (UndeadMoab spawns, IncreaseTier and the rush, DestroySelfAction) and IncreasePierceConsumption are ported from game/boss_minions.json (export_bosses.py: Tombstone*, Undead*, MiniLych*, DreadRockBloon* models; not yet an extract_all output, so a fresh install lacks it until the bloon_models step lists it). MiniLych souls run their TimeTrigger + SpawnTombstoneBloonsAction too (an UndeadMoab every 9 s); x_boss_lych_long now first differs at rt 3245 (cash, BlueRegrow children). Not ported: TombstoneSpawner.FinalRush (its caller unknown), the per-bloon maxHealth of overridden spawns (health only). AbsorbTowerBuffsAction (58.2 @0x1813048b0) removes buffs and support mutators in range but has no tower freeze in 58.2 (towerFreezeDuration unread; lych_dart_500's dart keeps firing): not ported.
+- Blastapopoulos (+ elite): x_boss_blastapopoulos rt 433 (pierce), elite rt 419 (health). Ported 2026-12-10:
+  RangeReductionZone (P-BLASTRANGE, P-BLASTZONELATE), AbilityCooldownZone, RemoveAllDot, heat bookkeeping and
+  AddHeat (P-BLASTHEAT). gaps_boss blastapopoulos_* 7 -> 34/99 match. Left: overheat's PerformHeatActions
+  (OverheatTrigger 58.2: InitialiseZone OverheatMutator @0x1814dede0 AgeModel burnup; StunTower @0x181374150
+  240 frames, not IceMonkey / Mermonkey tiers[1] > 1; ability CooldownRemaining + abilityCooldownAddition x 60
+  clamped to 2 x cooldown; OnTowerCreated stun), FireballAction (Close / Far / Expensive targets per
+  heatPercent step, FireballTower stun 1.5 s, magma pool), CreatePropsOnBloonAction rocks (SpawnPropsInCircle
+  @0x1813132c0), CooldownMutator's second loop. Cluster rt 181-199 (mortar_005, sub_050, glue_500, sky_005/500):
+  Purple-immune projectiles (WallOfFire immune 8, ignoreImmunityDestroy false) live on in the game when the boss's
+  entrance ends; the clone destroys them (DestroysProjectilesIfImmune). Unresolved. Non-family early diffs as the
+  other bosses (druid_050 rt 2, dartling_500 4, beast_005 67, dand_l20, druid_005, scrapper_500).
+- Vortex: MATCH (all 3600 frames, through its death at rt 3211). Elite: bloon-exact, 95 projectile position frames from
+  rt 2471 (was 216 from rt 1386). P-BOSSDESTROYPREV (RRBTD6_NO_BOSSDESTROYPREV): the skull's DestroyProjectilesInRadius,
+  reached by a hit in CollisionChecker.Process (the game's stack: Projectile.CollideBloons <- CollisionChecker.Process,
+  ahead of every projectile's own Process), measures each shot where it began the frame. The clone's collision pass moves
+  each shot just before colliding it, so a shot at or before the pass cursor is taken at `prev`, a later one at `pos`
+  (x_boss_vortex_elite rt 1385: blast 9785, 58.19 at the frame start, destroyed; x_boss_vortex rt 1262: blasts 11212 /
+  11221, past the cursor, 83.5 away, kept). Left (rt 2471): the same order seen from a seeker. BaseProjectile 12579 turns
+  toward Zebra 11948 in the clone; in the game a later shot's hit in that frame's CollisionChecker has already popped the
+  Zebra (Target.IsValid 0), so it flies straight. Clone-wide: moving seekers after the whole collision pass.
 - Dreadbloon (+ elite): x_boss_dreadbloon_long matches (9000 frames); bloon- and state-exact over all 3600 frames (x_boss_dreadbloon, x_boss_dreadbloon_elite). Left:
   projectile positions from rt 3546 / 3549, the Sun Temple's 18-shot ring (base 1.1996 game vs 1.7724 clone), the same
-  open ring as Bloonarius's above.
-- Phayze (+ elite): rt 182. Not looked at.
+  open ring as Bloonarius's above. Lead (not verified): the ring's emitter (x_boss_dreadbloon 101946, Super Monkey,
+  speed 29.7, heading -56.03 at rt 3543 in both) expires the next step and the rings start from -58.80 (game) / -58.23
+  (clone). If the base is the emitter's heading after a last TrackTarget turn, the clone turns it differently, plausibly the
+  same order as the Vortex elite rt 2471 seeker (game: every collision before any projectile's Process; clone: per shot).
+- Phayze: rt 955 (was 182): shield, ShieldSpeedBoost, camo and the camo-immunity phase ported. Left from the first
+  skull (rt 955): the Ace planes' positions that frame, RedirectBloonSpawnAction (rt 967: a Black at the portal, 241.5,
+  not at the entrance), DashForwardsAction, the towers' camo-detection removal
+  (RemoveCamoDetectionTowerMutator.Mutate @0x1814ca2b0: needs which attacks / projectiles carry an inactive
+  FilterInvisible, not in the game data).
+  ThrowBloonsAction + MoveToBoss ported 2026-12-10 (P-PHAYZETHROW, bosses.rs boss_throw_bloons / move_to_boss_*;
+  58.2 PerformAction @0x181332f60, Attatched @0x1813589e0, Process @0x181358dc0, stop within 3 x speedFrames):
+  gaps_boss phayze_* 6 -> 48/99 match. Order hypotheses (P-PHAYZETHROWORDER: bloons newer than the boss are
+  thrown from their frame-start spot, the frame's Spawner bloons included; P-MOVETOBOSSLATE: the step after the
+  DoT ticks and the seekers' TrackTarget). Copies re-Attatch with their own draw (pop_nested: the final list's).
+  Left in phayze_*: ezili_l20 rt 2880 (17 synced draws at rt 1787, a track-point reshuffle the clone does at
+  2985), super_500 1501, wizard_005 1622 (a Wizard attack on the boss), engineer_050 2894, earlier non-throw diffs.
 
 ## Recording a boss (2026-11-28, WORKS)
 

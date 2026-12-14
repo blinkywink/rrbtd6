@@ -233,3 +233,23 @@ existing game.json: `tools/rec/patch_hover.py <local_extracted> <game.json>`). R
 - Not modelled: the Process early return (this+0x58 slot 8), ChargeMutator's suction-rate side (two unresolved
   behaviour types), OnBloonLeaked's charge refresh (0 on 003/004 anyway), the patrol TargetType, tilt (display).
 - Result: _canary582/scrapper_005 matches (first difference was rt 1).
+
+## Hover display (x-x-3+), 2026-12-10
+- The tower's DisplayModel at x-x-3+ is only the ground base (BloonscrapperBasexx3/4/5: base, fan, paint cans). The monkey
+  on its Hoverscrapper is the AirUnitModel's display (`AirUnitModel_Hoverscrapper_`.display: 003-/004-/005-Bloonscrapper,
+  and 013/014/023/024/103/104/203/204 for crosspaths; x-x-5 crosspaths reuse 005). The clone drew only the base.
+- Now: build_game_data `hover.display` + `maxTiltAngle`; export_tower_assets exports it to models/air/; main.rs draws it
+  at HoverState.pos with the heading (flight direction heading - 90 in the clone frame, as FireFromAirUnit.EmitRotation),
+  the display-only currentTilt as bank, shadow under it. Its MonkeyAnimationController's states are all VehicleAttack
+  (export_anim_states): state 0 loops, an attack restarts it.
+- STAND-IN (as P-HELIHEIGHT): drawn at height 40 like the Heli (both AirUnits sit at sim z 250). OPEN, needs a capture:
+  the draw height, the tilt sign, and whether the game's "heading + 180" display yaw matches our model-forward
+  convention like the Heli's. Scenarios tools/mod/scenarios/scrapper_00{3,4,5}_hover_view.json.
+
+- Screenshots (scrapper_00{3,4,5}_hover_view_<frame>.png, recorded 2026-12-10): the game draws the hover over its
+  sim ground position (within a few units; the game's position from the hover's projectile spawns), as ours does with
+  the height compensated. Height 40, tilt and yaw sign are not readable from these shots: they stay STAND-IN.
+- P-HOVERTAGS (RRBTD6_NO_HOVERTAGS): HoverMovement.Process (VERIFIED-DECOMP 58.2 @0x18105ced0) picks the destination
+  with BloonFilter(attack), so the AttackAirUnit's FilterOutTag "Moabs" (0-0-3) counts. scrapper_003_hover_view: the
+  game hover circled the tower while a MOAB was in range; the clone chased it from rt 81 (135 frames differ -> match).
+  The charge GetTarget passes no filter. OPEN scrapper_004_hover_view: 355 bloon frames differ either way.

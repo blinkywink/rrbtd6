@@ -645,6 +645,7 @@ const ICON_ALIASES: &[(&str, &str)] = &[
     ("Centered Path", "FlightOrders"),
     ("Hydra Rocket Pods", "HydraRockets"),
     ("Monkeyopolis", "Metropolis"),
+    ("Pouakai", "PouakaiUpgradeIcon"),
 ];
 
 /// UpgradeModel.icon sprite by upgrade name (ui/runtime/upgrade_icons.json), set when the HUD loads.
@@ -716,5 +717,154 @@ fn one_edit(a: &str, b: &str) -> bool {
         s[p..].iter().skip(1).eq(l[p..].iter().skip(1))
     } else {
         s[p..] == l[p + 1..]
+    }
+}
+
+/// Ability icon stems whose sprite name differs from `AbilityModel.displayName` / upgrade name
+/// (verified against `research/dumps/towers/*`, `local_extracted/catalog_sprite_paths.json`, and
+/// `local_extracted/ui/upgrades/`).
+const ABILITY_ALIASES: &[(&str, &str)] = &[
+    // Bloonscrapper 040 / 050
+    ("ScrapCash", "AAIcon004ScrapCash"),
+    ("ScrapT5Cash", "AAIcon004ScrapCash"),
+    ("ScrapProjectile", "AAIcon004ScrapProjectile"),
+    ("ScrapT5Projectile", "AAIcon005ScrapProjectile"),
+    // SniperMonkey 040 / 050 supply drop & ammo swap
+    ("Supply Drop", "CashDropT4AAIcon"),
+    ("Supply Drop 5", "CashDropT5AAIcon"),
+    ("AmmoSwap", "AmmoDropT4AAIcon"),
+    ("Tier5AmmoSwap", "AmmoDropT5AAIcon"),
+    // DartlingGunner 050
+    ("RocketStormMAD", "MADUpgradeIconAA"),
+    // Desperado 040 / 050
+    ("TakeAim2", "TakeAimAATier4Icon"),
+    ("Marked To Pop2", "MarkedToPopAATier5Icon"),
+    // Mermonkey 040 / 050
+    ("MermonkyAbility", "RogueWaveAAIcon"),
+    ("MermonkyAbilityBig", "RogueWaveUpgradedAAIcon"),
+    // Inherited T4->T5 upgrades whose ability entry keeps the T4 upgrade name
+    ("Plasma Monkey Fan Club", "PlasmaMonkeyFanClubUpgradeIcon"),
+    ("Monkey-Nomics", "MonkeyNomicsUpgradeIcon"),
+    ("Moab Eliminator", "MoabEliminatorUpgradeIcon"),
+    ("Glue Storm", "GlueStormUpgradeIcon"),
+    ("Homeland Defense", "HomelandDefenseUpgradeIcon"),
+    ("Ultraboost", "UltraboostUpgradeIcon"),
+    // Paragons
+    ("Indomitable Surface-to-Air Ballistic Missile", "BombParagonOblivionMissileSiloAA"),
+    ("Primordial Wrath", "RootOfAllNatureWrathIconAA"),
+    ("SentryParagonSpawner", "SentryGreenAAIcon"),
+    ("Paragon Overclock", "PowerGloveAAIcon"),
+    ("Eclipse of Fimbulwinter", "EclipseAA"),
+    ("Large BAD Harpoon", "NavarchOfTheSeasAAIcon"),
+    ("SniperParaogonAmmoSwap", "ParagonAmmoSwapAAIcon"),
+    ("Controlled Burst", "SpikeFactoryParagonControlledBurstAA"),
+    ("Spikeageddon", "SpikeFactoryParagonSpikeageddonAA"),
+    ("Eruption", "TackShooterParagonEruptionAA"),
+    ("Meteor Impact", "TackShooterParagonMeteorAA"),
+    // NinjaMonkey 040 / 050
+    ("Sabotage", "BloonSabotageUpgradeIcon"),
+    ("Grand Sabotage", "GrandSaboteurUpgradeIcon"),
+    // WizardMonkey 040 / 050
+    ("Summon Pheonix", "SummonPhoenixUpgradeIcon"),
+    ("Summon Lord Phoenix", "WizardLordPhoenixUpgradeIcon"),
+    // SuperMonkey 003 / 004 Darkshift
+    ("Darkshift", "DarkKnightUpgradeIconAA"),
+    ("ChampionDarkshift", "DarkChampionUpgradeIconAA"),
+    // Alchemist 050
+    ("Total Transforming Tonic", "TotalTransformationUpgradeIconAA"),
+    // HeliPilot 040
+    ("Redeploy", "DeployUpgradeIconAA"),
+    ("Support Drop", "SupportChinookUpgradeIconAA"),
+    // Skywarden 040 / 050 (SkyWarden only exports the 15 upgrade icons)
+    ("ThunderCharge", "ThundersDecree"),
+    ("BigThunderAbility", "StormwrathArchon"),
+    // MonkeySub 050
+    ("Preemp First Strike Capability", "PreEmptiveStrikeAAIcon"),
+    // MonkeyBuccaneer 040 / 050
+    ("MOAB Takedown", "MonkeyPiratesUpgradeIconAA"),
+    ("ZOMG Takedown", "PirateLordUpgradeIconAA"),
+    // Heroes (`hero_levels.json` and HUD ability bar)
+    ("Syphon Funding", "SyphonfundsIconAA"),
+    ("Blast Chain Ability", "BlastChainAA"),
+    ("Leaping Sword Attack", "LeapingSwordAA"),
+    ("Frostbite", "HypothermiaAA"),
+    ("Transform Ability", "TransformationAA"),
+];
+
+/// Resolves an ability's icon sprite stem from the `...AA` map or verified aliases backed by `icons`.
+pub fn find_ability_icon(
+    ability_icons: &std::collections::HashMap<String, String>,
+    icons: &std::collections::HashMap<String, String>,
+    name: &str,
+) -> Option<String> {
+    let k = icon_key(name);
+    if k.is_empty() {
+        return None;
+    }
+    ability_icons.get(&k).cloned().or_else(|| {
+        ABILITY_ALIASES
+            .iter()
+            .find(|(alias, _)| icon_key(alias) == k)
+            .and_then(|(_, stem)| icons.get(&icon_key(stem)).cloned())
+    })
+}
+
+#[cfg(test)]
+mod ability_icon_tests {
+    use super::*;
+
+    #[test]
+    fn bloonscrapper_and_alias_ability_icons_resolve() {
+        let mut icons = std::collections::HashMap::new();
+        let mut ability_icons = std::collections::HashMap::new();
+        for (_, stem) in ABILITY_ALIASES {
+            icons.insert(icon_key(stem), (*stem).to_string());
+        }
+        ability_icons.insert("rallyingroar".to_string(), "RallyingRoarAA".to_string());
+
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "ScrapCash").as_deref(), Some("AAIcon004ScrapCash"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "ScrapProjectile").as_deref(), Some("AAIcon004ScrapProjectile"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "ScrapT5Cash").as_deref(), Some("AAIcon004ScrapCash"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "ScrapT5Projectile").as_deref(), Some("AAIcon005ScrapProjectile"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "RocketStormMAD").as_deref(), Some("MADUpgradeIconAA"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "TakeAim2").as_deref(), Some("TakeAimAATier4Icon"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "MermonkyAbility").as_deref(), Some("RogueWaveAAIcon"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "MermonkyAbilityBig").as_deref(), Some("RogueWaveUpgradedAAIcon"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "Eclipse of Fimbulwinter").as_deref(), Some("EclipseAA"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "Eruption").as_deref(), Some("TackShooterParagonEruptionAA"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, "Rallying Roar").as_deref(), Some("RallyingRoarAA"));
+        assert_eq!(find_ability_icon(&ability_icons, &icons, ""), None);
+
+        let mut upgrade_icons = std::collections::HashMap::new();
+        upgrade_icons.insert(icon_key("PouakaiUpgradeIcon"), "PouakaiUpgradeIcon".to_string());
+        assert_eq!(
+            find_icon(&upgrade_icons, "Pouakai", "BeastHandler", 2, 4).as_deref(),
+            Some("PouakaiUpgradeIcon")
+        );
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/ui/upgrades")]
+    fn all_ability_aliases_exist_in_extracted_upgrades() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/ui/upgrades");
+        let mut icons = std::collections::HashMap::new();
+        let mut ability_icons = std::collections::HashMap::new();
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let f = e.file_name().to_string_lossy().to_string();
+            if let Some(stem) = f.strip_suffix(".png") {
+                icons.insert(icon_key(stem), stem.to_string());
+                if stem.contains("AA") {
+                    let k = icon_key(&stem.replace("UpgradeIcon", "").replace("Icon", "").replace("AA", ""));
+                    ability_icons.entry(k).or_insert_with(|| stem.to_string());
+                }
+            }
+        }
+        for (name, expected_stem) in ABILITY_ALIASES {
+            assert_eq!(
+                find_ability_icon(&ability_icons, &icons, name).as_deref(),
+                Some(*expected_stem),
+                "missing or mismatched icon for ability {name:?}"
+            );
+        }
     }
 }

@@ -56,6 +56,20 @@ DAMAGE_TYPE_IMMUNE = {"Sharp": 0x11, "Shatter": 1, "Explosion": 2, "Fire": 8, "C
 OVERLAY_CLASSES = ['Red', 'Blue', 'Green', 'Yellow', 'Pink', 'White', 'RedRegrow', 'BlueRegrow', 'GreenRegrow', 'YellowRegrow', 'PinkRegrow', 'WhiteRegrow', 'Moab', 'Bfb', 'Zomg', 'Ddt', 'Bad', 'Bloonarius', 'Lych', 'MiniLych', 'Vortex', 'Dreadbloon', 'Blastapopoulos', 'Wild']
 
 # TapTowerAbilityBehavior's static banned base ids (.cctor @0x180e5e170).
+# Model types that have the field (a type's fields are all in the decode, zeros included; the packed
+# decode leaves zero ones out, so a field's presence can't be tested: `"x" in f`).
+OFFSET_ROTATION_TYPES = {"EmissionRotationOffDisplayModel", "EmissionRotationOffTowerDirectionModel",
+                         "EmissionArcRotationOffTowerDirectionModel", "EmissionRotationOffDisplayOnEmitModel",
+                         "EmissionArcRotationOffDisplayDirectionModel"}
+CAN_AFFECT_TYPES = {"ActivateRangeSupportZoneModel", "ActivateDamageModifierSupportZoneModel"}
+CAN_EFFECT_TYPES = {"ActivateAttackCollisionSupportZoneModel", "ActivateRicochetSupportZoneModel", "ActivateVisibilitySupportZoneModel",
+                    "ActivateProjectileSpeedSupportZoneModel", "ActivateDamageBypassSupportZoneModel",
+                    "ActivateTowerDamageSupportZoneModel", "ActivateRateSupportZoneModel", "ActivateIgnoreStunSupportZoneModel",
+                    "ActivateTempTargetPrioSupportZoneModel", "ActivateSpreadSupportZoneModel", "ActivatePierceSupportZoneModel"}
+SPELL_TYPES = {"CorvusSpellProjectileModel", "CorvusOnSpellEndEffectsModel", "SpearModel", "NourishmentModel", "RepelModel",
+               "EchoModel", "HasteModel", "SoulBarrierModel", "TrampleModel", "FrostboundModel", "AggressionModel",
+               "VisionModel", "EmberModel", "MalevolenceModel", "AncestralMightModel", "StormModel", "RecoveryModel",
+               "OverloadModel"}
 TAP_BANNED = {"EnergisingTotem", "Wizard-LordPhoenix", "Wizard-Phoenix", "TechBot", "TechBotPrime", "Pontoon",
               "PortableLake", "RareQuincyActionFigure", "GenieBottle", "SacrificialTotem", "TranceTotem", "CreepyIdol",
               "NaturesWardTotem", "AmbushBot", "Sentry", "SentryBoom", "HotSauceCreature", "UAV", "SentryCold",
@@ -126,6 +140,25 @@ def main():
         if isinstance(c, dict) and "items" in c:
             return [objs.get(i) if i in objs else values.get(i) for i in c["items"] if i]
         return []
+
+    def zone_of(zf):
+        """SlowBloonsZoneModel / ActivateSlowZoneOnAbilityModel fields (the same FilterBloon)."""
+        return {"radius": zf["zoneRadius"], "bind": zf.get("bindRadiusToTowerRange", False),
+                "offset": zf.get("radiusOffset", 0.0), "scale": zf.get("speedScale", 1.0),
+                "id": zf.get("mutationId") or "",
+                "tag": zf.get("bloonTag") or "",
+                "tags": [t for t in items(zf.get("bloonTags")) if isinstance(t, str)],
+                "inclusive": zf.get("inclusive", False),
+                "exclude_tags": [x["f"]["tag"] for x in items(zf.get("filters"))
+                                 if x and x["type"] == "FilterOutTagModel"]
+                + ["Moabs" for x in items(zf.get("filters")) if x and x["type"] == "FilterMoabModel" and x["f"].get("flip")]
+                # (An inclusive FilterWithTagsModel leaves those out, as on attacks:
+                # Silas's SlowAura skips White / Moabs / Zebra; recording silas_l10_r40
+                # rt 98, a MOAB 29.2 from him at full speed.)
+                + [t for x in items(zf.get("filters")) if x and x["type"] == "FilterWithTagsModel" and x["f"].get("inclusive")
+                   for t in (deref(x["f"].get("tags")) or []) if isinstance(t, str)],
+                "camo": not any(x and x["type"] == "FilterInvisibleModel" and x["f"].get("isActive", False)
+                                for x in items(zf.get("filters")))}
 
     # AudioClip GUID -> clip name (catalog_audio.py); SoundModel.assetId and the bloon sound ids use it.
     audio_path = os.path.join(root, "catalog_audio.json")
@@ -249,8 +282,10 @@ def main():
             "isMoab": f["isMoab"], "isBoss": bool(f.get("isBoss", False)), "isCamo": f["isCamo"], "leakDamage": f["leakDamage"], "baseId": f.get("baseId") or "",
             "bloonProperties": f.get("bloonProperties", 0), "tags": items(f.get("tags")),
             # DistributeCashModel.cash, what a layer pays (GetCashForLayers: cash + additionalCash);
-            # only when not 1 (the Dreadbloon's rocks and the bosses have 0).
-            **({"cash": dc["cash"]} if (dc := next((b["f"] for b in bbs if b and b["type"] == "DistributeCashModel"), None)) and dc.get("cash", 1.0) != 1.0 else {}),
+            # only when not 1 (the Dreadbloon's rocks and the bosses have 0). A field left out of the
+            # decoded record is its C# default (0): the packed decode drops zero floats, so a boss's
+            # DistributeCashModel can come through as {} (game_data 33 lost the bosses' 0).
+            **({"cash": dc.get("cash", 0.0)} if (dc := next((b["f"] for b in bbs if b and b["type"] == "DistributeCashModel"), None)) is not None and dc.get("cash", 0.0) != 1.0 else {}),
             "layerNumber": f["layerNumber"], "children": children,
             "index": model_index.get(f["id"], len(model_index)),
             "isFixedMaxHealth": bool(f.get("isFixedMaxHealth", False)),
@@ -267,7 +302,7 @@ def main():
             # BloonModel.overlayClass (enum BloonOverlayClass: Invalid -1, Red 0 .. Wild 23): whose
             # overlay prefabs a mutator's overlayType shows on it ("<class><overlayType>", e.g.
             # WhiteRegrowGlueBasic; MiniLych's are LychMini...).
-            "overlayClass": OVERLAY_CLASSES[f["overlayClass"]] if 0 <= f.get("overlayClass", -1) < len(OVERLAY_CLASSES) else "",
+            "overlayClass": OVERLAY_CLASSES[f.get("overlayClass", 0)] if 0 <= f.get("overlayClass", 0) < len(OVERLAY_CLASSES) else "",
             # BloonModel.distributeDamageToChildren: damage past its layer may go on to its children.
             "distributeDamageToChildren": bool(f.get("distributeDamageToChildren", False)),
             # GrowModel (regrow bloons): becomes growToId every `rate` seconds, up to its ceiling.
@@ -451,7 +486,7 @@ def main():
             for x in items(fm["f"]["filters"]):
                 if x:
                     # (An inactive FilterInvisible passes everything: FilterBloon @0xc1fb70.)
-                    if not (x["type"] == "FilterInvisibleModel" and not x["f"].get("isActive", True)):
+                    if not (x["type"] == "FilterInvisibleModel" and not x["f"].get("isActive", False)):
                         filters.append(x["type"])
                     # FilterBloonIfDamageTypeModel: passes through bloons with these properties
                     # that its damage can't hurt.
@@ -550,8 +585,8 @@ def main():
             # Slow.Collide (VERIFIED-DISASM @0xcde360): matchLayersWithDamage adds the projectile's
             # (int) DamageModel.damage to the layers (recording ninja_003: a Flash Bomb's stun
             # outlasts the blast's 3 layers on a Lead, and goes with the Yellow's next pop).
-            layers = sf.get("layers", 1) + (int(dmg.get("damage", 0.0)) if sf.get("matchLayersWithDamage") else 0)
-            effects.append({"kind": "slow", "id": sf.get("mutationId") or "", "mult": sf.get("multiplier", 1.0),
+            layers = sf.get("layers", 0) + (int(dmg.get("damage", 0.0)) if sf.get("matchLayersWithDamage") else 0)
+            effects.append({"kind": "slow", "id": sf.get("mutationId") or "", "mult": sf.get("multiplier", 0.0),
                             "lifespan": sf.get("lifespan", 0.0), "layers": layers, "overlay": sf.get("overlayType") or "",
                             "glue": sf.get("glueLevel", 0), "refresh": not sf.get("dontRefreshDuration", False),
                             "tags": tags, "keep_on_degrade": bool(sf.get("dontRemoveOnBloonDegrade", False)),
@@ -579,7 +614,7 @@ def main():
         for s in pb.get("FreezeModel", []):
             sf = s["f"]
             effects.append({"kind": "freeze", "id": sf.get("mutationId") or "", "mult": sf.get("speed", 0.0),
-                            "lifespan": sf.get("lifespan", 0.0), "layers": sf.get("layers", 1), "overlay": sf.get("overlayType") or "",
+                            "lifespan": sf.get("lifespan", 0.0), "layers": sf.get("layers", 0), "overlay": sf.get("overlayType") or "",
                             "moabs": sf.get("canFreezeMoabs", False), "boss_immunity": bool(sf.get("bossImmunity", False)),
                             "after_damage": bool(sf.get("applyAfterDamage", False)),
                             # Freeze.Collide (VERIFIED-DECOMP 58.2 @0x180fe4020) passes cascadeMutators
@@ -613,7 +648,7 @@ def main():
                 if d and d["type"] in ("DamageOverTimeModel", "DamageOverTimeForTagModel"):
                     df = d["f"]
                     effects.append({"kind": "dot", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                                    "layers": sf.get("layers", 1), "damage": df["damage"], "interval": df["interval"],
+                                    "layers": sf.get("layers", 0), "damage": df["damage"], "interval": df["interval"],
                                     "overlay": sf.get("overlayType") or "",
                                     "immune": df.get("immuneBloonProperties", 0),
                                     "trigger_immediate": bool(df.get("triggerImmediate", False)),
@@ -642,7 +677,7 @@ def main():
                 if d and d["type"] == "DesperadoMarkModel":
                     df = d["f"]
                     effects.append({"kind": "mark", "id": sf.get("mutationId") or "DesperadoMark", "lifespan": sf.get("lifespan", 0.0), "overlay": sf.get("overlayType") or "",
-                                    "layers": sf.get("layers", 1), "mult": df.get("desperadoDamageMultiplier", 1.0),
+                                    "layers": sf.get("layers", 0), "mult": df.get("desperadoDamageMultiplier", 1.0),
                                     "damage": df.get("popCashMultiplier", 1.0),
                                     "keep_on_degrade": bool(sf.get("dontRemoveOnBloonDegrade", False))})
                 # CreateEffectOnPopModel (Glue Splatter's GlueDegradeSplatEffect): its effect where
@@ -652,7 +687,7 @@ def main():
                     name = prefab_name(em["f"].get("assetId")) if em else None
                     if name:
                         effects.append({"kind": "pop_fx", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                                        "layers": sf.get("layers", 1), "fx": [name, em["f"].get("scale", 1.0) or 1.0],
+                                        "layers": sf.get("layers", 0), "fx": [name, em["f"].get("scale", 1.0) or 1.0],
                                         "refresh": not sf.get("isUnique", False),
                                         "keep_on_degrade": bool(sf.get("dontRemoveOnBloonDegrade", False))})
                 # EmitOnPopModel (Ice shards, glue splat): when the bloon pops, its projectile
@@ -660,7 +695,7 @@ def main():
                 if d and d["type"] == "EmitOnPopModel" and depth < 3 and deref(d["f"].get("projectile")):
                     df = d["f"]
                     effects.append({"kind": "pop_emit", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                                    "layers": sf.get("layers", 1),
+                                    "layers": sf.get("layers", 0),
                                     "projectile": projectile(deref(df["projectile"]), depth + 1),
                                     "emission": emission(deref(df.get("emission"))),
                                     "ignore_same_frame": bool(df.get("ignoreSameFrameDegrade", False))})
@@ -674,7 +709,7 @@ def main():
                         m = deref(v)
                         return [[k, float(x)] for k, x in m] if isinstance(m, list) else []
                     effects.append({"kind": "unstable", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                                    "layers": sf.get("layers", 1),
+                                    "layers": sf.get("layers", 0),
                                     "projectile": projectile(deref(df["projectile"]), depth + 1),
                                     "emission": emission(deref(df.get("emission"))),
                                     "ignore_same_frame": bool(df.get("ignoreSameFrameDegrade", False)),
@@ -687,7 +722,7 @@ def main():
                 if d and d["type"] == "EmitOnDestroyModel" and depth < 3 and deref(d["f"].get("projectile")):
                     df = d["f"]
                     effects.append({"kind": "destroy_emit", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                                    "layers": sf.get("layers", 1),
+                                    "layers": sf.get("layers", 0),
                                     "projectile": projectile(deref(df["projectile"]), depth + 1),
                                     "emission": emission(deref(df.get("emission"))),
                                     "dont_copy": bool(sf.get("dontCopy", False))})
@@ -696,13 +731,13 @@ def main():
                 if d and d["type"] == "CarryProjectileModel" and depth < 3 and deref(d["f"].get("projectile")):
                     df = d["f"]
                     effects.append({"kind": "carry", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                                    "layers": sf.get("layers", 1),
+                                    "layers": sf.get("layers", 0),
                                     "projectile": projectile(deref(df["projectile"]), depth + 1),
                                     "emission": emission(deref(df.get("emission")))})
                 if d and d["type"] == "ProjectileOverTimeModel" and depth < 3:
                     df = d["f"]
                     effects.append({"kind": "emit", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                                    "layers": sf.get("layers", 1), "interval": df["interval"],
+                                    "layers": sf.get("layers", 0), "interval": df["interval"],
                                     "emit_on_destroy": bool(df.get("emitOnDestroy", False)),
                                     "projectile": projectile(deref(df["projectileModel"]), depth + 1)})
             # Projectile.CollideBloon runs the behaviours by collisionPass (the DamageModel's is
@@ -752,7 +787,7 @@ def main():
                 for g in golds:
                     gf = g["f"]
                     effects.append({"kind": "gold", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                                    "overlay": sf.get("overlayType") or "", "layers": sf.get("layers", 1),
+                                    "overlay": sf.get("overlayType") or "", "layers": sf.get("layers", 0),
                                     "mult": gf.get("flatCashAmount", 0.0), "damage": gf.get("cashMultiplier", 0.0),
                                     "fx": [prefab_name(gf.get("assetId")) or "", gf.get("lifespan", 0.0)],
                                     "tags": tags, "refresh": not sf.get("isUnique", False),
@@ -761,7 +796,7 @@ def main():
             # which FilterMutatedTarget looks for.
             if len(effects) == n0 and sf.get("mutationId"):
                 effects.append({"kind": "mark", "id": sf["mutationId"], "lifespan": sf.get("lifespan", 0.0), "overlay": sf.get("overlayType") or "",
-                                "layers": sf.get("layers", 1), "mult": 1.0, "damage": 1.0,
+                                "layers": sf.get("layers", 0), "mult": 1.0, "damage": 1.0,
                                 "keep_on_degrade": bool(sf.get("dontRemoveOnBloonDegrade", False))})
         # RemoveDamageTypeModifierModel (Embrittlement, Relentless Glue): the hit bloon (and
         # `layers` of its children) loses these bloonProperties (Lead 1, Frozen 16) for
@@ -770,7 +805,7 @@ def main():
             sf = s["f"]
             if sf.get("bloonPropertiesToRemove"):
                 effects.append({"kind": "unarmor", "id": sf.get("mutationId") or "RemoveDamageType", "lifespan": sf.get("lifespan", 0.0),
-                                "layers": sf.get("layers", 1), "immune": sf["bloonPropertiesToRemove"]})
+                                "layers": sf.get("layers", 0), "immune": sf["bloonPropertiesToRemove"]})
         # StripChildrenModel (Bloon Trojan): the hit bloon releases no children when it pops.
         if pb.get("StripChildrenModel"):
             effects.append({"kind": "strip", "id": "StripChildren", "lifespan": 9999999.0, "layers": 1})
@@ -788,14 +823,14 @@ def main():
             for d in items(sf.get("behaviors")):
                 if d and d["type"] == "IncreaseDamageFromAllTypesModel":
                     effects.append({"kind": "brittle", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                                    "layers": sf.get("layers", 1), "damage": d["f"].get("amount", 0.0),
+                                    "layers": sf.get("layers", 0), "damage": d["f"].get("amount", 0.0),
                                     "refresh": not sf.get("isUnique", False),
                                     "after_damage": sf.get("collisionPass", 0) >= 1,
                                     "single_first": bool(sf.get("firstHitOnly")), "single_chance": sf.get("chance", 0.0)})
         for s in pb.get("AddBonusDamagePerHitToBloonModel", []):
             sf = s["f"]
             effects.append({"kind": "brittle", "id": sf.get("mutationId") or "", "lifespan": sf.get("lifespan", 0.0),
-                            "layers": sf.get("layers", 1), "damage": sf.get("perHitDamageAddition", 0.0)})
+                            "layers": sf.get("layers", 0), "damage": sf.get("perHitDamageAddition", 0.0)})
         # TranceBloonModel (Mermonkey x-x-3+): the bloon leaves the track and circles the tower.
         for s in pb.get("TranceBloonModel", []):
             sf = s["f"]
@@ -815,7 +850,7 @@ def main():
                                 "damage": sf["bloonPerHitDamageAddition"], "moabs_only": True, "by_class": by_class})
         for s in pb.get("SlowModifierForTagModel", []):
             sf = s["f"]
-            effect_mods.append({"tags": [sf["tag"]], "id": sf.get("slowId") or "", "mult": sf.get("slowMultiplier", 1.0),
+            effect_mods.append({"tags": [sf["tag"]], "id": sf.get("slowId") or "", "mult": sf.get("slowMultiplier", 0.0),
                                 "reset": sf.get("resetToUnmodified", False), "prevent": sf.get("preventMutation", False),
                                 "lifespan": sf.get("lifespanOverride", 0.0), "time_mult": 1.0,
                                 "not_tag": bool(sf.get("makeNotTag", False))})
@@ -823,7 +858,7 @@ def main():
             sf = s["f"]
             effect_mods.append({"tags": [t for t in items(sf.get("tags")) if isinstance(t, str)], "id": sf.get("freezeId") or "",
                                 "mult": 1.0, "reset": False, "prevent": sf.get("preventMutation", False), "lifespan": 0.0,
-                                "time_mult": sf.get("freezeTimeMultiplier", 1.0), "freeze": True})
+                                "time_mult": sf.get("freezeTimeMultiplier", 0.0), "freeze": True})
         path = None
         if pb.get("FollowPathModel"):
             fp = pb["FollowPathModel"][0]["f"]
@@ -842,7 +877,7 @@ def main():
         arrive = None
         if pb.get("ArriveAtTargetModel"):
             af = pb["ArriveAtTargetModel"][0]["f"]
-            arrive = {"time": af["timeToTake"], "expire": af.get("expireOnArrival", True),
+            arrive = {"time": af["timeToTake"], "expire": af.get("expireOnArrival", False),
                       "filter_moving": af.get("filterCollisionWhileMoving", False), "alt_speed": af.get("altSpeed", 0.0),
                       # ArriveAtTargetModel.curveSamples: Curve.Evaluate's samples (the share of the way).
                       "samples": [float(x) for x in (deref(af.get("curveSamples")) or [])],
@@ -870,12 +905,20 @@ def main():
                     # CashModel.salvage: the share of an uncollected pickup's cash paid as it goes
                     # (Cash.Exhausted; P-SALVAGE).
                     "salvage": float(cf.get("salvage", 0.0))}
+        # CarryBloonModel (VERIFIED-DECOMP 58.2 CarryBloon.Collide @0x180fbe820, Process @0x180fbeb30).
+        carry = None
+        if pb.get("CarryBloonModel"):
+            cf = pb["CarryBloonModel"][0]["f"]
+            carry = {"tags": [t for t in items(cf.get("bloonTags")) if isinstance(t, str)],
+                     "damage": cf.get("damageToBloonOnCollide", 0.0),
+                     "damage_tags": [t for t in items(cf.get("bloonToDamageTags")) if isinstance(t, str)],
+                     "speed": cf.get("carrySpeed", 0.0)}
         push = None
         if pb.get("PushBackModel"):
             pf = pb["PushBackModel"][0]["f"]
             push = {"amount": pf["pushAmount"], "tag": pf.get("tag") or "",
                     "only_if_damaged": bool(pf.get("onlyIfDamaged", False)),
-                    "mult": {k: pf.get("multiplier" + k, 1.0) for k in ("MOAB", "BFB", "DDT", "ZOMG")}}
+                    "mult": {k: pf.get("multiplier" + k, 0.0) for k in ("MOAB", "BFB", "DDT", "ZOMG")}}
         # Projectile.CollideBloon runs the behaviours by (collisionPass, model order): a Slow,
         # RemoveDamageTypeModifier or AddBonusDamagePerHit placed after the DamageModel goes on
         # after the damage (P-ORDERLATE, `late`; recording x_boss_vortex rt 1468, Super Brittle).
@@ -910,7 +953,7 @@ def main():
             "damage": dmg.get("damage", 0.0), "immune": dmg.get("immuneBloonProperties", 0) & ~immunity_bypass(pb),
             "ring_inner": ring[0]["f"].get("innerRingRadius", 0.0) if ring else 0.0,
             # DamageModel.distributeToChildren / overrideDistributeBlocker.
-            "distribute": bool(dmg.get("distributeToChildren", True)),
+            "distribute": bool(dmg.get("distributeToChildren", not dmg)),
             "distribute_override": bool(dmg.get("overrideDistributeBlocker", False)),
             # DistributeToChildrenBloonModifier.Collide (VERIFIED-DECOMP @0x180cb9360), pass -1:
             # a bloon with one of bloonTags (any, with none) gets distributeDamageToChildren for
@@ -920,7 +963,7 @@ def main():
             # (Or Projectile.CanBeDepleted (VERIFIED-DECOMP @0x180c8b7b0) false: a DestroyWhenHitImmuneModel
             # with getsDestroyed off (@0x180cb8c40) keeps it through Bloon.Damage's Projectile.Deplete;
             # recording quincy_l14_r50 rt 311, the Storm of Arrows Area on a Fortified Lead.)
-            "immune_keep": bool(dmg.get("ignoreImmunityDestroy", False)) or any(not m["f"].get("getsDestroyed", True) for m in pb.get("DestroyWhenHitImmuneModel", [])),
+            "immune_keep": bool(dmg.get("ignoreImmunityDestroy", False)) or any(not m["f"].get("getsDestroyed", False) for m in pb.get("DestroyWhenHitImmuneModel", [])),
             # Whether it has a DamageModel at all (AddBehaviorToBloon's applyOnlyIfDamaged asks it).
             "damage_model": bool(pb.get("DamageModel")),
             # Its DamageModel's name has "FirstStrike": SubCommanderSupport doesn't scale its damage.
@@ -928,7 +971,7 @@ def main():
             "speed": ts.get("speed", 0.0), "lifespan": ts.get("lifespan") or age.get("lifespan", 0.0), "slowdown": slowdown, "curvy": bool(pb.get("TravelCurvyModel")), "curvy_turn": [pb["TravelCurvyModel"][0]["f"].get("turnRate", 0.0), pb["TravelCurvyModel"][0]["f"].get("maxTurnAngle", 0.0)] if pb.get("TravelCurvyModel") else None,
             "random_range": random_range,
             # Its AgeModel's lifespan (Projectile.lifespan for the exhaust duration fraction).
-            "age_lifespan": pb["AgeModel"][0]["f"].get("lifespan") if pb.get("AgeModel") else None,
+            "age_lifespan": pb["AgeModel"][0]["f"].get("lifespan", 0.0) if pb.get("AgeModel") else None,
             # AgeRandom.Initialise (VERIFIED-DECOMP @0x180c85cd0): lifespanFrames =
             # syncedRandom.Next(minLifespan x 60, maxLifespan x 60) as the shot is made.
             "age_random": [int(pb["AgeRandomModel"][0]["f"].get("minLifespan", 0.0) * 60), int(pb["AgeRandomModel"][0]["f"].get("maxLifespan", 0.0) * 60)] if pb.get("AgeRandomModel") and not pb.get("AgeModel") else None,
@@ -992,13 +1035,13 @@ def main():
             "filter_chance": filter_chance,
             # (Or canCollideWithBloons off: recording dand_l20_r80, the Macaque's BasePlusLightning
             # never collides, its pierce kept, so it stays for good.)
-            "no_hit": "FilterAllModel" in filters or f.get("canCollideWithBloons") is False,
+            "no_hit": "FilterAllModel" in filters or f.get("canCollideWithBloons", "runtimeTypeIndex" not in f) is False,
             # ProjectileModel.dontUseCollisionChecker: CollisionChecker.Process skips it.
             "no_checker": bool(f.get("dontUseCollisionChecker")),
             # The bosses' projectile actions (DestroyProjectilesInRadiusAction / ReflectProjectilesInRadiusAction):
             # Projectile.get_CanBeReflected needs canCollideWithBloons and neither PowerProjectile nor
             # CantBeReflected; DontDestroyOnContinue shots aren't destroyed; TrackTarget ones reflect undamped.
-            "boss_fx": [bool(f.get("canCollideWithBloons", True)), bool(pb.get("PowerProjectileModel")),
+            "boss_fx": [bool(f.get("canCollideWithBloons", "runtimeTypeIndex" not in f)), bool(pb.get("PowerProjectileModel")),
                         bool(pb.get("CantBeReflectedModel")), bool(pb.get("DontDestroyOnContinueModel")),
                         bool(pb.get("TrackTargetModel"))],
             # FilterAllExceptTargetModel: hits only the bloon it was aimed at.
@@ -1021,13 +1064,14 @@ def main():
             "effect_mods": effect_mods,
             # AddBehaviorModifierForTagModel (Corrosive Glue's dot on MOABs): tag, mutatorId,
             # mutatorMultiplier.
-            "ab_mods": [{"tag": m["f"].get("tag") or "", "id": m["f"].get("mutatorId") or "", "mult": m["f"].get("mutatorMultiplier", 1.0)}
+            "ab_mods": [{"tag": m["f"].get("tag") or "", "id": m["f"].get("mutatorId") or "", "mult": m["f"].get("mutatorMultiplier", 0.0)}
                         for m in pb.get("AddBehaviorModifierForTagModel", [])],
             "path": path,
             "arrive": arrive,
             "cash": cash,
             "push": push,
-            "clear_hits": (pb.get("ClearHitBloonsModel") or [{"f": {}}])[0]["f"].get("interval"),
+            "carry": carry,
+            "clear_hits": pb["ClearHitBloonsModel"][0]["f"].get("interval", 0.0) if pb.get("ClearHitBloonsModel") else None,
             # ClearHitBloonsWhenNoLongerCollidingModel (Trample, sword charges, banana peels): a
             # bloon can be hit again once it has stopped touching the projectile.
             "clear_off": bool(pb.get("ClearHitBloonsWhenNoLongerCollidingModel")),
@@ -1052,7 +1096,7 @@ def main():
             # once the projectile's age reaches that fraction of its lifespan, ended with the
             # projectile when its EffectModel has destroyOnTransformDestroy (Exploding Pineapple:
             # the 3-2-1 PineappleCountdown at 0.7, gone with it; its ExplosionMedium at 1.0).
-            "fraction_fx": [e + [float(b["f"].get("fraction", 1.0)),
+            "fraction_fx": [e + [float(b["f"].get("fraction", 0.0)),
                                  bool(((deref(b["f"].get("effectModel")) or {}).get("f") or {}).get("destroyOnTransformDestroy"))]
                             for b in items(f["behaviors"])
                             if b and (b["type"] == "CreateEffectOnExhaustFractionModel" or b["type"].endswith("_CreateEffectOnExhaustFractionModel"))
@@ -1090,7 +1134,7 @@ def main():
                 tf = pb[k][0]["f"]
                 out["seek"] = {"distance": tf.get("distance", 0.0), "turn_rate": tf.get("turnRate", 360.0),
                                "max_angle": 360.0 if tf.get("ignoreSeekAngle") else tf.get("maxSeekAngle", 360.0),
-                               "new_targets": tf.get("trackNewTargets", True),
+                               "new_targets": tf.get("trackNewTargets", False),
                                "lifetime": bool(tf.get("useLifetimeAsDistance")),
                                "constantly": bool(tf.get("constantlyAquireNewTarget")),
                                "within": tf.get("timeInFrames") if k == "TrackTargetWithinTimeModel" else None,
@@ -1208,7 +1252,7 @@ def main():
             out["pierce_draw"] = True
         if pb.get("WindModel"):
             wf = pb["WindModel"][0]["f"]
-            out["wind"] = {"min": wf["distanceMin"], "max": wf["distanceMax"], "chance": wf.get("chance", 1.0),
+            out["wind"] = {"min": wf["distanceMin"], "max": wf["distanceMax"], "chance": wf.get("chance", 0.0),
                            "moabs": wf.get("affectMoab", False), "tag_scale": wf.get("distanceScaleForTags", 0.0),
                            "tags": [t for t in (wf.get("distanceScaleForTagsTags") or "").split(",") if t]
                            + [t for t in items(wf.get("distanceScaleForTagsTagsList")) if isinstance(t, str)],
@@ -1245,7 +1289,7 @@ def main():
             # first such hit, unless the bloon has the slow already.
             # (It lasts one pop: recording sky_003 rt 2555, a chilled Black's Pinks at 0.75 x;
             # sky_004 rt 1910, a chilled Black popped two layers to a Yellow at full speed.)
-            effects.append({"kind": "slow", "id": "Skywarden:Chilled", "mult": cf.get("multiplier", 1.0),
+            effects.append({"kind": "slow", "id": "Skywarden:Chilled", "mult": cf.get("multiplier", 0.0),
                             "lifespan": cf.get("slowDuration", 0.0), "layers": 2, "glue": 0, "refresh": False,
                             "unique": True, "only_if_damaged": True, "first_hit_only": True,
                             "tags": ["!Moabs"]})
@@ -1265,7 +1309,7 @@ def main():
         if pb.get("RemoveBloonModifiersModel"):
             rf = pb["RemoveBloonModifiersModel"][0]["f"]
             out["decamo"] = bool(rf.get("cleanseCamo"))
-            out["decamo_needs_damage"] = bool(rf.get("cleanseOnlyIfDamaged", True))
+            out["decamo_needs_damage"] = bool(rf.get("cleanseOnlyIfDamaged", False))
             # RemoveBloonModifiers.GetCleansed (VERIFIED-DISASM @0xcd5d90) strips "Camo", "Regrow"
             # and "Fortified" from the bloon id; cleanseLead then deals a Lead its health
             # (Collide @0xcd5820).
@@ -1296,7 +1340,7 @@ def main():
         # ScaleDamageWithTimeModel (Mermonkey): damage grows with the time flown.
         if pb.get("ScaleDamageWithTimeModel"):
             sf = pb["ScaleDamageWithTimeModel"][0]["f"]
-            out["scale_damage"] = [sf.get("baseDamage", 1.0), sf.get("scalePerSecond", 0.0), sf.get("maxDamage", 1.0)]
+            out["scale_damage"] = [sf.get("baseDamage", 0.0), sf.get("scalePerSecond", 0.0), sf.get("maxDamage", 1.0)]
         out["state_mods"] = [{"states": ([sf["bloonState"]] if sf.get("bloonState") else [])
                               + [t for t in items(sf.get("bloonStates")) if isinstance(t, str)],
                               "mult": sf.get("damageMultiplier", 1.0), "add": sf.get("damageAdditive", 0.0),
@@ -1378,7 +1422,7 @@ def main():
             out["retarget"] = {"distance": rf["distance"], "max_bounces": rf["maxBounces"], "delay": rf["delay"],
                                # RetargetOnContact.BloonFilter (VERIFIED-DECOMP @0x180cd7e90): none nearer than minDistance.
                                "min_distance": rf.get("minDistance", 0.0),
-                               "expire_if_none": rf.get("expireIfNoTargetFound", True), "after_travel": after,
+                               "expire_if_none": rf.get("expireIfNoTargetFound", False), "after_travel": after,
                                # RetargetOnContact.Retarget (VERIFIED-DECOMP 58.2 @0x180ffdfe0) ->
                                # BloonManager.GetTarget (@0x18130ada0) by targetType: Close the
                                # closest; else GetTargets' first (unsorted for an unnamed type).
@@ -1426,8 +1470,8 @@ def main():
                 "max_layer": layer, "max_pull_rbe": gf.get("maxPullRbe", 0),
                 # Its display (the shark holding the bloon; animated under models/extra), visual.
                 "display": prefab_name(gf.get("display")),
-                "pop_scale": gf.get("bloonPopTimeScale", 1.0), "post_drag_frames": frames(gf.get("postDragTime", 0.0)),
-                "max_moab_time": gf.get("maxMoabGrabTime", 0.0), "moab_dps": gf.get("moabDamagePerSecond", 1),
+                "pop_scale": gf.get("bloonPopTimeScale", 0.0), "post_drag_frames": frames(gf.get("postDragTime", 0.0)),
+                "max_moab_time": gf.get("maxMoabGrabTime", 0.0), "moab_dps": gf.get("moabDamagePerSecond", 0),
                 # SetGrabbedBloon's percent branch caps by GreatWhiteEffectModel +0x6c, this one.
                 "max_moab_time_mega": gf.get("maxMoabGrabTimeMegalodon", 0.0),
                 "moab_pct": gf.get("maxMoabDamagePercentPerSecond", 0.0),
@@ -1526,7 +1570,7 @@ def main():
                                   # isBuffedByRate: OnEmit (@0x180ca5400) scales intervalFrames by
                                   # Tower.GetTotalRateModifier.
                                   "buffed": bool(cf.get("isBuffedByRate")),
-                                  "only_if_target": cf.get("onlyIfHasTarget", True),
+                                  "only_if_target": cf.get("onlyIfHasTarget", False),
                                   # onlyEmitOnce (DanDMonke's net): one shot, then no more.
                                   "once": bool(cf.get("onlyEmitOnce")),
                                   "projectile": projectile(deref(cf["projectile"]), depth + 1),
@@ -1749,7 +1793,7 @@ def main():
         # (The serialized lifespan reads under the `_mutator` name here: the fields sit one off.)
         if pb.get("AddTagToBloonModel"):
             out["add_tags"] = [{"tag": t["f"].get("bloonTag") or "", "id": t["f"].get("mutationId") or "",
-                                "frames": int((t["f"].get("lifespan") or t["f"].get("_mutator") or 0.0) * 60), "layers": t["f"].get("layers", 1)}
+                                "frames": int((t["f"].get("lifespan") or t["f"].get("_mutator") or 0.0) * 60), "layers": t["f"].get("layers", 0)}
                                for t in pb["AddTagToBloonModel"]]
         # 58.0 CollideExtraPierceReduction.Collide (VERIFIED-DECOMP @0x180fbbec0): the model gained
         # `bloonTags` (+0x48, ctor/Clone @0x18151b050 / 0x18151ae50 = static EMPTY array for an empty
@@ -1780,7 +1824,7 @@ def main():
                                        cm["f"].get("cashThreshold", 0.0), float(stacks.index(sid))])
         # IgnoreDmgImmunityModel (Ice Paragon...): its damage ignores these bloon properties.
         for m in pb.get("IgnoreDmgImmunityModel", []):
-            if m["f"].get("chance", 1.0) >= 1.0:
+            if m["f"].get("chance", 0.0) >= 1.0:
                 out["immune"] &= ~m["f"].get("removeBloonProperties", 0)
         # AccelerateModel: speeds up by `acceleration` per second up to maxSpeed.
         acc = (pb.get("AccelerateModel") or [None])[0]
@@ -1873,7 +1917,7 @@ def main():
             return {"kind": "Random", "count": max(0, f.get("count", 1)), "angle": f.get("angle", 0.0), "main_rot": bool(f.get("useMainAttackRotation")),
                     "offset_start": f.get("startOffset", 0.0),
                     "eject_random": f.get("ejectPointRandomness", 0.0), "use_speed": bool(f.get("useSpeedMultiplier", False)),
-                    "speed_min": f.get("speedMultiplierMin", 1.0), "speed_max": f.get("speedMultiplierMax", 1.0)}
+                    "speed_min": f.get("speedMultiplierMin", 0.0), "speed_max": f.get("speedMultiplierMax", 0.0)}
         if e["type"] == "ParallelEmissionModel":
             # ParallelEmission.Emit @0x180c67930 returns when `count <= i` (signed int): negative = no shots.
             return {"kind": "Parallel", "count": max(0, f.get("count", 1)), "spread": f.get("spreadLength", 0.0),
@@ -1903,14 +1947,14 @@ def main():
                     "markers": [[m.get("ejectX", 0.0), m.get("ejectY", 0.0), m.get("ejectZ", 0.0)] for m in ms],
                     # rotateProjectileWithTower off (Emit @0x180c3d170): each shot goes along the
                     # normalized flat line from the tower to the Target, not the tower's heading.
-                    "with_tower": bool(f.get("rotateProjectileWithTower", True))}
+                    "with_tower": bool(f.get("rotateProjectileWithTower", False))}
         # EmissionClosestOffsetModel (Brickell's sea mines): one shot from the throw marker
         # closest to the Target (EmissionClosestOffset.Emit @0x180c39750).
         if e["type"] == "EmissionClosestOffsetModel":
             ms = [m["f"] for m in items(f.get("throwMarkerOffsetModels")) if m]
             return {"kind": "Single", "count": 1,
                     "closest": [[m.get("ejectX", 0.0), m.get("ejectY", 0.0), m.get("ejectZ", 0.0), m.get("rotation", 0.0)] for m in ms],
-                    "with_tower": bool(f.get("rotateProjectileWithTower", True))}
+                    "with_tower": bool(f.get("rotateProjectileWithTower", False))}
         # SingleEmissionAtTrackExitModel (DanDMonke's Magic Barrier / Quick Thinking): one shot at
         # each track exit, distanceFromEdge back along the path from its leak point.
         if e["type"] == "SingleEmissionAtTrackExitModel":
@@ -1927,7 +1971,7 @@ def main():
         picked tower), buffDisplayPath (on it while boosted), selectionObjectPath (the marker
         OverclockInput puts on each tower it may pick)."""
         ie = (deref(xf.get("initialEffect")) or {"f": {}})["f"]
-        return {"fx": prefab_name(ie.get("assetId")), "fx_scale": ie.get("scale", 1.0),
+        return {"fx": prefab_name(ie.get("assetId")), "fx_scale": ie.get("scale", 0.0),
                 "buff_fx": prefab_name(xf.get("buffDisplayPath")), "marker_fx": prefab_name(xf.get("selectionObjectPath")),
                 # OverclockModel.ctor (@0x18128d1a0): BuffIndicatorModel(buffLocsName, buffIconName),
                 # maxStackSize 0 (not stackable).
@@ -1948,11 +1992,11 @@ def main():
             rot_main = any(x and x["type"] == "RotateToTargetModel" and x["f"].get("useMainAttackRotation") for x in items(af["behaviors"]))
             # RotateToTargetModel with onlyRotateDuringThrow and rotateOnlyOnThrow off: it turns to
             # its target every frame (RotateToTarget.Process), not only during a throw.
-            rotate_always = any(x and x["type"] == "RotateToTargetModel" and not x["f"].get("onlyRotateDuringThrow", True)
+            rotate_always = any(x and x["type"] == "RotateToTargetModel" and not x["f"].get("onlyRotateDuringThrow", False)
                                 and not x["f"].get("rotateOnlyOnThrow", False) for x in items(af["behaviors"]))
             # RotateToTargetModel.rotateTower = False (Carrier Flagship): it aims but the tower
             # itself keeps its facing.
-            turn_body = not any(x and x["type"] == "RotateToTargetModel" and x["f"].get("rotateTower") is False for x in items(af["behaviors"]))
+            turn_body = not any(x and x["type"] == "RotateToTargetModel" and not x["f"].get("rotateTower") for x in items(af["behaviors"]))
             # RotateToTarget.ApplyRotation (VERIFIED-DECOMP @0x180dd7930): it aims from the tower
             # raised in display space by 10, or with useThrowMarkerHeight by its weapons' highest ejectZ.
             marker_z = None
@@ -2058,7 +2102,7 @@ def main():
                         # FilterBloonIfDamageTypeModel: won't target bloons its shots can't hurt.
                         if flt and flt["type"] == "FilterBloonIfDamageTypeModel":
                             cant_hit |= flt["f"].get("ifCantHitBloonProperties", 0)
-                        if flt and flt["type"] == "FilterInvisibleModel" and flt["f"].get("isActive", True):
+                        if flt and flt["type"] == "FilterInvisibleModel" and flt["f"].get("isActive", False):
                             camo = False
                         # FilterInvisibleSubIntel (Advanced Intel, VERIFIED-DECOMP): CantTargetCamo is
                         # the model's isActive (@0x180c1f8c0, shared with FilterInvisible), FilterBloon
@@ -2212,9 +2256,8 @@ def main():
                 # tower's facing + offsetRotation; FireWhenAlternateWeaponIsReadyModel fires only
                 # with the main gun; FilterTargetAngleFilterModel needs a bloon in its arc.
                 em = deref(w["f"]["emission"])
-                aim_offset = next((x["f"]["offsetRotation"] for x in items((em or {}).get("f", {}).get("behaviors"))
-                                   if x and x["type"].startswith(("EmissionRotationOff", "EmissionArcRotationOff"))
-                                   and "offsetRotation" in x["f"]), None)
+                aim_offset = next((x["f"].get("offsetRotation", 0) for x in items((em or {}).get("f", {}).get("behaviors"))
+                                   if x and x["type"] in OFFSET_ROTATION_TYPES), None)
                 # EmissionRotationOffBloonDirectionModel (Prince of Darkness): the shot heads for the
                 # bloon from the eject point (OnEmit), or from the tower with dontSetAfterEmit.
                 bloon_dir = next(("air" if x["f"].get("useAirUnitPosition") else "tower" if x["f"].get("dontSetAfterEmit") else "eject" for x in items((em or {}).get("f", {}).get("behaviors"))
@@ -2431,6 +2474,16 @@ def main():
                         lm = next((l for l in link_models if ((deref(l.get("projectileModel")) or {}).get("f") or {}).get("id") == pid), None)
                         if pid and lm is not None:
                             w["projectile"]["range_radius"] = lm.get("projectileRadiusOffset", 0.0)
+                # (A MultiEmission's secondary projectile too, when a link model names one with its
+                # id: the Bloonscrapper x-x-3's SuctionProjectile, its own link model; recordings
+                # scrapper_003_t62 / _t33, suction hits up to range 60 past the bloon's edge, not 30.)
+                for w, wobj in zip(weapons, [w for w in items(af["weapons"]) if w]):
+                    sec = (w.get("emission") or {}).get("secondary")
+                    em = deref(wobj["f"].get("emission")) or {}
+                    sid = ((deref((em.get("f") or {}).get("secondaryProjectileModel")) or {}).get("f") or {}).get("id")
+                    lm = next((l for l in link_models if ((deref(l.get("projectileModel")) or {}).get("f") or {}).get("id") == sid), None)
+                    if isinstance(sec, dict) and sid and lm is not None:
+                        sec["range_radius"] = lm.get("projectileRadiusOffset", 0.0)
             prio_camo = any(x and "PrioCamo" in x["type"] for x in items(af["behaviors"]))
             # TargetDesperado*Model: the upgrade panel's camo and bounty (marked) toggles.
             desperado = [x["f"] for x in items(af["behaviors"]) if x and x["type"].startswith("TargetDesperado")]
@@ -2570,6 +2623,11 @@ def main():
                                      next(([flt["f"].get("fieldOfView", 360.0), flt["f"].get("baseTowerRotationOffset", 0.0), 1.0 if flt["f"].get("ignoreTowerRotation") else 0.0]
                                            for y in items(af["behaviors"]) if y and y["type"] == "AttackFilterModel"
                                            for flt in items(y["f"]["filters"]) if flt and flt["type"] == "FilterTargetAngleModel"), None)),
+                    # FilterBloonsToWithinAngleModel in the attack's filter: [originDegrees,
+                    # angleDegrees, useTowerOrigin] (P-WITHINANGLE).
+                    "within_angle": next(([flt["f"].get("originDegrees", 0.0), flt["f"].get("angleDegrees", 360.0), 1.0 if flt["f"].get("useTowerOrigin") else 0.0]
+                                          for y in items(af["behaviors"]) if y and y["type"] == "AttackFilterModel"
+                                          for flt in items(y["f"]["filters"]) if flt and flt["type"] == "FilterBloonsToWithinAngleModel"), None),
                     "glue_filter": glue_filter, "skip_frozen": skip_frozen, "offscreen": offscreen, "cant_hit": cant_hit, "prio_moab": prio_moab, "elite_perc": elite_perc, "parent_range": parent_range, "random_position": random_position, "random_land": random_land, "random_basic": random_basic, "random_pos": random_pos,
                     "while_fx": next(([prefab_name((deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("assetId")) or "", prefab_name((deref(x["f"].get("exitEffectModel")) or {"f": {}})["f"].get("assetId")) or ""] for x in items(af["behaviors"]) if x and x["type"] == "CreateEffectWhileAttackingModel"), None),
                     "fire_without_target": af.get("fireWithoutTarget", False),
@@ -2604,7 +2662,7 @@ def main():
                    "lives_cost": bf.get("livesCost", 0) or 0,
                    # LeakDamageMultiplierModel (DanD's Magic Barrier, activateOnPreLeak): the leak that
                    # set it off costs x multiplier (LeakDamageMultiplier.CheckMutator @0x180e37900).
-                   "leak_mult": next((x["f"].get("multiplier", 1.0) for x in (deref(y) for y in items(bf.get("behaviors"))) if x and x.get("type") == "LeakDamageMultiplierModel"), 0.0),
+                   "leak_mult": next((x["f"].get("multiplier", 0.0) for x in (deref(y) for y in items(bf.get("behaviors"))) if x and x.get("type") == "LeakDamageMultiplierModel"), 0.0),
                    # DetectCamoOnAbilityModel (Monkey Knowledge's GrantCamoDetectForAbility):
                    # lifespanFrames of camo detection on the tower and its sub-towers per activation.
                    # EmergencyUnlockModel (Monkey Knowledge's Dartling ability): [swivelSpeedMultiplier,
@@ -2624,6 +2682,12 @@ def main():
                    "toggled_off": any(x and x["type"] == "ToggleableAbilityBehaviorModel" and not x["f"].get("startsToggledOn")
                                       for x in items(bf.get("behaviors"))),
                    "supports": [], "loan": None,
+                   # ActivateSlowZoneOnAbilityModel (Eclipse of Fimbulwinter): Activate (VERIFIED-DECOMP 58.2
+                   # @0x181143090) makes a zone that slows the bloons its FilterBloon (@0x1811433c0) takes
+                   # (BloonEnter @0x181143260 adds the mutator; BloonExit removes it); Process
+                   # (@0x1811439b0) destroys it after lifetime frames.
+                   "slow_zones": [dict(zone_of(x["f"]), lifetime=x["f"].get("lifetime", 0.0))
+                                  for x in items(bf.get("behaviors")) if x and x["type"] == "ActivateSlowZoneOnAbilityModel"],
                    # FlightBoostAbilityModel (Rosalia): Activate (VERIFIED-DECOMP @0x180e31f60) turns
                    # RosaliaMovement.TogglePursuit on, Deactivate (@0x180e32750) off after lifespanFrames.
                    "flight_boost": next((x["f"].get("lifespanFrames", 0) for x in items(bf.get("behaviors"))
@@ -2642,7 +2706,7 @@ def main():
                                       for x in items(bf.get("behaviors")) if x and x["type"] == "ToggleEffectWhileAbilityActiveModel"), None),
                    # CreateEffectOnAbilityModel: the prefab played on the tower as it's used, [name, scale].
                    "fx": [[prefab_name((deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("assetId")),
-                           (deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("scale", 1.0)]
+                           (deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("scale", 0.0)]
                           for x in items(bf.get("behaviors")) if x and x["type"] == "CreateEffectOnAbilityModel"
                           and prefab_name((deref(x["f"].get("effectModel")) or {"f": {}})["f"].get("assetId"))]}
             for x in items(bf.get("behaviors")):
@@ -2712,7 +2776,7 @@ def main():
                                             "mtp": [xf.get("markingTimeFrames", 0), xf.get("executionTimeMaxFrames", 0)],
                                             "attacks": [parse_attack(deref(xf["markingAttackModel"])), parse_attack(deref(xf["executionAttackModel"]))]})
                 if x["type"] == "TurboModel":
-                    out["turbo"] = {"lifespan": xf.get("lifespan", 0.0), "mult": xf.get("multiplier", 1.0),
+                    out["turbo"] = {"lifespan": xf.get("lifespan", 0.0), "mult": xf.get("multiplier", 0.0),
                                     "extra_damage": xf.get("extraDamage", 0),
                                     # dontBlockActivation: Turbo.IsActive is false (P-TURBOBLOCK).
                                     "dont_block": bool(xf.get("dontBlockActivation")),
@@ -2724,7 +2788,7 @@ def main():
                                     "extra_damage": xf.get("additionalDamage", 0),
                                     "display": (deref(xf.get("projectileDisplay")) or {"f": {}})["f"].get("assetPath") or None}
                 if x["type"] == "ImfLoanModel":
-                    out["loan"] = {"amount": xf.get("amount", 0.0), "rate": xf.get("incomeRecoveryRate", 0.5)}
+                    out["loan"] = {"amount": xf.get("amount", 0.0), "rate": xf.get("incomeRecoveryRate", 0.0)}
                 # OverclockModel (Engineer): boosts one chosen tower; OverclockPermanentModel
                 # (Ultraboost) also leaves a permanent stack on it.
                 if x["type"] == "OverclockModel":
@@ -2788,13 +2852,13 @@ def main():
                 # projectileRadiusMultiplier, these immune properties, +damageIncrease.
                 if x["type"] == "LongArmOfLightModel":
                     frames = xf.get("lifespan", 0.0) * 60
-                    out["range_up"] = {"frames": frames, "mult": xf.get("multiplier", 1.0), "add": 0.0}
+                    out["range_up"] = {"frames": frames, "mult": xf.get("multiplier", 0.0), "add": 0.0}
                     out.setdefault("boosts", []).append({"frames": frames, "immune": xf.get("immuneBloonProperties", 0),
                                                          "damage": xf.get("damageIncrease", 0),
                                                          "radius_mult": xf.get("projectileRadiusMultiplier", 1.0),
-                                                         "adora_mult": xf.get("multiplier", 1.0),
+                                                         "adora_mult": xf.get("multiplier", 0.0),
                                                          # Mutate also scales every ProjectileModel's pierce (+0x3c).
-                                                         "pierce_mult": xf.get("multiplier", 1.0)})
+                                                         "pierce_mult": xf.get("multiplier", 0.0)})
                 # MoabBarrageModel (Churchill): the `targets` strongest MOAB-class bloons take
                 # damage every interval for the ability's duration.
                 if x["type"] == "MoabBarrageModel":
@@ -2813,7 +2877,7 @@ def main():
                 # projectileSpeedMultiplier) for `lifespan` to the tower and every projectile it
                 # emitted, and freezes those mines for the mutated duration.
                 if x["type"] == "BrickellFreezeMinesAbilityBuffModel":
-                    out["freeze_mines"] = [xf.get("multiplier", 1.0), xf.get("projectileSpeedMultiplier", 1.0), xf.get("lifespan", 0.0)]
+                    out["freeze_mines"] = [xf.get("multiplier", 0.0), xf.get("projectileSpeedMultiplier", 1.0), xf.get("lifespan", 0.0)]
                 # SwordChargeModel (Sauda): its projectile runs along the track. LeapingSwordModel
                 # (LeapingSword.StartJumpTo @0x180e39ff0 / Land @0x180e39230): landDelayFrames,
                 # timeUntilFinishFrames, the impact and then the DoT projectile at the landing spot.
@@ -2856,6 +2920,16 @@ def main():
                     # (Redeploy.GetCustomInputData @0x180e522c0: RedeployCIData.helperMsg is the
                     # model's helperMessageLocsKey.)
                     out["darkshift"] = {"radius": 0.0, "restrict": False, "helper": xf.get("helperMessageLocsKey") or ""}
+                # BloodSacrificeModel (Adora): BloodSacrifice.Activate (58.2 @0x18114aea0) and
+                # BloodSacrificeMutator.Mutate (@0x1815d5030) read these.
+                if x["type"] == "BloodSacrificeModel":
+                    out["blood_sac"] = {"xp_mult": xf.get("xpMultiplier", 0.0),
+                                        "rate": xf.get("rateBonusMultiplier", 0.0),
+                                        "range": xf.get("rangeBonusMultiplier", 0.0),
+                                        "frames": xf.get("buffDurationFrames", 0),
+                                        "per": xf.get("bonusMultiplierPerSacrifice", 0.0),
+                                        "amount": xf.get("bonusSacrificeAmount", 0.0),
+                                        "max": xf.get("maxBonusCount", 0)}
                 # DarkshiftModel (Dark Knight): the tower teleports to a picked spot within radius.
                 if x["type"] == "DarkshiftModel":
                     # (StartDarkshift @0x180e22bd0: frameToMove = now + towerSpawnDelay frames;
@@ -2879,7 +2953,7 @@ def main():
                                         "include_subs": True}
                 # IncreaseRangeModel (Transforming Tonic): the tower's own range for a while.
                 if x["type"] == "IncreaseRangeModel":
-                    out["range_up"] = {"frames": xf.get("lifespanFrames", 0), "mult": xf.get("multiplier", 1.0),
+                    out["range_up"] = {"frames": xf.get("lifespanFrames", 0), "mult": xf.get("multiplier", 0.0),
                                        "add": xf.get("addative", 0.0)}
                 if x["type"] == "OverclockPermanentModel":
                     out.setdefault("overclock", {})
@@ -3022,7 +3096,10 @@ def main():
                 if x["type"] == "MorphTowerModel" and xf.get("mutateSelf") and deref(xf.get("towerModel")):
                     st = deref(xf["towerModel"])
                     out["morph_self"] = {"tier": tier(st), "delay": int(round(xf.get("morphDelay", 0.0) * 60)),
-                                         "lifespan": xf.get("lifespan", -1.0), "display": prefab_name(st["f"].get("display"))}
+                                         "lifespan": xf.get("lifespan", -1.0), "display": prefab_name(st["f"].get("display")),
+                                         # LinkedAbilityCooldowns: [ability, the one whose cooldown it takes] (MorphTowerModel.
+                                         # UpdateMutatorAndSaveAbilityData @0x1815e43f0).
+                                         "links": [list(p) for p in (deref(xf.get("LinkedAbilityCooldowns")) or []) if isinstance(p, (list, tuple)) and len(p) == 2]}
                 if x["type"] == "AbilityDamageAllModel":
                     out.setdefault("damage_all", []).append(
                         {"damage": xf.get("damage", 0), "tags": [s for s in (deref(xf.get("tags")) or []) if isinstance(s, str)],
@@ -3034,7 +3111,7 @@ def main():
                 if x["type"] == "BonusLivesOnAbilityModel":
                     out["lives"] = xf.get("amount", 0.0)
                 if x["type"] == "SniperAmmoSwapBehaviorModel" and xf.get("appliesToSelf"):
-                    out["ammo"] = {"delay": xf.get("initialDelay", 0.0), "shots": xf.get("amtOfAttacksBeforeExpire", 1),
+                    out["ammo"] = {"delay": xf.get("initialDelay", 0.0), "shots": xf.get("amtOfAttacksBeforeExpire", 0),
                                    "pierce": xf.get("pierceIncrease", 0), "damage_mult": xf.get("damageMultiplier", 1.0),
                                    "lifespan_mult": xf.get("lifeSpanMultiplier", 1.0),
                                    "immune": xf.get("newImmuneBloonProperties", 0) if xf.get("overrideDamageType") else None,
@@ -3082,7 +3159,7 @@ def main():
                     if kind == "damage":
                         add = xf.get("damageIncrease", 0.0)
                     if kind == "spread":
-                        mult = xf.get("spreadModifier", 1.0)
+                        mult = xf.get("spreadModifier", 0.0)
                     # ActivateDamageModifierSupportZoneModel: its DamageModifierForTagModel on every
                     # tower it buffs (Grand Sabotage: +2 vs Moabs; recording ninja_050 rt 142, a
                     # shuriken takes 3 off a MOAB).
@@ -3122,7 +3199,8 @@ def main():
                     out["supports"].append({"kind": kind, "mult": mult, "add": add, "retarget": ric, "display": zone_fx, "tag_mod": zone_tag_mod,
                                             "id": xf.get("mutatorId") or x["type"], "global": glob,
                                             "radius": None if glob or use_tower else rng,
-                                            "self": x["type"] != "CallToArmsModel" and bool(xf.get("canEffectThisTower", xf.get("canAffectThisTower", True))),
+                                            "self": x["type"] != "CallToArmsModel" and (bool(xf.get("canEffectThisTower", False)) if x["type"] in CAN_EFFECT_TYPES else
+                                                                     bool(xf.get("canAffectThisTower", False)) if x["type"] in CAN_AFFECT_TYPES else True),
                                             # (oneShotInRange: the zone mutates the towers in range once, inside
                                             # Activate, as Call to Arms does: recording dand_l20_r80, Battlecry's
                                             # x1.2 rate on its own tower in the activation frame with the turbo.)
@@ -3154,7 +3232,7 @@ def main():
         # tower but acting only while the spell is cast (recording corvus_l10_r40: Ancestral Might's
         # weapon 2 never fires). `spell` keeps them paused.
         spell_names = {(deref(x["f"].get("attack")) or {"f": {}})["f"].get("_name") for x in items(f["behaviors"])
-                       if x and "spellType" in x["f"] and deref(x["f"].get("attack"))}
+                       if x and x["type"] in SPELL_TYPES and deref(x["f"].get("attack"))}
         for a in attacks:
             if a.get("model_name") in spell_names:
                 a["spell"] = True
@@ -3210,23 +3288,7 @@ def main():
         zones = []
         for b in items(f["behaviors"]):
             if b and b["type"] == "SlowBloonsZoneModel":
-                zf = b["f"]
-                zones.append({"radius": zf["zoneRadius"], "bind": zf.get("bindRadiusToTowerRange", False),
-                              "offset": zf.get("radiusOffset", 0.0), "scale": zf.get("speedScale", 1.0),
-                              "id": zf.get("mutationId") or "",
-                              "tag": zf.get("bloonTag") or "",
-                              "tags": [t for t in items(zf.get("bloonTags")) if isinstance(t, str)],
-                              "inclusive": zf.get("inclusive", False),
-                              "exclude_tags": [x["f"]["tag"] for x in items(zf.get("filters"))
-                                               if x and x["type"] == "FilterOutTagModel"]
-                              + ["Moabs" for x in items(zf.get("filters")) if x and x["type"] == "FilterMoabModel" and x["f"].get("flip")]
-                              # (An inclusive FilterWithTagsModel leaves those out, as on attacks:
-                              # Silas's SlowAura skips White / Moabs / Zebra; recording silas_l10_r40
-                              # rt 98, a MOAB 29.2 from him at full speed.)
-                              + [t for x in items(zf.get("filters")) if x and x["type"] == "FilterWithTagsModel" and x["f"].get("inclusive")
-                                 for t in (deref(x["f"].get("tags")) or []) if isinstance(t, str)],
-                              "camo": not any(x and x["type"] == "FilterInvisibleModel" and x["f"].get("isActive", True)
-                                              for x in items(zf.get("filters")))})
+                zones.append(zone_of(b["f"]))
         orbit = None
         for b in items(f["behaviors"]):
             if b and b["type"] == "OrbitModel":
@@ -3301,7 +3363,7 @@ def main():
               if b["type"] == "AddBehaviorToTowerSupportModel":
                   for x in items(sf.get("behaviors")):
                       if x and x["type"] == "CashIncreaseModel":
-                          kind, mult, add = "cash", x["f"].get("multiplier", 1.0), x["f"].get("increase", 0.0)
+                          kind, mult, add = "cash", x["f"].get("multiplier", 0.0), x["f"].get("increase", 0.0)
               # SubCommanderSupportModel: +pierceIncrease pierce and x damageScale damage (+
               # damageIncrease) to Subs in range, itself included; unique (no stacking).
               extra = []
@@ -3431,9 +3493,9 @@ def main():
                                     "slowdownRadiusMinSquared", "minVelocityCapScale")}}
                 elif pm:
                     air = {"display": prefab_name(b["f"].get("display")), "speed": pm["speed"],
-                           "catch_up": pm.get("catchUpSpeed", 1.0), "patterns": [],
+                           "catch_up": pm.get("catchUpSpeed", 0.0), "patterns": [],
                            # PathMovement.Process: turn rate (deg/s) off the path and banking.
-                           "turn": pm.get("rotation", 360.0), "bank": pm.get("bankRotation", 0.0),
+                           "turn": pm.get("rotation", 0.0), "bank": pm.get("bankRotation", 0.0),
                            "bank_mul": pm.get("bankRotationMul", 0.0),
                            # PathMovement.TakeOffAnimation: scale and pitch as it takes off.
                            "takeoff": {"time": pm.get("takeOffTime", 0.0), "exp": pm.get("takeOffExponent", 1.0),
@@ -3503,7 +3565,7 @@ def main():
                     # (Corvus's spells' attacks (SpearModel.attack...) are on his Spirit but only act
                     # while the spell is cast: recording corvus_l03_r20, the Spear never fires.)
                     spell_attacks = {(deref(x["f"].get("attack")) or {"f": {}})["f"].get("_name") for x in items(tobj["f"]["behaviors"])
-                                     if x and "spellType" in x["f"] and deref(x["f"].get("attack"))}
+                                     if x and x["type"] in SPELL_TYPES and deref(x["f"].get("attack"))}
                     if spell_attacks and isinstance(sp.get("tier"), dict):
                         sp["tier"]["attacks"] = [a for a in sp["tier"].get("attacks", []) if a.get("model_name") not in spell_attacks]
                     pets.append(sp)
@@ -3607,6 +3669,12 @@ def main():
         # ability cooldowns sped up and heroes more XP.
         # DruidVengeanceEffectModel (Avatar of Wrath): glow effects and bolt displays by how many
         # damage "stacks" Wrath adds (smallGlowEffectStacks / medium / epic).
+        # BuffBlowbackZoneModel (DanD level 15+): towers in range get every WindModel's distance
+        # x multiplier (mutationId wind_buff, not stacking).
+        blowback = None
+        for b in items(tobj["f"]["behaviors"]):
+            if b and b["type"] == "BuffBlowbackZoneModel":
+                blowback = [b["f"].get("multiplier", 1.0), b["f"].get("range", 0.0)]
         vengeance = None
         for b in items(tobj["f"]["behaviors"]):
             if b and b["type"] == "DruidVengeanceEffectModel":
@@ -3664,7 +3732,7 @@ def main():
                     mu["round_cash"] = sum(x["f"].get("cashPerRound", 0.0) for x in bs if x["type"] == "PerRoundCashBonusTowerModel")
                     # BonusCashZoneModel (the Support groups): x multiplier on pop cash in the tower's
                     # range (BonusCashZone.GetRange @0x180c36130: towerModel.range), one per stackName.
-                    mu["cash_zones"] = [[x["f"].get("multiplier", 1.0), x["f"].get("stackName") or ""] for x in bs if x["type"] == "BonusCashZoneModel"]
+                    mu["cash_zones"] = [[x["f"].get("multiplier", 0.0), x["f"].get("stackName") or ""] for x in bs if x["type"] == "BonusCashZoneModel"]
                 g["muts"].append(mu)
                 if m["type"] == "AddAttackTowerMutatorModel" and deref(mf.get("attackModel")):
                     am = deref(mf["attackModel"])
@@ -3730,7 +3798,7 @@ def main():
                 # Mermonkey's base, Arctic Wind's snow, Ball Lightning's base, Superstorm's cloud) and
                 # LinkDisplayScaleToTowerRangeModel: a display (by prefab name) scaled to range /
                 # displayRadius (those extras, the Inferno Ring loop).
-                "extras": [{"name": prefab_name(b["f"].get("display")), "scale": b["f"].get("scale", 1.0)}
+                "extras": [{"name": prefab_name(b["f"].get("display")), "scale": b["f"].get("scale", 0.0)}
                            for b in items(f["behaviors"]) if b and b["type"] == "DisplayModel"
                            and b["f"].get("display") and b["f"].get("display") != f.get("display") and prefab_name(b["f"].get("display"))],
                 # CreateEffectOnUpgradeModel: the effect this tier plays as it's bought (Beast
@@ -3740,7 +3808,7 @@ def main():
                 # CreateEffectOnParentOnAttackModel: [effect, scale] on the parent tower as this one attacks
                 # (the Trance Totem's siren spiral on its Mermonkey). Display only.
                 "parent_attack_fx": next(([prefab_name((deref(b["f"].get("effectModel")) or {"f": {}})["f"].get("assetId")),
-                                           (deref(b["f"].get("effectModel")) or {"f": {}})["f"].get("scale", 1.0)]
+                                           (deref(b["f"].get("effectModel")) or {"f": {}})["f"].get("scale", 0.0)]
                                           for b in [x for a in items(f["behaviors"]) if a for x in [a] + (items(a["f"].get("behaviors")) if a["type"] == "AttackModel" else [])]
                                           if b and b["type"] == "CreateEffectOnParentOnAttackModel"), None),
                 # PointLineEffectModel (Skywarden x-5-x): a line display (`beam`, a display GUID, every
@@ -3777,7 +3845,7 @@ def main():
                 # tower targets targetType, a ReloadTimeTowerMutator (rate - rate x multiplier).
                 "reload_prio": [[b["f"].get("targetType"), b["f"].get("multiplier", 0.0)] for b in items(f["behaviors"])
                                 if b and b["type"] == "WeaponReloadPercentageOnTargetPrioModel"],
-                "attacks": attacks, "pets": pets, "leash_rotate": leash_rotate, "merge_fx": merge_fx, "merged_fx": merged_fx, "power_fx": power_fx, "merge_sound": merge_sound, "leash_power": leash_power, "abilities": abilities, "orbit": orbit, "zones": zones, "vengeance": vengeance, "temple": temple,
+                "attacks": attacks, "pets": pets, "leash_rotate": leash_rotate, "merge_fx": merge_fx, "merged_fx": merged_fx, "power_fx": power_fx, "merge_sound": merge_sound, "leash_power": leash_power, "abilities": abilities, "orbit": orbit, "zones": zones, "vengeance": vengeance, "blowback": blowback, "temple": temple,
                 "round_start_rate": round_start_rate, "vigilante": vigilante, "vigilante_fx": vigilante_fx,
                 # VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while the buff runs,
                 # a leaked bloon pays GetCashForLayers x income multiplier x bloonLeakValueModifier.
@@ -3812,7 +3880,7 @@ def main():
                                  "zones": [(lambda z, d: {"damage": d.get("damage", 0.0), "interval": d.get("interval", 1.0),
                                                        "immune": d.get("immuneBloonProperties", 0),
                                                        "tags": [t for t in (deref(d.get("bloonTagsList")) or []) if isinstance(t, str)],
-                                                       "mult": d.get("multiplier", 1.0), "add": d.get("additive", 0.0),
+                                                       "mult": d.get("multiplier", 0.0), "add": d.get("additive", 0.0),
                                                        "tag_mods": [tag_mod(m) for m in items(d.get("damageModifierModels"))
                                                                     if m and m["type"] == "DamageModifierForTagModel" and m["f"].get("tag")],
                                                        # (DamageOverTime.OnDestroy @0x180fe5480: with damageOnDestroy the
@@ -3877,7 +3945,8 @@ def main():
                                                          "speedBoostPerRedPopped", "speedBoostPerRainbowPopped", "speedBoostPerBfbPopped",
                                                          "speedBoostMax", "terrainSpeedModifier", "chargeCooldown",
                                                          "chargeRefreshAfterLeak", "maxChargeDuration", "speedBoostDuration")}
-                               | {"before": sum(1 for x in items(tobj["f"]["behaviors"])[:k] if x and x["type"] in ("AttackModel", "AttackAirUnitModel"))}
+                               | {"before": sum(1 for x in items(tobj["f"]["behaviors"])[:k] if x and x["type"] in ("AttackModel", "AttackAirUnitModel")),
+                                  "display": prefab_name(a["f"].get("display"))}
                                # (It sits in the tower's AirUnitModel; `before`: the tower's attacks
                                # listed ahead of that AirUnit, which act before it moves each tick.)
                                for k, a in enumerate(items(tobj["f"]["behaviors"])) if a and a["type"] == "AirUnitModel"
@@ -3890,7 +3959,7 @@ def main():
                 # Resistance, zoneRadius 9999999): every bloon gets IgnoreDmgImmunity; its PreCollision
                 # (VERIFIED-DECOMP @0x180ff8120): once per projectile, chance >= 1 or syncedRandom
                 # NextDouble <= chance -> a mutator removing removeBloonProperties for good.
-                "ignore_zone": next(([x["f"].get("removeBloonProperties", 0), x["f"].get("chance", 1.0)]
+                "ignore_zone": next(([x["f"].get("removeBloonProperties", 0), x["f"].get("chance", 0.0)]
                                      for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "AddBehaviorToBloonInZoneModel"
                                      for x in items(b["f"].get("behaviors")) if x and x["type"] == "IgnoreDmgImmunityModel"), None),
                 # AddBehaviorToBloonInZoneModel with a GrowBlockModel (Grow Blocker, Druid Paragon):
@@ -4104,7 +4173,7 @@ def main():
                 # to the TowerInventory each round end from roundsTillMultiplier round ends on.
                 # AddFreeTowerAfterRoundsModel (Super Monkey Beacon 0-3-0): OnRoundPassed (VERIFIED-DECOMP
                 # @0x181009170, BridgeMessaging OnRoundEnd) adds one towerId each `rounds` round ends.
-                "free_tower": next(({"tower": b["f"].get("towerId"), "mult": b["f"].get("multiplier", 1.0),
+                "free_tower": next(({"tower": b["f"].get("towerId"), "mult": b["f"].get("multiplier", 0.0),
                                      "rounds": b["f"].get("roundsTillMultiplier", 0)}
                                     for b in items(f["behaviors"]) if b and b["type"] == "MonkeyCityModel"),
                                    next(({"tower": b["f"].get("towerId"), "mult": 1.0, "rounds": b["f"].get("rounds", 0), "reset": True}
@@ -4119,13 +4188,13 @@ def main():
                 # at most this fraction of their speed (negative: pushed back). FilterOutTagModel
                 # leaves ZOMGs out ("zomg": null), FilterInvisibleModel camo ones.
                 "moab_shove": next(({"range": b["f"].get("range", 0.0), "moab": b["f"].get("moabPushSpeedScaleCap", 1.0),
-                                     "bfb": b["f"].get("bfbPushSpeedScaleCap", 1.0),
+                                     "bfb": b["f"].get("bfbPushSpeedScaleCap", 0.0),
                                      "zomg": None if any(x and x["type"] == "FilterOutTagModel" and x["f"].get("tag") == "Zomg"
                                                          for x in items(b["f"].get("filters"))) else b["f"].get("zomgPushSpeedScaleCap", 1.0),
                                      # MoabShoveMutator.Mutate (@0x18121ff50): Zomg and Ddt by baseId take
                                      # zomgPushSpeedScaleCap whatever the filters.
                                      "zomg_cap": b["f"].get("zomgPushSpeedScaleCap", 1.0),
-                                     "camo": not any(x and x["type"] == "FilterInvisibleModel" and x["f"].get("isActive", True)
+                                     "camo": not any(x and x["type"] == "FilterInvisibleModel" and x["f"].get("isActive", False)
                                                      for x in items(b["f"].get("filters")))}
                                     for b in items(f["behaviors"]) if b and b["type"] == "MoabShoveZoneModel"), None),
                 # SwitchTargetSupplierOnUpgradeModel: buying this tier sets the target mode.
@@ -4241,10 +4310,10 @@ def main():
                 "is_sub": bool(f.get("isSubTower")),
                 # CreateEffectOnPlaceModel / CreateEffectOnExpireModel (mini Sun Avatar): (effect, scale).
                 "place_fx": next(([prefab_name((deref(b["f"].get("effectModel")) or {}).get("f", {}).get("assetId")),
-                                   (deref(b["f"].get("effectModel")) or {}).get("f", {}).get("scale", 1.0)]
+                                   (deref(b["f"].get("effectModel")) or {}).get("f", {}).get("scale", 0.0)]
                                   for b in bs if b["type"] == "CreateEffectOnPlaceModel"), None),
                 "expire_fx": next(([prefab_name((deref(b["f"].get("effectModel")) or {}).get("f", {}).get("assetId")),
-                                    (deref(b["f"].get("effectModel")) or {}).get("f", {}).get("scale", 1.0)]
+                                    (deref(b["f"].get("effectModel")) or {}).get("f", {}).get("scale", 0.0)]
                                    for b in bs if b["type"].endswith("CreateEffectOnExpireModel")), None),
                 # CreateEffectOnAirUnitDestroyModel (drones, the Gyrfalcon): an effect where its air unit
                 # goes. Display only.
@@ -4290,7 +4359,7 @@ def main():
             "sources": {"tower": t["i"], "weapon": weapon["i"], "projectile": proj["i"]},
             # CreateEffectOnPlaceModel: the effect played where it's placed (PlacementEffect,
             # HeroPlacementEffect...) and its EffectModel.scale.
-            "place_fx": next(([prefab_name(e["f"].get("assetId")), e["f"].get("scale", 1.0)]
+            "place_fx": next(([prefab_name(e["f"].get("assetId")), e["f"].get("scale", 0.0)]
                               for b in items(f["behaviors"]) if b and b["type"] == "CreateEffectOnPlaceModel"
                               for e in [deref(b["f"].get("effectModel"))] if e), None),
         }
@@ -4729,8 +4798,8 @@ def main():
                                               "useRoundTime": bool(f.get("useRoundTime"))}}
         if k == "Slow":
             # Slow.get_Def (VERIFIED-DECOMP @0x18175dad0).
-            return {"type": "SlowModel", "f": {"multiplier": f.get("multiplier", 1.0), "lifespan": f.get("lifespan", 0.0),
-                                               "mutationId": f.get("mutationId") or "", "layers": f.get("layers", 1),
+            return {"type": "SlowModel", "f": {"multiplier": f.get("multiplier", 0.0), "lifespan": f.get("lifespan", 0.0),
+                                               "mutationId": f.get("mutationId") or "", "layers": f.get("layers", 0),
                                                "overlayType": f.get("overlayType") or "", "isUnique": bool(f.get("isUnique")),
                                                "dontRefreshDuration": bool(f.get("dontRefreshDuration")),
                                                "cascadeMutators": bool(f.get("cascadeMutators")),
@@ -4743,7 +4812,7 @@ def main():
         if k == "SlowModifierForTag":
             # SlowModifierForTag.get_Def (VERIFIED-DECOMP @0x18175d4b0).
             return {"type": "SlowModifierForTagModel", "f": {"tag": f.get("tagValue") or "", "slowId": f.get("slowId") or "",
-                                                             "slowMultiplier": f.get("multiplier", 1.0),
+                                                             "slowMultiplier": f.get("multiplier", 0.0),
                                                              "resetToUnmodified": bool(f.get("resetToUnmodified")),
                                                              "preventMutation": bool(f.get("preventMutation")),
                                                              "lifespanOverride": f.get("lifespanOverride", 0.0),
@@ -4751,7 +4820,7 @@ def main():
         if k == "DamageModifierForBloonType":
             # DamageModifierForBloonType.get_Def (VERIFIED-DECOMP @0x181736d40).
             return {"type": "DamageModifierForBloonTypeModel", "f": {"bloonId": f.get("bloonType") or "",
-                                                                     "damageMultiplier": f.get("multiplier", 1.0),
+                                                                     "damageMultiplier": f.get("multiplier", 0.0),
                                                                      "damageAdditive": f.get("additive", 0.0),
                                                                      "includeChildren": bool_str(f.get("includeChildTypes", "false"))}}
         if k == "DamageModifierForRound":
@@ -4793,7 +4862,7 @@ def main():
             ef = (e or {}).get("fields") or {}
             return {"type": "CreateEffectOnContactModel",
                     "f": {"effectModel": {"type": "EffectModel", "f": {"assetId": (ef.get("optionalDisplayPrefabRef") or {}).get("guidRef") or "",
-                                                                       "scale": ef.get("scale", 1.0), "lifespan": ef.get("lifespan", -1.0)}}}}
+                                                                       "scale": ef.get("scale", 0.0), "lifespan": ef.get("lifespan", -1.0)}}}}
         if k == "CreateSoundOnProjectileCollision":
             return None  # (Audio: not exported for map projectiles.)
         if k == "SingleEmission":
@@ -4970,7 +5039,7 @@ def main():
         # shop's hero slot holds.
         "heroes": [shop_entry(f["towerId"], True) for f in heroes if f["towerId"] in HEROES]
                   + [shop_entry(h, True) for h in EXTRA_HEROES if h in present_towers],  # (a mod's hero copies)
-        "round_scale": round_set.get("scale", 1.0),
+        "round_scale": round_set.get("scale", 0.0),
         "paragon_degree": paragon_degree,
         "buff_order": buff_order,
         "map": game_map,

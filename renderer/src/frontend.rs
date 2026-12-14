@@ -1461,7 +1461,14 @@ impl Hud {
         let can_rejoin=if social||fe.screen==Screen::Main{
             fe.net.can_rejoin(&fe.root,social)
         }else{fe.net.clear_offer();false};
-        let support = self.support_open()||fe.save_warning.is_open()||self.rejoin.is_open();
+        let support = self.support_open()
+            || fe.save_warning.is_open()
+            || self.welcome.is_open()
+            || self.coop_mods.is_open()
+            || self.rejoin.is_open()
+            || self.menus.level_up.is_open()
+            || self.challenge_editor.is_open()
+            || self.mod_editor.is_open();
         crate::uitree::block_input(support);
         let back_button = fe.screen != Screen::Main && !support && fe.fore.as_ref().is_some_and(|f| f.clicked(&format!("{FORE}/Back/Back")));
         let back = fe.screen != Screen::Main && !support
@@ -1936,14 +1943,14 @@ impl Hud {
                             m.set_active(&format!("{card}/SelectedGlow"), fe.hero_level == level);
                             m.set_active(&format!("{card}/GroupLayout/StoreItem"), false);
                             let ability = fe.hero_level_data[&h.id][level.to_string()]["ability"].as_str();
-                            let icon = ability.and_then(|name| self.ability_icons.get(&crate::ui::icon_key(name)));
+                            let icon = ability.and_then(|name| crate::ui::find_ability_icon(&self.ability_icons, &self.icons, name));
                             let active = ability.is_some();
                             let group = format!("{card}/GroupLayout");
                             m.set_active(&format!("{group}/LevelContainer/Image"), !active && level != 20);
                             m.set_active(&format!("{group}/LevelContainer/Image Gold"), active && level != 20);
                             m.set_active(&format!("{group}/LevelContainer/Image Gold20"), level == 20);
                             m.set_active(&format!("{group}/Ability"), icon.is_some());
-                            m.set_sprite(&format!("{group}/Ability/Icon"), icon.map(String::as_str));
+                            m.set_sprite(&format!("{group}/Ability/Icon"), icon.as_deref());
                         }
                         let image = skin["portraits"].as_array().and_then(|ps| ps.iter().filter(|p| p["level"].as_u64().unwrap_or(1) <= fe.hero_level as u64).max_by_key(|p| p["level"].as_u64().unwrap_or(1)))
                             .and_then(|p| p["image"].as_str()).and_then(|s| s.strip_suffix(".png"));
@@ -2534,7 +2541,7 @@ impl Hud {
             // MainMenuUI CommonPanel shows Monkey Money (showMonkeyMoney 1) and nothing else.)
             let main_panel=crate::uitree::CommonPanel{heading:String::new(),money:true,buy_money:true,knowledge:false,buy_knowledge:false,back:false,change_hero:false,extras:false,mod_manager:false};
             let panel=n.common_panel().cloned().or_else(||(fe.screen==Screen::Main).then_some(main_panel));
-            let editing=self.challenge_editor.is_open();
+            let editing=self.challenge_editor.is_open()||self.mod_editor.is_open();
             if let (Some(panel), Some(fore)) = (panel, fe.fore.as_mut()) {
                 // CommonForegroundScreen: Monkey Money (showMonkeyMoney) and, under it, the Monkey
                 // Knowledge points (showKnowledge: the Knowledge screens). No buying more with real
@@ -2547,7 +2554,7 @@ impl Hud {
                     // 58.0's Mod Manager (showModManagerButton; the game also needs mods visible,
                     // Btd6Player.CanSeeMods): RustTD6's Mods page.
                     ("ButtonsLayoutGroup/ModManager",panel.mod_manager&&fe.adv.show_mods&&!editing),
-                    ("ExtraSettings",panel.extras),("ExtraSettings/Mods",false),("ButtonsLayoutGroup/Perks",false),("Heading",!panel.heading.is_empty())] {
+                    ("ExtraSettings",panel.extras),("ExtraSettings/Mods",false),("ButtonsLayoutGroup/Perks",false),("Heading",!panel.heading.is_empty()&&!editing)] {
                     fore.set_active(&format!("{FORE}/{path}"),on);
                 }
                 fore.set_active(&format!("{FORE}/CashInfo/DEBUGBtn"),false);
@@ -2661,8 +2668,14 @@ impl Hud {
         if let Some(planned) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_play_request()) {
             out = Some(FrontAction::PlayChallenge(planned));
         }
-        if let Some(crate::mod_editor::Closed::Done) = self.mod_editor.draw(full, &mut ctx) {
-            if let Some(page) = fe.pages.get_mut(&MenuPage::Mods) { if let Some(m) = page.mods.as_mut() { m.reopen(&mut page.node); } }
+        match self.mod_editor.draw(full, &mut ctx) {
+            Some(crate::mod_editor::Closed::Done) => {
+                if let Some(page) = fe.pages.get_mut(&MenuPage::Mods) { if let Some(m) = page.mods.as_mut() { m.reopen(&mut page.node); } }
+            }
+            Some(crate::mod_editor::Closed::Deleted(ids)) => {
+                if let Some(page) = fe.pages.get_mut(&MenuPage::Mods) { if let Some(m) = page.mods.as_mut() { m.drop_deleted(&ids, &mut page.node); } }
+            }
+            None => {}
         }
         // A rejoin that can't get back in says why (YouWereRemoved, or the host has gone).
         if fe.rejoining {
@@ -2685,12 +2698,12 @@ impl Hud {
                 next = Some(Screen::Main);
             }
         }
-        if fe.screen!=Screen::Main && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ButtonsLayoutGroup/ChangeHeroButton"))) {
+        if !support && fe.screen!=Screen::Main && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ButtonsLayoutGroup/ChangeHeroButton"))) {
             fe.hero_from=fe.screen;next=Some(Screen::Heroes);
         }
         // CommonForegroundScreen.ModManagerButtonClicked opens the game's Mod Manager; ours is the
         // Mods page, and Back returns here.
-        if !matches!(fe.screen,Screen::Main|Screen::Menu(MenuPage::Mods)) && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ButtonsLayoutGroup/ModManager/ModManagerButton"))) {
+        if !support && !matches!(fe.screen,Screen::Main|Screen::Menu(MenuPage::Mods)) && fe.fore.as_ref().is_some_and(|f|f.clicked(&format!("{FORE}/ButtonsLayoutGroup/ModManager/ModManagerButton"))) {
             fe.mods_room=false;fe.mods_entry=0;fe.mods_from=Some(fe.screen);next=Some(Screen::Menu(MenuPage::Mods));
         }
         // Back from a custom map's difficulty returns to the Content Browser; leaving the choice drops its entry.

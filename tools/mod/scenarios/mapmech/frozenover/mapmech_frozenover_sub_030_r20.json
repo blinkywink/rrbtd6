@@ -1,0 +1,1 @@
+{"name": "mapmech_frozenover_sub_030_r20", "map": "FrozenOver", "difficulty": "Hard", "mode": "Standard", "round": 20, "until_round": 24, "lives": 1000000000, "frames": 60000, "seed": 777207, "towers": [{"id": "MonkeySub-030", "x": 133.6, "y": 58.7}], "quit": true, "cash": 10000000}

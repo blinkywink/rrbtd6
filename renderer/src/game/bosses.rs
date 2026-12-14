@@ -57,6 +57,108 @@ pub struct BossGame {
     pub emit_seq: u64,
     /// Bloon.TowerSetImmunity of bloons those emissions made, by bloon id.
     pub set_immune: HashMap<u64, u32>,
+    /// PhayzeBehavior on the boss (P-PHAYZECAMO).
+    pub phayze: PhayzeState,
+    /// LychBossSuperScript on the boss (P-LYCH).
+    pub lych: LychState,
+    /// OverheatTrigger on the boss (P-BLASTHEAT).
+    pub heat: HeatState,
+    /// game/boss_minions.json by bloon id: the spawned bloons' behaviour models.
+    pub minions: std::sync::Arc<HashMap<String, crate::boss_logic::Minion>>,
+    /// The tombstones' TombstoneSpawners (and their actions), in creation order (P-LYCHTOMBSPAWNER).
+    pub tombs: Vec<Tomb>,
+    /// IncreasePierceConsumptionModel.addition by bloon kind (the tombstones', P-LYCHTOMBPIERCE).
+    pub pierce_add: Vec<(usize, f32)>,
+}
+
+/// A tombstone's TombstoneSpawner (fields @+0x88..: spawnInterval, enabled, tombstoneTier,
+/// lastProcessElapsed) and its actions' state: SpawnTombstoneBloonsAction's spawnTimes and
+/// childModel (per action), healthOverrides and speedMod (Attatched), DestroySelfAction.destroyAt.
+#[derive(Clone)]
+pub struct Tomb {
+    pub id: u64,
+    /// Its BloonModel id (game/boss_minions.json).
+    pub model: String,
+    pub interval: i32,
+    pub enabled: bool,
+    pub tier: i32,
+    pub last: i64,
+    /// (round clock due, the SpawnTombstoneBloonsActionModel's index in the behaviours).
+    pub spawns: Vec<(i64, usize)>,
+    /// childModel per SpawnTombstoneBloonsAction (behaviour index, bloon id).
+    pub child: Vec<(usize, String)>,
+    /// LychBossSuperScriptModel.TombstoneSpawnHealthOverrides (baseId, health).
+    pub overrides: Vec<(String, f32)>,
+    pub speed_mod: f32,
+    /// DestroySelfAction.destroyAt (0: not set).
+    pub destroy_at: i64,
+    /// TimeTrigger per TimeTriggerModel (the MiniLych's): (behaviour index, lastActivatedAt).
+    pub timers: Vec<(usize, i64)>,
+}
+
+/// OverheatTrigger's state (fields @+0x78..: heatLevel, heatEffectActive, heatInCooldown,
+/// lastAddedHeatAt; Initialise VERIFIED-DECOMP 58.1 @0x1813793e0 zeroes them) and the model's
+/// numbers (OverheatTriggerModel).
+#[derive(Clone, Default)]
+pub struct HeatState {
+    /// The boss has an OverheatTriggerModel.
+    pub on: bool,
+    pub level: f32,
+    pub active: bool,
+    pub cooldown: bool,
+    /// lastAddedHeatAt: Simulation.time (sim_elapsed) of the last AddHeat.
+    pub last: i64,
+    pub max: f32,
+    pub effect_cooldown: f32,
+    pub effect_duration: f32,
+    pub immune_heat: f32,
+    pub damaged_heat: f32,
+    pub idle_delay: f32,
+    pub passive: f32,
+    pub idle: f32,
+    pub ice: f32,
+    pub decay: f32,
+    pub stun: f32,
+}
+
+/// The action id of the Lych's ethereal HealthTrigger (EnterEtherealState).
+const LYCH_ETHEREAL: &str = "\u{1}LychEthereal";
+
+/// LychBossSuperScript's state (fields @+0x78..: lastProcessElapsed, the drain / regrow /
+/// tombstone durations, pause counts and enabled flags, etherealActive, currentSkull) and
+/// LychTombstoneSpawnAction's (spawnTimes, tombstoneHealth).
+#[derive(Clone, Default)]
+pub struct LychState {
+    /// The boss has a LychBossSuperScriptModel.
+    pub on: bool,
+    /// lastProcessElapsed (the round clock).
+    pub last: i64,
+    /// (duration, pauseCount, enabled) for drain, regrow and tombstone.
+    pub drain: (i32, i32, bool),
+    pub regrow: (i32, i32, bool),
+    pub tomb: (i32, i32, bool),
+    /// etherealActive.
+    pub ethereal: bool,
+    /// enterEtherealAt, exitEtherealAt (0 / -1: none), etherealMaxArmour.
+    pub enter_at: i64,
+    pub exit_at: i64,
+    pub max_armour: i32,
+    /// LychTombstoneSpawnAction.spawnTimes: (round clock due, the action model's index).
+    pub tomb_spawns: Vec<(i64, usize)>,
+    /// LychTombstoneSpawnAction.tombstoneHealth (-1: not read yet).
+    pub tomb_health: i32,
+}
+
+/// PhayzeBehavior's state (fields @+0x98..: skulls, initialCamoSet, isInCamoImmunityPhase).
+#[derive(Clone, Default)]
+pub struct PhayzeState {
+    /// The boss has a PhayzeBehaviorModel.
+    pub on: bool,
+    /// initialCamoSet: Initialise sets it (0x10001 at +0x9c, VERIFIED-DECOMP 58.1 @0x181361de0).
+    pub initial: bool,
+    pub skulls: usize,
+    /// isInCamoImmunityPhase: RemoveCamo does nothing.
+    pub immune: bool,
 }
 
 /// An armour layer (Bloon.AddArmourLayer): the GenerateArmourActionModel's index in
@@ -135,6 +237,60 @@ impl Game {
             b.armour.clear();
             b.immunity = (0, 0);
             b.rock_spawn.clear();
+            let on = b.tier.as_ref().is_some_and(|t| t.behaviors.iter().any(|m| m["type"] == "PhayzeBehaviorModel"));
+            b.phayze = PhayzeState { on, initial: on, skulls: 0, immune: false };
+            // LychBossSuperScript.Initialise (VERIFIED-DECOMP 58.2 @0x181355e50): each duration is
+            // (int)(its initial interval x 60) (literal 60.0 @0x1843efc50), pause counts 0, enabled,
+            // currentSkull 0, lastProcessElapsed = now. P-LYCH, RRBTD6_NO_LYCH.
+            b.lych = LychState { tomb_health: -1, ..Default::default() };
+            b.heat = HeatState::default();
+            if !env_flag!("RRBTD6_NO_BLASTHEAT") {
+                if let Some(m) = b.tier.as_ref().and_then(|t| t.behaviors.iter().find(|m| m["type"] == "OverheatTriggerModel")) {
+                    let f = |k: &str| m[k].as_f64().unwrap_or(0.0) as f32;
+                    b.heat = HeatState {
+                        on: true,
+                        max: f("maxHeatLevel"),
+                        effect_cooldown: f("heatEffectCooldown"),
+                        effect_duration: f("heatEffectDuration"),
+                        immune_heat: f("immuneHeat"),
+                        damaged_heat: f("damagedHeat"),
+                        idle_delay: f("heatIdleDelay"),
+                        passive: f("passiveHeatReduction"),
+                        idle: f("idleHeatReduction"),
+                        ice: f("iceHeatReduction"),
+                        decay: f("heatDecayStrength"),
+                        stun: f("stunDuration"),
+                        ..Default::default()
+                    };
+                }
+            }
+            if !env_flag!("RRBTD6_NO_LYCH") {
+                if let Some(m) = b.tier.as_ref().and_then(|t| t.behaviors.iter().find(|m| m["type"] == "LychBossSuperScriptModel")) {
+                    let iv = |k: &str| (m[k].as_f64().unwrap_or(0.0) as f32 * 60.0) as i32;
+                    b.lych = LychState {
+                        on: true,
+                        last: rc,
+                        drain: (iv("drainInitialInterval"), 0, true),
+                        regrow: (iv("regrowInitialInterval"), 0, true),
+                        tomb: (iv("tombstoneInitialInterval"), 0, true),
+                        tomb_health: -1,
+                        ..Default::default()
+                    };
+                    // LychBossSuperScript.GetModifiedDamage / Damage (VERIFIED-DECOMP 58.2 @0x1813557e0,
+                    // @0x181354c40) are HealthPercentTrigger's over etherealHealthPercentageValues
+                    // (same cut, same lowestHealth and threshold tests; Damage sets currentSkull and
+                    // runs EnterEtherealState for each value passed; GetModifiedDamage tail
+                    // VERIFIED-DISASM: Mathf.Max(1, health - (int)(maxHealth x v))). Not ported:
+                    // Damage's rush / FinalRush branch (rushEnabled, a 0-health hit).
+                    let trig = serde_json::json!({
+                        "percentageValues": m["etherealHealthPercentageValues"].clone(),
+                        "actionIds": [LYCH_ETHEREAL],
+                        "preventFallthrough": m["preventFallthrough"].clone(),
+                    });
+                    let health = b.tier.as_ref().map_or(0, |t| t.health);
+                    b.triggers.push(crate::boss_logic::HealthTrigger::new(&trig, health));
+                }
+            }
             b.timers = b.tier.as_ref().map(|t| t.behaviors.iter().enumerate().filter(|(_, m)| m["type"] == "TimeTriggerModel").map(|(k, m)| {
                 let last = if m["triggerImmediately"] == true { (m["interval"].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32 as i64 } else { rc };
                 (k, last, 0, rc)
@@ -148,6 +304,12 @@ impl Game {
             for (ai, a) in tier.iter().flat_map(|t| t.behaviors.iter().enumerate()) {
                 if a["type"] == "GenerateArmourActionModel" {
                     self.boss_add_armour(j, ai, a);
+                }
+                // GenerateShieldAction.OnSpawn (VERIFIED-DECOMP 58.2 @0x18136f440) is its AddArmour
+                // (@0x18136f230): Phayze starts shielded (recording x_boss_phayze: ShieldSpeedBoost
+                // from rt 1, health held at 9500 under the hits to the break at rt 933).
+                if a["type"] == "GenerateShieldActionModel" {
+                    self.boss_add_shield(j, ai, a);
                 }
                 // ApplyTowerSetImmunity.OnSpawn (VERIFIED-DECOMP 58.2 @0x181364690): index 0's set.
                 if a["type"] == "ApplyTowerSetImmunityModel" {
@@ -252,6 +414,10 @@ impl Game {
     fn boss_run_actions(&mut self, i: usize, ids: &[String]) {
         let Some(tier) = self.boss_game.as_ref().and_then(|b| b.tier.clone()) else { return };
         for id in ids {
+            if id == LYCH_ETHEREAL {
+                self.boss_lych_enter_ethereal(i);
+                continue;
+            }
             for (ai, a) in tier.behaviors.iter().enumerate() {
                 if a["actionId"] != id.as_str() {
                     continue;
@@ -336,7 +502,7 @@ impl Game {
                 }
             }
             // StunTowersInRadiusAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181332a10): each tower
-            // (Factory order) but a power tower, one with Tower+0xbc set (unnamed; off for these) or
+            // (Factory order) but a power tower, one suspended (Tower+0xbc, IsSuspended) or
             // whose model has ignoreStun or baseId "Spirit-Tower" (a Beast Handler pet stuns its handler
             // instead), within radius (Vector2.DistanceSquared <= radius^2) of the boss, gets the
             // TowerFreezeMutator for (int)(stunDuration x 60) frames (x paragonStunTimeMultiplier on a
@@ -350,18 +516,56 @@ impl Game {
             }
             // DestroyProjectilesInRadiusAction.PerformAction (VERIFIED-DECOMP 58.2 @0x18130e260): each
             // projectile (Factory order) but a PowerProjectile (ignorePowerProjectiles) or a
-            // DontDestroyOnContinue one, within radius of the boss, is destroyed (its effect is visual).
+            // DontDestroyOnContinue one, within radius of the boss, is destroyed (its effect is visual)
+            // through its vtable 0x808: slot 109 (0x138 + 109 x 16) = Projectile.Expire (@0x180fb1d20:
+            // Expired(false), then Exhausted), so its CreateProjectileOnExpire / OnExhaust children are
+            // made where it was (recording gaps_boss/vortex_bomb_005 rt 300: the 0-0-5's eight shells
+            // leave eight pierce-24 blasts at their spots, which hit Vortex1 at 301). The children come
+            // after the walk (it enumerates a copy: the game keeps them, in radius). In a collision
+            // pass (main or instant) they're made at the next sweep (INFERRED: the pass's list
+            // can't change under it). P-BOSSDESTROYEXPIRE,
+            // RRBTD6_NO_BOSSDESTROYEXPIRE (the older stand-in: removed silently).
             "DestroyProjectilesInRadiusActionModel" if !env_flag!("RRBTD6_NO_BOSSDESTROY") => {
                 let pos = self.bloons[i].pos;
                 let (r, ign) = (f("radius"), a["ignorePowerProjectiles"] == true);
-                for p in self.projectiles.iter_mut() {
+                // (Run from a hit in the CollisionChecker, before the shots move this frame: a
+                // shot is where it began the frame (recording x_boss_vortex_elite rt 1385: a Bomb shot
+                // 58.19 from VortexElite1 at the frame's start, 60.55 after its move, destroyed;
+                // x_boss_vortex rt 1262: shots past the cursor, not moved yet, kept at 83). P-BOSSDESTROYPREV, RRBTD6_NO_BOSSDESTROYPREV.)
+                let early = self.in_collide && !env_flag!("RRBTD6_NO_BOSSDESTROYPREV");
+                let cursor = self.proj_cursor;
+                let mut gone = Vec::new();
+                // HYPOTHESIS P-BOSSDESTROYUNMOVED: run from the boss's own Process (a TimeTrigger), a
+                // shot made after the boss comes later in the process list, so it hasn't moved this
+                // frame (TravelStrait.Process): it's tested, and expires, where it began the frame
+                // (recordings gaps_boss/vortex_dart_500 rt 300: the Ultra-Juggernaut's balls at
+                // (-82.63, -2.87), one move short of the clone's; vortex_bomb_005 rt 600: the 0-0-5's
+                // cluster bombs). RRBTD6_NO_BOSSDESTROYUNMOVED.
+                let unmoved_after = (!self.in_collide && !self.in_instant && !env_flag!("RRBTD6_NO_BOSSDESTROYUNMOVED")).then_some(self.bloons[i].cseq);
+                for (pi, p) in self.projectiles.iter_mut().enumerate() {
                     let fx = p.spec.boss_fx.unwrap_or([true, false, false, false, false]);
                     if (ign && fx[1]) || fx[3] || p.boss_gone {
                         continue;
                     }
-                    let (dx, dy) = (pos[0] - p.pos[0], pos[1] - p.pos[1]);
+                    // (The pass has moved the shots up to its cursor: those are back at `prev`.)
+                    let unmoved = unmoved_after.is_some_and(|c| p.cseq > c);
+                    let at = if (early && pi <= cursor) || unmoved { p.prev } else { p.pos };
+                    let (dx, dy) = (pos[0] - at[0], pos[1] - at[1]);
                     if !(r * r < dx * dx + dy * dy) {
                         p.boss_gone = true;
+                        if unmoved {
+                            p.pos = p.prev;
+                        }
+                        gone.push(p.uid);
+                    }
+                }
+                if !env_flag!("RRBTD6_NO_BOSSDESTROYEXPIRE") {
+                    // (In a collision pass (the main one or the instant hits') the list can't change
+                    // under it: made at the sweep after it.)
+                    if self.in_collide || self.in_instant {
+                        self.boss_expire.extend(gone);
+                    } else {
+                        self.boss_expire_now(gone);
                     }
                 }
             }
@@ -404,6 +608,83 @@ impl Game {
             }
             // GenerateArmourAction.PerformAction: AddArmour, as on spawn.
             "GenerateArmourActionModel" if !env_flag!("RRBTD6_NO_BOSSARMOUR") => self.boss_add_armour(i, ai, a),
+            "GenerateShieldActionModel" => self.boss_add_shield(i, ai, a),
+            // PhayzeTimerAction.PerformAction (VERIFIED-DECOMP 58.1 @0x181319740, the same code as
+            // PhayzeBehavior.TogglePhayzeTimerEffects 58.2 @0x181362e60): restore sets
+            // isInCamoImmunityPhase, RestoreCamo and UpdateCamoDetectionRemoval (the towers' part isn't
+            // ported); else clears isInCamoImmunityPhase. The boss's TimeTrigger (interval 24,
+            // triggerImmediately) runs "TimerEffectsOff" (restore) and 12 s later "TimerEffectsOn"
+            // (recording x_boss_phayze: the Shimmer's hits from rt 182 leave the camo to 918; it
+            // comes back at 1663). P-PHAYZECAMO, RRBTD6_NO_PHAYZE.
+            "PhayzeTimerActionModel" if !env_flag!("RRBTD6_NO_PHAYZE") => {
+                let restore = a["restore"] == true;
+                if let Some(bg) = self.boss_game.as_mut() {
+                    bg.phayze.immune = restore;
+                }
+                if restore {
+                    self.phayze_restore_camo(i);
+                }
+            }
+            // HealSelfAction.PerformAction (VERIFIED-DECOMP 58.2 @0x1813121e0): heal =
+            // (int)((GetCurrentBossSkull x bossSkullIncreasePercent + 1) x healPercent x
+            // BloonModel.maxHealth) + healAmount, at most maxHealth - health, f32 in that order
+            // (literal 1.0 @0x1843efc30). GetCurrentBossSkull (@0x181311d70): the first boss bloon's
+            // HealthPercentTrigger currentSkull, or its LychBossSuperScript's (recording
+            // lych_tack_050 rt 901: 12192 -> 12402, 210 of 14000; x_boss_lych_long rt 2490 after a
+            // skull: +252). P-LYCH, RRBTD6_NO_LYCH.
+            "HealSelfActionModel" if !env_flag!("RRBTD6_NO_LYCH") => {
+                let Some(bg) = self.boss_game.as_ref() else { return };
+                // (The Lych's currentSkull is its ethereal trigger's: `boss_round_start`.)
+                let skull = bg.triggers.first().map_or(0, |t| t.skull);
+                let max = self.defs[self.bloons[i].kind].max_health;
+                let heal = (((skull as f32 * f("bossSkullIncreasePercent") + 1.0) * f("healPercent") * max as f32) as i32
+                    + a["healAmount"].as_i64().unwrap_or(0) as i32)
+                    .min(max - self.bloons[i].hp);
+                self.bloons[i].hp += heal;
+            }
+            // LychTombstoneSpawnAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181312480): childModel =
+            // GameModel.GetBloon(bloonType); spawnCount spawn times at now - (int)(i x spawnOverTime
+            // x -60) + 1, as SpawnBloonsAction's. P-LYCH, RRBTD6_NO_LYCH.
+            "LychTombstoneSpawnActionModel" if !env_flag!("RRBTD6_NO_LYCH") => {
+                let count = a["spawnCount"].as_i64().unwrap_or(0) as i32;
+                let over = f("spawnOverTime");
+                let bg = self.boss_game.as_mut().unwrap();
+                for k in 0..count {
+                    let due = rc - ((k as f32 * over * -60.0) as i32) as i64 + 1;
+                    bg.lych.tomb_spawns.push((due, ai));
+                }
+            }
+            // RemoveAllMutatorsAction.PerformAction (58.1 decompile @0x18131e240; INFERRED for 58.2):
+            // every mutator on the boss whose id isn't in mutatorsToIgnoreList goes. P-LYCH,
+            // RRBTD6_NO_LYCH.
+            "RemoveAllMutatorsActionModel" if !env_flag!("RRBTD6_NO_LYCH") => {
+                let keep: Vec<&str> = a["mutatorsToIgnoreList"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect();
+                self.bloons[i].effects.retain(|e| keep.contains(&&*e.id));
+            }
+            "ThrowBloonsActionModel" if !env_flag!("RRBTD6_NO_PHAYZETHROW") => self.boss_throw_bloons(i, a),
+            // RemoveAllDotAction.PerformAction = RemoveDamageOverTime (VERIFIED-DECOMP 58.1
+            // @0x18131de20, 58.2 @0x181318100 VERIFIED-DISASM: the type slots name
+            // AddBehaviorToBloonModel/Mutator and DamageOverTimeModel, the key literal "Glue"): each
+            // AddBehaviorToBloon mutator on the boss whose model has a DamageOverTimeModel goes
+            // (RemoveMutatorsById), and if any did, every "Glue"-keyed one too (the Blastapopoulos's
+            // 2 s TimeTrigger). P-BLASTREMOVEDOT, RRBTD6_NO_BLASTREMOVEDOT.
+            // AddHeatAction.PerformAction (VERIFIED-DECOMP 58.1 @0x18130baa0, 58.2 @0x181305f40):
+            // heatPercent >= 0: AddHeat(heatPercent x maxHeatLevel) on the boss's OverheatTrigger.
+            // (A negative heatPercent takes a different branch, not read; none in the data.)
+            "AddHeatActionModel" if !env_flag!("RRBTD6_NO_BLASTHEAT") => {
+                let p = f("heatPercent");
+                let max = self.boss_game.as_ref().map_or(0.0, |b| b.heat.max);
+                if p >= 0.0 {
+                    self.boss_add_heat(i, p * max);
+                }
+            }
+            "RemoveAllDotActionModel" if !env_flag!("RRBTD6_NO_BLASTREMOVEDOT") => {
+                let b = &mut self.bloons[i];
+                let ids: Vec<std::sync::Arc<str>> = b.effects.iter().filter(|e| matches!(e.kind, EffectKind::Dot { .. })).map(|e| e.id.clone()).collect();
+                if !ids.is_empty() {
+                    b.effects.retain(|e| !ids.contains(&e.id) && !matches!(e.kind, EffectKind::Slow { glue: 1.., .. }));
+                }
+            }
             "CreateEffectActionModel" | "CreateSoundOnActionModel" => {}
             t => {
                 if env_flag!("DBGBOSS") {
@@ -520,8 +801,24 @@ impl Game {
     /// made at rt 612 from (-105.13, -7.9), on its track at 702, moving from 703).
     pub(super) fn boss_process(&mut self) {
         let Some(bg) = self.boss_game.clone() else { return };
-        let Some((boss_id, _)) = bg.current else { return };
+        let Some((boss_id, _)) = bg.current else {
+            // (The tombstones outlive the boss.)
+            self.boss_tomb_process();
+            return;
+        };
         let rc = self.round_clock;
+        // (PhayzeBehavior is before the TimeTriggers in the boss's behaviour list.)
+        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
+            self.boss_phayze_process(j);
+        }
+        // (LychBossSuperScript is the boss's third behaviour; it has no TimeTriggers.)
+        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
+            self.boss_lych_process(j);
+        }
+        // (OverheatTrigger comes before the TimeTriggers in the Blastapopoulos's behaviours.)
+        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
+            self.boss_heat_process(j);
+        }
         if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
             self.boss_timers(j);
         }
@@ -559,7 +856,15 @@ impl Game {
                     }
                     dist = dist.dmin(l_until * mx);
                 }
-                let id = self.spawn_on(kind, dist, bpath);
+                // (SpawnBloon places it with Bloon.SetPath, which doesn't hold it at the entrance; its
+                // first Bloon.Move does: recording x_boss_lych rt 261, MiniLych1 7911 made at
+                // 121.46, clamped to 133.6 (Tutorial's 183.6 - 1.25 x 40) at 262. P-BOSSSPAWNUNHELD,
+                // RRBTD6_NO_BOSSSPAWNUNHELD.)
+                let id = if env_flag!("RRBTD6_NO_BOSSSPAWNUNHELD") { self.spawn_on(kind, dist, bpath) } else { self.spawn_on_unheld(kind, dist, bpath) };
+                // (The spawn's own behaviours: the MiniLych's TimeTrigger + SpawnTombstoneBloonsAction.)
+                if let Some(name) = a["bloonType"].as_str() {
+                    self.boss_tomb_attach(id, name, kind);
+                }
                 // (SpawnBloon @0x1813369a0, 58.1: a MOAB-class child (BloonModel +0x90) takes its curve
                 // from moabAnimCurveIds with its own moabAnimIndex; when that list is empty the curve
                 // stays the last one used. RRBTD6_NO_BOSSMOABCURVE.)
@@ -597,6 +902,18 @@ impl Game {
                     if !env_flag!("RRBTD6_NO_BOSSSPAWNCASH") {
                         self.bloons[j].lowest = 0;
                     }
+                    // INFERRED (recording x_boss_lych rt 262: MiniLych1 7924, made at 440.50 by the
+                    // ethereal's SpawnBloonsAction, takes no hit before its first Bloon.Move): a bloon
+                    // SetPath placed in the boss's Process isn't in the CollisionGrid until it has
+                    // moved (`unplaced`, as the tombstone below). Only without an animator:
+                    // SpawnBloon (VERIFIED-DECOMP 58.2 @0x181330ad0) returns before
+                    // AddAnimatorMutator when the curve id is empty (the MiniLych souls); one that
+                    // flies (Bloonarius's bleeds) is hit on landing (boss_bloonarius_super_300 rt 392).
+                    // RRBTD6_NO_BOSSSPAWNUNPLACED.
+                    let animated = a[list][curve].as_str().is_some_and(|c| !c.is_empty());
+                    if !animated && !env_flag!("RRBTD6_NO_BOSSSPAWNUNPLACED") {
+                        self.bloons[j].unplaced = true;
+                    }
                     self.bloons[j].pos = start;
                     self.bloons[j].prev = start;
                     // AddAnimatorMutator's animateToTrackPosition is spawnTrackMax > 0 (SpawnBloon
@@ -611,6 +928,12 @@ impl Game {
                 }
             }
         }
+        // LychTombstoneSpawnAction.Process (the boss's 22nd behaviour, after the SpawnBloonsActions).
+        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, boss_id) {
+            self.boss_lych_tomb_spawns(j);
+        }
+        // The tombstones' own Process, after the boss's (they are made after it).
+        self.boss_tomb_process();
         // The flights (MoveWithAnimator.Process, 58.2 @0x181359cc0), t = animTimer / animLengthFrames:
         // with animateToTrackPosition Vector3.Lerp(startPos, track point, t), on the track at the end
         // and moving from the frame after; without, startPos + the curve's offset at t, then from the
@@ -755,7 +1078,7 @@ impl Game {
         let mut hit: Vec<(u64, f32)> = Vec::new();
         for t in 0..self.towers.len() {
             let x = &self.towers[t];
-            if self.power_tower_defs.values().any(|&d| d == x.def) || self.tower_defs[x.def].0 == "Spirit-Tower" {
+            if self.power_tower_defs.values().any(|&d| d == x.def) || self.tower_defs[x.def].0 == "Spirit-Tower" || x.suspended {
                 continue;
             }
             // (A Beast Handler pet: its handler, by distance from the handler.)
@@ -786,7 +1109,25 @@ impl Game {
     }
 
     /// Removes the projectiles boss actions destroyed.
+    /// Projectile.Expire for the shots a DestroyProjectilesInRadius took (P-BOSSDESTROYEXPIRE): each
+    /// in turn leaves the list and makes its expire / exhaust children (and sub-towers).
+    pub(super) fn boss_expire_now(&mut self, uids: Vec<u64>) {
+        for uid in uids {
+            let Some(k) = self.projectiles.iter().position(|q| q.uid == uid) else { continue };
+            let pr = self.projectiles.remove(k, End::Expired);
+            let (ex, sub) = self.retire_projectile(&pr);
+            self.spawn_exhausted(ex.into_iter().map(|(a, b, c, d, e, f, g, _)| (a, b, c, d, e, f, g)).collect());
+            if let Some((spec, pos, parent, _rot, _pt)) = sub {
+                self.spawn_sub(spec, pos, parent, false);
+            }
+        }
+    }
+
     pub(super) fn boss_sweep(&mut self) {
+        if !self.boss_expire.is_empty() && !self.in_collide && !self.in_instant {
+            let v = std::mem::take(&mut self.boss_expire);
+            self.boss_expire_now(v);
+        }
         if self.projectiles.iter().any(|p| p.boss_gone) {
             self.projectiles.retain(End::Removed, |p| !p.boss_gone);
         }
@@ -957,6 +1298,860 @@ impl Game {
         let b = &mut self.bloons[i];
         b.effects.retain(|e| &*e.id != "Armour:WeightIncrease");
         b.effects.push(Effect { src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Armour:WeightIncrease".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+    }
+
+    /// GenerateShieldAction.AddArmour (VERIFIED-DECOMP 58.2 @0x18136f230): a layer with the model's
+    /// id, tags and (int)amount (amountOverride / percentOverride unset), properties 0, through
+    /// LychBossSuperScript.Process (VERIFIED-DISASM 58.2 @0x1813565c0): delta = now -
+    /// lastProcessElapsed; for drain, regrow and tombstone in turn the duration, while above 0,
+    /// loses delta, then with pauseCount < 1, enabled, not etherealActive (and for the tombstone
+    /// not rushEnabled), Bloon.get_IsInvulnerable (vtable 0x778) false and the duration < 1 its
+    /// Trigger*Ability runs. TriggerDrainAbility (@0x181356d20): duration += (int)(drainInterval x
+    /// 60), the drain actions, regrowEnabled, regrowDuration at least (int)(regrowDrainInterval x
+    /// 60). TriggerRegrowAbility (@0x181356ee0) / TriggerTombstoneAbility (@0x181357020): duration
+    /// += (int)(interval x 60) (literal -60.0 @0x1843f02a4, subtracted), then the actions; the
+    /// tombstone's first IncreaseTier-s every Tombstone-tagged bloon's TombstoneSpawner (not
+    /// ported). Actions run in the boss's behaviour order (Attatched @0x181354650 gathers them).
+    /// Recording lych_dart_500: the first drain at rt 182 (invulnerable to 181) leaves regrow at
+    /// 180 - 1, heals at 361 + 540k, the next drain at 902; tombstones at 601 + 1080k.
+    /// The ethereal phases (Damage / ProcessEthereal) aren't ported. P-LYCH, RRBTD6_NO_LYCH.
+    fn boss_lych_process(&mut self, i: usize) {
+        let rc = self.round_clock;
+        let Some(bg) = self.boss_game.as_mut() else { return };
+        if !bg.lych.on || env_flag!("RRBTD6_NO_LYCH") {
+            return;
+        }
+        let Some(m) = bg.tier.as_ref().and_then(|t| t.behaviors.iter().find(|m| m["type"] == "LychBossSuperScriptModel")).cloned() else { return };
+        let iv = |k: &str| (m[k].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32;
+        let delta = (rc - bg.lych.last) as i32;
+        bg.lych.last = rc;
+        for which in 0..3 {
+            let Some(bg) = self.boss_game.as_mut() else { return };
+            let l = &mut bg.lych;
+            let t = match which { 0 => &mut l.drain, 1 => &mut l.regrow, _ => &mut l.tomb };
+            if t.0 > 0 {
+                t.0 -= delta;
+            }
+            if t.1 >= 1 || !t.2 || l.ethereal {
+                continue;
+            }
+            let due = t.0 < 1;
+            if self.boss_is_invulnerable(&self.bloons[i]) || !due {
+                continue;
+            }
+            let (interval, ids) = match which { 0 => ("drainInterval", "drainActionIds"), 1 => ("regrowInterval", "regrowActionIds"), _ => ("tombstoneInterval", "tombstoneActionIds") };
+            let l = &mut self.boss_game.as_mut().unwrap().lych;
+            let t = match which { 0 => &mut l.drain, 1 => &mut l.regrow, _ => &mut l.tomb };
+            t.0 -= iv(interval);
+            let ids: Vec<String> = m[ids].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+            if which == 2 {
+                self.boss_tomb_increase_tier();
+            }
+            self.boss_lych_actions(i, &ids);
+            if which == 0 {
+                let l = &mut self.boss_game.as_mut().unwrap().lych;
+                l.regrow.2 = true;
+                let r = (m["regrowDrainInterval"].as_f64().unwrap_or(0.0) as f32 * 60.0) as i32;
+                if l.regrow.0 < r {
+                    l.regrow.0 = r;
+                }
+            }
+        }
+        // ProcessEthereal (VERIFIED-DECOMP 58.2 @0x1813560c0), while etherealActive: before an exit
+        // is due, every bloon whose BloonModel.baseId is "MiniLych" adds its health and maxHealth;
+        // etherealMaxArmour = max(itself, the maxHealth sum); with it below 1 the state ends
+        // (ExitEtherealState) once 301 frames have passed since enterEtherealAt; else with the
+        // health sum below 1 exitEtherealAt = now; else the boss gets an armour layer of the sum
+        // (ClearArmour + AddArmourLayer; not ported: the boss is invulnerable meanwhile). With an
+        // exit due, more than 60 frames on, ExitEtherealState and exitEtherealAt = -1. Then
+        // (Process) the InvulnerableMutator is on exactly while etherealActive (invulnerableOverride
+        // isn't set by anything here).
+        let Some(bg) = self.boss_game.as_ref() else { return };
+        if bg.lych.ethereal {
+            if bg.lych.exit_at < 1 {
+                let (mut hp, mut max) = (0i32, 0i32);
+                for b in &self.bloons {
+                    if self.defs[b.kind].base_id == "MiniLych" {
+                        hp += b.hp;
+                        max += self.defs[b.kind].max_health;
+                    }
+                }
+                let l = &mut self.boss_game.as_mut().unwrap().lych;
+                if l.max_armour < max {
+                    l.max_armour = max;
+                }
+                if l.max_armour < 1 {
+                    if rc - l.enter_at >= 301 {
+                        self.boss_lych_exit_ethereal(i);
+                    }
+                } else if hp < 1 {
+                    l.exit_at = rc;
+                }
+            } else if rc - bg.lych.exit_at > 60 {
+                self.boss_lych_exit_ethereal(i);
+                self.boss_game.as_mut().unwrap().lych.exit_at = -1;
+            }
+        }
+        // (`invulnerable` also stands for SpawnDeathAnim's IsInvulnerable, a separate flag in the
+        // game: left alone in the death animation.)
+        let bg = self.boss_game.as_mut().unwrap();
+        if bg.death_end == 0 {
+            bg.invulnerable = bg.lych.ethereal;
+        }
+    }
+
+    /// EnterEtherealState (VERIFIED-DECOMP 58.2 @0x1813551b0), outside the Simulation's
+    /// ignore-next-trigger case: the boss's "IceParagon" mutators go, etherealActive, the
+    /// etherealEnterActionIds run (the speed cut, RemoveAllMutators, the MiniLych souls),
+    /// SetInvulnerable(true), etherealMaxArmour -1, enterEtherealAt = now. P-LYCH, RRBTD6_NO_LYCH.
+    fn boss_lych_enter_ethereal(&mut self, i: usize) {
+        let Some(bg) = self.boss_game.as_mut() else { return };
+        if !bg.lych.on {
+            return;
+        }
+        bg.lych.ethereal = true;
+        let ids = bg.tier.as_ref().and_then(|t| t.behaviors.iter().find(|m| m["type"] == "LychBossSuperScriptModel")).map(|m| m["etherealEnterActionIds"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default();
+        self.bloons[i].effects.retain(|e| !e.id.starts_with("IceParagon"));
+        self.boss_lych_actions(i, &ids);
+        let rc = self.round_clock;
+        let bg = self.boss_game.as_mut().unwrap();
+        bg.invulnerable = true;
+        bg.lych.max_armour = -1;
+        bg.lych.enter_at = rc;
+    }
+
+    /// ExitEtherealState (VERIFIED-DECOMP 58.2 @0x1813554d0): etherealActive off, the
+    /// etherealExitActionIds, then each of the drain / regrow / tombstone durations set to (int)(its
+    /// *EtherealExitInterval x 60) when that isn't negative (recording x_boss_lych_long: a
+    /// tombstone 88 frames before the heal after the exit: the drain at +30 lifts regrow to 180).
+    fn boss_lych_exit_ethereal(&mut self, i: usize) {
+        let Some(bg) = self.boss_game.as_mut() else { return };
+        bg.lych.ethereal = false;
+        let Some(m) = bg.tier.as_ref().and_then(|t| t.behaviors.iter().find(|m| m["type"] == "LychBossSuperScriptModel")).cloned() else { return };
+        let ids: Vec<String> = m["etherealExitActionIds"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+        self.boss_lych_actions(i, &ids);
+        let l = &mut self.boss_game.as_mut().unwrap().lych;
+        for (key, t) in [("drainEtherealExitInterval", &mut l.drain), ("regrowEtherealExitInterval", &mut l.regrow), ("tombstoneEtherealExitInterval", &mut l.tomb)] {
+            let v = m[key].as_f64().unwrap_or(-1.0) as f32;
+            if 0.0 <= v {
+                t.0 = (v * 60.0) as i32;
+            }
+        }
+    }
+
+    /// The actions a LychBossSuperScript list runs: each action model whose actionId is in the
+    /// list, in the boss's behaviour order (Attatched @0x181354650).
+    fn boss_lych_actions(&mut self, i: usize, ids: &[String]) {
+        let Some(tier) = self.boss_game.as_ref().and_then(|b| b.tier.clone()) else { return };
+        for (ai, a) in tier.behaviors.iter().enumerate() {
+            if a["actionId"].as_str().is_some_and(|id| ids.iter().any(|x| x == id)) {
+                self.boss_action(i, ai, a);
+            }
+        }
+    }
+
+    /// LychTombstoneSpawnAction.Process (VERIFIED-DECOMP 58.2 @0x1813125e0): each spawn time <= now
+    /// goes and SpawnBloon (@0x1813126d0) runs at the boss's distance: a copy of childModel whose
+    /// maxHealth is tombstoneHealth (UpdateTombstoneHealth @0x181312a60: once, (int) the first
+    /// boss's LychBossSuperScriptModel.tombstoneHealthOverride), on the boss's path at distance +
+    /// spawnDistAhead (spawnTrackMax 0 here: no random spot), lowestLayerNumber 0, the boss's
+    /// +0x178 / +0x17c (recording lych_dart_500 rt 601: Tombstone1 at 189.00008, 50 behind,
+    /// health 1120). STAND-IN: the clone keeps the health, not a per-bloon maxHealth. P-LYCH,
+    /// RRBTD6_NO_LYCH.
+    fn boss_lych_tomb_spawns(&mut self, j: usize) {
+        let rc = self.round_clock;
+        let Some(bg) = self.boss_game.as_ref() else { return };
+        if bg.lych.tomb_spawns.is_empty() {
+            return;
+        }
+        let tier = bg.tier.clone();
+        let (bdist, bpath, bround) = (self.bloons[j].dist, self.bloons[j].path, self.bloons[j].spawn_round);
+        let mut k = 0;
+        loop {
+            let Some(bg) = self.boss_game.as_mut() else { break };
+            if k >= bg.lych.tomb_spawns.len() {
+                break;
+            }
+            if bg.lych.tomb_spawns[k].0 > rc {
+                k += 1;
+                continue;
+            }
+            let (_, ai) = bg.lych.tomb_spawns.remove(k);
+            if bg.lych.tomb_health < 0 {
+                bg.lych.tomb_health = tier.as_ref().and_then(|t| t.behaviors.iter().find(|m| m["type"] == "LychBossSuperScriptModel")).map_or(0.0, |m| m["tombstoneHealthOverride"].as_f64().unwrap_or(0.0) as f32) as i32;
+            }
+            let health = bg.lych.tomb_health;
+            let Some(a) = tier.as_ref().and_then(|t| t.behaviors.get(ai)).cloned() else { continue };
+            let Some(&kind) = a["bloonType"].as_str().and_then(|n| self.by_name.get(n)) else { continue };
+            let dist = bdist + a["spawnDistAhead"].as_f64().unwrap_or(0.0) as f32;
+            let id = if env_flag!("RRBTD6_NO_BOSSSPAWNUNHELD") { self.spawn_on(kind, dist, bpath) } else { self.spawn_on_unheld(kind, dist, bpath) };
+            if let Some(b) = bloon_idx(&self.bloons, &self.bidx, id).map(|n| &mut self.bloons[n]) {
+                b.hp = health;
+                b.lowest = 0;
+                b.spawn_round = bround;
+                // INFERRED (recording lych_ace_500 rt 602: Ace shot 10709, 5.9 from Tombstone1 10728
+                // at the frame's start, passes without a hit; the first hit at 616): made in the
+                // boss's Process by SetPath, it isn't in the CollisionGrid until its own first
+                // Bloon.Move, as a Spawner emission (`unplaced`). RRBTD6_NO_LYCHTOMBUNPLACED.
+                if !env_flag!("RRBTD6_NO_LYCHTOMBUNPLACED") {
+                    b.unplaced = true;
+                }
+            }
+            if let Some(name) = a["bloonType"].as_str() {
+                self.boss_tomb_attach(id, name, kind);
+            }
+        }
+    }
+
+    /// The new tombstone's behaviours: TombstoneSpawner.Initialise (VERIFIED-DECOMP 58.2
+    /// @0x181363bb0): spawnInterval = (int)(spawnInitialInterval x 60), lastProcessElapsed = now,
+    /// enabled, tombstoneTier 0. SpawnTombstoneBloonsAction.Attatched / GetBossTier (VERIFIED-DECOMP
+    /// 58.0 @0x181337350 / @0x1813374c0): speedMod 1 and no overrides, unless a bloon whose model
+    /// isBoss has a LychBossSuperScript: its model's TombstoneSpawnHealthOverrides (MoveNext 58.2
+    /// @0x1814e62c0: UndeadMoab / UndeadBfb / UndeadZomg -> tombstoneMoab / Bfb / ZomgHealthOverride)
+    /// and tombstoneSpawnSpeedModifier. Recording lych_ice_500: Tombstone1 575 made at rt 601,
+    /// UndeadMoab 628 at 782 (3 s + the next frame), health 100, 0.7333 a frame (20 + 20 x 1.0, x 1.1).
+    /// P-LYCHTOMBSPAWNER, RRBTD6_NO_LYCHTOMBSPAWNER.
+    fn boss_tomb_attach(&mut self, id: u64, name: &str, kind: usize) {
+        if env_flag!("RRBTD6_NO_LYCHTOMBSPAWNER") {
+            return;
+        }
+        let rc = self.round_clock;
+        let Some(bg) = self.boss_game.as_mut() else { return };
+        let Some(m) = bg.minions.get(name).cloned() else { return };
+        // IncreasePierceConsumptionModel (P-LYCHTOMBPIERCE): only with no damageTypes (all exported
+        // ones); a typed one would compare the projectile's damage type.
+        if !env_flag!("RRBTD6_NO_LYCHTOMBPIERCE") {
+            if let Some(ip) = m.behaviors.iter().find(|b| b["type"] == "IncreasePierceConsumptionModel") {
+                if ip["damageTypes"].as_array().is_none_or(|t| t.is_empty()) && !bg.pierce_add.iter().any(|e| e.0 == kind) {
+                    bg.pierce_add.push((kind, ip["addition"].as_f64().unwrap_or(0.0) as f32));
+                }
+            }
+        }
+        let sp = m.behaviors.iter().find(|b| b["type"] == "TombstoneSpawnerModel");
+        // TimeTrigger.Initialise (as the boss's, `boss_round_start`): lastActivatedAt = now, or
+        // (int)(interval x -60) with triggerImmediately.
+        let timers: Vec<(usize, i64)> = m.behaviors.iter().enumerate().filter(|(_, b)| b["type"] == "TimeTriggerModel").map(|(k, b)| (k, if b["triggerImmediately"] == true { (b["interval"].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32 as i64 } else { rc })).collect();
+        if sp.is_none() && timers.is_empty() {
+            return;
+        }
+        let lych = bg.tier.as_ref().and_then(|t| t.behaviors.iter().find(|b| b["type"] == "LychBossSuperScriptModel")).cloned();
+        let lf = |k: &str| lych.as_ref().map_or(0.0, |l| l[k].as_f64().unwrap_or(0.0) as f32);
+        let overrides = if lych.is_some() { vec![("UndeadMoab".to_string(), lf("tombstoneMoabHealthOverride")), ("UndeadBfb".to_string(), lf("tombstoneBfbHealthOverride")), ("UndeadZomg".to_string(), lf("tombstoneZomgHealthOverride"))] } else { Vec::new() };
+        bg.tombs.push(Tomb {
+            id,
+            model: name.to_string(),
+            interval: sp.map_or(0, |sp| (sp["spawnInitialInterval"].as_f64().unwrap_or(0.0) as f32 * 60.0) as i32),
+            enabled: sp.is_some(),
+            tier: 0,
+            last: rc,
+            spawns: Vec::new(),
+            child: Vec::new(),
+            overrides,
+            speed_mod: if lych.is_some() { lf("tombstoneSpawnSpeedModifier") } else { 1.0 },
+            destroy_at: 0,
+            timers,
+        });
+    }
+
+    /// The tombstones' Process, each in creation order, their behaviours in model order:
+    /// TombstoneSpawner.Process (VERIFIED-DISASM 58.2 @0x181363ca0): spawnInterval, while above 0,
+    /// loses the frames since lastProcessElapsed; enabled and at most 0, TriggerSpawn (@0x181363e50):
+    /// spawnInterval += (int)(spawnInterval x 60) (literal -60.0 @0x1843f02a4, subtracted), then
+    /// the spawnActionIds actions (Attatched @0x1813634a0 gathers them in behaviour order).
+    /// SpawnTombstoneBloonsAction.Process (VERIFIED-DECOMP 58.2 @0x181331ea0): each spawn time <=
+    /// now goes and SpawnBloon runs at the tombstone's distance. DestroySelfAction.Process
+    /// (VERIFIED-DECOMP 58.2 @0x18130e8d0): destroyAt >= 1 and now >= destroyAt: the tombstone is
+    /// destroyed (no pop). P-LYCHTOMBSPAWNER, RRBTD6_NO_LYCHTOMBSPAWNER.
+    pub(super) fn boss_tomb_process(&mut self) {
+        let rc = self.round_clock;
+        let Some(bg) = self.boss_game.as_ref() else { return };
+        if bg.tombs.is_empty() {
+            return;
+        }
+        let minions = bg.minions.clone();
+        let mut k = 0;
+        while let Some(t) = self.boss_game.as_ref().and_then(|b| b.tombs.get(k)).cloned() {
+            if bloon_idx(&self.bloons, &self.bidx, t.id).is_none() {
+                self.boss_game.as_mut().unwrap().tombs.remove(k);
+                continue;
+            }
+            let Some(m) = minions.get(&t.model) else {
+                k += 1;
+                continue;
+            };
+            // (TombstoneSpawner.Process / TimeTrigger.Process in their places among the behaviours.)
+            for (ai, a) in m.behaviors.iter().enumerate() {
+                match a["type"].as_str().unwrap_or("") {
+                    "TombstoneSpawnerModel" => {
+                        let tb = &mut self.boss_game.as_mut().unwrap().tombs[k];
+                        let delta = (rc - tb.last) as i32;
+                        tb.last = rc;
+                        if tb.interval > 0 {
+                            tb.interval -= delta;
+                        }
+                        if tb.enabled && tb.interval <= 0 {
+                            tb.interval -= (a["spawnInterval"].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32;
+                            let ids: Vec<String> = a["spawnActionIds"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                            self.boss_tomb_actions(k, &m.behaviors, &ids);
+                        }
+                    }
+                    // TimeTrigger.Process (VERIFIED-DECOMP 58.1 @0x18137e660, as the boss's): with the
+                    // bloon not invulnerable, when lastActivatedAt - (int)(interval x -60) <= now its
+                    // actions run and lastActivatedAt = now (recording x_boss_lych_long: MiniLych1 23262
+                    // made at rt 1610 spawns UndeadMoab 31201 at 2151 on itself).
+                    "TimeTriggerModel" => {
+                        let Some(j) = bloon_idx(&self.bloons, &self.bidx, t.id) else { break };
+                        if self.boss_is_invulnerable(&self.bloons[j]) {
+                            continue;
+                        }
+                        let tb = &mut self.boss_game.as_mut().unwrap().tombs[k];
+                        let Some(e) = tb.timers.iter_mut().find(|e| e.0 == ai) else { continue };
+                        if e.1 - (a["interval"].as_f64().unwrap_or(0.0) as f32 * -60.0) as i32 as i64 <= rc {
+                            e.1 = rc;
+                            let ids = crate::boss_logic::action_ids(a);
+                            self.boss_tomb_actions(k, &m.behaviors, &ids);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut gone = false;
+            for (ai, a) in m.behaviors.iter().enumerate() {
+                match a["type"].as_str().unwrap_or("") {
+                    "SpawnTombstoneBloonsActionModel" => loop {
+                        let tb = &mut self.boss_game.as_mut().unwrap().tombs[k];
+                        let Some(n) = tb.spawns.iter().position(|e| e.1 == ai && e.0 <= rc) else { break };
+                        tb.spawns.remove(n);
+                        self.boss_tomb_spawn(k, ai, a);
+                    },
+                    "DestroySelfActionModel" => {
+                        let at = self.boss_game.as_ref().unwrap().tombs[k].destroy_at;
+                        if at >= 1 && rc >= at {
+                            if let Some(j) = bloon_idx(&self.bloons, &self.bidx, t.id) {
+                                self.remove_bloon(j);
+                            }
+                            self.boss_game.as_mut().unwrap().tombs.remove(k);
+                            gone = true;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !gone {
+                k += 1;
+            }
+        }
+    }
+
+    /// A tombstone's action list run (TombstoneSpawner's spawn / rush actions), in behaviour order:
+    /// SpawnTombstoneBloonsAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181331ca0): childModel =
+    /// GetBloon(bloonTypePerTombstoneTier[Math.Min(count - 1, tombstoneTier)]), then for i below
+    /// spawnCount a spawn time now - (int)(i x spawnOverTime x -60) + 1. DestroySelfAction.PerformAction
+    /// (VERIFIED-DECOMP 58.2 @0x18130e840): destroyAt = now - (int)(destroyDelay x -60) (0.65: 38
+    /// frames), or at once with no delay. CreateEffectAction: display only.
+    fn boss_tomb_actions(&mut self, k: usize, behaviors: &[serde_json::Value], ids: &[String]) {
+        let rc = self.round_clock;
+        for (ai, a) in behaviors.iter().enumerate() {
+            if !a["actionId"].as_str().is_some_and(|id| ids.iter().any(|x| x == id)) {
+                continue;
+            }
+            let Some(tb) = self.boss_game.as_mut().and_then(|b| b.tombs.get_mut(k)) else { return };
+            match a["type"].as_str().unwrap_or("") {
+                "SpawnTombstoneBloonsActionModel" => {
+                    let types: Vec<&str> = a["bloonTypePerTombstoneTier"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect();
+                    let n = (types.len() as i32 - 1).min(tb.tier);
+                    if n < 0 {
+                        continue;
+                    }
+                    let name = types[n as usize].to_string();
+                    match tb.child.iter_mut().find(|e| e.0 == ai) {
+                        Some(e) => e.1 = name,
+                        None => tb.child.push((ai, name)),
+                    }
+                    let over = a["spawnOverTime"].as_f64().unwrap_or(0.0) as f32;
+                    for i in 0..a["spawnCount"].as_i64().unwrap_or(0) {
+                        tb.spawns.push((rc - ((i as f32 * over * -60.0) as i32) as i64 + 1, ai));
+                    }
+                }
+                "DestroySelfActionModel" => {
+                    let delay = a["destroyDelay"].as_f64().unwrap_or(0.0) as f32;
+                    if delay <= 0.0 {
+                        let id = tb.id;
+                        if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                            self.remove_bloon(j);
+                        }
+                    } else {
+                        tb.destroy_at = rc - (delay * -60.0) as i32 as i64;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// SpawnTombstoneBloonsAction.SpawnBloon (VERIFIED-DECOMP 58.2 @0x181331f90): a copy of
+    /// childModel, maxHealth (int) its healthOverrides entry by baseId when above 0, speed = speed
+    /// x speedMod + speed; on the tombstone's path at its distance + spawnDistAhead by Bloon.SetPath
+    /// (spawnTrackMax is 0 in every exported model: no random spot), the tombstone's +0x178 /
+    /// +0x17c, lowestLayerNumber 0; no curves: no animator. STAND-IN: the health override is the
+    /// bloon's health, not a per-bloon maxHealth. INFERRED (as the tombstone itself): not in the
+    /// CollisionGrid before its first Bloon.Move (`unplaced`).
+    fn boss_tomb_spawn(&mut self, k: usize, ai: usize, a: &serde_json::Value) {
+        let Some(tb) = self.boss_game.as_ref().and_then(|b| b.tombs.get(k)).cloned() else { return };
+        let Some(j) = bloon_idx(&self.bloons, &self.bidx, tb.id) else { return };
+        let (dist, path, round) = (self.bloons[j].dist, self.bloons[j].path, self.bloons[j].spawn_round);
+        let Some(name) = tb.child.iter().find(|e| e.0 == ai).map(|e| e.1.clone()) else { return };
+        let Some(&kind) = self.by_name.get(&name) else { return };
+        let dist = dist + a["spawnDistAhead"].as_f64().unwrap_or(0.0) as f32;
+        let id = if env_flag!("RRBTD6_NO_BOSSSPAWNUNHELD") { self.spawn_on(kind, dist, path) } else { self.spawn_on_unheld(kind, dist, path) };
+        let base = self.defs[kind].base_id.clone();
+        let health = tb.overrides.iter().find(|e| e.0 == base).map(|e| e.1).filter(|v| *v > 0.0);
+        let speed = self.defs[kind].speed;
+        if let Some(b) = bloon_idx(&self.bloons, &self.bidx, id).map(|n| &mut self.bloons[n]) {
+            if let Some(h) = health {
+                b.hp = h as i32;
+            }
+            b.speed_set = Some(speed * tb.speed_mod + speed);
+            b.lowest = 0;
+            b.spawn_round = round;
+            if !env_flag!("RRBTD6_NO_LYCHTOMBUNPLACED") {
+                b.unplaced = true;
+            }
+        }
+    }
+
+    /// LychBossSuperScript.TriggerTombstoneAbility (VERIFIED-DECOMP 58.2 @0x181357020), before its
+    /// tombstoneActions: every bloon with the "Tombstone" tag (literal @0x18574b2b8) has each
+    /// TombstoneSpawner IncreaseTier (VERIFIED-DECOMP 58.2 @0x181363a70): tombstoneTier + 1; at
+    /// rushTier or more, enabled off and the rushActionIds actions (5 spawns 6 frames apart, the
+    /// tombstone gone 38 frames on). P-LYCHTOMBSPAWNER, RRBTD6_NO_LYCHTOMBSPAWNER.
+    fn boss_tomb_increase_tier(&mut self) {
+        let Some(bg) = self.boss_game.as_ref() else { return };
+        let minions = bg.minions.clone();
+        let n = bg.tombs.len();
+        for k in 0..n {
+            let Some(tb) = self.boss_game.as_mut().and_then(|b| b.tombs.get_mut(k)) else { return };
+            if bloon_idx(&self.bloons, &self.bidx, tb.id).is_none() {
+                continue;
+            }
+            let Some(m) = minions.get(&tb.model) else { continue };
+            if !m.tags.iter().any(|t| t == "Tombstone") {
+                continue;
+            }
+            let Some(sp) = m.behaviors.iter().find(|b| b["type"] == "TombstoneSpawnerModel") else { continue };
+            tb.tier += 1;
+            if sp["rushTier"].as_i64().unwrap_or(0) as i32 <= tb.tier {
+                tb.enabled = false;
+                let ids: Vec<String> = sp["rushActionIds"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                self.boss_tomb_actions(k, &m.behaviors, &ids);
+            }
+        }
+    }
+
+    /// IncreasePierceConsumptionModel.addition of a bloon kind (P-LYCHTOMBPIERCE).
+    pub(super) fn boss_pierce_add(&self, kind: usize) -> Option<f32> {
+        self.boss_game.as_ref().and_then(|b| b.pierce_add.iter().find(|e| e.0 == kind)).map(|e| e.1)
+    }
+
+    /// Bloon.AddArmourLayer as GenerateArmourAction's (above); no slow. P-PHAYZESHIELD,
+    /// RRBTD6_NO_PHAYZESHIELD.
+    fn boss_add_shield(&mut self, i: usize, ai: usize, a: &serde_json::Value) {
+        if env_flag!("RRBTD6_NO_PHAYZESHIELD") || env_flag!("RRBTD6_NO_BOSSARMOUR") {
+            return;
+        }
+        let _ = i;
+        let amount = (a["amount"].as_f64().unwrap_or(0.0) as f32 as i32).max(1);
+        let tags: Vec<String> = a["tags"].as_array().map(|v| v.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default();
+        let Some(bg) = self.boss_game.as_mut() else { return };
+        bg.armour.push(ArmourLayer { model: ai, tags, hp: amount, max: amount, props: 0 });
+    }
+
+    /// PhayzeBehavior.RestoreCamo (VERIFIED-DECOMP 58.2 @0x18135caf0, 58.1 @0x181362b90): the
+    /// model's AddCamoMutator (Mutate @0x1814b59b0: BloonModel.isCamo, the Camo tag) unless it is on.
+    fn phayze_restore_camo(&mut self, i: usize) {
+        self.bloons[i].camo_mut = true;
+    }
+
+    /// ThrowBloonsAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181332f60), the Phayze's
+    /// TimeTrigger (interval 24) "ThrowBloonsAction": over the bloon factory's list, each bloon
+    /// with offTrackCount (+0x224) 0 that isn't the boss and whose distanceTravelled <= the boss's
+    /// + offsetMin: its "Knockback" mutators go (RemoveMutatorsByKey, literal @0x1856cb3a8), with
+    /// addCamo a model not isCamo (+0x92) takes name + "Camo" when GameModel.DoesBloonExist
+    /// (UpdateRootModel), then AddMutator(model.mutator): ThrowBloonsActionModel.get_mutator
+    /// (@0x1814cd700) is AddBehaviorToBloonMutator "MoveToBoss" (Mutate @0x1814b5340: a
+    /// MoveToBossModel(speedMultiplier, offsetMin, offsetMax)), Attatched at once (see
+    /// move_to_boss_attach). Recording phayze_ace_005 rt 1440: Zebra 8936 at 176.07 becomes
+    /// ZebraCamo at 253.10031 = 247.61351 + 1 + 0.4985 x 9, "MoveToBoss:-1", OT 1.
+    /// HYPOTHESIS P-PHAYZETHROWORDER: the clone runs the boss's TimeTriggers after every bloon's
+    /// move; a bloon listed after the boss in the process list (newer cseq) hadn't moved yet in the
+    /// game, so it is taken at its frame-start distance and put back at its frame-start spot (its
+    /// Bloon.Process then saw offTrackCount 1: rt 1440, 8936 stays at x -157.53, its rt 1439 spot).
+    /// P-PHAYZETHROW, RRBTD6_NO_PHAYZETHROW (the action off).
+    fn boss_throw_bloons(&mut self, i: usize, a: &serde_json::Value) {
+        let f = |key: &str| a[key].as_f64().unwrap_or(0.0) as f32;
+        let (mult, min, max, add_camo) = (f("speedMultiplier"), f("offsetMin"), f("offsetMax"), a["addCamo"] == true);
+        // (The Spawner ran before the bloons in the process list: this frame's emissions are in
+        // the factory list; recording phayze_jones_l20 rt 1440, a Black spawned that frame thrown
+        // from the spawn point.)
+        if !env_flag!("RRBTD6_NO_PHAYZETHROWORDER") {
+            for (k, path) in std::mem::take(&mut self.frame_spawns) {
+                self.emit_frame_spawn(k, path);
+            }
+        }
+        let i = bloon_idx(&self.bloons, &self.bidx, self.bloons[i].id).unwrap_or(i);
+        let (boss_id, boss_dist, boss_cseq) = (self.bloons[i].id, self.bloons[i].dist, self.bloons[i].cseq);
+        let at: FastMap<u32, usize> = self.bloons.iter().enumerate().map(|(k, b)| (b.obj, k)).collect();
+        // (The factory's list order; HYPOTHESIS: its destroyed entries not yet flushed are skipped.)
+        let ids: Vec<u64> = self.fact.iter().filter(|e| e.1).filter_map(|e| at.get(&e.0).map(|&k| self.bloons[k].id)).collect();
+        let late_off = env_flag!("RRBTD6_NO_PHAYZETHROWORDER");
+        for id in ids {
+            let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) else { continue };
+            let b = &self.bloons[j];
+            if b.id == boss_id || b.off_track() || b.hp <= 0 {
+                continue;
+            }
+            let late = !late_off && b.cseq > boss_cseq && b.prev[0].is_finite();
+            let dist0 = if late { b.prev_dist } else { b.dist };
+            if boss_dist + min < dist0 {
+                continue;
+            }
+            let b = &mut self.bloons[j];
+            b.effects.retain(|e| e.id.split(':').next() != Some("Knockback"));
+            if late {
+                b.pos = b.prev;
+                b.dist = b.prev_dist;
+            }
+            let kind = b.kind;
+            if add_camo && !self.defs[kind].is_camo {
+                let name = format!("{}Camo", self.names[kind]);
+                if let Some(&k) = self.by_name.get(&name) {
+                    // (Bloon.UpdatedModel: a new maxHealth scales the health.)
+                    let (o, n) = (self.defs[kind].max_health, self.defs[k].max_health);
+                    let b = &mut self.bloons[j];
+                    if o != n && o != 0 {
+                        b.hp = ((b.hp as f32 / o as f32) * n as f32) as i32;
+                    }
+                    b.kind = k;
+                }
+            }
+            let now = self.sim_elapsed;
+            self.effect_seq += 1;
+            let seq = self.effect_seq;
+            self.bloons[j].effects.push(Effect { overlay: Default::default(), src: 0, seq, kind: EffectKind::MoveToBoss { mult, min, max }, id: "MoveToBoss".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: false });
+            self.move_to_boss_attach(j);
+        }
+    }
+
+    /// MoveToBoss.Attatched (VERIFIED-DECOMP 58.2 @0x1813589e0): the first isBoss bloon in the
+    /// factory; offTrackCount + 1; offset = (float)syncedRandom.NextDouble x (offsetMax -
+    /// offsetMin) + offsetMin; on the boss's path Bloon.Move((boss.distanceTravelled -
+    /// distanceTravelled) + offset), else Bloon.SetPath(boss's path, offset + its distance).
+    /// No boss: nothing (STAND-IN: the clone drops the mutator then).
+    fn move_to_boss_attach(&mut self, j: usize) {
+        let Some(k) = self.bloons[j].effects.iter().position(|e| matches!(e.kind, EffectKind::MoveToBoss { .. })) else { return };
+        let EffectKind::MoveToBoss { min, max, .. } = self.bloons[j].effects[k].kind else { return };
+        let boss = self.boss_game.as_ref().and_then(|g| g.current).and_then(|(id, _)| bloon_idx(&self.bloons, &self.bidx, id));
+        let Some(bi) = boss else {
+            self.bloons[j].effects.remove(k);
+            return;
+        };
+        let (bdist, bpath) = (self.bloons[bi].dist, self.bloons[bi].path);
+        let off = self.synced_double() as f32 * (max - min) + min;
+        let b = &mut self.bloons[j];
+        if b.path == bpath {
+            b.dist += (bdist - b.dist) + off;
+        } else {
+            b.path = bpath;
+            b.dist = off + bdist;
+        }
+    }
+
+    /// A copy of a bloon with MoveToBoss (CopyMutatorsFrom): a new MoveToBoss, made now (its first
+    /// Process next frame), Attatched again with its own draw, from the parent's Position
+    /// (recording phayze_ace_050 rt 1458: BlackCamo 2430 popped, Yellow 2572 at 246.25 (the
+    /// parent's 252.35 kept by its first child) at the Black's -106.385, moving from 1459).
+    pub(super) fn move_to_boss_copy(&mut self, c: usize, at: [f32; 2]) {
+        if env_flag!("RRBTD6_NO_PHAYZETHROW") {
+            return;
+        }
+        let now = self.sim_elapsed;
+        let Some(e) = self.bloons[c].effects.iter_mut().find(|e| matches!(e.kind, EffectKind::MoveToBoss { .. })) else { return };
+        e.added = now;
+        let b = &mut self.bloons[c];
+        b.pos = at;
+        b.prev = at;
+        self.move_to_boss_attach(c);
+    }
+
+    /// MoveToBoss.Process (VERIFIED-DECOMP 58.2 @0x181358dc0), its bloon's Process skipping the
+    /// track move while offTrackCount > 0: to = Path.DistanceToPointInfoBloon(its distance);
+    /// within speedFrames (BloonModel +0xf0) x 3 (literal @0x1843efd90) of it the "MoveToBoss"
+    /// mutator goes (RemoveMutatorsById; OnDestroy @0x181358d70: offTrackCount - 1), else
+    /// Position + Normalize(to - Position) x speedFrames x speedMultiplier. A behaviour made this
+    /// frame waits for the next. Recording phayze_ace_005: 8936 goes +0.825 a frame from rt 1441,
+    /// stops at 1532 1.95 short of its spot (3 x 0.825 = 2.475), on the track from 1533.
+    /// Its Bloon.Process with offTrackCount > 0: no track move (true while the mutator is on).
+    pub(super) fn move_to_boss_hold(&mut self, i: usize) -> bool {
+        let b = &mut self.bloons[i];
+        if !b.effects.iter().any(|e| matches!(e.kind, EffectKind::MoveToBoss { .. })) {
+            return false;
+        }
+        b.fresh = false;
+        b.unplaced = false;
+        if env_flag!("RRBTD6_NO_MOVETOBOSSLATE") {
+            self.move_to_boss_step(i);
+        }
+        true
+    }
+
+    /// Every MoveToBoss's Process, in creation order (the mutators' `seq`). HYPOTHESIS
+    /// P-MOVETOBOSSLATE: after the DamageOverTime ticks of the frame (behaviours made before the
+    /// throw): recording phayze_glue_500 rt 1444, a glued GreenCamo the Solver's DoT pops to a Blue
+    /// that frame steps 0.3208 (the Blue's glued speed), not the Green's 0.4125), and after the
+    /// seekers' TrackTarget (phayze_ace_005 rt 1442: the Spectre's missiles turn toward the thrown
+    /// Zebra's spot before its step, -156.705, not -155.88).
+    /// RRBTD6_NO_MOVETOBOSSLATE: in the bloon's own Process.
+    pub(super) fn move_to_boss_pass(&mut self) {
+        if env_flag!("RRBTD6_NO_MOVETOBOSSLATE") {
+            return;
+        }
+        let mut l: Vec<(u64, u64)> = self.bloons.iter().filter_map(|b| b.effects.iter().find(|e| matches!(e.kind, EffectKind::MoveToBoss { .. })).map(|e| (e.seq, b.id))).collect();
+        if l.is_empty() {
+            return;
+        }
+        l.sort_unstable();
+        for (_, id) in l {
+            if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                if self.bloons[j].hp > 0 {
+                    self.move_to_boss_step(j);
+                }
+            }
+        }
+    }
+
+    fn move_to_boss_step(&mut self, i: usize) -> bool {
+        let Some(k) = self.bloons[i].effects.iter().position(|e| matches!(e.kind, EffectKind::MoveToBoss { .. })) else { return false };
+        let now = self.sim_elapsed;
+        let b = &mut self.bloons[i];
+        let EffectKind::MoveToBoss { mult, .. } = b.effects[k].kind else { return false };
+        if b.effects[k].added == now {
+            return true;
+        }
+        let slow = b.speed_mult(&self.defs[b.kind]);
+        let sf = speed_frames(b.frozen_speed(&self.defs[b.kind], self.defs[b.kind].speed) * slow);
+        let to = self.tracks[b.path as usize].bloon_pos(b.dist);
+        // (The point's z as MoveWithWind's: 180 boss, 120 MOAB, else 20, on the path's own z.)
+        let d = &self.defs[b.kind];
+        let tz = if d.is_boss { 180.0 } else if d.is_moab { 120.0 } else { 20.0 };
+        let tz = tz + self.track_qz.get(b.path as usize).filter(|v| !v.is_empty()).map_or(0.0, |qz| qz[((b.dist / CACHE_DISTANCE) as u32 as usize).dmin(qz.len() - 1)]);
+        let z = if b.height > 0.0 { b.height } else { tz };
+        let (dx, dy, dz) = (to[0] - b.pos[0], to[1] - b.pos[1], tz - z);
+        let lim = sf * 3.0;
+        if dx * dx + dy * dy + dz * dz <= lim * lim {
+            b.effects.remove(k);
+            b.wind_end = now;
+            return true;
+        }
+        let l = (dx * dx + dy * dy + dz * dz).sqrt();
+        let (nx, ny, nz) = (dx / l * sf * mult, dy / l * sf * mult, dz / l * sf * mult);
+        b.pos = [b.pos[0] + nx, b.pos[1] + ny];
+        if b.height > 0.0 {
+            b.height = z + nz;
+        }
+        true
+    }
+
+    /// PhayzeBehavior.Process (VERIFIED-DECOMP 58.2 @0x18135c260): the first time RestoreCamo
+    /// (initialCamoSet); skulls follow the HealthPercentTrigger's currentSkull (a rise runs
+    /// RefreshTowerRateDebuff: not ported); UpdateShieldSpeed (@0x181363360): with armour on and the
+    /// model's SpeedMutator (get_SpeedMutator @0x1814c8030: SpeedPercentMutator(shieldSpeedBoost,
+    /// "ShieldSpeedBoost")) not on, it goes on; without armour it comes off (recording
+    /// x_boss_phayze: 0.021667 a frame from rt 182, 0.8 x 1.3; gone at rt 933 as the shield breaks).
+    /// The camo detection removal (UpdateCamoDetectionRemoval) isn't ported. P-PHAYZECAMO /
+    /// P-PHAYZESHIELD.
+    fn boss_phayze_process(&mut self, i: usize) {
+        let Some(bg) = self.boss_game.as_ref() else { return };
+        if !bg.phayze.on || env_flag!("RRBTD6_NO_PHAYZE") {
+            return;
+        }
+        let Some(m) = bg.tier.as_ref().and_then(|t| t.behaviors.iter().find(|m| m["type"] == "PhayzeBehaviorModel")).cloned() else { return };
+        if bg.phayze.initial {
+            self.phayze_restore_camo(i);
+        }
+        let armoured = self.boss_armoured(self.bloons[i].id);
+        let bg = self.boss_game.as_mut().unwrap();
+        bg.phayze.initial = false;
+        bg.phayze.skulls = bg.triggers.first().map_or(0, |t| t.skull);
+        if env_flag!("RRBTD6_NO_PHAYZESHIELD") {
+            return;
+        }
+        let on = self.bloons[i].effects.iter().any(|e| &*e.id == "ShieldSpeedBoost");
+        if armoured && !on {
+            let mult = m["shieldSpeedBoost"].as_f64().unwrap_or(1.0) as f32;
+            let now = self.sim_elapsed;
+            self.effect_seq += 1;
+            let seq = self.effect_seq;
+            self.bloons[i].effects.push(Effect { overlay: Default::default(), src: 0, seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "ShieldSpeedBoost".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+        } else if !armoured && on {
+            self.bloons[i].effects.retain(|e| &*e.id != "ShieldSpeedBoost");
+        }
+    }
+
+    /// The Phayze's tower rate debuff now (P-PHAYZERATE): powerLevels[skulls - 1] from its first
+    /// skull, as PhayzeBehavior.Process last saw the HealthPercentTrigger's currentSkull, while
+    /// the boss is out (OnDestroy takes them off: 58.1 @0x181362070, not read further).
+    pub(super) fn phayze_rate_debuff(&self) -> Option<f32> {
+        if env_flag!("RRBTD6_NO_PHAYZERATE") || env_flag!("RRBTD6_NO_PHAYZE") {
+            return None;
+        }
+        let bg = self.boss_game.as_ref()?;
+        if !bg.phayze.on || bg.phayze.skulls == 0 {
+            return None;
+        }
+        bg.current?;
+        let m = bg.tier.as_ref()?.behaviors.iter().find(|m| m["type"] == "PhayzeBehaviorModel")?;
+        let l = m["powerLevels"].as_array()?;
+        l.get(bg.phayze.skulls - 1).and_then(|v| v.as_f64()).map(|v| v as f32)
+    }
+
+    /// OverheatTrigger.Process (VERIFIED-DECOMP 58.1 @0x181379f80; 58.2 @0x181373d00
+    /// VERIFIED-DISASM, its literals 60.0 @0x1843efc50 and 100.0 @0x1843efeb8; the clock is
+    /// Simulation.time, +0x30). Not hot: idle (heatIdleDelay x 60 + lastAddedHeatAt <= time) it
+    /// loses idleHeatReduction a frame, else passiveHeatReduction and then
+    /// level / max x 100 / heatDecayStrength x passiveHeatReduction. Hot: once (int)duration x 60
+    /// + lastAddedHeatAt < time the zone goes and it cools (heatInCooldown); cooling: once
+    /// ((int)duration + (int)cooldown) x 60 + lastAddedHeatAt < time it ends, and while heat is
+    /// left it loses max / (cooldown x 60) a frame. ReduceHeat: Math.Max(0, level - x).
+    /// P-BLASTHEAT, RRBTD6_NO_BLASTHEAT.
+    fn boss_heat_process(&mut self, _i: usize) {
+        let now = self.sim_elapsed as i64;
+        let Some(h) = self.boss_game.as_mut().map(|b| &mut b.heat) else { return };
+        if !h.on {
+            return;
+        }
+        let reduce = |h: &mut HeatState, x: f32| h.level = (h.level - x).dmax(0.0);
+        if !h.active {
+            if h.level > 0.0 || !h.cooldown {
+                if h.idle_delay * 60.0 + h.last as i32 as f32 <= now as i32 as f32 {
+                    let x = h.idle;
+                    reduce(h, x);
+                } else {
+                    let x = h.passive;
+                    reduce(h, x);
+                    let x = h.level / h.max * 100.0 / h.decay * h.passive;
+                    reduce(h, x);
+                }
+            }
+        } else if (h.effect_duration as i32) * 60 + (h.last as i32) < now as i32 {
+            h.active = false;
+            h.cooldown = true;
+        }
+        if h.cooldown {
+            if ((h.effect_duration as i32) + (h.effect_cooldown as i32)) * 60 + (h.last as i32) < now as i32 {
+                h.cooldown = false;
+            }
+            if h.level > 0.0 {
+                let x = h.max / (h.effect_cooldown * 60.0);
+                reduce(h, x);
+            }
+        }
+    }
+
+    /// OverheatTrigger.AddHeat (VERIFIED-DECOMP 58.1 @0x181378a30): nothing while hot or cooling;
+    /// else level = Mathf.Clamp(level + x, 0, max), PerformHeatActions at max, and
+    /// lastAddedHeatAt = Simulation.time. (AddHeatAction.PerformAction @0x18130baa0 and
+    /// OnImmuneFromHit @0x181379730 inline the same.)
+    pub(super) fn boss_add_heat(&mut self, i: usize, x: f32) {
+        let now = self.sim_elapsed as i64;
+        let Some(h) = self.boss_game.as_mut().map(|b| &mut b.heat) else { return };
+        if !h.on || h.active || h.cooldown {
+            return;
+        }
+        h.level = (h.level + x).dmax(0.0).dmin(h.max);
+        let full = h.max <= h.level;
+        if full {
+            self.boss_heat_actions(i);
+        }
+        if let Some(h) = self.boss_game.as_mut().map(|b| &mut b.heat) {
+            h.last = now;
+        }
+    }
+
+    /// OverheatTrigger.GetModifiedDamage (VERIFIED-DECOMP 58.1 @0x181378ef0; 58.2 @0x181372c70
+    /// VERIFIED-DISASM, -1.0 @0x1843efc70): AddHeat by the hit's originalImmuneBloonProperties:
+    /// White (4) -iceHeatReduction, else Purple (8) immuneHeat, else damagedHeat; the damage as it
+    /// is. Bloon.GetModifiedBloonDamage reaches it only when no earlier behaviour (the
+    /// HealthPercentTrigger's cut) stopped the pass, and not with armour on.
+    pub(super) fn boss_heat_hit(&mut self, i: usize, orig_imm: u32) {
+        let Some(h) = self.boss_game.as_ref().map(|b| &b.heat) else { return };
+        if !h.on {
+            return;
+        }
+        let x = if orig_imm & 4 != 0 { h.ice * -1.0 } else if orig_imm & 8 != 0 { h.immune_heat } else { h.damaged_heat };
+        self.boss_add_heat(i, x);
+    }
+
+    /// OverheatTrigger.OnImmuneFromHit (VERIFIED-DECOMP 58.1 @0x181379730): AddHeat(immuneHeat).
+    pub(super) fn boss_heat_immune(&mut self, id: u64) {
+        let Some(bg) = self.boss_game.as_ref() else { return };
+        if !bg.heat.on || bg.current.is_none_or(|(b, _)| b != id) {
+            return;
+        }
+        let x = bg.heat.immune_heat;
+        if let Some(i) = bloon_idx(&self.bloons, &self.bidx, id) {
+            self.boss_add_heat(i, x);
+        }
+    }
+
+    /// OverheatTrigger.PerformHeatActions (VERIFIED-DECOMP 58.1 @0x1813797d0): heatEffectActive,
+    /// the tower zone (OverheatMutator), every tower stunned (StunTower), ability cooldowns pushed.
+    fn boss_heat_actions(&mut self, _i: usize) {
+        let Some(h) = self.boss_game.as_mut().map(|b| &mut b.heat) else { return };
+        if h.active || h.cooldown {
+            return;
+        }
+        // (PerformHeatActions' stun, burnup zone and ability cooldowns: not ported yet.)
+        h.active = true;
+    }
+
+    /// The current boss's RangeReductionZoneModel.rangeMultiplier for tower `t` (P-BLASTRANGE):
+    /// the Zoned<Tower> (range 99999) gives every tower the RangeMutator while the boss is out;
+    /// RangeMutator.Mutate (VERIFIED-DECOMP 58.2 @0x1814e1290) returns at once for a model whose
+    /// baseId is "BeastHandler".
+    pub(super) fn boss_range_debuff(&self, t: usize) -> Option<f32> {
+        if env_flag!("RRBTD6_NO_BLASTRANGE") {
+            return None;
+        }
+        let bg = self.boss_game.as_ref()?;
+        // HYPOTHESIS P-BLASTZONELATE: the Zoned<Tower>'s first enter (its Init lists the towers,
+        // a later Process enters them) reaches the towers' turn two frames after the boss is made
+        // (gaps_boss blastapopoulos_obyn_l20 rt 1 and spike_050 rt 2 / 3: the shots as without the
+        // debuff; spike_050 matches to rt 1086 from born + 3 on, as with + 4 / + 5).
+        let (_, born) = bg.current?;
+        if born + 2 >= self.round_clock && !env_flag!("RRBTD6_NO_BLASTZONELATE") {
+            return None;
+        }
+        let m = bg.tier.as_ref()?.behaviors.iter().find(|m| m["type"] == "RangeReductionZoneModel")?;
+        if self.tower_defs[self.towers[t].def].0 == "BeastHandler" {
+            return None;
+        }
+        m["rangeMultiplier"].as_f64().map(|v| v as f32)
+    }
+
+    /// The current boss's AbilityCooldownZoneModel.multiplier (P-BLASTCOOLDOWN): every tower's
+    /// abilities' cooldownSpeedScale + multiplier while the boss is out (CooldownMutator.Mutate,
+    /// VERIFIED-DECOMP 58.2 @0x1814be720 through set_CooldownSpeedScale @0x1815ba850).
+    pub(super) fn boss_cooldown_debuff(&self) -> f32 {
+        if env_flag!("RRBTD6_NO_BLASTCOOLDOWN") {
+            return 0.0;
+        }
+        let Some(bg) = self.boss_game.as_ref() else { return 0.0 };
+        if bg.current.is_none() {
+            return 0.0;
+        }
+        bg.tier.as_ref().and_then(|t| t.behaviors.iter().find(|m| m["type"] == "AbilityCooldownZoneModel")).and_then(|m| m["multiplier"].as_f64()).map_or(0.0, |v| v as f32)
     }
 
     /// ApplyTowerSetImmunity at index `k`: GetCurrentImmunity (VERIFIED-DECOMP 58.2 @0x181364380;
@@ -1134,6 +2329,26 @@ impl Game {
             bg.tier.iter().flat_map(|t| t.behaviors.iter()).filter(|b| b["type"] == "DamageReductionModel").filter_map(|b| b["amount"].as_f64()).sum::<f64>() as f32
         };
         bg.triggers.iter().fold(dmg as f32 - reduce, |d, t| t.modified_damage(health, d)) as i32
+    }
+
+    /// Whether a HealthPercentTrigger cut this hit in GetModifiedBloonDamage's pass (it stops the
+    /// pass, so the OverheatTrigger after it adds no heat).
+    pub(super) fn boss_damage_cut(&self, i: usize, dmg: i32) -> bool {
+        let Some(bg) = self.boss_game.as_ref() else { return false };
+        let health = self.bloons[i].hp as i32;
+        let reduce = if env_flag!("RRBTD6_NO_BOSSDMGREDUCE") || dmg <= 0 || self.boss_armoured(self.bloons[i].id) {
+            0.0
+        } else {
+            bg.tier.iter().flat_map(|t| t.behaviors.iter()).filter(|b| b["type"] == "DamageReductionModel").filter_map(|b| b["amount"].as_f64()).sum::<f64>() as f32
+        };
+        let mut d = dmg as f32 - reduce;
+        for t in &bg.triggers {
+            if t.cuts(health, d) {
+                return true;
+            }
+            d = t.modified_damage(health, d);
+        }
+        false
     }
 }
 

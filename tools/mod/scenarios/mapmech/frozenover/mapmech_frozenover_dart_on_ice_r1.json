@@ -1,0 +1,1 @@
+{"name": "mapmech_frozenover_dart_on_ice_r1", "map": "FrozenOver", "difficulty": "Hard", "mode": "Standard", "round": 1, "until_round": 6, "lives": 1000000000, "frames": 60000, "seed": 777206, "towers": [{"id": "DartMonkey-000", "x": 116.2, "y": 58.3}], "quit": true, "cash": 10000000}

@@ -1,0 +1,1 @@
+{"name": "sub_200_mkSubAdmiral_ctl", "map": "Logs", "round": 63, "frames": 3600, "ability_auto": true, "towers": [{"id": "MonkeySub-200", "x": -2.8, "y": 3.0}], "mk_nodes": ["SubAdmiral"], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

@@ -31,3 +31,18 @@
 - DONE (004/005/025/205): TranceTotem as a pet, made the frame after (spawner Process), on the
   Mermonkey's spot, with its range mutators (SyncMutators); TrackTarget keeps tranced targets;
   IsTargetLineClear from the bloon's height (a MOAB at 120 over a log).
+
+## Luminous Cove cave recordings (pending/mapmech_luminouscove, 0/7; 2026-12-14)
+
+The map's cave chain is ported (MAP_FEATURES.md); every recording still differs on Mermonkeys together:
+- OPEN lead: a Support's zone radius from the source's buffed range. TranceTotem's Conch (+3 pierce, set 4,
+  radius = its TowerModel.range 38) reaches the 5-0-0 40 away in the game (cave_r1 rt 517: pierce 12 vs 9),
+  i.e. the totem's range with the 0-0-5's SupportStackingRange x1.075 (SyncMutators). supports_at_ex uses
+  the unbuffed tier.range. Experiment (buffed range via self.buffs) moved cave_r1's first diff 517 -> 526
+  (state frames 1024 -> 172); next: rt 526 pierce 53 vs 12/50. Support.CalculateSupportRange
+  (@0x180d9d740, old build) reads tower.towerModel.range (mutated model): needs a 58.2 decompile and a
+  broad regression (villages) before porting.
+- OPEN: with the 0-0-5 present at r40 every Mermonkey's first throw is 1 frame early in the clone
+  (cave_r40: 5-0-0 635 vs 634, 0-5-0 561 vs 560, 0-0-5 557 vs 556); without it (cave_two_t5) the first
+  difference is rt 2179 (5-0-0 throws 53 vs 82 by the end, a Zebra only in the clone).
+

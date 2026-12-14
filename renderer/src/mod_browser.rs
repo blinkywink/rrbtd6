@@ -655,6 +655,18 @@ impl Browser {
         self.show_browser(node);
         if self.entry==2&&self.extra.cb{self.entry=1;self.show_hub(node);}
     }
+    pub fn drop_deleted(&mut self, ids: &[String], node: &mut Node) {
+        let before = self.selected.len();
+        for id in ids {
+            self.selected.remove(id);
+        }
+        if self.selected.len() != before {
+            let mut v: Vec<_> = self.selected.iter().cloned().collect();
+            v.sort();
+            self.pending = Some(v);
+        }
+        self.reopen(node);
+    }
     pub fn reopen(&mut self,node:&mut Node){
         // (Back from the Mod Editor the hub opened: the hub again.)
         let hub=std::mem::take(&mut self.extra.hub_editing)&&self.extra.hub;
@@ -848,8 +860,10 @@ impl Browser {
             else{self.selected.extend(self.rows.iter().filter(|c|!c.blocked()).filter_map(|c|c.id.clone()));}
             let mut v:Vec<_>=self.selected.iter().cloned().collect();v.sort();self.pending=Some(v);self.notice=None;self.rebuild(node);return true;
         }
+        let in_list=node.in_view(&format!("{p}/Panel/List/Mask"),pointer);
         let ids=self.popup_ids();
         for (k,&i) in ids.iter().enumerate(){
+            if !in_list{break;}
             let row=format!("{LIST}/Mod{i}/Button");
             if hit(node,&format!("{row}/ActionButtons/ModEnabledToggle")){self.toggle(node,i);return true;}
             for (name,up) in [("MoveUpButton",true),("MoveDownButton",false)]{
@@ -1006,8 +1020,9 @@ impl Browser {
         // (A 4 x 2 grid: New, then up to 7 drafts, or 6 and More.)
         let at=self.extra.hub_at.min(drafts.len());
         let rest=&drafts[at..];
-        let more=rest.len()>7;
-        let cells:Vec<Node>=rest.iter().take(if more{6}else{7}).enumerate().map(|(k,d)|{
+        let show_more=drafts.len()>7;
+        let has_more=show_more&&rest.len()>6;
+        let cells:Vec<Node>=rest.iter().take(if show_more{6}else{7}).enumerate().map(|(k,d)|{
             let mut cell=template.clone();cell.name=format!("Draft{k}");cell.active=true;
             cell.set_text("Row/Name",&d.1);cell.set_text("Row/When",&hub_ago(d.4,0));
             cell
@@ -1016,7 +1031,10 @@ impl Browser {
         if let Some(g)=node.find_mut(&format!("{h}/Detail/Content/DraftGrid")){
             let new=g.children.iter().find(|c|c.name=="NewCellBtn").cloned();
             let mut more_cell=g.children.iter().find(|c|c.name=="MoreCell").cloned();
-            if let Some(m)=&mut more_cell{m.active=more;m.set_text("Count",&format!("+{more_count} more"));}
+            if let Some(m)=&mut more_cell{
+                m.active=show_more;
+                m.set_text("Count",&if has_more{format!("+{more_count} more")}else{"First page".into()});
+            }
             g.children=new.into_iter().chain(cells).chain(more_cell).collect();
         }
     }
@@ -1034,8 +1052,12 @@ impl Browser {
         let mut open=None;
         if hit(node,&format!("{h}/ContinueCard")){open=self.extra.hub_drafts.first().map(|d|Some(d.0.clone()));}
         else if hit(node,&format!("{h}/DraftGrid/NewCellBtn")){open=Some(None);}
-        else if hit(node,&format!("{h}/DraftGrid/MoreCell")){self.extra.hub_at+=6;self.refresh_hub(node);return true;}
-        else if let Some(d)=self.extra.hub_drafts[at..].iter().take(7).enumerate().find(|(k,_)|hit(node,&format!("{h}/DraftGrid/Draft{k}"))).map(|(_,d)|d){open=Some(Some(d.0.clone()));}
+        else if hit(node,&format!("{h}/DraftGrid/MoreCell")){
+            self.extra.hub_at=if self.extra.hub_at+6>=self.extra.hub_drafts.len(){0}else{self.extra.hub_at+6};
+            self.refresh_hub(node);
+            return true;
+        }
+        else if let Some(d)=self.extra.hub_drafts[at..].iter().take(if self.extra.hub_drafts.len()>7{6}else{7}).enumerate().find(|(k,_)|hit(node,&format!("{h}/DraftGrid/Draft{k}"))).map(|(_,d)|d){open=Some(Some(d.0.clone()));}
         if let Some(path)=open{self.extra.editor=Some(path);self.extra.hub_editing=true;}
         true
     }
@@ -1101,12 +1123,27 @@ impl Browser {
         node.set_active(&format!("{c}/ButtonGroup/RemoveBtn"),added);
         node.set_active(&format!("{c}/ButtonGroup/AddBtn/UpdateSpinner"),adding&&!added);
         for b in ["AddBtn","RemoveBtn"]{if let Some(n)=node.find_mut(&format!("{c}/ButtonGroup/{b}")){n.alpha=if adding{0.5}else{1.0};}}
+        if let Some(panel)=node.find_mut(&format!("{p}/Panel")) {
+            panel.children.retain(|c|c.name!="Notice");
+            if let Some(msg)=&self.notice {
+                let mut n=self.para("Notice",msg,42.0,3000.0);
+                place(&mut n,vec2(0.5,0.0),vec2(0.5,0.0),vec2(0.0,14.0),vec2(3000.0,70.0));
+                if let Some(t)=&mut n.txt{t.h=2;t.color=BAD;}
+                panel.children.push(n);
+            }
+        }
     }
-    /// Clicks while a mod's page shows: Add, Remove, Copy (the code); the rest of the screen
-    /// is under the page's click blocker.
+    /// Clicks while a mod's page shows: Add, Remove, Copy (the code); clicking outside the
+    /// card closes it instead of leaving the player trapped on the page.
     fn click_mod_page(&mut self,node:&mut Node,pointer:Vec2){
         let hit=|n:&Node,path:&str|n.rect(path).is_some_and(|r|r.contains(pointer));
         let Some(code)=self.extra.cb_page_of.clone() else{return};
+        if node.rect(&format!("{BASE}/ContentBrowser/{MOD_PAGE}/Panel/Background")).filter(|r|r.w>0.0&&r.h>0.0).is_some_and(|r|!r.contains(pointer)) {
+            self.extra.cb_page_of=None;
+            self.notice=None;
+            self.refresh_browser(node);
+            return;
+        }
         let c=format!("{BASE}/ContentBrowser/{MOD_PAGE}/Panel/Content");
         let adding=self.extra.community.busy.is_some();
         if hit(node,&format!("{c}/ButtonGroup/AddBtn"))&&!adding&&!crate::community_mods::installed(&self.root,&code){
@@ -1404,6 +1441,8 @@ impl Browser {
                 Some(Err(_))=>if let Some(code)=self.extra.chal_open.clone(){self.open_challenge(&code,true);},
                 None=>self.extra.chal_play=true,
             }
+        }else if node.rect(&format!("{BASE}/ContentBrowser/{CHAL_RULES}/Content")).filter(|r|r.w>0.0&&r.h>0.0).is_some_and(|r|!r.contains(pointer)){
+            self.extra.chal_open=None;self.extra.chal_play=false;self.extra.chal_body=None;self.extra.chal_error=None;
         }
         self.refresh_browser(node);
     }
@@ -1533,6 +1572,17 @@ impl Browser {
         node.set_active(&format!("{c}/Pagination/PreviousPageBtn"),self.extra.cb_page>0);
         node.set_active(&format!("{c}/Pagination/NextPageBtn"),self.extra.cb_page+1<pages);
         if let Some(n)=&self.notice{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),n);node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),list.is_empty());}
+        if let Some(cont)=node.find_mut(&c) {
+            cont.children.retain(|x|x.name!="Notice");
+            if let Some(msg)=&self.notice {
+                if !list.is_empty() && self.extra.cb_page_of.is_none() {
+                    let mut n=self.para("Notice",msg,40.0,1260.0);
+                    place(&mut n,vec2(0.0,0.0),vec2(0.0,0.0),vec2(55.0,64.0),vec2(1260.0,110.0));
+                    if let Some(t)=&mut n.txt{t.h=1;t.color=BAD;}
+                    cont.children.push(n);
+                }
+            }
+        }
         self.refresh_mod_page(node);
     }
     fn click_browser(&mut self,node:&mut Node,pointer:Vec2)->bool{
@@ -1568,14 +1618,18 @@ impl Browser {
             if hit(node,&format!("{c}/Pagination/{btn}")){self.extra.cb_page=(self.extra.cb_page as i64+step).max(0) as usize;self.refresh_browser(node);return true;}
         }
         if hit(node,&format!("{c}/RefreshBtn")){
+            self.notice=None;
+            self.extra.previews.retry_errors();
             if self.extra.cb_chal{self.chal_index().refresh();if self.extra.cb_maps{self.extra.nk_maps.reset();}}else{self.extra.mods_index.refresh();self.sync_listing();}
             self.extra.cb_page=0;self.refresh_browser(node);return true;
         }
         // (Create on the Mods tab opens the Creator Hub: ContentBrowser.OnClickCreate.)
         if hit(node,&format!("{c}/ButtonsGroup/CreateBtn")){self.show_hub(node);return true;}
+        let in_grid=node.in_view(&format!("{vl}/ScrollArea/Viewport"),pointer);
         if self.extra.cb_chal{
             // (A card's Play starts it; the rest of the card opens its rules: ChallengePanel.)
             for (k,m) in self.chal_list().iter().enumerate().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE){
+                if !in_grid{break;}
                 let card=format!("{vl}/ScrollArea/Viewport/GridLayoutGroup/Card{k}");
                 if hit(node,&format!("{card}/Background/SecondaryActions/FavouriteToggle")){
                     let result=self.extra.favourites.toggle_item(&self.root,self.extra.cb_maps,m);
@@ -1596,6 +1650,7 @@ impl Browser {
         }
         let list=self.browser_list();
         for (k,m) in list.iter().enumerate().skip(self.extra.cb_page*Self::CB_PAGE).take(Self::CB_PAGE){
+            if !in_grid{break;}
             let card=format!("{vl}/ScrollArea/Viewport/GridLayoutGroup/Card{k}");
             if hit(node,&format!("{card}/Background/SecondaryActions/FavouriteToggle")){
                 let result=self.extra.favourites.toggle_mod(&self.root,m);
@@ -1624,24 +1679,37 @@ impl Browser {
             let q=self.extra.cb_query.trim().to_owned();
             let listed=self.chal_list().iter().any(|m|m.name.eq_ignore_ascii_case(&q));
             if self.extra.cb_maps{
-                if !listed{if let Ok(code)=crate::community_mods::parse_code_of(&q,"Map"){self.extra.cb_query.clear();self.play_map(&code);}}
-            }else if !listed{if let Ok(code)=crate::community_mods::parse_code_of(&q,"Challenge"){self.extra.cb_query.clear();self.open_challenge(&code,false);}}
+                if !listed{match crate::community_mods::parse_code_of(&q,"Map"){
+                    Ok(code)=>{self.extra.cb_query.clear();self.notice=None;self.play_map(&code);}
+                    Err(e) if q.contains("join.btd6.com/")=>{self.notice=Some(e);}
+                    Err(_)=>{}
+                }}
+            }else if !listed{match crate::community_mods::parse_code_of(&q,"Challenge"){
+                Ok(code)=>{self.extra.cb_query.clear();self.notice=None;self.open_challenge(&code,false);}
+                Err(e) if q.contains("join.btd6.com/")=>{self.notice=Some(e);}
+                Err(_)=>{}
+            }}
         }else if enter{
             self.extra.cb_focus=false;
             let q=self.extra.cb_query.trim().to_owned();
             let listed=matches!(&self.extra.listing,Some(Ok(l)) if l.mods.iter().any(|m|m.name.eq_ignore_ascii_case(&q)));
             if !listed{
-                if let Ok(code)=crate::community_mods::parse_code(&q){
-                    if self.extra.mod_page {
-                        self.extra.cb_page_of = Some(code);
-                        self.extra.cb_query.clear();
-                    } else {
-                        let root = self.root.clone();
-                        self.notice = Some(match self.extra.community.add(&root, code.clone()) {
-                            Ok(()) => format!("Adding {code}..."),
-                            Err(e) => e,
-                        });
+                match crate::community_mods::parse_code(&q){
+                    Ok(code)=>{
+                        if self.extra.mod_page {
+                            self.extra.cb_page_of = Some(code);
+                            self.extra.cb_query.clear();
+                            self.notice = None;
+                        } else {
+                            let root = self.root.clone();
+                            self.notice = Some(match self.extra.community.add(&root, code.clone()) {
+                                Ok(()) => format!("Adding {code}..."),
+                                Err(e) => e,
+                            });
+                        }
                     }
+                    Err(e) if q.contains("join.btd6.com/")=>{self.notice=Some(e);}
+                    Err(_)=>{}
                 }
             }
         }
@@ -2359,6 +2427,7 @@ impl Browser {
         if self.editable()&&hit(&format!("{BASE}/Playlist/RemoveAllBtn/RemoveAllBtn")){
             // (Reload Mods also re-imports BTD6 Mod Editor mods; they list on the next reload.)
             crate::official_mods::refresh_in_background(&self.root);
+            if self.filter==ModFilter::RustTD6&&self.room.is_none()&&!self.extra.fetching&&!matches!(self.extra.index,Some(Ok(_))){self.fetch_index();}
             self.catalog=Catalog::scan(&modding::directory(&self.root));self.notice=None;self.reset_details=true;self.reset_list=true;self.icons_dirty=true;
             let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();self.pending=Some(ids);
             self.rebuild(node);return true;
@@ -2519,7 +2588,7 @@ impl Browser {
         let message=match &self.extra.index{
             None if self.extra.fetching=>Some("Loading the mod catalogue...".to_owned()),
             None=>Some("The catalogue loads when you open this section.".to_owned()),
-            Some(Err(e))=>Some(format!("The mod catalogue couldn't be loaded: {e}\nYour installed mods still work. Press RustTD6 Mods to try again.")),
+            Some(Err(e))=>Some(format!("The mod catalogue couldn't be loaded: {e}\nYour installed mods still work. Press {} to try again.",if self.entry==3{"Reload Mods"}else{"RustTD6 Mods"})),
             Some(Ok(_)) if entries.is_empty()=>Some("The catalogue has no mods for this version yet.".to_owned()),
             _=>None,
         };
@@ -2672,9 +2741,10 @@ impl Browser {
             }
         }
         if let Some((code,r))=self.extra.community.poll(){
-            use crate::community_mods::Outcome;
+            use crate::community_mods::{import_state,Import,Outcome};
             // (Added: its page shows where it stands; the Mod Manager lists it.)
             if r.is_ok(){self.extra.listing_pick=Some(code.clone());self.catalog=Catalog::scan(&modding::directory(&self.root));self.load_rows();}
+            let should_import=matches!(r,Ok(Outcome::Downloaded))||(r.is_ok()&&import_state(&self.root,&code)==Import::Pending);
             let name=self.extra.downloads.iter().find(|m|m.code==code).map_or(&code, |m| &m.name);
             self.notice=Some(match r{
                 Ok(Outcome::Downloaded)=>{self.extra.code.clear();format!("Added {name} ({code}). Importing it; it shows in Mod Manager.")}
@@ -2683,7 +2753,7 @@ impl Browser {
                 Err(e)=>e,
             });
             // (The import skips packages it already converted, so a re-run is quick.)
-            crate::official_mods::refresh_in_background(&self.root);
+            if should_import{crate::official_mods::refresh_in_background(&self.root);}
             changed=true;
         }
         let finished=crate::official_mods::finished();
@@ -3102,6 +3172,17 @@ mod tests {
         click(&mut browser,&mut node,&format!("{LIST}/Mod{a}/Button/ListOrderButtons/MoveDownButton"));
         assert_eq!(read_order(&root)[..2],["btd6-b".to_owned(),"btd6-a".to_owned()]);
         let _=b;
+        // Scrolled-off ModManager rows outside Panel/List/Mask do not intercept clicks.
+        let b_now=browser.rows.iter().position(|c|c.key=="btd6-b").unwrap();
+        let mask_path=format!("{BASE}/ModManager/Panel/List/Mask");
+        let b_toggle=format!("{LIST}/Mod{b_now}/Button/ActionButtons/ModEnabledToggle");
+        node.find_mut(&mask_path).unwrap().screen=Rect::new(0.0,200.0,600.0,300.0);
+        node.find_mut(&b_toggle).unwrap().screen=Rect::new(20.0,20.0,50.0,50.0);
+        assert!(!browser.click(&mut node,vec2(30.0,30.0)));
+        assert!(browser.selected.contains("btd6-b"));
+        node.find_mut(&b_toggle).unwrap().screen=Rect::new(20.0,220.0,50.0,50.0);
+        assert!(browser.click(&mut node,vec2(30.0,230.0)));
+        assert!(!browser.selected.contains("btd6-b"));
         click(&mut browser,&mut node,&format!("{BASE}/ModManager/Panel/Buttons/OkButton"));
         assert!(browser.take_close());
         let _=std::fs::remove_dir_all(&base);
@@ -3734,5 +3815,88 @@ mod tests {
     #[test]
     fn map_codes_are_checked(){
         assert!(crate::community_index::Kind::Maps.valid_id("ZMYWROV")&&!crate::community_index::Kind::Maps.valid_id("a/b"));
+    }
+    #[test]
+    fn creator_hub_more_pages_and_wraps_and_mod_page_backdrop_dismisses(){
+        let base=std::env::temp_dir().join(format!("rusttd6-hub-page-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&base);
+        let root=base.join("local_extracted");
+        std::fs::create_dir_all(root.join("ui/prefabs")).unwrap();
+        for i in 0..8usize{
+            let mut d=crate::mod_package::Draft::new(&format!("Draft {i:02}"));
+            d.id=format!("{i:032}");
+            d.save(&root).unwrap();
+        }
+        fn n(name:&str,children:Vec<serde_json::Value>)->serde_json::Value{json!({"name":name,"active":true,"children":children})}
+        fn t(name:&str)->serde_json::Value{json!({"name":name,"active":true,"comps":[{"type":"TextMeshProUGUI","enabled":true,"m_text":"","m_fontSize":48}]})}
+        let rail=n("Rail",(0..4).map(|i|n(&format!("R{i}"),vec![n("BgSelected",vec![]),n("Content",vec![n("TextCol",vec![n("Row",vec![n("CountPill",vec![t("Text")])]),t("LastEdited")])])])).collect());
+        let cont=n("ContinueCard",vec![n("TextCol",vec![t("Header"),t("Name"),n("MetaRow",vec![t("Meta")])])]);
+        let cell=n("CreatorHubDraftCell",vec![n("Row",vec![t("Name"),t("When")])]);
+        let grid=n("DraftGrid",vec![n("NewCellBtn",vec![]),cell,n("MoreCell",vec![t("Count")])]);
+        let hub=n("CreatorHubUI",vec![n("Canvas",vec![n("CreatorHub",vec![n("Content",vec![n("Panel",vec![n("HubRoot",vec![rail,n("Detail",vec![n("Content",vec![cont,grid])])])])])])])]);
+        std::fs::write(root.join("ui/prefabs/CreatorHubUI.json"),hub.to_string()).unwrap();
+
+        let vl=n("VerticalLayout",vec![n("SearchBar",vec![n("SearchPanel",vec![n("SearchField",vec![n("Text Area",vec![n("SearchPlaceholder",vec![]),n("SearchText",vec![])])])])]),
+            n("FiltersBar",vec![n("FiltersLayout",vec![n("ModsTog",vec![n("Bg",vec![]),n("BgSelected",vec![])])])]),
+            n("ScrollArea",vec![n("FoundNothingTxt",vec![]),n("SearchingImg",vec![]),n("Viewport",vec![n("GridLayoutGroup",vec![])])])]);
+        let mp=n(MOD_PAGE,vec![n("Panel",vec![n("Background",vec![n("TopInfo",vec![n("ModNameInput",vec![n("Text Area",vec![t("Text")])])])]),
+            n("Content",vec![n("ModImage",vec![n("Thumbnail",vec![n("Icon",vec![])])]),n("DescriptionColumn",vec![n("ModDescription",vec![n("DescriptionInput",vec![n("Text Area",vec![t("Text")])])])]),
+                n("PlayModeStuff",vec![n("PlayerContentInfo",vec![n("AuthorGroup",vec![n("NameStarGroup",vec![t("AuthorNameTxt")])]),t("VersionTxt"),n("LikeGroup",vec![t("RatingTxt")]),n("CodeAndCopy",vec![n("Code",vec![t("Text")]),n("SocialShareBtn",vec![])])])]),
+                n("ModContent",vec![n("ModContentPreview",vec![n("ContentLayout",vec![n("Template",vec![])])])]),
+                n("ButtonGroup",vec![n("AddBtn",vec![n("UpdateSpinner",vec![])]),n("RemoveBtn",vec![])])])])]);
+        let scene=n("ContentBrowserUI",vec![n("Canvas",vec![n("ContentBrowser",vec![n("Container",vec![
+            n("TopTabs",vec![n("ContentBrowserTab",vec![n("Bg",vec![]),n("BgSelected",vec![])]),n("LibraryTab",vec![n("Bg",vec![]),n("BgSelected",vec![])])]),
+            n("CenterGroup",vec![vl]),n("FlavorDropdown",vec![t("Text")]),n("RefreshBtn",vec![]),
+            n("Pagination",vec![n("PreviousPageBtn",vec![]),t("PageTxt"),n("NextPageBtn",vec![])]),n("ButtonsGroup",vec![n("CreateBtn",vec![])])])])])]);
+        let card=n("ModTemplate",vec![n("Background",vec![t("ChalNameTxt")])]);
+        std::fs::write(root.join("ui/prefabs/ContentBrowserUI.json"),scene.to_string()).unwrap();
+        std::fs::write(root.join("ui/prefabs/ContentBrowserModPanel.json"),card.to_string()).unwrap();
+
+        let (mut browser,mut node)=fixture(Vec::new(),HashSet::new());
+        browser.root=root.clone();
+        browser.graft_hub(&mut node);
+        assert!(browser.graft_browser(&mut node));
+        browser.show_hub(&mut node);
+        let grid_path=format!("{BASE}/{HUB}/Content/Panel/HubRoot/Detail/Content/DraftGrid");
+        assert!(node.find(&format!("{grid_path}/MoreCell")).unwrap().active);
+        assert_eq!(node.find(&format!("{grid_path}/MoreCell/Count")).unwrap().txt.as_ref().unwrap().text,"+2 more");
+        click(&mut browser,&mut node,&format!("{grid_path}/MoreCell"));
+        assert_eq!(browser.extra.hub_at,6);
+        assert!(node.find(&format!("{grid_path}/MoreCell")).unwrap().active);
+        assert_eq!(node.find(&format!("{grid_path}/MoreCell/Count")).unwrap().txt.as_ref().unwrap().text,"First page");
+        click(&mut browser,&mut node,&format!("{grid_path}/MoreCell"));
+        assert_eq!(browser.extra.hub_at,0);
+        assert!(browser.dismiss(&mut node));
+
+        // ModPage: bad share link surfaces notice; Container/Notice shows when cards are present; backdrop click closes ModPage.
+        node.find_mut(&format!("{BASE}/ContentBrowser")).unwrap().children.push(Node::from_json(&mp));
+        browser.extra.mod_page=true;
+        browser.extra.listing_file=true;
+        browser.extra.listing=Some(Ok(crate::community_mods::parse_listing(br#"{"community_version":1,"mods":[{"id":"ABCDEFG","name":"Alpha"}]}"#).unwrap()));
+        browser.show_browser(&mut node);
+        browser.browser_text(&mut node,"https://join.btd6.com/Map/ZMYWROV",false,true);
+        assert!(node.find(&format!("{BASE}/ContentBrowser/Container/CenterGroup/VerticalLayout/ScrollArea/FoundNothingTxt")).unwrap().active);
+        browser.extra.cb_query.clear();
+        browser.refresh_browser(&mut node);
+        assert!(node.find(&format!("{BASE}/ContentBrowser/Container/Notice")).is_some());
+        browser.extra.cb_page_of=Some("ABCDEFG".into());
+        browser.refresh_browser(&mut node);
+        assert!(node.find(&format!("{BASE}/ContentBrowser/{MOD_PAGE}/Panel/Notice")).is_some());
+        node.find_mut(&format!("{BASE}/ContentBrowser/{MOD_PAGE}/Panel/Background")).unwrap().screen=Rect::new(100.0,100.0,400.0,400.0);
+        assert!(browser.click(&mut node,vec2(10.0,10.0)));
+        assert!(browser.extra.cb_page_of.is_none());
+
+        // ContentBrowser grid cards clip clicks to ScrollArea/Viewport.
+        let vp_path=format!("{BASE}/ContentBrowser/Container/CenterGroup/VerticalLayout/ScrollArea/Viewport");
+        let card_path=format!("{vp_path}/GridLayoutGroup/Card0");
+        browser.refresh_browser(&mut node);
+        node.find_mut(&vp_path).unwrap().screen=Rect::new(0.0,200.0,800.0,400.0);
+        node.find_mut(&card_path).unwrap().screen=Rect::new(20.0,20.0,100.0,100.0);
+        assert!(!browser.click(&mut node,vec2(40.0,40.0)));
+        assert!(browser.extra.cb_page_of.is_none());
+        node.find_mut(&card_path).unwrap().screen=Rect::new(20.0,220.0,100.0,100.0);
+        assert!(browser.click(&mut node,vec2(40.0,240.0)));
+        assert_eq!(browser.extra.cb_page_of.as_deref(),Some("ABCDEFG"));
+        let _=std::fs::remove_dir_all(&base);
     }
 }

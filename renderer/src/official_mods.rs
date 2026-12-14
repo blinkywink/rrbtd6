@@ -46,7 +46,13 @@ fn save_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(dir));
     }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    Some(PathBuf::from(home).join("AppData/LocalLow/Ninja Kiwi/BloonsTD6"))
+    let home = Path::new(&home);
+    #[cfg(target_os = "macos")]
+    return Some(home.join("Library/Application Support/unity.Ninja Kiwi.BloonsTD6"));
+    #[cfg(target_os = "linux")]
+    return Some(home.join(".config/unity3d/Ninja Kiwi/BloonsTD6"));
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    Some(home.join("AppData/LocalLow/Ninja Kiwi/BloonsTD6"))
 }
 
 /// The folders holding the game's mod packages: the player's drafts (PlayerCreations_<player id>)
@@ -81,8 +87,19 @@ fn has_created(root: &Path) -> bool {
 
 /// The launcher's Python (as the Monkey Knowledge build uses), else one on the PATH.
 fn python(install: &Path) -> PathBuf {
-    [install.join("python/python.exe"), install.join("tools/.venv/Scripts/python.exe"), install.join("python/bin/python3")]
-        .into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("python"))
+    #[cfg(windows)]
+    let candidates = [
+        install.join("python/python.exe"),
+        install.join("tools/.venv/Scripts/python.exe"),
+    ];
+    #[cfg(not(windows))]
+    let candidates = [
+        install.join("python/bin/python3"),
+        install.join("tools/.venv/bin/python3"),
+        install.join("tools/.venv/bin/python"),
+    ];
+    let fallback = if cfg!(windows) { "python" } else { "python3" };
+    candidates.into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(fallback))
 }
 
 /// The Mod Editor's catalog (official_mods.py catalog: what it lists and edits, written to
@@ -121,46 +138,49 @@ pub fn refresh_in_background(root: &Path) {
     }
     let python = python(&install);
     let root = root.to_path_buf();
-    let rerun = root.clone();
     std::thread::spawn(move || {
-        let mut cmd = std::process::Command::new(&python);
-        // (No console window: CREATE_NO_WINDOW.)
-        #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
-        *STAGE.lock().unwrap_or_else(|e| e.into_inner()) = (String::new(), Some(std::time::Instant::now()));
-        // (Its printed lines are the progress the Mods page shows; its error output says why it failed.)
-        let ok = match cmd.arg("-I").arg(&script).arg("import").arg(&root).env("BTD6_SAVE_DIR", &save).env("PYTHONUNBUFFERED", "1")
-            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
-            Ok(mut child) => {
-                let err = child.stderr.take().map(|mut e| std::thread::spawn(move || {
-                    let mut s = String::new();
-                    let _ = std::io::Read::read_to_string(&mut e, &mut s);
-                    s
-                }));
-                if let Some(out) = child.stdout.take() {
-                    for line in std::io::BufRead::lines(std::io::BufReader::new(out)).map_while(Result::ok) {
-                        let line = line.trim();
-                        if !line.is_empty() {
-                            STAGE.lock().unwrap_or_else(|e| e.into_inner()).0 = line.chars().take(160).collect();
+        // Loop while AGAIN is requested before clearing RUNNING / bumping FINISHED so waiters
+        // (ModEditor summary, challenge_mods) never read an earlier run's stale report.
+        loop {
+            let mut cmd = std::process::Command::new(&python);
+            // (No console window: CREATE_NO_WINDOW.)
+            #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
+            *STAGE.lock().unwrap_or_else(|e| e.into_inner()) = (String::new(), Some(std::time::Instant::now()));
+            // (Its printed lines are the progress the Mods page shows; its error output says why it failed.)
+            let ok = match cmd.arg("-I").arg(&script).arg("import").arg(&root).env("BTD6_SAVE_DIR", &save).env("PYTHONUNBUFFERED", "1")
+                .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
+                Ok(mut child) => {
+                    let err = child.stderr.take().map(|mut e| std::thread::spawn(move || {
+                        let mut s = String::new();
+                        let _ = std::io::Read::read_to_string(&mut e, &mut s);
+                        s
+                    }));
+                    if let Some(out) = child.stdout.take() {
+                        for line in std::io::BufRead::lines(std::io::BufReader::new(out)).map_while(Result::ok) {
+                            let line = line.trim();
+                            if !line.is_empty() {
+                                STAGE.lock().unwrap_or_else(|e| e.into_inner()).0 = line.chars().take(160).collect();
+                            }
                         }
                     }
+                    let ok = child.wait().is_ok_and(|s| s.success());
+                    let stderr = err.and_then(|h| h.join().ok()).unwrap_or_default();
+                    *FAILED.lock().unwrap_or_else(|e| e.into_inner()) = (!ok).then(|| failure_line(&stderr));
+                    ok
                 }
-                let ok = child.wait().is_ok_and(|s| s.success());
-                let stderr = err.and_then(|h| h.join().ok()).unwrap_or_default();
-                *FAILED.lock().unwrap_or_else(|e| e.into_inner()) = (!ok).then(|| failure_line(&stderr));
-                ok
+                Err(e) => {
+                    *FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("Python couldn't be started ({e})"));
+                    false
+                }
+            };
+            *STAGE.lock().unwrap_or_else(|e| e.into_inner()) = (String::new(), None);
+            eprintln!("BTD6 Mod Editor mods imported: {ok}");
+            if !AGAIN.swap(false, Ordering::SeqCst) {
+                break;
             }
-            Err(e) => {
-                *FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("Python couldn't be started ({e})"));
-                false
-            }
-        };
-        *STAGE.lock().unwrap_or_else(|e| e.into_inner()) = (String::new(), None);
-        eprintln!("BTD6 Mod Editor mods imported: {ok}");
+        }
         RUNNING.store(false, Ordering::SeqCst);
         FINISHED.fetch_add(1, Ordering::SeqCst);
-        if AGAIN.swap(false, Ordering::SeqCst) {
-            refresh_in_background(&rerun);
-        }
     });
 }
 

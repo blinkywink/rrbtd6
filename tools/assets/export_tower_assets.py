@@ -247,8 +247,8 @@ for t in TOWERS:
     export_paragon(t, tt)
     names = set()
     sub_prefabs(tt, names)
-    # Air units: the tower's own (Heli, Ace) and its pets' (Beast Handler birds).
-    air = {(tr.get("air") or {}).get("display") for tr in (tt.get("tiers") or {}).values()}
+    # Air units: the tower's own (Heli, Ace, Bloonscrapper x-x-3+) and its pets' (Beast Handler birds).
+    air = {(tr.get(k) or {}).get("display") for tr in (tt.get("tiers") or {}).values() for k in ("air", "hover")}
     air |= {((p.get("tier") or {}).get("air") or {}).get("display")
             for tr in (tt.get("tiers") or {}).values() for p in tr.get("pets") or []}
     # ... and its spawned sub-towers' (Aircraft Carrier planes).

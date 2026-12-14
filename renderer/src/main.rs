@@ -211,8 +211,27 @@ const MARKER_SIZE: f32 = 36.0;
 /// Where the set-point marker goes: the cursor while picking a point, else the selected
 /// tower's set point when it is aiming there.
 /// A Heli faces its target for a second after attacking, else its heading.
+/// The hover's display yaw: HoverState.heading is the game rotation.y; it flies along
+/// (heading - 90) degrees in the clone frame (game.rs hover_apply / FireFromAirUnit.EmitRotation).
+fn hover_yaw(h: &game::HoverState) -> f32 {
+    std::f32::consts::FRAC_PI_2 - (h.heading - 90.0).to_radians()
+}
+
 fn heli_yaw(t: &game::Tower, a: &game::AirUnit) -> f32 {
     std::f32::consts::FRAC_PI_2 - if t.attack_t < 1.0 { t.angle } else { a.angle }
+}
+
+/// Hovering AirUnit (Bloonscrapper x-x-3+) render position, height and heading; before the first
+/// simulation tick initializes `hover`, falls back to the tower's own pad position at hover height.
+fn hover_pose_of(pos: [f32; 2], game_rot: Option<f32>, hover: Option<&game::HoverState>) -> ([f32; 2], f32, f32) {
+    match hover {
+        Some(hv) => (hv.pos, if hv.z > 0.0 { hv.z } else { 250.0 }, hv.heading),
+        None => (pos, 250.0, game_rot.unwrap_or(0.0)),
+    }
+}
+
+fn hover_pose(t: &game::Tower) -> ([f32; 2], f32, f32) {
+    hover_pose_of(t.pos, t.game_rot, t.hover.as_ref())
 }
 
 fn marker_at(game: &Game, picking: Option<usize>, selected: Option<usize>, in_map: bool, mouse: [f32; 2]) -> Option<[f32; 2]> {
@@ -1504,6 +1523,8 @@ const VINE_END_FRAMES: i32 = 23;
     let mut ability_pick: Option<String> = None;
     // OverclockInput: the helper message shows InvalidTarget after a click on a banned tower.
     let mut ability_invalid = false;
+    // Support Chinook's Redeploy: the tower picked first (RedeployInput.CursorDown), then its drop point.
+    let mut redeploy_pick: Option<usize> = None;
     // InputManager.EnterCustomMode / ExitCustomMode: the mode last frame, and the tower that was
     // selected when it began (customInputSelectedTower, selected again at the exit).
     let mut pick_was: Option<String> = None;
@@ -2923,9 +2944,32 @@ const VINE_END_FRAMES: i32 = 23;
             if let Some(runtime)=&coop_runtime{
                 if let Some(mut action)=runtime.replica.ability(&game,front.coop_slot(),&name){
                     if let rrbtd6_coop::Action::Ability{at,target,..}=&mut action{
-                        if game.ability_targets_point(&name){*at=Some(mouse_world);}
+                        if game.ability_is_redeploy(&name){
+                            match redeploy_pick.filter(|&t|t<game.towers.len()){
+                                None=>{keep=true;match game.tower_at(mouse_world){Some(t) if game.ability_target_valid(&name,t)=>redeploy_pick=Some(t),Some(_)=>ability_invalid=true,None=>{}}}
+                                Some(t)=>{if game.redeploy_drop_ok(t,mouse_world){*at=Some(mouse_world);*target=Some(game.towers[t].id);}else{keep=true;}}
+                            }
+                        }
+                        else if game.ability_targets_point(&name){*at=Some(mouse_world);}
                         else{*target=game.tower_at(mouse_world).filter(|&t|game.ability_target_valid(&name,t)).map(|t|game.towers[t].id);keep=target.is_none();ability_invalid=keep&&game.tower_at(mouse_world).is_some();}
                         if at.is_some()||target.is_some(){front.coop_input(action);}
+                    }
+                }
+            }else if game.ability_is_redeploy(&name) {
+                // RedeployInput (VERIFIED-DECOMP): CursorDown @0x180e0b1c0 takes a listed tower within
+                // 20; then placement mode: a refused spot keeps the mode (TryPlace), a valid one sends both.
+                match redeploy_pick.filter(|&t| t < game.towers.len()) {
+                    None => match game.tower_at(mouse_world) {
+                        Some(t) if game.ability_target_valid(&name, t) => (keep, redeploy_pick) = (true, Some(t)),
+                        Some(_) => (keep, ability_invalid) = (true, true),
+                        None => keep = true,
+                    },
+                    Some(t) => {
+                        if game.activate_redeploy(&name, t, mouse_world) {
+                            game.stats.abilities += 1;
+                        } else {
+                            keep = true;
+                        }
                     }
                 }
             }else if game.ability_targets_point(&name) {
@@ -2945,6 +2989,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             if !keep {
                 ability_pick = None;
+                redeploy_pick = None;
             }
         } else if let Some((id, slot, list)) = merge_pick.clone().filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
             // BeastHandlerMergeInput.CursorUp (VERIFIED-DECOMP @0x180a3e520): of the towers within
@@ -3370,10 +3415,19 @@ const VINE_END_FRAMES: i32 = 23;
             for t in &game.towers {
                 for m in t.fan.as_ref().and_then(|(f, _)| f.display.as_ref()).into_iter().chain(t.look.as_ref().map(|l| &l.0)).chain(t.morph.as_ref().and_then(|m| m.1.as_ref())) {
                     if !fan_models.contains_key(m) {
-                        fan_models.insert(m.clone(), prefetch.load(&root.join("models").join("fans").join(m)));
+                        let model = ["fans", "subtowers", "extra"]
+                            .into_iter()
+                            .find_map(|dir| prefetch.load(&root.join("models").join(dir).join(m)));
+                        fan_models.insert(m.clone(), model);
                     }
                 }
-                if let Some(m) = game.tier_of(t).and_then(|tr| tr.air.as_ref()).and_then(|a| a.display.as_ref()) {
+                for m in [
+                    game.tier_of(t).and_then(|tr| tr.air.as_ref()).and_then(|a| a.display.as_ref()),
+                    game.tier_of(t).and_then(|tr| tr.hover.as_ref()).and_then(|h| h.display.as_ref()),
+                ]
+                .into_iter()
+                .flatten()
+                {
                     if !air_models.contains_key(m) {
                         air_models.insert(m.clone(), prefetch.load(&root.join("models").join("air").join(m)));
                     }
@@ -3527,23 +3581,30 @@ const VINE_END_FRAMES: i32 = 23;
                         m.draw_shadow([a.pos[0], 0.0, a.pos[1]], heli_yaw(t, a));
                     }
                 }
+                if let Some(m) = game.tier_of(t).and_then(|tr| tr.hover.as_ref()).and_then(|s| s.display.as_ref()) {
+                    let (pos, _, heading) = hover_pose(t);
+                    if let Some(m) = air_models.get(m).and_then(|m| m.as_ref()) {
+                        m.draw_shadow([pos[0], 0.0, pos[1]], std::f32::consts::PI - heading.to_radians());
+                    }
+                }
                 if let Some(s) = &t.sub {
                     if let Some(m) = s.spec.base.as_ref().and_then(|b| sub_models.get(b)).and_then(|m| m.as_ref()) {
                         m.draw_shadow([t.pos[0], 0.0, t.pos[1]], std::f32::consts::PI);
                     }
                     continue;
                 }
+                let look = t.morph.as_ref().and_then(|m| m.1.as_ref()).or(t.look.as_ref().map(|l| &l.0)).or(t.fan.as_ref().and_then(|(f, _)| f.display.as_ref()));
+                let fan_model = look.and_then(|m| fan_models.get(m)).and_then(|m| m.as_ref());
                 let model = tier_index[t.def].get(&key).and_then(|dir| tier_anims.get(&(t.def, dir.clone()))).and_then(|m| m.as_ref());
-                // A base under turning attack models (Sun Temple, True Sun God, Dartling pads)
-                // whose attacks never turn the tower keeps the placement facing, whatever an
-                // earlier tier (Sun Avatar) left it at.
+                // Same body-rotation rules as the draw loop: a tower that stays facing front keeps its front shadow.
                 // So does a tower none of whose attacks turns it any more (Prince of Darkness after
                 // a 0-0-4 that aimed: owner, the real one faces front once bought).
                 let fixed_base = (attack_index[t.def].contains_key(&key)
                     && game.tier_of(t).is_some_and(|tr| !tr.attacks.is_empty() && tr.attacks.iter().all(|a| !a.turn_body)))
                     || game.tier_of(t).is_some_and(|tr| !tr.attacks.is_empty() && !tr.attacks.iter().any(|a| (a.rotate && a.turn_body) || a.face_middle || a.rotate_always));
-                let yaw = if t.air.is_some() || fixed_base { std::f32::consts::PI } else { std::f32::consts::FRAC_PI_2 - t.angle };
-                if let Some(m) = model.or(tower_anims[t.def].as_ref()) {
+                let has_hover = t.hover.is_some() || game.tier_of(t).is_some_and(|tr| tr.hover.is_some());
+                let yaw = if t.air.is_some() || has_hover || fixed_base { std::f32::consts::PI } else { std::f32::consts::FRAC_PI_2 - t.angle };
+                if let Some(m) = fan_model.or(model).or(tower_anims[t.def].as_ref()) {
                     m.draw_shadow([t.pos[0], 0.0, t.pos[1]], yaw);
                 }
             }
@@ -3614,7 +3675,8 @@ const VINE_END_FRAMES: i32 = 23;
                 let fixed_base = (attack_index[t.def].contains_key(&key)
                     && game.tier_of(t).is_some_and(|tr| !tr.attacks.is_empty() && tr.attacks.iter().all(|a| !a.turn_body)))
                     || game.tier_of(t).is_some_and(|tr| !tr.attacks.is_empty() && !tr.attacks.iter().any(|a| (a.rotate && a.turn_body) || a.face_middle || a.rotate_always));
-                let yaw = if t.air.is_some() || fixed_base { std::f32::consts::PI } else { std::f32::consts::FRAC_PI_2 - t.angle };
+                let has_hover = t.hover.is_some() || game.tier_of(t).is_some_and(|tr| tr.hover.is_some());
+                let yaw = if t.air.is_some() || has_hover || fixed_base { std::f32::consts::PI } else { std::f32::consts::FRAC_PI_2 - t.angle };
                 // Blink ~every 4 s for 0.12 s, phase-shifted per tower.
                 let blink = (get_time() as f32 + ti as f32 * 1.37) % 4.0 < 0.12;
                 // A submerged Sub sinks by SubmergeModel.submergeDepth.
@@ -3641,6 +3703,18 @@ const VINE_END_FRAMES: i32 = 23;
                             m.tilt = Some((a.pitch.to_radians(), a.bank.to_radians(), a.scale));
                             m.draw(&shaders, clip.0, clip.1, ap, heli_yaw(t, a), outline_scale, false, sel_outline);
                             m.tilt = None;
+                        }
+                        None => draw_cube(render3d::gl(ap[0], ap[1], ap[2]), vec3(8.0, 4.0, 8.0), None, GRAY),
+                    }
+                }
+                if let Some(m) = game.tier_of(t).and_then(|tr| tr.hover.as_ref()).and_then(|s| s.display.as_ref()) {
+                    let (pos, h, heading) = hover_pose(t);
+                    let ap = [pos[0], h, pos[1] - h / tan60];
+                    let hv_yaw = std::f32::consts::PI - heading.to_radians();
+                    match air_models.get_mut(m).and_then(|m| m.as_mut()) {
+                        Some(m) => {
+                            let c = m.state_clip(t.anim_state).unwrap_or_else(|| m.idle_clip());
+                            m.draw(&shaders, c, get_time() as f32, ap, hv_yaw, outline_scale, false, sel_outline);
                         }
                         None => draw_cube(render3d::gl(ap[0], ap[1], ap[2]), vec3(8.0, 4.0, 8.0), None, GRAY),
                     }
@@ -6511,7 +6585,20 @@ const VINE_END_FRAMES: i32 = 23;
             }
         }
         if let Some(c)=frame_capture.as_mut(){c.record(frames,frame_t0.elapsed().as_secs_f64(),frame_cpu,game.bloons.len(),game.projectiles.len(),game.towers.len(),game.round+1,game.round_active,game.towers.iter().filter(|t|t.paragon.is_some()).count());}
-        frame_t0 = std::time::Instant::now();
-        flip_time += get_time() - nf0;
+    frame_t0 = std::time::Instant::now();
+    flip_time += get_time() - nf0;
+    }
+}
+
+#[cfg(test)]
+mod hover_draw_tests {
+    use super::*;
+
+    #[test]
+    fn hover_pose_falls_back_to_tower_pad_before_first_round_tick() {
+        assert_eq!(hover_pose_of([12.0, -34.0], Some(45.0), None), ([12.0, -34.0], 250.0, 45.0));
+        assert_eq!(hover_pose_of([12.0, -34.0], None, None), ([12.0, -34.0], 250.0, 0.0));
+        let hv = game::HoverState { pos: [3.0, 4.0], z: 0.0, heading: 90.0, ..Default::default() };
+        assert_eq!(hover_pose_of([12.0, -34.0], Some(45.0), Some(&hv)), ([3.0, 4.0], 250.0, 90.0));
     }
 }

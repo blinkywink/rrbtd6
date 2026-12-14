@@ -164,6 +164,13 @@ def map_logic(by, components, nodes, parts, key=""):
                     "cd": round(f.get("cooldownDuration", 0) * 60)}
         if k == "InteractableClickSequenceTrigger" and comp_id(f.get("interactableClickSequence")) in by:
             return {"kind": "Click", "name": nodes[by[comp_id(f["interactableClickSequence"])]["go"]]["name"], "cd": 0}
+        if k == "TowerPlacedTrigger":
+            # CheckTower (VERIFIED-DECOMP 58.2 @0x1812d0940), on OnTowerCreated / Upgraded / Mutated:
+            # the tower's baseId is towerId (any when empty), each of its tiers >= tiers[i], and it
+            # is mutated by one of mutatorIds (all of them with mustIncludeAllMutators; none listed:
+            # any tower). Luminous Cove's cave: one Mermonkey of each tier-5 path.
+            return {"kind": "TowerPlaced", "tower": f.get("towerId") or "", "tiers": list(f.get("tiers") or []),
+                    "mutators": list(f.get("mutatorIds") or []), "all_mutators": bool(f.get("mustIncludeAllMutators"))}
         if k == "RepeatableTrigger" and comp_id(f.get("triggeredBy")):
             # Init (@0x1812cb3e0): fires on its RegenRemovable's OnRemoved (a sale).
             return {"kind": "RegenRemoved", "id": comp_id(f["triggeredBy"])}
@@ -208,6 +215,11 @@ def map_logic(by, components, nodes, parts, key=""):
                 # PerformAction (VERIFIED-DECOMP @0x180f8e530): the area's Area.isActive (+0xa4) =
                 # isActive (Polyphemus's EyeClickArea, off from the map's start: the water placeable).
                 out.append({"kind": "AreaActive", "id": comp_id(f["area"]), "active": bool(f.get("isActive"))})
+            elif k == "SuspendTowersOnAreaAction" and comp_id(f.get("area")):
+                # PerformAction (VERIFIED-DECOMP 58.2 @0x1812cfcf0): Tower.Suspend / Unsuspend
+                # (isUnsuspendAction) for the towers whose areaPlacedOn is the area (Polyphemus's
+                # Water while the eye is open).
+                out.append({"kind": "Suspend", "area": comp_id(f["area"]), "unsuspend": bool(f.get("isUnsuspendAction"))})
             elif k == "ToggleSplitterAction":
                 # PerformAction (VERIFIED-DECOMP @0x180f90c00): Map.TogglePathSplitter (only
                 # ToggleSplitters: Ancient Portal's), Map.ChangePathActiveness on for each of
@@ -243,6 +255,26 @@ def map_logic(by, components, nodes, parts, key=""):
                 out += actions(ids(by[comp_id(f["mapActions"])]["fields"].get("actions")), depth + 1)
         return out
 
+    # Tappable props only turned on by events: every EnableGameObjectAction over the click's
+    # GameObject has turnOn, no turnOff, delay 0. HYPOTHESIS P-CLICKGATE (map_logic.rs): such a prop
+    # starts untappable (EnableGameObjectAction.SetToOriginalState @0x181824200 sets a turnOn
+    # action's objects inactive; mapmech_luminouscove_*: "# mapitem click DoorClick ... active 0"),
+    # until an event runs one of those actions. gated_on: action id -> click names.
+    click_gos = {c["go"]: nodes[c["go"]]["name"] for c in components if short(c) == "InteractableClick"}
+    over = {}
+    for c in components:
+        if short(c) == "EnableGameObjectAction":
+            gos = [g["go"] for g in c["fields"].get("gameObjects") or [] if g and "go" in g]
+            for cg in click_gos:
+                if any(under(cg, g, nodes) for g in gos):
+                    over.setdefault(cg, []).append(c)
+    gated_on = {}
+    gated = set()
+    for cg, acs in over.items():
+        if all(a["fields"].get("turnOn") and not a["fields"].get("turnOff") and not a["fields"].get("delay") for a in acs):
+            gated.add(click_gos[cg])
+            for a in acs:
+                gated_on.setdefault(a["id"], []).append(click_gos[cg])
     events = []
     for c in components:
         if short(c) != "MapEvent":
@@ -255,6 +287,12 @@ def map_logic(by, components, nodes, parts, key=""):
         for u in ids(f.get("unityActions")):
             if u in by and short(by[u]) == "PlayMusicUnityAction" and (by[u]["fields"].get("newMusicTrack") or {}).get("music"):
                 acts.append({"kind": "Music", "id": by[u]["fields"]["newMusicTrack"]["music"]})
+        # EnableGameObjectAction.PerformAction / ShowGameObjects (VERIFIED-DECOMP 58.2 @0x181824100,
+        # @0x1818242c0): with delay 0, its gameObjects SetActive(turnOn) at once; a tappable prop
+        # under one can then be tapped (SimRecorder taps only isActiveAndEnabled handlers).
+        for u in ids(f.get("unityActions")):
+            for name in gated_on.get(u, []):
+                acts.append({"kind": "ClickActive", "name": name, "active": True})
         if triggers and acts:
             events.append({"id": c["id"], "once": bool(f["oneTimeEvent"]), "all": bool(f["allTriggersRequired"]),
                            "active": not f["inactiveByDefault"], "triggers": triggers, "actions": acts})
@@ -334,7 +372,7 @@ def map_logic(by, components, nodes, parts, key=""):
         if short(c) == "InteractableClick":
             h = handler(c["fields"].get("onClickHandler"))
             if h:
-                clicks.append({"name": nodes[c["go"]]["name"], "handler": h})
+                clicks.append({"name": nodes[c["go"]]["name"], "handler": h, **({"inactive": True} if nodes[c["go"]]["name"] in gated else {})})
         elif short(c) == "InteractableClickSequence" and c["fields"].get("syncToSimulation"):
             steps = [handler(r) for r in c["fields"].get("sequence") or []]
             if steps and all(steps):
@@ -401,7 +439,14 @@ def map_logic(by, components, nodes, parts, key=""):
     ship = next((c for c in components if short(c) == "ShipCaptureController"), None)
     if ship:
         out["ship_capture"] = {"left": ids(ship["fields"].get("leftPaths")), "right": ids(ship["fields"].get("rightPaths"))}
-    return out if removeables or events or zones or ship or platforms or clicks or gizmos else None
+    # ApplyTowerFreeze (Glacial Trail): towers frozen stunDurationRounds every stunFrequencyRounds
+    # (map_logic.rs tower_freeze; ignoreList the base ids it leaves alone).
+    freeze = next((c for c in components if short(c) == "ApplyTowerFreeze" and c.get("enabled", True)), None)
+    if freeze:
+        f = freeze["fields"]
+        out["tower_freeze"] = {"every": f.get("stunFrequencyRounds", 0), "rounds": f.get("stunDurationRounds", 0),
+                               "ignore": [x for x in (f.get("ignoreList") or "").split(",") if x]}
+    return out if removeables or events or zones or ship or platforms or clicks or gizmos or freeze else None
 
 
 # TowerSet flags (TowerSetHelpers): the names filterInTowerSets lists.

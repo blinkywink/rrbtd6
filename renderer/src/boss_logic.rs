@@ -49,6 +49,23 @@ pub fn load(root: &Path) -> HashMap<String, BossTier> {
     std::fs::read(root.join("game/bosses.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// A bloon a boss's behaviours spawn (Tombstone*, Undead*, MiniLych*, DreadRockBloon*): its
+/// behaviour models, by the game's type and field names (game.json has its stats).
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Minion {
+    #[serde(rename = "baseId", default)]
+    pub base_id: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub behaviors: Vec<Value>,
+}
+
+/// game/boss_minions.json (tools/assets/export_bosses.py) by bloon id; empty when it isn't there.
+pub fn load_minions(root: &Path) -> HashMap<String, Minion> {
+    std::fs::read(root.join("game/boss_minions.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
 /// A UnityEngine.AnimationCurve as game/anim_curves.json has it (tools/assets/export_anim_curves.py):
 /// keys [time, value, inSlope, outSlope] (none weighted), pre / post wrap modes (2 = clamp).
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -202,6 +219,29 @@ impl HealthTrigger {
             k += -1.0;
         }
         damage
+    }
+
+    /// Whether `modified_damage` cuts this hit: GetModifiedDamage then sets
+    /// preventFurtherModifications, so the behaviours after it (OverheatTrigger) don't see it.
+    pub fn cuts(&self, health: i32, damage: f32) -> bool {
+        if !self.prevent_fallthrough || (health as f32 - damage) >= self.lowest as f32 {
+            return false;
+        }
+        let max = self.max as f32;
+        let after = health - damage as i32;
+        if !self.repeat_first {
+            let (low, new) = (self.lowest as f32 / max, after as f32 / max);
+            return self.percentages.iter().any(|&p| low > p && p >= new);
+        }
+        let Some(&step) = self.percentages.first() else { return false };
+        let mut k = 1.0 / step - 1.0;
+        while k >= 0.0 {
+            if after < (k * step * max) as i32 {
+                return true;
+            }
+            k += -1.0;
+        }
+        false
     }
 
     /// HealthPercentTrigger.Damage: how many times to run every action, given the health before a

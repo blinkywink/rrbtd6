@@ -794,6 +794,11 @@ impl Previews {
             });
         }
     }
+    /// Clears cached transient failures and rate-limit pause (called on explicit Refresh).
+    pub fn retry_errors(&mut self) {
+        self.paused_until = 0;
+        self.known.borrow_mut().retain(|_, r| r.preview.is_some() || r.missing);
+    }
     /// Finished requests; true when something new can be shown.
     pub fn poll(&mut self, now: u64) -> bool {
         let mut changed = false;
@@ -1098,6 +1103,24 @@ mod tests {
         std::fs::remove_dir_all(mods.join("btd6-fast-darts-1234")).unwrap();
         assert_eq!(import_state(&root, "KEEPMEE"), Import::Skipped(vec!["retyped nodes aren't supported yet".into()]));
         assert!(has_files(&root));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn retry_errors_clears_transient_failures_but_keeps_404s() {
+        let base = temp("retry_errors");
+        let root = base.join("local_extracted");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut p = Previews::default();
+        p.paused_until = 9_999_999;
+        p.known.borrow_mut().insert("MISS404".into(), PreviewRecord { etag: None, fetched: 10, missing: true, preview: None });
+        p.known.borrow_mut().insert("TRANSNT".into(), PreviewRecord { etag: None, fetched: 10, missing: false, preview: None });
+        p.known.borrow_mut().insert("HAVEONE".into(), PreviewRecord { etag: None, fetched: 10, missing: false, preview: Some(Preview::default()) });
+        p.retry_errors();
+        assert_eq!(p.paused_until, 0);
+        assert!(p.record(&root, "MISS404").is_some());
+        assert!(p.record(&root, "HAVEONE").is_some());
+        assert!(p.record(&root, "TRANSNT").is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

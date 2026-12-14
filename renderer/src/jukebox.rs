@@ -284,11 +284,13 @@ impl Browser {
                     Some(i)=>(i as isize+delta).rem_euclid(queue.len() as isize) as usize,None=>0};
                 self.selected=queue[i];self.playing=true;}
         }else{
+            let avail_view=node.in_view(&format!("{BASE}/AvailableTracks/Scroll"),pointer);
+            let play_view=node.in_view(&format!("{BASE}/Playlist/Scroll"),pointer);
             let mut picked=None;
             for i in 0..self.tracks.len(){
-                if hit(&format!("AvailableTracks/Scroll/Container/Content/Track{i}/AddButton")){picked=Some((i,1));break;}
-                if hit(&format!("Playlist/Scroll/Container/Content/Track{i}/RemoveButton")){picked=Some((i,2));break;}
-                if ["AvailableTracks","Playlist"].iter().any(|side|hit(&format!("{side}/Scroll/Container/Content/Track{i}/TrackIcon"))||hit(&format!("{side}/Scroll/Container/Content/Track{i}/SelectTrackButton"))){picked=Some((i,0));break;}
+                if avail_view&&hit(&format!("AvailableTracks/Scroll/Container/Content/Track{i}/AddButton")){picked=Some((i,1));break;}
+                if play_view&&hit(&format!("Playlist/Scroll/Container/Content/Track{i}/RemoveButton")){picked=Some((i,2));break;}
+                if [("AvailableTracks",avail_view),("Playlist",play_view)].iter().any(|&(side,v)|v&&(hit(&format!("{side}/Scroll/Container/Content/Track{i}/TrackIcon"))||hit(&format!("{side}/Scroll/Container/Content/Track{i}/SelectTrackButton")))){picked=Some((i,0));break;}
             }
             let Some((i,action))=picked else{return false;};
             if !available(&self.tracks[i],&self.owned){return true;}
@@ -369,5 +371,28 @@ mod tests {
         browser.queue.clear();browser.selected=2;browser.changed(&mut node);assert!(!browser.pending.take().unwrap().playing);
         node.find_mut(&format!("{BASE}/TrackPlayer/PlayButton")).unwrap().screen=Rect::new(10.0,10.0,40.0,40.0);
         assert!(browser.click(&mut node,vec2(20.0,20.0)));assert!(!browser.pending.take().unwrap().playing);
+    }
+    #[test]
+    fn track_clicks_clip_to_scroll_viewports(){
+        let mut node=Node::from_json(&json!({"name":"Scene","active":true,"children":[{"name":"Canvas","active":true,
+            "children":[{"name":"JukeboxScreen","active":true,"children":[
+                {"name":"AvailableTracks","active":true,"children":[{"name":"Scroll","active":true,"children":[
+                    {"name":"Container","active":true,"children":[{"name":"Content","active":true,"children":[
+                        {"name":"Track0","active":true,"children":[{"name":"AddButton","active":true}]}]}]}]}]},
+                {"name":"Playlist","active":true,"children":[{"name":"Scroll","active":true,"children":[
+                    {"name":"Container","active":true,"children":[{"name":"Content","active":true,"children":[
+                        {"name":"Track1","active":true,"children":[{"name":"RemoveButton","active":true}]}]}]}]}]}
+            ]}]}]}));
+        let mut browser=Browser{tracks:tracks(),queue:vec![1],selected:1,playing:false,
+            owned:HashSet::from(["UIMusic-Owned".into()]),account:None,saved:json!({}),
+            template:Node::from_json(&json!({"name":"Track","active":true})),labels:HashMap::new(),pending:None,
+            root:PathBuf::new(),runtime:Value::Null,opened:0.0,scanned:0.0,row_eq:None};
+        node.find_mut(&format!("{BASE}/AvailableTracks/Scroll")).unwrap().screen=Rect::new(0.0,100.0,200.0,200.0);
+        node.find_mut(&format!("{BASE}/AvailableTracks/Scroll/Container/Content/Track0/AddButton")).unwrap().screen=Rect::new(10.0,10.0,40.0,40.0);
+        assert!(!browser.click(&mut node,vec2(20.0,20.0)));
+        assert_eq!(browser.queue,vec![1]);
+        node.find_mut(&format!("{BASE}/AvailableTracks/Scroll/Container/Content/Track0/AddButton")).unwrap().screen=Rect::new(10.0,120.0,40.0,40.0);
+        assert!(browser.click(&mut node,vec2(20.0,130.0)));
+        assert_eq!(browser.queue,vec![1,0]);
     }
 }

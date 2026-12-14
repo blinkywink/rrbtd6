@@ -1,5 +1,6 @@
 """Every boss tier's stats and behaviours, into local_extracted/game/bosses.json, and their models into
-local_extracted/models/bosses/<prefab>.
+local_extracted/models/bosses/<prefab>; the minions boss behaviours spawn (Tombstone*, Undead*,
+MiniLych*, DreadRockBloon*) into local_extracted/game/boss_minions.json.
 
     python -I export_bosses.py <game install> [--data-only]
 
@@ -17,16 +18,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 FAMILIES = ("Bloonarius", "Lych", "Vortex", "Dreadbloon", "Phayze", "Blastapopoulos")
 ROOT = Path("local_extracted")
 OUT = ROOT / "game/bosses.json"
+MINIONS_OUT = ROOT / "game/boss_minions.json"
+MINIONS = ("Tombstone", "Undead", "MiniLych", "DreadRockBloon")
 SKIP = {"runtimeTypeIndex", "isTower", "childDependants"}
+
+
+def read_text(path):
+    """A decoded file, or its zstd copy (pack_storage.py) when only that is there."""
+    if path.is_file():
+        return path.read_text(encoding="utf-8")
+    import zstandard
+    with open(path.with_name(path.name + ".zst"), "rb") as stream:
+        return zstandard.ZstdDecompressor().stream_reader(stream).read().decode("utf-8")
 
 
 def load():
     objs = {}
-    with open(ROOT / "decoded/named/objects.jsonl", encoding="utf-8") as stream:
-        for line in stream:
+    for line in read_text(ROOT / "decoded/named/objects.jsonl").splitlines():
+        if line:
             record = json.loads(line)
             objs[record["i"]] = record
-    values = {int(k): v for k, v in json.load(open(ROOT / "decoded/values.json")).items()}
+    values = {int(k): v for k, v in json.loads(read_text(ROOT / "decoded/values.json")).items()}
     return objs, values
 
 
@@ -60,11 +72,18 @@ def main():
         return {k: plain(v) for k, v in value.items()}
 
     bosses = {}
+    minions = {}
     for record in objs.values():
         if record["type"] != "BloonModel":
             continue
         f = record["f"]
         name = f.get("id", "")
+        if name.startswith(MINIONS):
+            # (Their stats are in game.json's bloons too; this keeps the behaviour models.)
+            minions[name] = {"baseId": f.get("baseId"), "health": f.get("maxHealth"), "speed": f.get("speed"),
+                             "radius": f.get("radius"), "tags": plain(f.get("tags")) or [],
+                             "behaviors": [b for b in plain(f.get("behaviors")) or []
+                                           if b and b.get("type") not in ("ShowDamageTextModel", "DisplayModel")]}
         if not name.startswith(FAMILIES):
             continue
         family = next(x for x in FAMILIES if name.startswith(x))
@@ -77,6 +96,8 @@ def main():
                                       if b and b.get("type") not in ("ShowDamageTextModel", "DisplayModel")]}
     OUT.write_text(json.dumps(bosses, separators=(",", ":")), encoding="utf-8")
     print(len(bosses), "boss tiers", OUT.stat().st_size >> 10, "KB", flush=True)
+    MINIONS_OUT.write_text(json.dumps(minions, separators=(",", ":")), encoding="utf-8")
+    print(len(minions), "boss minions", MINIONS_OUT.stat().st_size >> 10, "KB", flush=True)
     if "--data-only" in sys.argv:
         return
 

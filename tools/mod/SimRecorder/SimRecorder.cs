@@ -110,6 +110,20 @@ public class AbilitySpec
     /// <model> <frame> <target's non-sub index or -1> <x> <y> <ok>", ok = activationsThisGame went up.
     public int target { get; set; } = -1;
     public List<float> point { get; set; } = new();
+    /// With `target` / `point`: do the game UI's own checks first and send nothing when they refuse,
+    /// as a player's click there does nothing. The target must be in the ability's CIData
+    /// validTowerIds (Ability.GetCustomInputData: RedeployCIData / OverclockCIData / DoorGunnerCIData /
+    /// BloodSacrificeCIData / TechBotCIData / BeastHandlerCIData; RedeployInput.CursorDown
+    /// @0x180e0b1c0 selects only a listed tower). With a target and a point (Support Chinook's
+    /// Redeploy), the point must pass the drop's placement check: RedeployInput.Update
+    /// (@0x180e0b860) enters placement mode with a Duplicate of the tower's model with AreaType ice (4)
+    /// and waterMermonkey (6) removed (ArrayExt Remove @0x181aad5e0) and isPrimedForRedeploy set, the
+    /// picked tower's own Id ignored; InputManager.TryPlace (@0x180dbe8f0) -> UnityToSimulation
+    /// .CanPlaceTowerAt -> TowerPlacementSuccess (@0x180e0b730) -> ApplyCustomInputData(tower Id, point).
+    /// Always written (ui or not): "# tabilityat_ui <non-sub index> <model> <frame> valid <0/1/-> place
+    /// <0/1/-> list <the valid towers' non-sub indices, comma-separated, or ->", and with `ui` and a
+    /// refusal "# tabilityat_refused <non-sub index> <model> <frame>" instead of the input.
+    public bool ui { get; set; } = false;
 }
 
 /// A map interaction after recorded frame `frame` (Scenario.map_actions). The map's candidates are
@@ -425,6 +439,57 @@ public class Recorder : MelonMod
         return r;
     }
 
+    /// AbilitySpec.ui: the ability's CIData validTowerIds (null for an ability without a tower
+    /// list): ("1"/"0" whether `target` is listed, or "-" with no target or no list; the listed
+    /// towers' non-sub indices, or "-").
+    internal static (string, string) UiValidTargets(Simulation sim, Il2CppAssets.Scripts.Simulation.Towers.Behaviors.Abilities.Ability ab, Tower target)
+    {
+        var cid = ab.GetCustomInputData();
+        if (cid == null) return ("-", "-");
+        Il2CppSystem.Collections.Generic.List<ObjectId> ids = null;
+        var r = cid.TryCast<Il2CppAssets.Scripts.Models.Towers.RedeployCIData>();
+        if (r != null) ids = r.validTowerIds;
+        var o = cid.TryCast<Il2CppAssets.Scripts.Models.Towers.OverclockCIData>();
+        if (o != null) ids = o.validTowerIds;
+        var d = cid.TryCast<Il2CppAssets.Scripts.Models.Towers.DoorGunnerCIData>();
+        if (d != null) ids = d.validTowerIds;
+        var b = cid.TryCast<Il2CppAssets.Scripts.Models.Towers.BloodSacrificeCIData>();
+        if (b != null) ids = b.validTowerIds;
+        var t = cid.TryCast<Il2CppAssets.Scripts.Models.Towers.TechBotCIData>();
+        if (t != null) ids = t.validTowerIds;
+        var h = cid.TryCast<Il2CppAssets.Scripts.Models.Towers.BeastHandlerCIData>();
+        if (h != null) ids = h.validTowerIds;
+        if (ids == null) return ("-", "-");
+        var mains = Mains(sim);
+        var parts = new List<string>();
+        bool hit = false;
+        for (int i = 0; i < ids.Count; i++)
+        {
+            int id = ids[i].Id;
+            if (target != null && target.Id.Id == id) hit = true;
+            int k = -1;
+            for (int j = 0; j < mains.Count; j++) if (mains[j].Id.Id == id) { k = j; break; }
+            parts.Add(k >= 0 ? k.ToString() : "id" + id);
+        }
+        return (target == null ? "-" : hit ? "1" : "0", parts.Count == 0 ? "-" : string.Join(",", parts));
+    }
+
+    /// AbilitySpec.ui: Support Chinook's drop check (see AbilitySpec.ui): CanPlaceTowerAt with a
+    /// Duplicate of the picked tower's model, AreaType ice / waterMermonkey removed,
+    /// isPrimedForRedeploy set, the tower itself ignored.
+    internal static bool UiCanDrop(Tower tw, float x, float y)
+    {
+        if (tw == null) return false;
+        var bridge = InGame.instance.bridge;
+        var pm = tw.towerModel.Clone().Cast<Il2CppAssets.Scripts.Models.Towers.TowerModel>();
+        var keep = new List<Il2CppAssets.Scripts.Models.Map.AreaType>();
+        foreach (var at in pm.areaTypes)
+            if (at != Il2CppAssets.Scripts.Models.Map.AreaType.ice && at != Il2CppAssets.Scripts.Models.Map.AreaType.waterMermonkey) keep.Add(at);
+        pm.areaTypes = keep.ToArray();
+        pm.isPrimedForRedeploy = true;
+        return bridge.CanPlaceTowerAt(new UnityEngine.Vector2(x, y), pm, bridge.GetInputId(), tw.Id);
+    }
+
     internal static int MainIndex(Simulation sim, Tower tw)
     {
         var m = Mains(sim);
@@ -727,6 +792,19 @@ public class Recorder : MelonMod
                     {
                         LoggerInstance.Msg("title screen: Play");
                         title.OnPlayButtonClicked();
+                    }
+                }
+                // A mode's "first time" intro panel left over the main menu (a scenario that quit in
+                // its first second, before the game it opened had loaded): the menu never counts as
+                // ready under it. In a game it is harmless and stays untouched (InGame.instance set).
+                if (Time.frameCount % 120 == 0 && InGame.instance == null)
+                {
+                    var ftp = UnityEngine.GameObject.Find("FirstTimePanel(Clone)");
+                    if (ftp != null && ftp.activeInHierarchy)
+                    {
+                        var b = ftp.GetComponentsInChildren<UnityEngine.UI.Button>().FirstOrDefault(x => x.interactable && x.gameObject.activeInHierarchy);
+                        LoggerInstance.Msg("first-time panel over the menu: " + (b != null ? "pressing " + b.gameObject.name : "hiding it"));
+                        if (b != null) b.onClick.Invoke(); else ftp.SetActive(false);
                     }
                 }
                 if (!menu) return;
@@ -1736,6 +1814,10 @@ public class Recorder : MelonMod
             }
         }
         catch (Exception e) { m.WriteLine("factory_method error " + e.Message); }
+        // Path node transforms, captured by LineNodesCapturePatch while the map loads (the path
+        // GameObjects are gone by now): see there.
+        m.WriteLine($"nodes {LineNodesCapturePatch.Lines.Count} sources {LineNodesCapturePatch.Seen.Count}");
+        foreach (var l in LineNodesCapturePatch.Lines) m.WriteLine(l);
         LoggerInstance.Msg("map dumped: " + paths.Count + " paths");
     }
 
@@ -1756,6 +1838,7 @@ public class Recorder : MelonMod
     }
 
     internal static string F(float v) => v.ToString("R", CultureInfo.InvariantCulture);
+    internal static string Bits(float v) => BitConverter.SingleToInt32Bits(v).ToString("x8");
 
     static bool ending;
 
@@ -2086,6 +2169,42 @@ public class Recorder : MelonMod
 /// the editor): a custom map's props go in here, each prop area through Map.CreatePropArea(area, true)
 /// @0x181294c80, which sells towers CanPlace now refuses (FindAndDestroyTowersIfInInvalidLocations
 /// @0x180f56d30). Phase 1 places a custom map's towers only after it ran.
+/// PolyLineNodes / CurvedLineNodes / BezierLineNodes.GetPointInfo (@0x1814b0e80 / @0x1814a81b0 /
+/// @0x1814a71c0) read each child node's native Transform.position while the map's paths are built.
+/// The prefix records those children (Transform.position and localPosition as raw float bits, plus
+/// the parent chain) for DumpMap's `node` lines: export_map.py's world_f32 is checked against them
+/// (Spillway's rotated, mirrored "Curve" nodes are 1 ulp off).
+[HarmonyPatch]
+static class LineNodesCapturePatch
+{
+    internal static readonly List<string> Lines = new();
+    internal static readonly HashSet<IntPtr> Seen = new();
+    static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+    {
+        foreach (var t in new[] { typeof(Il2CppAssets.Scripts.Unity.Map.PolyLineNodes), typeof(Il2CppAssets.Scripts.Unity.Map.CurvedLineNodes), typeof(Il2CppAssets.Scripts.Unity.Map.BezierLineNodes) })
+            foreach (var mi in t.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                if (mi.Name == "GetPointInfo") yield return mi;
+    }
+    static void Prefix(Component __instance)
+    {
+        try
+        {
+            if (__instance == null || !Seen.Add(__instance.Pointer)) return;
+            var pa = __instance.transform;
+            var chain = new StringBuilder();
+            for (var up = pa; up != null; up = up.parent) chain.Insert(0, (chain.Length > 0 ? "/" : "") ).Insert(0, up.name);
+            string kind = __instance.GetIl2CppType().Name;
+            for (int i = 0; i < pa.childCount; i++)
+            {
+                var tr = pa.GetChild(i);
+                var p = tr.position; var l = tr.localPosition;
+                Lines.Add($"node {kind} {chain.ToString().Replace(' ', '_')} {i} {Recorder.Bits(p.x)} {Recorder.Bits(p.y)} {Recorder.Bits(p.z)} {Recorder.Bits(l.x)} {Recorder.Bits(l.y)} {Recorder.Bits(l.z)} {Recorder.F(p.x)} {Recorder.F(p.y)} {Recorder.F(p.z)}");
+            }
+        }
+        catch (Exception e) { Lines.Add("node error " + e.Message); }
+    }
+}
+
 [HarmonyPatch(typeof(Il2CppAssets.Scripts.Simulation.MapEditorBehaviors.PropManager), nameof(Il2CppAssets.Scripts.Simulation.MapEditorBehaviors.PropManager.CreateProps))]
 static class PropsCreatedPatch
 {
@@ -2639,6 +2758,20 @@ static class SimulatePatch
                             }
                             float px = a.point.Count == 2 ? a.point[0] : 0f, py = a.point.Count == 2 ? a.point[1] : 0f;
                             if (a.point.Count == 2) data.vector2Value = new Il2CppAssets.Scripts.Simulation.SMath.Vector2(px, py);
+                            {
+                                // The UI's checks (AbilitySpec.ui).
+                                var (valid, list) = Recorder.UiValidTargets(sim, ab, a.target >= 0 ? Recorder.SpecTower(sim, a.target) : null);
+                                string place = "-";
+                                if (a.target >= 0 && a.point.Count == 2)
+                                    place = Recorder.UiCanDrop(Recorder.SpecTower(sim, a.target), px, py) ? "1" : "0";
+                                Recorder.Out?.WriteLine($"# tabilityat_ui {mi} {mname.Replace(' ', '_')} {f} valid {valid} place {place} list {list}");
+                                if (a.ui && (valid == "0" || place == "0"))
+                                {
+                                    Recorder.Out?.WriteLine($"# tabilityat_refused {mi} {mname.Replace(' ', '_')} {f}");
+                                    MelonLogger.Msg($"SimRecorder targeted ability {mname} of spec {kk} at frame {f}: refused by the UI checks (valid {valid}, place {place})");
+                                    return;
+                                }
+                            }
                             int uses = ab.activationsThisGame;
                             float cd = ab.CooldownRemaining;
                             bridge.ApplyAbilityCustomInputData(bridge.GetInputId(), tw.Id, ab.Id, data);

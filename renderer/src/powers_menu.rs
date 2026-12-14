@@ -235,6 +235,7 @@ impl Hud {
         // RustTD6 Utility's Infinite Powers (single player): every Power, "∞" as in sandbox.
         // A co-op match: every Power the room allows, infinite (apart from the profile).
         let infinite = game.sandbox || game.coop_wallets.is_some() || (game.utility_local && crate::modding::utility_on("infinite_powers"));
+        let in_mask = n.in_view(&format!("{UI}/Mask"), mouse_position().into());
         for (i, item) in menu.items.iter().enumerate() {
             let b = format!("{SORTER}/Power{i}");
             // SkuSettings.CanShowPower, as the Powers screen (menu_pages.rs bind_powers).
@@ -256,7 +257,7 @@ impl Hud {
             // BasePowersMenu.Select: the picked Power's selectedHighlight. Only Powers the clone
             // can use yet are taken (powers.rs).
             n.set_active(&format!("{b}/Button/Selected"), menu.armed.as_deref() == Some(item.id.as_str()));
-            if usable && menu.open && game.power_usable(&item.id, &item.behaviors) && n.clicked(&format!("{b}/Button")) {
+            if usable && menu.open && in_mask && game.power_usable(&item.id, &item.behaviors) && n.clicked(&format!("{b}/Button")) {
                 out.push(crate::hud::Action::Power(item.id.clone()));
             }
         }

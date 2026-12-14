@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "quit": true, "cash": 10000000, "ability_auto": true, "round": 63, "frames": 3600, "towers": [{"id": "Adora", "x": -112.815414, "y": -30.9, "level": 20}], "name": "adora_l20_mkHeroicReach_on", "mk_nodes": ["HeroicReach"], "seed": 777125, "spec_index": true}

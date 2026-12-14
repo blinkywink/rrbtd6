@@ -217,6 +217,9 @@ mod mask_graphic_tests {
         let shown=Node::from_json(&json!({"name":"Mask","active":true,"comps":[
             {"type":"Image","enabled":true},{"type":"Mask","enabled":true,"m_ShowMaskGraphic":1}]}));
         assert!(shown.img.unwrap().enabled);
+        let jewel=Node::from_json(&json!({"name":"JewelIcon","active":true,"comps":[
+            {"type":"Image","enabled":true,"color":[1,1,1,1]},{"type":"JewelIcon","enabled":true}]}));
+        assert!(!jewel.img.unwrap().enabled);
     }
 }
 
@@ -467,7 +470,7 @@ impl Node {
             if let Some(img)=&mut n.img {img.enabled=false;}
         }
         // Jewel.UpdateActive: the gamepad button prompt's image is enabled only in gamepad input mode.
-        if v["comps"].as_array().into_iter().flatten().any(|c|c["type"]=="Jewel") {
+        if v["comps"].as_array().into_iter().flatten().any(|c|matches!(c["type"].as_str(),Some("Jewel"|"JewelIcon"))) {
             if let Some(img)=&mut n.img {img.enabled=false;}
         }
         n.children = v["children"].as_array().into_iter().flatten().map(Node::from_json).collect();
@@ -608,6 +611,12 @@ impl Node {
     /// the way, including the groups a moved node is found under).
     pub fn rect(&self, path: &str) -> Option<Rect> {
         self.active_node(path).map(|n| n.screen)
+    }
+
+    /// True if `pointer` falls inside `path`'s laid-out viewport rect, or if `path` has not been
+    /// laid out yet (`None` / zero size) so un-laid-out unit tests and hidden masks do not block hits.
+    pub fn in_view(&self, path: &str, pointer: Vec2) -> bool {
+        self.rect(path).filter(|r| r.w > 0.0 && r.h > 0.0).is_none_or(|vp| vp.contains(pointer))
     }
 
     /// A descendant if it and every node on the way are active (as `rect`).
@@ -1367,5 +1376,18 @@ mod safe_area_tests {
             "rect":{"anchor_min":[0,0],"anchor_max":[1,1],"pos":[0,0],"size":[0,0],"pivot":[0.5,0.5],"scale":[1,1]},
             "comps":[{"type":"SafeArea","enabled":true,"safeValue":0.0,"ignoreX":0,"ignoreY":0,"isCustom":0}]}));
         assert_eq!(old.rt.size, Vec2::ZERO);
+    }
+
+    #[test]
+    fn in_view_clips_laid_out_viewports_and_allows_unmeasured_rects() {
+        let mut root = Node::from_json(&serde_json::json!({
+            "name": "Scene", "active": true,
+            "children": [{"name": "Canvas", "active": true,
+                "children": [{"name": "Viewport", "active": true}]}]
+        }));
+        assert!(root.in_view("Canvas/Viewport", vec2(50.0, 50.0)));
+        root.find_mut("Canvas/Viewport").unwrap().screen = Rect::new(0.0, 100.0, 200.0, 150.0);
+        assert!(!root.in_view("Canvas/Viewport", vec2(50.0, 50.0)));
+        assert!(root.in_view("Canvas/Viewport", vec2(50.0, 150.0)));
     }
 }

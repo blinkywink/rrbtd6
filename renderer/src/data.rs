@@ -1066,6 +1066,10 @@ pub struct Tier {
     /// DruidVengeanceEffectModel (Avatar of Wrath): display only.
     #[serde(default)]
     pub vengeance: Option<Vengeance>,
+    /// BuffBlowbackZoneModel (DanD level 15+): [multiplier, range] for every WindModel distance of
+    /// the towers in its zone.
+    #[serde(default)]
+    pub blowback: Option<[f32; 2]>,
     /// MonkeyTempleModel (Sun Temple / True Sun God): what sacrificing towers gives.
     #[serde(default)]
     pub temple: Option<Temple>,
@@ -1458,6 +1462,10 @@ pub struct Attack {
     /// ignoreTowerRotation (0 / 1)].
     #[serde(default)]
     pub target_angle: Option<[f32; 3]>,
+    /// FilterBloonsToWithinAngleModel in its filter: [originDegrees, angleDegrees, useTowerOrigin
+    /// (0 / 1)] (the Buccaneer Paragon's six turrets).
+    #[serde(default)]
+    pub within_angle: Option<[f32; 3]>,
     /// RotateToTargetAttackOffsetModel: [offsetX, offsetY, additionalRotation, startRotation].
     #[serde(default)]
     pub offset_rot: Option<[f32; 4]>,
@@ -2133,7 +2141,7 @@ pub struct ProjBoost {
 /// DetonateEffectModel (DetonateEffect.Collide, VERIFIED-DECOMP @0x180cb8d70): on a bloon with a
 /// timed mutator of one of these keys, Bloon.Damage(damagePerSecondRemaining x its frames left /
 /// 60), then the mutator goes.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, Debug)]
 pub struct Detonate {
     pub tags: Vec<String>,
     pub dps: f32,
@@ -2473,7 +2481,7 @@ pub struct Crit {
     pub display: Option<String>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, Debug)]
 pub struct TagMod {
     /// One tag or a comma-separated list ("Lead, Ddt").
     pub tag: String,
@@ -2710,7 +2718,7 @@ pub struct Footprint {
 
 /// RetargetOnContactModel (Bouncing Bullet): after each hit, jump to the closest bloon within
 /// `distance` after `delay` seconds.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, Debug)]
 pub struct Retarget {
     pub distance: f32,
     /// minDistance: RetargetOnContact.BloonFilter drops bloons within it (squared, strictly).
@@ -3041,6 +3049,10 @@ pub struct Proj {
     /// PushBackModel: hit bloons with `tag` are pushed back along the track.
     #[serde(default)]
     pub push: Option<PushBack>,
+    /// CarryBloonModel (the Masqued Macaque's MoabSmack): the first bloon with a `tags` tag it
+    /// meets is carried back at speed / 60 a frame; later hits on a `damage_tags` bloon damage it.
+    #[serde(default)]
+    pub carry: Option<CarryBloon>,
     /// ClearHitBloonsModel.interval: the hit list is forgotten every this many seconds.
     #[serde(default)]
     pub clear_hits: Option<f32>,
@@ -3424,6 +3436,10 @@ pub struct Ability {
     /// Timed support zones (Call to Arms, Absolute Zero's attack-speed boost...).
     #[serde(default)]
     pub supports: Vec<Support>,
+    /// ActivateSlowZoneOnAbilityModel: slow zones the ability makes for `lifetime` (Eclipse of
+    /// Fimbulwinter).
+    #[serde(default)]
+    pub slow_zones: Vec<Zone>,
     /// ImfLoanModel.
     #[serde(default)]
     pub loan: Option<Loan>,
@@ -3450,6 +3466,9 @@ pub struct Ability {
     /// DarkshiftModel: teleport to a picked spot.
     #[serde(default)]
     pub darkshift: Option<Darkshift>,
+    /// BloodSacrificeModel (Adora's Blood Sacrifice).
+    #[serde(default)]
+    pub blood_sac: Option<BloodSac>,
     /// IncreaseRangeModel: range x `mult` + `add` for `frames`.
     #[serde(default)]
     pub range_up: Option<RangeUp>,
@@ -3522,7 +3541,7 @@ pub struct Ability {
 /// MonkeyFanClubModel: up to `count` towers of the same kind within `range` whose upgrades are all
 /// at most `max_tier` become fans for `lifespan` seconds: weapon intervals x `rate`, +`pierce`,
 /// +`damage`, and immuneBloonProperties `immune`.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, Debug)]
 pub struct FanClub {
     /// Display only: the effect on each fan as it turns, as it turns back, and on it meanwhile.
     #[serde(default)]
@@ -3685,6 +3704,9 @@ pub struct MorphSelf {
     pub lifespan: f32,
     #[serde(default)]
     pub display: Option<String>,
+    /// MorphTowerModel.LinkedAbilityCooldowns: [ability, the ability whose cooldown it takes over].
+    #[serde(default)]
+    pub links: Vec<(String, String)>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -4106,6 +4128,22 @@ pub struct Overclock {
     pub buff_icon: Option<String>,
     #[serde(default)]
     pub buff_name: String,
+}
+
+/// BloodSacrificeModel (VERIFIED-DECOMP 58.2 BloodSacrifice.Activate @0x18114aea0).
+#[derive(Deserialize, Clone, Debug)]
+pub struct BloodSac {
+    /// xpMultiplier: the hero's XP gain is the tower's worth times this.
+    pub xp_mult: f32,
+    /// rateBonusMultiplier / rangeBonusMultiplier.
+    pub rate: f32,
+    pub range: f32,
+    /// buffDurationFrames.
+    pub frames: i32,
+    /// bonusMultiplierPerSacrifice x min(worth / bonusSacrificeAmount, maxBonusCount).
+    pub per: f32,
+    pub amount: f32,
+    pub max: i32,
 }
 
 /// DarkshiftModel: the new spot is within `radius` of the tower (placementZoneAssetRadius) when
@@ -4552,6 +4590,12 @@ pub struct Hover {
     /// The tower's attacks listed before its AirUnitModel: they act before the hover moves.
     #[serde(default)]
     pub before: usize,
+    /// The AirUnitModel's display (the Hoverscrapper with its monkey, "003-Bloonscrapper"...):
+    /// models/air/<name>.
+    #[serde(default)]
+    pub display: Option<String>,
+    #[serde(rename = "maxTiltAngle", default)]
+    pub max_tilt: f32,
 }
 
 /// BloonscrapperModel (58.0's Bloonscrapper; build_game_data.py's tier key `scrapper`).
@@ -4880,6 +4924,9 @@ pub struct Zone {
     pub exclude_tags: Vec<String>,
     #[serde(default = "yes")]
     pub camo: bool,
+    /// ActivateSlowZoneOnAbilityModel.lifetime (seconds; an ability's zone only).
+    #[serde(default)]
+    pub lifetime: f32,
 }
 
 #[derive(Deserialize, Clone)]
@@ -4894,6 +4941,14 @@ pub struct FollowPath {
     /// A TravelStraitModel's speed beside it (0: none): see the path move.
     #[serde(default)]
     pub straight: f32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct CarryBloon {
+    pub tags: Vec<String>,
+    pub damage: f32,
+    pub damage_tags: Vec<String>,
+    pub speed: f32,
 }
 
 #[derive(Deserialize, Clone)]
@@ -5301,5 +5356,75 @@ mod load_tests {
         let text = std::fs::read_to_string(&p).unwrap();
         let r: Result<super::GameData, _> = serde_json::from_str(&text);
         assert!(r.is_ok(), "{p}: {:?}", r.err());
+    }
+
+    #[test]
+    fn hover_display_deserializes() {
+        let json = r#"{
+            "minSpeed": 15.0,
+            "maxSpeed": 40.0,
+            "decelerateAngle": 90.0,
+            "minTurnSpeed": 10.0,
+            "maxTurnSpeed": 90.0,
+            "acceleration": 35.0,
+            "deceleration": 15.0,
+            "stayInTowerRange": true,
+            "chargeSpeedMultiplier": 1.0,
+            "chargeSuctionRateMultiplier": 1.0,
+            "chargeRadius": 30.0,
+            "speedBoostPerRedPopped": 0.0,
+            "speedBoostPerRainbowPopped": 0.0,
+            "speedBoostPerBfbPopped": 0.0,
+            "speedBoostMax": 0.0,
+            "terrainSpeedModifier": 0.6,
+            "chargeCooldown": 0.0,
+            "chargeRefreshAfterLeak": 0.0,
+            "speedBoostDuration": 0.0,
+            "display": "003-Bloonscrapper"
+        }"#;
+        let h: super::Hover = serde_json::from_str(json).expect("deserialize Hover");
+        assert_eq!(h.display.as_deref(), Some("003-Bloonscrapper"));
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json and models/air")]
+    fn bloonscrapper_hover_displays_exist_in_air_models() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted");
+        let g: super::GameData = serde_json::from_str(&std::fs::read_to_string(format!("{root}/game/game.json")).unwrap()).unwrap();
+        let tiers = g.tower_tiers.get("Bloonscrapper").expect("Bloonscrapper tiers");
+        for (tier_key, tr) in &tiers.tiers {
+            if tier_key.chars().nth(2).and_then(|c| c.to_digit(10)).unwrap_or(0) >= 3 {
+                let disp = tr.hover.as_ref().and_then(|h| h.display.as_deref()).unwrap_or_else(|| panic!("missing hover display on Bloonscrapper {tier_key}"));
+                assert!(std::path::Path::new(&format!("{root}/models/air/{disp}/meta.json")).exists(), "missing air model {disp} for {tier_key}");
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json and morph models")]
+    fn morph_and_fan_displays_exist_in_model_dirs() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted");
+        let g: super::GameData = serde_json::from_str(&std::fs::read_to_string(format!("{root}/game/game.json")).unwrap()).unwrap();
+        let has_model = |name: &str| {
+            ["fans", "subtowers", "extra"]
+                .iter()
+                .any(|sub| std::path::Path::new(&format!("{root}/models/{sub}/{name}/meta.json")).exists())
+        };
+        for (tn, tiers) in &g.tower_tiers {
+            for (tk, tr) in &tiers.tiers {
+                for ab in &tr.abilities {
+                    for d in [
+                        ab.fan_club.as_ref().and_then(|f| f.display.as_deref()),
+                        ab.morph.as_ref().and_then(|m| m.display.as_deref()),
+                        ab.morph_self.as_ref().and_then(|m| m.display.as_deref()),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        assert!(has_model(d), "missing fan/morph display {d} for {tn} {tk}");
+                    }
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,1 @@
+{"map": "Logs", "difficulty": "Hard", "mode": "Clicks", "quit": true, "cash": 10000000, "ability_auto": true, "round": 63, "frames": 3600, "towers": [{"id": "AdmiralBrickell", "x": -9, "y": 9, "level": 20}], "name": "brickell_l20_mkHeroicReach_on", "mk_nodes": ["HeroicReach"], "seed": 777125, "spec_index": true}

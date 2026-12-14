@@ -1,0 +1,1 @@
+{"name": "ub_farm_000", "frames": 6660, "towers": [{"id": "EngineerMonkey-050", "x": 0.0, "y": 0.0, "abilities": [{"frame": 2760, "index": 0, "target": 1, "ui": true}]}, {"id": "BananaFarm-000", "x": -40.0, "y": 20.0}], "seed": 812345, "quit": true, "map": "Blons", "difficulty": "Hard", "mode": "Standard", "round": 40, "cash": 10000000, "spec_index": true}

@@ -1,0 +1,1 @@
+{"name": "mapmech_frozenover_mortar_late_r5", "map": "FrozenOver", "difficulty": "Hard", "mode": "Standard", "round": 5, "until_round": 14, "lives": 1000000000, "frames": 60000, "seed": 777205, "towers": [{"id": "MortarMonkey-000", "x": 60.0, "y": 30.0, "point": [116.2, 58.3], "place_round": 7}], "quit": true, "cash": 10000000}

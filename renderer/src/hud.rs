@@ -382,14 +382,14 @@ impl Hud {
         extra.push(root.join("ui/hero_skins"));
         extra.push(root.join("ui/menu_icons"));
         let mut sprites = Sprites::load(root, &extra).await;
-        // Tower -> its Paragon portrait sprite (ui/portraits/<tower>/Paragon-*.png).
+        // Tower -> its Paragon portrait sprite (ui/portraits/<tower>/*Paragon*.png).
         let paragon_portraits: HashMap<String, String> = std::fs::read_dir(&portraits)
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|d| {
                 let tower = d.file_name().to_string_lossy().to_string();
-                let f = std::fs::read_dir(d.path()).ok()?.flatten().find(|f| f.file_name().to_string_lossy().starts_with("Paragon-"))?;
+                let f = std::fs::read_dir(d.path()).ok()?.flatten().find(|f| f.file_name().to_string_lossy().contains("Paragon"))?;
                 Some((tower, f.file_name().to_string_lossy().trim_end_matches(".png").to_string()))
             })
             .collect();
@@ -752,9 +752,8 @@ impl Hud {
             let upgrade = ab.map(|a| a.upgrade.clone().unwrap_or_else(|| a.name.clone()));
             let own = std::iter::once(g.name.clone())
                 .chain(upgrade.iter().flat_map(|u| [u.clone(), self.menus.loc.get(u).cloned().unwrap_or_default()]))
-                .map(|n| crate::ui::icon_key(n.rsplit('-').next().unwrap_or(&n)))
-                .filter(|k| !k.is_empty())
-                .find_map(|k| self.ability_icons.get(&k).cloned());
+                .map(|n| n.rsplit('-').next().unwrap_or(&n).to_string())
+                .find_map(|n| crate::ui::find_ability_icon(&self.ability_icons, &self.icons, &n));
             let icon = ab.and_then(|a| a.icon.clone()).or(own).or_else(|| {
                 let up = game.tower_tiers[tw.def].as_ref()?.upgrades.iter().find(|x| Some(&x.name) == upgrade.as_ref())?;
                 up.icon.clone().or_else(|| self.icon(&up.name, tower, up.path, up.tier))
@@ -1406,9 +1405,31 @@ impl Hud {
             if theme_id == "BananaFarmer" {
                 let regrow = game.tier(t).is_some_and(|x| x.regrow.is_some());
                 self.tsm.set_active(&format!("{th}/ButtonLayout/TSMActionButton"), regrow);
+                self.tsm.set_active(&format!("{th}/ButtonLayout/PowerProXpFillbar"), false);
                 if regrow && self.tsm.clicked(&format!("{th}/ButtonLayout/TSMActionButton")) {
                     out.push(Action::RegrowPick);
                 }
+            }
+            // Sniper Monkey 040/050 (TSMThemeAmmoSwap.UpdateFromSimInfo @0x180b8c4b0):
+            // AmmoSwapAbilityToggle stays hidden without the SniperAmmoSwapBehavior toggle sim info.
+            if theme_id == "AmmoSwap" {
+                self.tsm.set_active(&format!("{th}/AmmoSwapAbilityToggle"), false);
+            }
+            // Bloonscrapper (TSMThemeBloonscrapper / x3x / Deposit): `actionButton` has
+            // showOnlyIfTargetTypeActionable = 1, `CashInfo` tracks cash_earned, and unused scrap /
+            // deposit counters stay hidden rather than displaying prefab placeholder `"9999999"` / `"999"`.
+            if matches!(theme_id.as_str(), "Bloonscrapper" | "Bloonscrapperx3x" | "BloonscrapperDeposit") {
+                let point = game.uses_point(t);
+                self.tsm.set_active(&format!("{th}/TSMActionButton"), point);
+                if point && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
+                    out.push(Action::SetPoint);
+                }
+                let cash_path = format!("{th}/TSMPopInfoAll/CashAndScrapInfo/CashInfo");
+                self.tsm.set_active(&cash_path, tw.cash_earned > 0.0);
+                self.tsm.set_text(&format!("{cash_path}/CountText"), &(tw.cash_earned.floor() as i64).to_string());
+                self.tsm.set_active(&format!("{th}/TSMPopInfoAll/CashAndScrapInfo/ScrapInfo"), false);
+                self.tsm.set_active(&format!("{th}/TSMPopInfoAll/CashAndScrapInfo"), tw.cash_earned > 0.0);
+                self.tsm.set_active(&format!("{th}/BankDeposit"), false);
             }
             if theme_id == "Geraldo" && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
                 let open = !self.geraldo.open;

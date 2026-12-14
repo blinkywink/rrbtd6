@@ -321,6 +321,17 @@ pub(crate) fn load_loc(path: &Path) -> HashMap<String, String> {
             *v = v.replace("{INPUT_TYPE}", &word);
         }
     }
+    // Spike Factory 002's UpgradeModel.name ("Directed Spikes") was renamed in English.xml.
+    for (alias, target) in [
+        ("Directed Spikes", "Smart Spikes"),
+        ("Directed Spikes Description", "Smart Spikes Description"),
+    ] {
+        if !out.contains_key(alias) {
+            if let Some(v) = out.get(target).cloned() {
+                out.insert(alias.to_string(), v);
+            }
+        }
+    }
     out
 }
 
@@ -1762,5 +1773,14 @@ mod tests {
             let rot = n.find(path).unwrap_or_else(|| panic!("missing {path}")).rt.rot;
             assert!(rot > 90.0 && rot < 270.0, "{path} rot={rot}");
         }
+    }
+
+    #[test]
+    fn directed_spikes_aliases_smart_spikes_loc() {
+        let root = std::path::Path::new("../local_extracted");
+        if !root.join("text/English.xml").exists() { return; }
+        let loc = load_loc(&root.join("text/English.xml"));
+        assert_eq!(loc.get("Directed Spikes").map(String::as_str), Some("Smart Spikes"));
+        assert!(loc.get("Directed Spikes Description").is_some_and(|d| !d.is_empty()));
     }
 }

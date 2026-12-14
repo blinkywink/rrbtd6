@@ -765,6 +765,8 @@ sub 54/60, engineer 41/46. Groups by first difference (49 are new 12-09 paragon 
   found no cooldown entry yet). RRBTD6_NO_SUBABILITYINIT. lg_60 matches.
 - Refuted: no turning at all while the cursor is inactive (tower-turning branch): lg_56's 2-4-0 darts do drift
   (game x 84.14371; no-turn gives 84.0). Its remaining 0.003 diff is the drift's size: open.
+  (2026-12-10: superseded by P-PTRHOLDTURN, the tower does not turn; lg_56's W rot is 0 all 9000 frames, so
+  its dart drift is something else.)
 - Left, by first difference (other owners): Bloonscrapper x-x-4/5 rt 1-7 shots missing in the clone (lg_00, 29, 36,
   39, 50, 68, 80, 88, 91, 92, 93: bosses session); lg_40 rt 16, a Sniper 2-5-0's shrapnel under a Skywarden-110
   (+3 range_life) lives 16 frames in the clone, 14 in the game (data 0.2 s = 12; sniper is the challenges session's);
@@ -1001,3 +1003,20 @@ Phoenix, Bloonscrapper first shot not looked at.
   with an inactive ancestor (rounds_maps step 7, which drops the old castlerevenge map.json once; map_mechanics 17 adds its logic again; RRBTD6_NO_PATHHIERARCHY at export). Only Castle
   Revenge has one (every map's mechanics.json scanned). rt_0143, rt_0279, rt_0342, rt_0564, rt_0675
   match through rt 60, rt_0542 / rt_0678 move from frame 1 to 49 / 60. 2542 recordings: 0 newly differ, mp_castlerevenge_mortar (both copies) newly matches; rt 27/650 (the Castle Revenge rt runs differ later).
+## 2026-12-10: Dartling gap recordings, cursor inactive (P-PTRHOLDTURN)
+- DONE **P-PTRHOLDTURN (VERIFIED-DECOMP):** RotateToPointer.Process (58.2 @0x18110b270) returns before turning while the
+  InputManager cursor is inactive (+0x78) / ignored (+0x79) / off-map and positionOverride is unset, also for the
+  tower-turning (rotateTower) branch. The clone kept turning that branch toward its forward point (eject-z drift
+  toward 0): gaps_abil/dartling_050_a0_moab, cursor active rt 1..68, game holds 76.378136, the clone drifted to 0 and
+  its rt-124 shot left on the round-40 MOAB. Held, the tower keeps its rotation (0 from placement, game_rot Some(0)).
+  RRBTD6_NO_PTRHOLDTURN. All 10 dartling_040_a0_* / dartling_050_a0_* gap recordings match.
+- DONE P-PIRANHAWATER (beast_300_up2) and P-SCRAPSELLPROJ (scrapper *_sold); OPEN: BeastHandlerUpgradeLock's lost-beast tier cap and requiredCount contribution rule (@0x181029ea0) not modelled.
+## 2026-12-10: Alchemist potion retimed onto a bloon the collision pass destroys (P-ARRIVENOW)
+- DONE **P-ARRIVENOW (VERIFIED-DECOMP):** the CollisionChecker runs first in the process list (Simulation.Simulate
+  58.2 @0x180bf99d0), so a bloon popped in the pass is gone before an older ArriveAtTarget shot's own Process:
+  OnBloonDestroyEvent (@0x180facb50) -> SetTarget (@0x180fad7e0) retimes it to the bloon's spot, and
+  ArriveAtTarget.Process (@0x180face00) then finds perc >= 1 and, with expireOnArrival, expires that frame. The clone
+  re-placed the already-moved potion but expired it a frame later (gaps_stack/wizardmonkey_stimulant rt 172: potion
+  741's Green 698 popped by the newer bolt 750, AcidSplash 769 the same frame). RRBTD6_NO_ARRIVENOW. Newly match:
+  gaps_stack wizardmonkey_stimulant / tackshooter_stimulant / supermonkey_drumsbrew, alchemist_200_t17 / 300_t17 /
+  300_t42, root alchemist 15 (23 -> 38/39); 0 newly differ.

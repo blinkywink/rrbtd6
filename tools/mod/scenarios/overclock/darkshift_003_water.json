@@ -1,0 +1,1 @@
+{"name": "darkshift_003_water", "frames": 4260, "towers": [{"id": "SuperMonkey-003", "x": -40.0, "y": 20.0, "abilities": [{"frame": 2760, "name": "Darkshift", "point": [118.0, 85.0], "ui": true}]}], "seed": 812345, "quit": true, "map": "Blons", "difficulty": "Hard", "mode": "Standard", "round": 40, "cash": 10000000, "spec_index": true}

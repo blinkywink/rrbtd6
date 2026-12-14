@@ -224,7 +224,6 @@ impl Collection {
         }
         let profile = crate::local_profile::get(root);
         let insta = &profile.insta_towers;
-        let any_new = insta.values().flatten().any(|e| e.is_new);
         let hit = |n: &Node, p: &str| pointer.is_some_and(|pt| n.rect(p).is_some_and(|r| r.contains(pt)));
         // The tabs (a ToggleGroup): Powers or Insta Monkeys (only shown on the top level, when
         // no tower's SubTitleBox has slid into the header).
@@ -248,7 +247,7 @@ impl Collection {
         n.set_active(TABS, !self.open || (self.tower.is_none() && self.title_anim.is_none()));
         n.set_active(&format!("{TABS}/PowersTitle/BgSelected"), !self.open);
         n.set_active(&format!("{TABS}/InstaTowerMenuBtn/BgSelected"), self.open);
-        n.set_active(&format!("{TABS}/InstaTowerMenuBtn/Notify"), any_new);
+        n.set_active(&format!("{TABS}/InstaTowerMenuBtn/Notify"), false);
         // Keep PowersSelectScreen (and its Border/Top chrome) active; hide SafeArea (the powers
         // grid, side panel and info button) while the Insta tab is open.
         n.set_active("Canvas/PowersSelectScreen", true);
@@ -321,8 +320,10 @@ impl Collection {
         }
         match self.tower.clone() {
             None => {
-                // Tiles: click any tile to inspect that monkey's Instas or 64-collection view.
-                let picked = (0..self.order.len()).find(|k| hit(n, &format!("{TYPES}/Tile{k}"))).map(|k| self.order[k].clone());
+                // Tiles: click any tile to inspect that monkey's Instas or 64-collection view
+                // (ignore tiles scrolled behind TopTabs outside the grid viewport).
+                let in_viewport = pointer.is_none_or(|pt| n.in_view(&format!("{SCENE}/InstaMonkeyTypes/Viewport"), pt));
+                let picked = in_viewport.then(|| (0..self.order.len()).find(|k| hit(n, &format!("{TYPES}/Tile{k}"))).map(|k| self.order[k].clone())).flatten();
                 let stamp = insta_stamp(insta, true) ^ (self.order.len() as u64).rotate_left(17);
                 if self.built_types != Some(stamp) {
                     self.built_types = Some(stamp);
@@ -354,8 +355,8 @@ impl Collection {
                             }
                         }
                         t.set_active("Highlight", false);
-                        t.set_active("CollectionNotify", any && list.last().is_some_and(|e| e.new_to_collection));
-                        t.set_active("Notify", list.iter().any(|e| e.is_new));
+                        t.set_active("CollectionNotify", false);
+                        t.set_active("Notify", false);
                         tiles.push(t);
                     }
                     if let Some(g) = n.find_mut(TYPES) {
@@ -431,8 +432,8 @@ impl Collection {
                         it.set_text("Text", &format!("{}-{}-{}", e.tiers[0], e.tiers[1], e.tiers[2]));
                         it.set_active("InstaCountIcon", e.quantity > 1);
                         it.set_text("InstaCountIcon/Text", &e.quantity.to_string());
-                        it.set_active("CollectionNotify", e.new_to_collection);
-                        it.set_active("Notify", e.is_new && !e.new_to_collection);
+                        it.set_active("CollectionNotify", false);
+                        it.set_active("Notify", false);
                         it
                     }).collect();
                     if let Some(g) = n.find_mut(ICONS) {
@@ -570,8 +571,13 @@ mod tests {
         assert!(node.find("Canvas/PowersSelectScreen").unwrap().active);
         assert!(!node.find("Canvas/PowersSelectScreen/SafeArea").unwrap().active);
         assert!(node.find("Canvas/TopTabs").unwrap().active);
+        assert!(!node.find(&format!("{TABS}/InstaTowerMenuBtn/Notify")).unwrap().active);
         assert!(!node.find(&format!("{SCREEN}/TopInfo/SubTitleBox")).unwrap().active);
         assert_eq!(node.find(TYPES).unwrap().children.len(), 2);
+        for k in 0..2 {
+            assert!(!node.find(&format!("{TYPES}/Tile{k}/CollectionNotify")).unwrap().active);
+            assert!(!node.find(&format!("{TYPES}/Tile{k}/Notify")).unwrap().active);
+        }
 
         // Selecting an uncollected tower opens its collection, reveals SubTitleBox at SUBTITLE_Y, hides TopTabs, and requests scroll reset.
         node.find_mut(&format!("{TYPES}/Tile0")).unwrap().screen = Rect::new(10.0, 10.0, 100.0, 100.0);
@@ -599,6 +605,10 @@ mod tests {
         assert!(col.take_scroll_reset());
         assert!(!node.find(&format!("{SCENE}/InstaCollection/InstaMonkeyEmpty")).unwrap().active);
         assert_eq!(node.find(ICONS).unwrap().children.len(), 64);
+        for child in &node.find(ICONS).unwrap().children {
+            if let Some(c) = child.find("CollectionNotify") { assert!(!c.active); }
+            if let Some(n) = child.find("Notify") { assert!(!n.active); }
+        }
 
         // Back button returns to tile grid cleanly without leaving the page.
         assert!(col.frame(&mut node, &tmp, &towers, &mut sprites, &loc, None, true));

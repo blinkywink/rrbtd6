@@ -1,0 +1,1 @@
+{"map": "Tutorial", "round": 28, "frames": 3600, "ability_auto": true, "towers": [{"id": "MortarMonkey-004", "x": -112.815414, "y": -30.9}], "name": "mortar_004_mkPaintStripper_on", "mk_nodes": ["PaintStripper"], "seed": 777125, "quit": true, "difficulty": "Hard", "mode": "Clicks", "cash": 10000000, "spec_index": true}

@@ -177,6 +177,26 @@ All optional; left out, a scenario records as before. Test scenarios: tools/mod/
   target t" (the harness skips that line). The harness (game.rs) reads it anywhere, like tability. After frame `frame` it calls the
   clone ability whose name is in the model: with a target, Game::ability_tower_on(t, name, target); otherwise
   Game::ability_at_tower(t, name, [x, -y]).
+- `AbilitySpec.ui` (2026-12-10): with `target` / `point`, the game UI's own checks first; refused, nothing is
+  sent ("# tabilityat_refused k model frame"), as a player's click there does nothing. Always written at a
+  targeted use: "# tabilityat_ui k model frame valid <1/0/-> place <1/0/-> list <valid towers' non-sub indices,
+  idN for a non-main tower, or ->". valid: the target is in the ability's CIData validTowerIds
+  (Ability.GetCustomInputData: Redeploy / Overclock / DoorGunner / BloodSacrifice / TechBot / BeastHandler CIData;
+  RedeployInput.CursorDown @0x180e0b1c0 selects only a listed tower). place (a target and a point: Support
+  Chinook's Redeploy): RedeployInput.Update (@0x180e0b860) enters placement mode with a duplicate of the picked
+  tower's model, AreaType ice (4) and waterMermonkey (6) removed (the ArrayExt Remove @0x181aad5e0) and
+  isPrimedForRedeploy set, ignoring the tower's own Id; InputManager.TryPlace (@0x180dbe8f0) ->
+  UnityToSimulation.CanPlaceTowerAt -> RedeployInput.TowerPlacementSuccess (@0x180e0b730) ->
+  AbilityToSimulation.ApplyCustomInputData(objectId = the tower, vector2 = the point), one input for pick-up
+  and drop (Redeploy.ApplyCustomInputData stores it, Activate -> StartRedeploy). Not reproduced: before the
+  duplicate, RedeployInput.Update removes the area's mutators from the picked tower (IsMutatedBy ->
+  RemoveMutatorIncludeSubTowers) and adds them back after, a sim-side change while the player aims; and
+  TryPlace's lastValidPosition snap (cursor drags). Scenarios: tools/mod/make_targeted_scenarios.py ->
+  scenarios/chinook (Redeploy: every tower type 000 / 500, sub-tower tiers, heroes L1 / L20, paragons, land /
+  water / track / off-map / on-a-tower / same-spot drops with and without the UI checks, mid-attack / mid-ability
+  / sold / upgraded mid-flight, two Chinooks, 0-5-0, ChargedChinooks on and off, censuses) and
+  scenarios/overclock (Overclock / Ultraboost on every type 000 / 500 / 005, sub-tower tiers, heroes, paragons,
+  Ultraboost stacks, LongerBoosts on and off, censuses; Take Aim, Blood Sacrifice, Darkshift points), Blons.
 - `TowerSpec.checked` (2026-12-09): the tower is placed through the game's own placement check:
   InputManager.CreateTowerAt with ignorePlacementChecks false (param_7 = 0, so CanPlaceTowerAt(.., isTryPlacing
   1) runs first, @0x1812c6880), at the start, at place_frame or at place_round. (Every placement, checked or

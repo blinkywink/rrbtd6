@@ -69,18 +69,18 @@ for tw, v in G["tower_tiers"].items():
             continue
         tid = f"{tw}-{tk}"
         for ai, a in enumerate(t["abilities"][:2]):
-            nm = a["name"] if isinstance(a, dict) else str(a)
+            # (By index, in the tower's ability order: the display name often isn't part of the model name.)
             tag = f"{pre}_{tk}_a{ai}"
             base = dict(map=mp, round=40, frames=1500, ability_auto=False)
             tower = lambda ab, **k: dict(id=tid, x=x, y=y, abilities=ab, **k)
-            put("abil", dict(base, name=f"{tag}_early", towers=[tower([dict(frame=1, name=nm, force=True)])]))
-            put("abil", dict(base, name=f"{tag}_moab", towers=[tower([dict(frame=900, name=nm, force=True)])]))
+            put("abil", dict(base, name=f"{tag}_early", towers=[tower([dict(frame=1, index=ai, force=True)])]))
+            put("abil", dict(base, name=f"{tag}_moab", towers=[tower([dict(frame=900, index=ai, force=True)])]))
             put("abil", dict(base, name=f"{tag}_rstart", round=40, frames=3600, until_round=41,
-                             towers=[tower([dict(round=41, name=nm, force=True)])]))
-            put("abil", dict(base, name=f"{tag}_sold", towers=[tower([dict(frame=900, name=nm, force=True)], sell_frame=960)]))
+                             towers=[tower([dict(round=41, index=ai, force=True)])]))
+            put("abil", dict(base, name=f"{tag}_sold", towers=[tower([dict(frame=900, index=ai, force=True)], sell_frame=960)]))
             if tw in land:
-                put("abil", dict(base, name=f"{tag}_twin", towers=[tower([dict(frame=900, name=nm, force=True)]),
-                                                                    dict(id=tid, x=BESIDE[0], y=BESIDE[1], abilities=[dict(frame=900, name=nm, force=True)])]))
+                put("abil", dict(base, name=f"{tag}_twin", towers=[tower([dict(frame=900, index=ai, force=True)]),
+                                                                    dict(id=tid, x=BESIDE[0], y=BESIDE[1], abilities=[dict(frame=900, index=ai, force=True)])]))
 for f in sorted(glob.glob(os.path.join(D, "types", "t42", "*_l20_t42.json"))):
     s = json.load(open(f))
     h = s["towers"][0]
@@ -97,6 +97,9 @@ for f in sorted(glob.glob(os.path.join(D, "types", "t42", "*_l20_t42.json"))):
 
 # ---- target (Muddy Puddles, land towers that aim)
 mud = json.load(open(os.path.join(D, "full140", "full_muddypuddles.json")))["towers"][0]
+# Tiers without that targeting mode (the game refuses it: the recorder fails at frame 0 and quits
+# to the menu before the game loads, which left an intro popup blocking the next scenario).
+NO_MODE = {'ice_030_last', 'ice_030_strong', 'ice_300_last', 'ice_300_strong', 'spike_003_close', 'spike_003_last', 'spike_003_strong', 'spike_030_close', 'spike_030_last', 'spike_030_strong', 'spike_300_close', 'spike_300_last', 'spike_300_strong', 'tack_003_last', 'tack_003_strong', 'tack_030_last', 'tack_030_strong', 'tack_300_last', 'tack_300_strong'}
 AIMLESS = {"BananaFarm", "MonkeyVillage", "HeliPilot", "MonkeyAce", "MortarMonkey", "DartlingGunner", "Skywarden"}
 for tw in sorted(land - AIMLESS):
     if tw not in G["tower_tiers"]:
@@ -104,6 +107,8 @@ for tw in sorted(land - AIMLESS):
     pre = spots[tw][3]
     for tk in ("300", "030", "003"):
         for mode in ("Last", "Close", "Strong"):
+            if f"{pre}_{tk}_{mode.lower()}" in NO_MODE:
+                continue
             put("target", dict(name=f"{pre}_{tk}_{mode.lower()}", map="MuddyPuddles", round=49, frames=3600, ability_auto=True,
                                towers=[dict(id=f"{tw}-{tk}", x=mud["x"], y=mud["y"], target=mode)]))
 
@@ -157,7 +162,7 @@ for tid in PRIM:
     for cn, sup in COMBOS.items():
         towers = [dict(id=s, x=p[0], y=p[1]) for s, p in sup]
         if cn == "homeland":
-            towers[0]["abilities"] = [dict(frame=600, name="Homeland Defense", force=True)]
+            towers[0]["abilities"] = [dict(frame=600, index=0, force=True)]
         towers.append(dict(id=tid, x=SPOT[0], y=SPOT[1]))
         put("stack", dict(name=f"{tid.split('-')[0].lower()}_{cn}", map="Tutorial", round=63, frames=3600,
                           ability_auto=(cn != "homeland"), towers=towers))

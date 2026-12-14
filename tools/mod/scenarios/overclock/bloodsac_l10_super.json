@@ -1,0 +1,1 @@
+{"name": "bloodsac_l10_super", "frames": 5460, "towers": [{"id": "Adora", "x": 0.0, "y": 0.0, "level": 10, "abilities": [{"frame": 2760, "name": "BloodSacrifice", "target": 1, "ui": true}]}, {"id": "SuperMonkey-300", "x": -40.0, "y": 20.0}], "seed": 812345, "quit": true, "map": "Blons", "difficulty": "Hard", "mode": "Standard", "round": 40, "cash": 10000000, "spec_index": true}

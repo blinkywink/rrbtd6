@@ -171,6 +171,7 @@ impl Hud {
         // (Tower stuns by bloons are not modelled: TowerToSimulation.IsStunned is never set.)
         let stunned = false;
         let _ = g;
+        let in_view = n.in_view("Animated/Shop/Viewport", mouse_position().into());
         for &i in &shown {
             let it = &items[i];
             let c = format!("{GRID}/Item{i}/Available");
@@ -208,7 +209,7 @@ impl Hud {
                 crate::frontend::apply_animation(card, &self.geraldo.item_runtime, "GeraldoShopItemStates", ITEM_CLIPS[state as usize], elapsed);
             }
             n.set_active(&format!("{c}/Selected"), self.geraldo.selected == Some(i) || self.geraldo.armed == Some(i));
-            if n.clicked(&format!("{GRID}/Item{i}")) {
+            if in_view && n.clicked(&format!("{GRID}/Item{i}")) {
                 self.geraldo.selected = Some(i);
                 if ready {
                     out.push(Action::GeraldoItem(i));

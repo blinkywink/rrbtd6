@@ -1,0 +1,872 @@
+[
+{
+"cat": 0,
+"idx": 0,
+"name": "FastTackAttacks",
+"masks": "1,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 1,
+"name": "IncreasedLifespan",
+"masks": "2,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 2,
+"name": "ExtraDartPops",
+"masks": "4,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 3,
+"name": "PoppyBlades",
+"masks": "8,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 4,
+"name": "HardTacks",
+"masks": "10,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 5,
+"name": "FastGlue",
+"masks": "20,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 6,
+"name": "FraggyFrags",
+"masks": "40,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 7,
+"name": "CheapRangs",
+"masks": "80,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 8,
+"name": "CrossbowReach",
+"masks": "100,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 9,
+"name": "BigInferno",
+"masks": "200,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 10,
+"name": "IcyChill",
+"masks": "400,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 11,
+"name": "MoreSplattyGlue",
+"masks": "800,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 12,
+"name": "BudgetClusters",
+"masks": "1000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 13,
+"name": "ExtraBounce",
+"masks": "2000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 14,
+"name": "4And4",
+"masks": "4000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 15,
+"name": "ForceVsForce",
+"masks": "8000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 16,
+"name": "RecurringRangs",
+"masks": "10000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 17,
+"name": "SoCold",
+"masks": "20000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 18,
+"name": "AviationGradeGlue",
+"masks": "40000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 19,
+"name": "HardPress",
+"masks": "80000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 20,
+"name": "MasterDoubleCross",
+"masks": "100000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 21,
+"name": "MegaMauler",
+"masks": "200000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 22,
+"name": "BigCryoBlast",
+"masks": "400000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 23,
+"name": "Hypothermia",
+"masks": "800000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 24,
+"name": "CheaperSolution",
+"masks": "1000000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 25,
+"name": "ViolentImpact",
+"masks": "2000000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 26,
+"name": "LongTurbo",
+"masks": "4000000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 27,
+"name": "ComeOnEverybody",
+"masks": "8000000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 28,
+"name": "BionicAugmentation",
+"masks": "10000000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 29,
+"name": "BonusGlueGunner",
+"masks": "20000000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 30,
+"name": "BonusMonkey",
+"masks": "40000000,0,0,0,0,0"
+},
+{
+"cat": 0,
+"idx": 31,
+"name": "MoreCash",
+"masks": "80000000,0,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 0,
+"name": "NavalUpgrades",
+"masks": "0,1,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 1,
+"name": "AirforceUpgrades",
+"masks": "0,2,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 2,
+"name": "EliteMilitaryTraining",
+"masks": "0,4,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 3,
+"name": "EmergencyUnlock",
+"masks": "0,8,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 4,
+"name": "BigBunch",
+"masks": "0,10,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 5,
+"name": "AcceleratedAerodarts",
+"masks": "0,20,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 6,
+"name": "CeramicShock",
+"masks": "0,40,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 7,
+"name": "ExtraBurnyStuff",
+"masks": "0,80,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 8,
+"name": "BreakingBallistic",
+"masks": "0,100,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 9,
+"name": "FasterTakedowns",
+"masks": "0,200,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 10,
+"name": "TargetedPineapples",
+"masks": "0,400,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 11,
+"name": "RapidRazors",
+"masks": "0,800,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 12,
+"name": "CheaperMaiming",
+"masks": "0,1000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 13,
+"name": "GorgonStorm",
+"masks": "0,2000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 14,
+"name": "QuadBurst",
+"masks": "0,4000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 15,
+"name": "TradeAgreements",
+"masks": "0,8000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 16,
+"name": "GunCoolant",
+"masks": "0,10000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 17,
+"name": "PaintStripper",
+"masks": "0,20000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 18,
+"name": "CrossTheStreams",
+"masks": "0,40000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 19,
+"name": "ChargedChinooks",
+"masks": "0,80000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 20,
+"name": "AeronauticSubsidy",
+"masks": "0,100000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 21,
+"name": "MasterDefender",
+"masks": "0,200000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 22,
+"name": "BudgetBattery",
+"masks": "0,400000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 23,
+"name": "Wingmonkey",
+"masks": "0,800000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 24,
+"name": "FlankingManeuvers",
+"masks": "0,1000000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 25,
+"name": "SubAdmiral",
+"masks": "0,2000000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 26,
+"name": "MilitaryConscription",
+"masks": "0,4000000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 27,
+"name": "DoorGunner",
+"masks": "0,8000000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 28,
+"name": "AdvancedLogistics",
+"masks": "0,10000000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 29,
+"name": "BigBloonSabotage",
+"masks": "0,20000000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 30,
+"name": "ExplosiveEntry",
+"masks": "0,40000000,0,0,0,0"
+},
+{
+"cat": 1,
+"idx": 31,
+"name": "ComortaratedStrike",
+"masks": "0,80000000,0,0,0,0"
+},
+{
+"cat": 2,
+"idx": 0,
+"name": "SuperRange",
+"masks": "0,0,1,0,0,0"
+},
+{
+"cat": 2,
+"idx": 1,
+"name": "MagicTricks",
+"masks": "0,0,2,0,0,0"
+},
+{
+"cat": 2,
+"idx": 2,
+"name": "LingeringMagic",
+"masks": "0,0,4,0,0,0"
+},
+{
+"cat": 2,
+"idx": 3,
+"name": "CheaperDoubles",
+"masks": "0,0,8,0,0,0"
+},
+{
+"cat": 2,
+"idx": 4,
+"name": "HeavyKnockback",
+"masks": "0,0,10,0,0,0"
+},
+{
+"cat": 2,
+"idx": 5,
+"name": "HotMagic",
+"masks": "0,0,20,0,0,0"
+},
+{
+"cat": 2,
+"idx": 6,
+"name": "SpeedyBrewing",
+"masks": "0,0,40,0,0,0"
+},
+{
+"cat": 2,
+"idx": 7,
+"name": "MoMonkeyMoney",
+"masks": "0,0,80,0,0,0"
+},
+{
+"cat": 2,
+"idx": 8,
+"name": "DiversionTactics",
+"masks": "0,0,100,0,0,0"
+},
+{
+"cat": 2,
+"idx": 9,
+"name": "StrikeDownTheFalse",
+"masks": "0,0,200,0,0,0"
+},
+{
+"cat": 2,
+"idx": 10,
+"name": "WarmOak",
+"masks": "0,0,400,0,0,0"
+},
+{
+"cat": 2,
+"idx": 11,
+"name": "StrongTonic",
+"masks": "0,0,800,0,0,0"
+},
+{
+"cat": 2,
+"idx": 12,
+"name": "XrayUltra",
+"masks": "0,0,1000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 13,
+"name": "ArcaneImpale",
+"masks": "0,0,2000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 14,
+"name": "AcidStability",
+"masks": "0,0,4000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 15,
+"name": "ColdFront",
+"masks": "0,0,8000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 16,
+"name": "FlameJet",
+"masks": "0,0,10000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 17,
+"name": "DeadlyTranquility",
+"masks": "0,0,20000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 18,
+"name": "ThereCanBeOnlyOne",
+"masks": "0,0,40000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 19,
+"name": "VineRupture",
+"masks": "0,0,80000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 20,
+"name": "ManaShield",
+"masks": "0,0,100000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 21,
+"name": "TinyTornadoes",
+"masks": "0,0,200000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 22,
+"name": "CoralSharpening",
+"masks": "0,0,400000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 23,
+"name": "MakeASplash",
+"masks": "0,0,800000,0,0,0"
+},
+{
+"cat": 2,
+"idx": 24,
+"name": "TheOceansChosen",
+"masks": "0,0,1000000,0,0,0"
+},
+{
+"cat": 3,
+"idx": 0,
+"name": "FlatPackBuildings",
+"masks": "0,0,0,1,0,0"
+},
+{
+"cat": 3,
+"idx": 1,
+"name": "OneMoreSpike",
+"masks": "0,0,0,2,0,0"
+},
+{
+"cat": 3,
+"idx": 2,
+"name": "InsiderTrades",
+"masks": "0,0,0,4,0,0"
+},
+{
+"cat": 3,
+"idx": 3,
+"name": "MoreValuableBananas",
+"masks": "0,0,0,8,0,0"
+},
+{
+"cat": 3,
+"idx": 4,
+"name": "FirstLastLineOfDefense",
+"masks": "0,0,0,10,0,0"
+},
+{
+"cat": 3,
+"idx": 5,
+"name": "MonkeyEducation",
+"masks": "0,0,0,20,0,0"
+},
+{
+"cat": 3,
+"idx": 6,
+"name": "BiggerBanks",
+"masks": "0,0,0,40,0,0"
+},
+{
+"cat": 3,
+"idx": 7,
+"name": "FarmSubsidy",
+"masks": "0,0,0,80,0,0"
+},
+{
+"cat": 3,
+"idx": 8,
+"name": "VigilantSentries",
+"masks": "0,0,0,100,0,0"
+},
+{
+"cat": 3,
+"idx": 9,
+"name": "VeryShreddy",
+"masks": "0,0,0,200,0,0"
+},
+{
+"cat": 3,
+"idx": 10,
+"name": "BackroomDeals",
+"masks": "0,0,0,400,0,0"
+},
+{
+"cat": 3,
+"idx": 11,
+"name": "InlandRevenueStreams",
+"masks": "0,0,0,800,0,0"
+},
+{
+"cat": 3,
+"idx": 12,
+"name": "ToArms",
+"masks": "0,0,0,1000,0,0"
+},
+{
+"cat": 3,
+"idx": 13,
+"name": "ThickerFoams",
+"masks": "0,0,0,2000,0,0"
+},
+{
+"cat": 3,
+"idx": 14,
+"name": "BetterSellDeals",
+"masks": "0,0,0,4000,0,0"
+},
+{
+"cat": 3,
+"idx": 15,
+"name": "HiValueMines",
+"masks": "0,0,0,8000,0,0"
+},
+{
+"cat": 3,
+"idx": 16,
+"name": "VeteranMonkeyTraining",
+"masks": "0,0,0,10000,0,0"
+},
+{
+"cat": 3,
+"idx": 17,
+"name": "GlobalAbilityCooldowns",
+"masks": "0,0,0,20000,0,0"
+},
+{
+"cat": 3,
+"idx": 18,
+"name": "BigTraps",
+"masks": "0,0,0,40000,0,0"
+},
+{
+"cat": 3,
+"idx": 19,
+"name": "HealthyBananas",
+"masks": "0,0,0,80000,0,0"
+},
+{
+"cat": 3,
+"idx": 20,
+"name": "BankDeposits",
+"masks": "0,0,0,100000,0,0"
+},
+{
+"cat": 3,
+"idx": 21,
+"name": "ParagonOfPower",
+"masks": "0,0,0,200000,0,0"
+},
+{
+"cat": 3,
+"idx": 22,
+"name": "UnitedInOurDifferences",
+"masks": "0,0,0,400000,0,0"
+},
+{
+"cat": 3,
+"idx": 23,
+"name": "TheEarlyBird",
+"masks": "0,0,0,800000,0,0"
+},
+{
+"cat": 3,
+"idx": 24,
+"name": "Philosoraptors",
+"masks": "0,0,0,1000000,0,0"
+},
+{
+"cat": 3,
+"idx": 25,
+"name": "SunsEnlighten",
+"masks": "0,0,0,2000000,0,0"
+},
+{
+"cat": 3,
+"idx": 26,
+"name": "LaserBeamSharks",
+"masks": "0,0,0,4000000,0,0"
+},
+{
+"cat": 3,
+"idx": 27,
+"name": "DegreesOfInsight",
+"masks": "0,0,0,8000000,0,0"
+},
+{
+"cat": 4,
+"idx": 0,
+"name": "HeroicReach",
+"masks": "0,0,0,0,1,0"
+},
+{
+"cat": 4,
+"idx": 1,
+"name": "MoreSplody",
+"masks": "0,0,0,0,2,0"
+},
+{
+"cat": 4,
+"idx": 2,
+"name": "AbilityDiscipline",
+"masks": "0,0,0,0,4,0"
+},
+{
+"cat": 4,
+"idx": 3,
+"name": "HeroicVelocity",
+"masks": "0,0,0,0,8,0"
+},
+{
+"cat": 4,
+"idx": 4,
+"name": "Scholarships",
+"masks": "0,0,0,0,10,0"
+},
+{
+"cat": 4,
+"idx": 5,
+"name": "QuickHands",
+"masks": "0,0,0,0,20,0"
+},
+{
+"cat": 4,
+"idx": 6,
+"name": "SelfTaughtHeroes",
+"masks": "0,0,0,0,40,0"
+},
+{
+"cat": 4,
+"idx": 7,
+"name": "AbilityMastery",
+"masks": "0,0,0,0,80,0"
+},
+{
+"cat": 4,
+"idx": 8,
+"name": "HeroFavors",
+"masks": "0,0,0,0,100,0"
+},
+{
+"cat": 4,
+"idx": 9,
+"name": "EmpoweredHeroes",
+"masks": "0,0,0,0,200,0"
+},
+{
+"cat": 4,
+"idx": 10,
+"name": "BigBloonBlueprints",
+"masks": "0,0,0,0,400,0"
+},
+{
+"cat": 4,
+"idx": 11,
+"name": "MonkeysTogetherStrong",
+"masks": "0,0,0,0,800,0"
+},
+{
+"cat": 4,
+"idx": 12,
+"name": "WeakPoint",
+"masks": "0,0,0,0,1000,0"
+},
+{
+"cat": 5,
+"idx": 0,
+"name": "BiggerCamoTrap",
+"masks": "0,0,0,0,0,1"
+},
+{
+"cat": 5,
+"idx": 1,
+"name": "JustOneMore",
+"masks": "0,0,0,0,0,2"
+},
+{
+"cat": 5,
+"idx": 2,
+"name": "CheaperLakes",
+"masks": "0,0,0,0,0,4"
+},
+{
+"cat": 5,
+"idx": 3,
+"name": "MaulingMoabMines",
+"masks": "0,0,0,0,0,8"
+},
+{
+"cat": 5,
+"idx": 4,
+"name": "LongerDartTime",
+"masks": "0,0,0,0,0,10"
+},
+{
+"cat": 5,
+"idx": 5,
+"name": "BudgetPontoons",
+"masks": "0,0,0,0,0,20"
+},
+{
+"cat": 5,
+"idx": 6,
+"name": "SupersizeGlueTrap",
+"masks": "0,0,0,0,0,40"
+},
+{
+"cat": 5,
+"idx": 7,
+"name": "LongerBoosts",
+"masks": "0,0,0,0,0,80"
+},
+{
+"cat": 5,
+"idx": 8,
+"name": "PreGamePrep",
+"masks": "0,0,0,0,0,100"
+},
+{
+"cat": 5,
+"idx": 9,
+"name": "FitFarmers",
+"masks": "0,0,0,0,0,200"
+},
+{
+"cat": 5,
+"idx": 10,
+"name": "AmbushTech",
+"masks": "0,0,0,0,0,400"
+},
+{
+"cat": 5,
+"idx": 11,
+"name": "BudgetCashDrops",
+"masks": "0,0,0,0,0,800"
+},
+{
+"cat": 5,
+"idx": 12,
+"name": "SupaThrive",
+"masks": "0,0,0,0,0,1000"
+},
+{
+"cat": 5,
+"idx": 13,
+"name": "PowerfulMonkeyStorm",
+"masks": "0,0,0,0,0,2000"
+},
+{
+"cat": 5,
+"idx": 14,
+"name": "GrandPrixSpree",
+"masks": "0,0,0,0,0,4000"
+}
+]

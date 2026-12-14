@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use crate::uitree::Node;
 use std::path::Path;
 
+fn clock() -> f64 { if cfg!(test) { 0.0 } else { get_time() } }
+
 pub(super) struct Page {
     first_presentation:bool,
     pub node: Node,
@@ -76,12 +78,12 @@ impl PowerBrowser {
     fn tint_now(&self)->Color {
         // Lerps from the current colour (alpha forced to 1) over 0.25 s of unscaled time.
         let (from,to,began)=self.tint;
-        let f=((get_time()-began)/0.25).clamp(0.0,1.0) as f32;
+        let f=((clock()-began)/0.25).clamp(0.0,1.0) as f32;
         Color::new(from.r+(to.r-from.r)*f,from.g+(to.g-from.g)*f,from.b+(to.b-from.b)*f,from.a+(to.a-from.a)*f)
     }
     fn id(&self,index:usize)->&str {self.items.get(index).and_then(|i|i["id"].as_str()).unwrap_or("")}
-    /// PowersProDataHelper.IsProUnlockedForPower: unlockedTier > 0.
-    fn pro_unlocked(&self,id:&str)->bool {self.pro.get(id).is_some_and(|p|p.1>0.0)}
+    /// PowersProDataHelper.IsProUnlockedForPower: everything is unlocked in RustTD6.
+    fn pro_unlocked(&self,_id:&str)->bool {true}
     /// PowersProDataHelper.GetXpForPowerProCurrentUpgrade over the path-0 upgrade costs, and
     /// GameModel.GetXpCostForProUpgrade(id, 0).
     fn pro_xp(&self,id:&str)->(i64,i64) {
@@ -91,14 +93,8 @@ impl PowerBrowser {
         if xp>0 {for &cost in &costs {if xp<cost {break;} xp-=cost;}}
         (xp,costs.first().copied().unwrap_or(-1))
     }
-    /// PowerSelectButton.UpdateNewRibbon.
-    fn ribbon(&self,index:usize)->bool {
-        let item=&self.items[index];
-        if item["showAsNew"]!=true {return false;}
-        let id=self.id(index);
-        if !self.seen.contains(id) {return true;}
-        item["pro"]==true && self.pro.get(id).is_some_and(|&(_,tier,seen_pro,seen_tier)|tier>0.0 && (!seen_pro || seen_tier<tier))
-    }
+    /// PowerSelectButton.UpdateNewRibbon: everything is already seen by every player.
+    fn ribbon(&self,_index:usize)->bool {false}
 }
 const POWER_GRID:&str="Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Viewport/Powers";
 const POWER_SIDE:&str="Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/SideInfo";
@@ -253,8 +249,11 @@ impl Page {
         }
     }
     pub(super) fn update_scroll(&mut self, input: ScrollInput) {
-        if let Some(mods)=&mut self.mods{mods.input(&mut self.node);}
+        if !crate::uitree::input_blocked() {
+            if let Some(mods)=&mut self.mods{mods.input(&mut self.node);}
+        }
         self.reset_mod_scrolls();
+        if !crate::uitree::input_blocked() {
         if let Some(code)=&mut self.join_code {
             if input.pressed {code.focused=self.node.rect(JOIN_INPUT).is_some_and(|r|r.contains(input.pointer));}
             if code.focused {
@@ -267,6 +266,7 @@ impl Page {
                 if is_key_pressed(KeyCode::Enter){code.focused=false;code.submit=true;}
                 self.node.set_text(&format!("{JOIN_INPUT}/Text Area/Text"),&code.text);
             }
+        }
         }
         if input.pressed {self.pointer_start=Some(input.pointer);self.pointer_dragged=false;}
         if self.pointer_start.is_some_and(|p|p.distance(input.pointer)>5.0) {self.pointer_dragged=true;}
@@ -348,8 +348,11 @@ impl Page {
                     self.filter_powers(tab);
                 }
                 let count=self.powers.as_ref().unwrap().items.len();
-                if let Some(index)=(0..count).find(|i|self.node.rect(&format!("{POWER_GRID}/Power{i}")).is_some_and(|r|r.contains(input.pointer))) {
-                    self.select_power(index);
+                let in_viewport=self.node.in_view("Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Viewport",input.pointer);
+                if in_viewport {
+                    if let Some(index)=(0..count).find(|i|self.node.rect(&format!("{POWER_GRID}/Power{i}")).is_some_and(|r|r.contains(input.pointer))) {
+                        self.select_power(index);
+                    }
                 }
             }
             if clicked && self.buy_selected_knowledge(input.pointer) {return;}
@@ -499,6 +502,7 @@ impl Page {
     fn bind_powers(&mut self) {
         let Some(browser)=&mut self.powers else {return};
         let account=super::account_preview::power_account();
+        let local_powers=account.is_none().then(||crate::local_profile::get(&browser.root).powers);
         browser.bound=account.is_some();
         browser.seen=account.as_ref().map(|a|a.seen.clone()).unwrap_or_default();
         browser.pro=account.as_ref().map(|a|a.pro.clone()).unwrap_or_default();
@@ -513,7 +517,8 @@ impl Page {
                     if a.knowledge.contains(knowledge) {cost-=decrease.as_f64().unwrap_or(0.0) as i64;}
                 }
             }
-            let data=account.as_ref().and_then(|a|a.data.get(id)).copied();
+            let data=account.as_ref().and_then(|a|a.data.get(id)).copied()
+                .or_else(||local_powers.as_ref().and_then(|m|m.get(id)).map(|&q|(q as f64,false)));
             // SkuSettings.CanShowPower; offline there is no store, so IsPowerIapInStore is false.
             let store=item["store"].as_str().unwrap_or("");
             // Store-only powers have no Monkey Money cost: 375 here (DEVIATIONS.md).
@@ -528,7 +533,7 @@ impl Page {
             self.node.set_active(&path,shown);
             self.node.set_active(&format!("{path}/PowerCountIcon"),quantity>0);
             self.node.set_text(&format!("{path}/PowerCountIcon/Count"),&quantity.to_string());
-            self.node.set_active(&format!("{path}/Notify"),data.is_some_and(|d|d.1));
+            self.node.set_active(&format!("{path}/Notify"),false);
             self.node.set_active(&format!("{path}/SelectedImage"),false);
             self.node.set_active(&format!("{path}/NewRibbon"),browser.ribbon(i));
             if shown && first.is_none() {first=Some(i);}
@@ -561,7 +566,7 @@ impl Page {
         let Some(item)=browser.items.get(index).cloned() else {return};
         self.node.set_active(&format!("{POWER_GRID}/Power{}/SelectedImage",browser.selected),false);
         self.node.set_active(&format!("{POWER_GRID}/Power{index}/SelectedImage"),true);
-        browser.selected=index;browser.began=get_time();
+        browser.selected=index;browser.began=clock();
         let id=browser.id(index).to_owned();
         // PowerSelectButton.SetSelected: selecting marks the power seen, clearing its NEW ribbon.
         browser.seen.insert(id.clone());
@@ -578,12 +583,14 @@ impl Page {
         for name in objects {self.node.set_active(&format!("{info}/{name}"),true);}
         self.node.set_text_color(&format!("{info}/Description"),Color::new(text[0],text[1],text[2],1.0));
         let current=browser.tint_now();
-        browser.tint=(current,Color::new(bg[0],bg[1],bg[2],1.0),get_time());
+        browser.tint=(current,Color::new(bg[0],bg[1],bg[2],1.0),clock());
         // PowersSelectScreen.DisplayPower.
         let cost=browser.costs[index];
         let quantity=browser.quantities[index];
         self.node.set_text(&format!("{info}/Title"),item["title"].as_str().unwrap_or(""));
-        self.node.set_text(&format!("{info}/Description"),item["description"].as_str().unwrap_or(""));
+        let desc=item["description"].as_str().unwrap_or("")
+            .replace("<sup>TM</sup>"," TM").replace("<sup>","").replace("</sup>","");
+        self.node.set_text(&format!("{info}/Description"),&desc);
         self.node.set_text(&format!("{info}/AddButton/CostContainer/TextCount"),&super::account_preview::number(crate::local_profile::power_price(cost) as f64));
         self.node.set_active(&format!("{info}/AddButton/CostContainer"),cost>0);
         self.node.set_active(&format!("{info}/AddButton"),cost>0);
@@ -606,7 +613,7 @@ impl Page {
             self.node.set_text(&format!("{locked}/Fillbar/XpText"),&xp_text(xp,cost));
             self.node.set_sprite(&format!("{locked}/Power/Icon"),base_item.as_ref().and_then(|b|b["icon"].as_str()).and_then(|s|s.strip_suffix(".png")));
             let unlocked=browser.pro_unlocked(&id);
-            self.node.set_active(&format!("{info}/AddButton"),unlocked);
+            self.node.set_active(&format!("{info}/AddButton"),cost>0 && unlocked);
             self.node.set_active(&format!("{info}/ProLockedMessage"),!unlocked);
             self.node.set_active(&format!("{info}/ProUpgradesButton/NewRibbon"),false);
             self.node.set_active(&format!("{info}/LockedTiersBar"),false);
@@ -690,7 +697,7 @@ impl Page {
             state.live=live_key;state.account=account_key;
             let live=live.unwrap_or_default();
             let ids=|v:&serde_json::Value|v.as_array().into_iter().flatten().filter_map(|s|s.as_str().map(str::to_owned)).collect::<std::collections::HashSet<_>>();
-            let hidden=ids(&live["sku"]["hiddenItems"]);let new=ids(&live["sku"]["newItems"]);
+            let hidden=ids(&live["sku"]["hiddenItems"]);let _new=ids(&live["sku"]["newItems"]);
             let mut featured=std::collections::HashSet::new();let mut on_sale=std::collections::HashSet::new();
             let mut limited:HashMap<String,u64>=HashMap::new();
             for event in live["events"].as_array().into_iter().flatten() {
@@ -717,8 +724,9 @@ impl Page {
                 // InstantiateItem.isVisible (IsIapStoreItem needs item-target data the export lacks).
                 let _=(&hidden,loot);let visible=true;
                 // Quest and Nexus rewards can be bought like the rest (DEVIATIONS.md).
+                // Every item is already seen by every player (DEVIATIONS.md): no NEW! badges.
                 TrophyCard {id:id.clone(),visible,purchased,enabled,favorite,can_enable,featured:has(&featured),on_sale,
-                    is_new:has(&new),limited_end,quest:false,nexus:false,price:if on_sale{sale}else{base},base}
+                    is_new:false,limited_end,quest:false,nexus:false,price:if on_sale{sale}else{base},base}
             }).collect();
             let cards=state.cards.clone();
             if let Some(content)=self.node.find_mut(TROPHY_GRID) {
@@ -869,9 +877,10 @@ impl Page {
                     }
                 }
             }
-            let clicked=(0..self.trophy_items.len()).find(|i|
+            let in_view=self.node.in_view(&format!("{TROPHY_BASE}/Panel/Scroll/LayoutGroup/Viewport"),pointer);
+            let clicked=in_view.then(||(0..self.trophy_items.len()).find(|i|
                 self.node.find(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|n|n.active)&&
-                self.node.rect(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|r|r.contains(pointer)));
+                self.node.rect(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|r|r.contains(pointer)))).flatten();
             if let Some(index)=clicked {self.select_trophy(index);}
             return;
         }
@@ -883,8 +892,9 @@ impl Page {
                 self.filter_trophies(category);return;
             }
         }
-        let clicked=(0..self.trophy_items.len()).find(|i|
-            self.node.rect(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|r|r.contains(pointer)));
+        let in_view=self.node.in_view(&format!("{TROPHY_BASE}/Panel/Scroll/LayoutGroup/Viewport"),pointer);
+        let clicked=in_view.then(||(0..self.trophy_items.len()).find(|i|
+            self.node.rect(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|r|r.contains(pointer)))).flatten();
         if let Some(index)=clicked {self.select_trophy(index);}
     }
 }
@@ -1054,7 +1064,7 @@ impl MenuPage {
                     let clips:Vec<_>=a["clips"].as_array().into_iter().flatten().filter(|c|c["name"].as_str()==Some(clip)).cloned().collect();
                     (!clips.is_empty()).then(||serde_json::json!({"controller":controller,"clips":clips}))
                 }).collect();
-            if !animators.is_empty() {animation=Some(PageAnimation {data:serde_json::json!({"animators":animators}),controller,clip,began:Some(get_time())});}
+            if !animators.is_empty() {animation=Some(PageAnimation {data:serde_json::json!({"animators":animators}),controller,clip,began:Some(clock())});}
         }
         match self {
             Self::Profile => {
@@ -1145,6 +1155,8 @@ impl MenuPage {
                 let base="Canvas/PowersSelectScreen/SafeArea";
                 // An offline catalog has no live IAP launch pack; never draw its unbound white image.
                 node.set_active(&format!("{base}/IapPackButton"),false);
+                // Everything is already seen by every player: hide NEW! badges in the info popup too.
+                node.set_active("Canvas/PowersSelectScreen/PowersInfoPopup/Panel/Info/Viewport/Content/PowersPro/NewPip",false);
                 for name in ["AllTab","Powers","Pro"] {
                     node.set_active(&format!("{base}/Selections/LayoutGroup/ScrollGroup/Tabs/{name}/BgSelected"),name=="AllTab");
                 }
@@ -1159,14 +1171,14 @@ impl MenuPage {
                                 button.set_sprite("Icon",p["icon"].as_str().and_then(|s|s.strip_suffix(".png")));
                                 button.set_text("Text",p["title"].as_str().unwrap_or(""));
                                 button.set_active("SelectedImage",false);
-                                // PowerSelectButton.SetPower: BgImage when it costs Monkey Money, BgImageIAP
-                                // otherwise; UpdatePowerDisplay then turns on BgImagePro for a Pro power and
-                                // BgImageIAP (store power) or BgImage for the rest.
+                                button.set_active("Notify",false);
+                                button.set_active("NewRibbon",false);
+                                // PowerSelectButton.UpdatePowerDisplay: bgPowerPro for a Pro power,
+                                // else bgIAP when it has a storeNavigateToId, else bgPower.
                                 let pro=p["pro"]==true;
                                 let store=p["store"].as_str().is_some_and(|s|!s.is_empty());
-                                let paid=p["cost"].as_i64().unwrap_or(0)>0;
-                                button.set_active("BgImage",paid || (!pro && !store));
-                                button.set_active("BgImageIAP",!paid || (!pro && store));
+                                button.set_active("BgImage",!pro && !store);
+                                button.set_active("BgImageIAP",!pro && store);
                                 button.set_active("BgImagePro",pro);
                                 button
                             }).collect();
@@ -1235,10 +1247,10 @@ impl MenuPage {
         let scrolls=scroll_regions(&data,&node);
         let powers=(!power_items.is_empty()).then(||PowerBrowser {root:root.to_owned(),loc:crate::menus::load_loc(&root.join("text/English.xml")),
             costs:vec![0;power_items.len()],shown:vec![false;power_items.len()],quantities:vec![None;power_items.len()],
-            items:power_items,selected:0,began:get_time(),dir:dir.to_path_buf(),
+            items:power_items,selected:0,began:clock(),dir:dir.to_path_buf(),
             runtime_dir:root.join("ui/runtime"),portraits:HashMap::new(),bound:false,seen:Default::default(),pro:HashMap::new(),
             // CommonBackgroundScreen starts from the MenuBackgrounds colour (white for InstaPowersCollectionUI).
-            tint:(WHITE,WHITE,get_time()),info_popup:None,info_runtime:power_info_runtime});
+            tint:(WHITE,WHITE,clock()),info_popup:None,info_runtime:power_info_runtime});
         let knowledge=if self==Self::KnowledgeTree {read_catalog(root,"knowledge_items").map(|items|KnowledgeBrowser {
             root:root.to_owned(),states:vec![0;items.len()],arrow_fade:vec![None;items.len()],items,selected:None,panel_animation:knowledge_animation,
             owned:Default::default(),disabled:Default::default(),points:0,account:None,pulse:serde_json::Value::Null,
@@ -1275,9 +1287,11 @@ impl MenuPage {
         }
         if self==Self::Powers {page.bind_powers();}
         if self==Self::TrophyStore {
-            let category=std::env::var("RRBTD6_TROPHY_CATEGORY").ok().and_then(|name|
-                TROPHY_TABS.iter().find(|(label,_)|label.eq_ignore_ascii_case(&name)).and_then(|(_,category)|*category));
-            page.filter_trophies(category);
+            page.refresh_trophies();
+            if let Some(category)=std::env::var("RRBTD6_TROPHY_CATEGORY").ok().and_then(|name|
+                TROPHY_TABS.iter().find(|(label,_)|label.eq_ignore_ascii_case(&name)).and_then(|(_,category)|*category)) {
+                page.filter_trophies(Some(category));
+            }
         }
         Some(page)
     }
@@ -1367,6 +1381,61 @@ mod catalog_tests {
         assert_eq!(page.trophy_selected,Some(2));
         page.filter_trophies(None);
         assert!(page.node.find(TROPHY_GRID).unwrap().children.iter().all(|c|c.active));
+    }
+    #[test]
+    fn powers_screen_has_no_new_badges_unlocks_pro_powers_and_keeps_single_button_bg() {
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let dir=root.join("ui/prefabs");
+        if !dir.join("PowersSelectUI.json").exists() || !root.join("ui/runtime/powers.json").exists() {return;}
+        let mut page=MenuPage::Powers.load(&dir,&root).unwrap();
+        let browser=page.powers.as_ref().unwrap();
+        let pro_index=browser.items.iter().position(|p|p["pro"]==true).unwrap();
+        let base_index=browser.items.iter().position(|p|p["pro"]!=true&&!p["linked"].as_str().unwrap_or("").is_empty()).unwrap();
+        let info_pip="Canvas/PowersSelectScreen/PowersInfoPopup/Panel/Info/Viewport/Content/PowersPro/NewPip";
+        assert!(!page.node.find(info_pip).unwrap().active);
+        for i in 0..browser.items.len() {
+            let p=format!("{POWER_GRID}/Power{i}");
+            assert!(!page.node.find(&format!("{p}/NewRibbon")).unwrap().active,"{p}/NewRibbon");
+            assert!(!page.node.find(&format!("{p}/Notify")).unwrap().active,"{p}/Notify");
+        }
+        let pro_btn=page.node.find(&format!("{POWER_GRID}/Power{pro_index}")).unwrap();
+        assert!(!pro_btn.find("BgImage").unwrap().active);
+        assert!(!pro_btn.find("BgImageIAP").unwrap().active);
+        assert!(pro_btn.find("BgImagePro").unwrap().active);
+
+        page.select_power(pro_index);
+        let info=format!("{POWER_SIDE}/Info");
+        assert!(page.node.find(&format!("{info}/AddButton")).unwrap().active);
+        assert!(!page.node.find(&format!("{info}/ProLockedMessage")).unwrap().active);
+        assert!(!page.node.find(&format!("{info}/ProUpgradesButton/NewRibbon")).unwrap().active);
+        assert!(page.node.find(&format!("{info}/ProUpgradesButton/JewelIcon")).and_then(|n|n.img.as_ref()).is_some_and(|i|!i.enabled));
+
+        page.select_power(base_index);
+        assert!(!page.node.find(&format!("{info}/ProUnlockRegular")).unwrap().active);
+    }
+    #[test]
+    fn trophy_store_hides_new_badges_and_clips_clicks_to_viewport() {
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let dir=root.join("ui/prefabs");
+        if !dir.join("TrophyStoreUI.json").exists() || !dir.join("TrophyStoreCard.json").exists()
+            || !root.join("ui/runtime/trophy_items.json").exists() {return;}
+        let mut page=MenuPage::TrophyStore.load(&dir,&root).unwrap();
+        let grid=page.node.find(TROPHY_GRID).unwrap();
+        assert!(grid.children.iter().all(|c|c.find("NotPurchasedGroup").is_some_and(|n|!n.active)));
+        assert!(grid.children.iter().all(|c|c.find("NotPurchasedGroup/NewRibbon").is_some_and(|n|!n.active)));
+        page.show_trophy_tab(false,0);
+        let vp_path=format!("{TROPHY_BASE}/Panel/Scroll/LayoutGroup/Viewport");
+        page.node.find_mut(&vp_path).unwrap().screen=Rect::new(0.0,100.0,400.0,300.0);
+        let first_active=page.trophy.as_ref().unwrap().cards.iter().enumerate()
+            .find(|(i,_)|page.node.find(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|n|n.active)).map(|(i,_)|i).unwrap();
+        let other_active=page.trophy.as_ref().unwrap().cards.iter().enumerate()
+            .find(|(i,_)|*i!=first_active&&page.node.find(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|n|n.active)).map(|(i,_)|i).unwrap();
+        page.node.find_mut(&format!("{TROPHY_GRID}/Trophy{other_active}")).unwrap().screen=Rect::new(20.0,20.0,80.0,80.0);
+        page.click_trophies(vec2(50.0,50.0));
+        assert_ne!(page.trophy_selected,Some(other_active),"scrolled-off card outside viewport must not take clicks");
+        page.node.find_mut(&format!("{TROPHY_GRID}/Trophy{other_active}")).unwrap().screen=Rect::new(20.0,150.0,80.0,80.0);
+        page.click_trophies(vec2(50.0,180.0));
+        assert_eq!(page.trophy_selected,Some(other_active));
     }
 }
 

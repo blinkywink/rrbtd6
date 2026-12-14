@@ -1640,6 +1640,9 @@ mod state_clip_tests {
             "Skywarden/tiers/SkyWarden140",
             "BombShooter/tiers/BOMBParagonLvl3",
             "DartlingGunner/tiers/031-DartlingGunner",
+            "air/003-Bloonscrapper",
+            "air/004-Bloonscrapper",
+            "air/005-Bloonscrapper",
         ];
         for d in dirs {
             let st = AnimModel::stage(&root.join(d)).unwrap_or_else(|| panic!("{d} doesn't stage"));

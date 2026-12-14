@@ -28,7 +28,12 @@ impl Game{
         let Some(ability)=self.tier(t).and_then(|tier|tier.abilities.get(index)).cloned()else{return false;};
         let name=ability.name.clone();
         if self.mod_before_ability(Some(t),&name,point,target){return false;}
-        if ability.overclock.is_some()||ability.tech_link.is_some()||ability.tech_unlink{
+        if Self::is_redeploy(&ability){
+            let (Some(other),Some(p))=(target.filter(|&i|i<self.towers.len()),point)else{return false;};
+            if self.redeploy_banned(t,other)||!self.redeploy_drop_ok(other,p){return false;}
+            self.ability_redeploy(t,&name,other,p)
+        }else if ability.overclock.is_some()||ability.tech_link.is_some()||ability.tech_unlink{
+
             let Some(other)=target.filter(|&i|i<self.towers.len())else{return false;};
             if point.is_some()||!self.ability_target_valid(&name,other){return false;}
             self.ability_tower_on(t,&name,other)
@@ -84,6 +89,7 @@ impl Game{
                     EffectKind::Carry{uids,..}=>{feed!(h,14u8,uids);},
                     EffectKind::PopFx{..}=>15u8.feed(h),EffectKind::OutOfBounds{dir,speed}=>{feed!(h,17u8,dir[0].to_bits(),dir[1].to_bits(),speed);},
                     EffectKind::Tag{tag}=>{40u8.feed(h);tag.as_ref().feed(h);},
+                    EffectKind::MoveToBoss{mult,min,max}=>{feed!(h,41u8,mult,min,max);},
                     EffectKind::Gold{flat,mult,..}=>{feed!(h,16u8,flat,mult);},
                 }
             }

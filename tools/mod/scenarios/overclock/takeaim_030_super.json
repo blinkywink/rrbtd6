@@ -1,0 +1,1 @@
+{"name": "takeaim_030_super", "frames": 6660, "towers": [{"id": "Desperado-030", "x": 0.0, "y": 0.0, "abilities": [{"frame": 2760, "name": "TakeAim", "target": 1, "ui": true}]}, {"id": "SuperMonkey-500", "x": -80.0, "y": -45.0}], "seed": 812345, "quit": true, "map": "Blons", "difficulty": "Hard", "mode": "Standard", "round": 40, "cash": 10000000, "spec_index": true}

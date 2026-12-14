@@ -28,6 +28,24 @@ def qrot(q, v):
     return (vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx))
 
 
+def qrot_f32(q, v):
+    """VERIFIED-DUMP P-QUATMULVEC: the native Transform's rotation of a point (Unity's SIMD
+    quatMulVec) in f32: u + u.x m0 + u.y m1 + u.z m2, summed in that order, m0 / m1 / m2 the
+    columns of (R - I), each entry two products of (+-2 q.a) x q.b. SimRecorder's `node` lines
+    (Transform.position bits of every path node, 58.2) for Spillway's 15 rotated "Curve" nodes x 5
+    paths: 0 of 270 components off with it per level (p x scale, rotated, + localPosition); C#'s
+    Quaternion * Vector3 matrix left 15 off, the double rotation more."""
+    import numpy as np
+    f = np.float32
+    x, y, z, w = f(q["x"]), f(q["y"]), f(q["z"]), f(q["w"])
+    t = f(2)
+    m0 = [(-t * y) * y + (-t * z) * z, (t * y) * x + (t * z) * w, (-t * y) * w + (t * z) * x]
+    m1 = [(t * x) * y + (-t * z) * w, (-t * x) * x + (-t * z) * z, (t * x) * w + (t * z) * y]
+    m2 = [(t * x) * z + (t * y) * w, (-t * x) * w + (t * y) * z, (-t * x) * x + (-t * y) * y]
+    u = [f(c) for c in v]
+    return [f(f(f(u[i] + u[0] * m0[i]) + u[1] * m1[i]) + u[2] * m2[i]) for i in range(3)]
+
+
 def bezier_world(ctrl, n=60):
     """BezierLineNodes.GetPoints in Unity world space, f32 (see game_bezier)."""
     import numpy as np
@@ -258,7 +276,7 @@ def main():
     def world_f32(tr_id, local=(0.0, 0.0, 0.0)):
         """Transform.TransformPoint(local) (local (0,0,0): Transform.position) in f32, per level
         from the point up: p x scale, rotated, + localPosition (exact for identity rotations /
-        unit scales; a rotated level keeps the double rotation, rounded to f32). See
+        unit scales; a rotated level: qrot_f32, P-QUATMULVEC). See
         area_point_f32 (P-AREAF32) and node_world (P-PATHF32)."""
         import numpy as np
         f = np.float32
@@ -268,7 +286,10 @@ def main():
             s, q, lp = tr["m_LocalScale"], tr["m_LocalRotation"], tr["m_LocalPosition"]
             p = [p[0] * f(s["x"]), p[1] * f(s["y"]), p[2] * f(s["z"])]
             if not (q["x"] == 0 and q["y"] == 0 and q["z"] == 0 and abs(q["w"]) == 1):
-                p = [f(c) for c in qrot(q, tuple(float(c) for c in p))]
+                if os.environ.get("RRBTD6_NO_QUATMULVEC"):
+                    p = [f(c) for c in qrot(q, tuple(float(c) for c in p))]
+                else:
+                    p = qrot_f32(q, p)
             p = [p[0] + f(lp["x"]), p[1] + f(lp["y"]), p[2] + f(lp["z"])]
             tr_id = tr["m_Father"]["m_PathID"]
         return p
