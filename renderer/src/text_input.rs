@@ -32,3 +32,11 @@ pub fn backspace_repeat() -> bool {
         _ => false,
     })
 }
+
+/// Primary shortcut modifier held: Ctrl on every OS, plus Cmd (`Super`) on macOS.
+pub fn command_down() -> bool {
+    is_key_down(KeyCode::LeftControl)
+        || is_key_down(KeyCode::RightControl)
+        || (cfg!(target_os = "macos")
+            && (is_key_down(KeyCode::LeftSuper) || is_key_down(KeyCode::RightSuper)))
+}

@@ -541,7 +541,7 @@ impl WelcomePopup {
         if ready && self.page == 0 {
             // The name field: typing, Backspace (repeating while held), Ctrl+V.
             let mut changed = false;
-            let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+            let ctrl = crate::text_input::command_down();
             while let Some(c) = get_char_pressed() {
                 if !ctrl && !c.is_control() && self.name.chars().count() < NAME_MAX {
                     self.name.push(c);

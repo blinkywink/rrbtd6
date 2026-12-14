@@ -258,9 +258,10 @@ impl Page {
         if let Some(code)=&mut self.join_code {
             if input.pressed {code.focused=self.node.rect(JOIN_INPUT).is_some_and(|r|r.contains(input.pointer));}
             if code.focused {
-                while let Some(c)=get_char_pressed(){if !c.is_control() && code.text.chars().count()<code.limit {code.text.push(c);}}
+                let cmd=crate::text_input::command_down();
+                while let Some(c)=get_char_pressed(){if !cmd && !c.is_control() && code.text.chars().count()<code.limit {code.text.push(c);}}
                 if crate::text_input::backspace_repeat(){code.text.pop();}
-                if (is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl))&&is_key_pressed(KeyCode::V){
+                if cmd&&is_key_pressed(KeyCode::V){
                     if let Some(text)=macroquad::miniquad::window::clipboard_get(){code.text=text.trim().chars().filter(|c|!c.is_control()).take(code.limit).collect();}
                 }
                 if is_key_pressed(KeyCode::Enter){code.focused=false;code.submit=true;}

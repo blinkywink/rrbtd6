@@ -222,7 +222,8 @@ impl Advanced {
     }
 }
 
-/// The primary monitor's resolution (Windows: GetSystemMetrics SM_CXSCREEN / SM_CYSCREEN).
+/// The primary monitor's resolution (Windows: GetSystemMetrics SM_CXSCREEN / SM_CYSCREEN;
+/// macOS: primary display size in logical points, matching `set_window_size`).
 /// Elsewhere unknown: every preset is offered then.
 pub fn monitor_size() -> Option<[u32; 2]> {
     #[cfg(windows)]
@@ -232,6 +233,22 @@ pub fn monitor_size() -> Option<[u32; 2]> {
             fn GetSystemMetrics(index: i32) -> i32;
         }
         let (w, h) = unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) };
+        if w > 0 && h > 0 {
+            return Some([w as u32, h as u32]);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGMainDisplayID() -> u32;
+            fn CGDisplayPixelsWide(display: u32) -> usize;
+            fn CGDisplayPixelsHigh(display: u32) -> usize;
+        }
+        let (w, h) = unsafe {
+            let id = CGMainDisplayID();
+            (CGDisplayPixelsWide(id), CGDisplayPixelsHigh(id))
+        };
         if w > 0 && h > 0 {
             return Some([w as u32, h as u32]);
         }

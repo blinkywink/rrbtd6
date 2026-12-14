@@ -1280,7 +1280,7 @@ impl ModEditor {
     // ---- input ------------------------------------------------------------------------------------
     fn typing(&mut self) {
         let Some(focus) = self.focus else { return };
-        let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+        let ctrl = crate::text_input::command_down();
         let mut typed = String::new();
         while let Some(c) = get_char_pressed() {
             if !ctrl && !c.is_control() {

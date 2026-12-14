@@ -175,9 +175,10 @@ impl AccountUi {
         if self.view==View::Main && !asking {
             if is_key_pressed(KeyCode::Tab){self.focus=Focus::Name;}
             if self.focus==Focus::Name {
-                while let Some(c)=get_char_pressed(){if !c.is_control() && self.local_name.chars().count()<24{self.local_name.push(c);}}
+                let cmd=crate::text_input::command_down();
+                while let Some(c)=get_char_pressed(){if !cmd && !c.is_control() && self.local_name.chars().count()<24{self.local_name.push(c);}}
                 if crate::text_input::backspace_repeat(){self.local_name.pop();}
-                if (is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl))&&is_key_pressed(KeyCode::V){
+                if cmd&&is_key_pressed(KeyCode::V){
                     if let Some(value)=macroquad::miniquad::window::clipboard_get(){self.local_name=value.trim().chars().filter(|c|!c.is_control()).take(24).collect();}
                 }
             }

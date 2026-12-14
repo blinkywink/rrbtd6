@@ -138,7 +138,7 @@ impl Hud{
             if let Some(sorter)=n.find_mut(SORTER){
                 // Three to a row (the grid's constraint); the panel scrolls with the wheel.
                 let max=(25.0+rows*260.0-1495.0).max(0.0);
-                self.coop.emote_scroll=(self.coop.emote_scroll-mouse_wheel().1*0.5).clamp(0.0,max);
+                self.coop.emote_scroll=(self.coop.emote_scroll-crate::hud::wheel_notches()*60.0).clamp(0.0,max);
                 sorter.rt.pos.y=self.coop.emote_scroll;
                 sorter.children=buttons;
             }

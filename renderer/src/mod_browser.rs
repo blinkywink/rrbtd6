@@ -2255,7 +2255,7 @@ impl Browser {
         self.poll_catalog(node);
         self.poll_community(node);
         if self.extra.cb&&self.extra.cb_focus{
-            let ctrl=is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl);
+            let ctrl=crate::text_input::command_down();
             let mut text=String::new();while let Some(c)=get_char_pressed(){if !ctrl{text.push(c);}}
             if ctrl&&is_key_pressed(KeyCode::V){text=macroquad::miniquad::window::clipboard_get().unwrap_or_default();}
             let erase=crate::text_input::backspace_repeat()||is_key_pressed(KeyCode::Delete);
@@ -2264,7 +2264,7 @@ impl Browser {
             return;
         }
         if self.extra.code_focus{
-            let ctrl=is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl);
+            let ctrl=crate::text_input::command_down();
             let mut text=String::new();while let Some(c)=get_char_pressed(){if !ctrl{text.push(c);}}
             if ctrl&&is_key_pressed(KeyCode::V){text=macroquad::miniquad::window::clipboard_get().unwrap_or_default();}
             let erase=crate::text_input::backspace_repeat()||is_key_pressed(KeyCode::Delete);
@@ -2274,7 +2274,7 @@ impl Browser {
             return;
         }
         if self.search_focus{
-            let ctrl=is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl);
+            let ctrl=crate::text_input::command_down();
             let mut text=String::new();while let Some(c)=get_char_pressed(){if !ctrl{text.push(c);}}
             if ctrl&&is_key_pressed(KeyCode::V){text=macroquad::miniquad::window::clipboard_get().unwrap_or_default();}
             let erase=crate::text_input::backspace_repeat()||is_key_pressed(KeyCode::Delete);
@@ -2283,7 +2283,7 @@ impl Browser {
             if is_key_pressed(KeyCode::Enter)||is_key_pressed(KeyCode::KpEnter){self.search_focus=false;self.paint_toolbar(node);}return;
         }
         if self.edit.is_none(){return;}
-        let ctrl=is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl);
+        let ctrl=crate::text_input::command_down();
         let mut typed=String::new();while let Some(c)=get_char_pressed(){if !ctrl{typed.push(c);}}
         if ctrl&&is_key_pressed(KeyCode::V){
             let pasted=macroquad::miniquad::window::clipboard_get().unwrap_or_default();

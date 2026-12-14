@@ -527,13 +527,19 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
 }
 
 fn win_size() -> (i32, i32) {
-    std::env::var("RRBTD6_WINDOW")
+    if let Some((w, h)) = std::env::var("RRBTD6_WINDOW")
         .ok()
         .and_then(|v| {
             let (w, h) = v.split_once('x')?;
             Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
         })
-        .unwrap_or((1600, 900))
+    {
+        return (w, h);
+    }
+    if advanced::monitor_size().is_some_and(|[mw, mh]| mw < 1600 || mh < 900) {
+        return (1280, 720);
+    }
+    (1600, 900)
 }
 
 /// The window and taskbar icon: RustTD6's own (assets/icon, from the master assets/icon/rusttd6.png
@@ -572,7 +578,7 @@ fn conf() -> macroquad::conf::Conf {
     // tool modes above: setup runs this EXE as a tool (--canonicalize-anims) and must get the tool.
     if std::env::var_os("RRBTD6_AUTOTEST").is_none()&&!std::env::args().any(|a|a=="--from-launcher") {
         if let Some(dir)=std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)) {
-            let launcher=dir.join("rrbtd6-launcher.exe");
+            let launcher=dir.join(if cfg!(windows){"rrbtd6-launcher.exe"}else{"rrbtd6-launcher"});
             if dir.join("version.json").is_file()&&launcher.is_file(){
                 if std::process::Command::new(launcher).args(link.iter()).current_dir(dir).spawn().is_ok(){std::process::exit(0);}
             }
@@ -720,9 +726,8 @@ fn draw_cursor(up: &Option<Texture2D>, down: &Option<Texture2D>) {
     let held = is_mouse_button_down(MouseButton::Left) || is_mouse_button_down(MouseButton::Right);
     if let (Some(up), Some(down)) = (up, down) {
         let t = if held { down } else { up };
-        // Assets.Cursor hardware: HandCursor 64x64, hotspot (21, 5); a hardware cursor is
-        // physical pixels, so it's divided by the DPI scale.
-        let px = f32::from_bits(CURSOR_SCALE.load(std::sync::atomic::Ordering::Relaxed)) / screen_dpi_scale();
+        // `draw_texture_ex` renders in logical points which macroquad scales by DPI, so pass `CURSOR_SCALE` directly.
+        let px = f32::from_bits(CURSOR_SCALE.load(std::sync::atomic::Ordering::Relaxed));
         let k = px / t.width().max(1.0);
         draw_texture_ex(t, mx - 21.0 * k, my - 5.0 * k, WHITE, DrawTextureParams {
             dest_size: Some(vec2(t.width() * k, t.height() * k)),

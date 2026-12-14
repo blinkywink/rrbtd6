@@ -108,26 +108,6 @@ impl MacosDisplay {
             }
         }
     }
-    fn clipboard_get(&mut self) -> Option<String> {
-        unsafe {
-            let pasteboard: ObjcId = msg_send![class!(NSPasteboard), generalPasteboard];
-            let content: ObjcId = msg_send![pasteboard, stringForType: NSStringPboardType];
-            let string = nsstring_to_string(content);
-            if string.is_empty() {
-                return None;
-            }
-            Some(string)
-        }
-    }
-    fn clipboard_set(&mut self, data: &str) {
-        let str: ObjcId = str_to_nsstring(data);
-        unsafe {
-            let pasteboard: ObjcId = msg_send![class!(NSPasteboard), generalPasteboard];
-            let () = msg_send![pasteboard, clearContents];
-            let arr: ObjcId = msg_send![class!(NSArray), arrayWithObject: str];
-            let () = msg_send![pasteboard, writeObjects: arr];
-        }
-    }
 
     pub fn context(&mut self) -> Option<&mut dyn EventHandler> {
         let event_handler = self.event_handler.as_deref_mut()?;
@@ -265,7 +245,12 @@ impl MacosDisplay {
             SetImeEnabled(..) => {
                 // IME enable/disable not implemented for macOS yet
             }
-            SetWindowTitle(..) => {}
+            SetWindowTitle(title) => {
+                let title = str_to_nsstring(&title);
+                unsafe {
+                    let () = msg_send![self.window, setTitle: title];
+                }
+            }
         }
     }
 }
@@ -409,9 +394,6 @@ pub fn define_cocoa_window_delegate() -> *const Class {
         if payload.gl_context.is_null() {
             // Startup: the gl_context has not yet been created.
             return;
-        }
-        if let Some(event_handler) = payload.context() {
-            event_handler.window_minimized_event();
         }
         unsafe {
             msg_send_![payload.gl_context, update];
@@ -1066,9 +1048,25 @@ unsafe fn create_opengl_view(
 struct MacosClipboard;
 impl crate::native::Clipboard for MacosClipboard {
     fn get(&mut self) -> Option<String> {
-        None
+        unsafe {
+            let pasteboard: ObjcId = msg_send![class!(NSPasteboard), generalPasteboard];
+            let content: ObjcId = msg_send![pasteboard, stringForType: NSStringPboardType];
+            if content == nil {
+                return None;
+            }
+            let string = nsstring_to_string(content);
+            (!string.is_empty()).then_some(string)
+        }
     }
-    fn set(&mut self, _data: &str) {}
+    fn set(&mut self, data: &str) {
+        let str: ObjcId = str_to_nsstring(data);
+        unsafe {
+            let pasteboard: ObjcId = msg_send![class!(NSPasteboard), generalPasteboard];
+            let () = msg_send![pasteboard, clearContents];
+            let arr: ObjcId = msg_send![class!(NSArray), arrayWithObject: str];
+            let () = msg_send![pasteboard, writeObjects: arr];
+        }
+    }
 }
 
 struct FrameSignal {
