@@ -576,10 +576,12 @@ unsafe fn view_base_decl(decl: &mut ClassDecl) {
         unsafe {
             let mut dx: f64 = msg_send![event, scrollingDeltaX];
             let mut dy: f64 = msg_send![event, scrollingDeltaY];
+            let precise: bool = msg_send![event, hasPreciseScrollingDeltas];
 
-            if !msg_send![event, hasPreciseScrollingDeltas] {
-                dx *= 10.0;
-                dy *= 10.0;
+            if precise {
+                // Trackpad / smooth-scroll reports logical points per event; ~50 pts ≈ 1 wheel notch.
+                dx /= 50.0;
+                dy /= 50.0;
             }
             if let Some(event_handler) = payload.context() {
                 event_handler.mouse_wheel_event(dx as f32, dy as f32);

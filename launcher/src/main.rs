@@ -191,7 +191,7 @@ fn app() {
         uninstall::Mode::Uninstall { quiet } => std::process::exit(uninstall::uninstall(&dir, quiet)),
         uninstall::Mode::Finish { dir, wait, quiet, backup } => std::process::exit(uninstall::finish(&dir, wait, quiet, backup.as_deref())),
         uninstall::Mode::Register => {
-            if let Some(sizing) = uninstall::register(&dir) {
+            if let Some(sizing) = uninstall::register(&dir, true) {
                 let _ = sizing.join();
             }
             return;
@@ -208,17 +208,17 @@ fn app() {
         }
     };
     open_log(&dir);
-    // Listed (and kept current) in Windows' installed apps, so it can be uninstalled from there.
-    let mut sizing = uninstall::register(&dir);
+    // Listed in Windows' installed apps first; size is measured after setup/updates finish so
+    // transient staging folders aren't counted.
+    let _ = uninstall::register_entry(&dir);
     let mut attempt = 0u32;
     loop {
         let outcome = run(&dir);
         stop_children();
         let error = match outcome {
-            Ok(()) => {
+            Ok(updated) => {
                 ui::close();
-                // The install's size for the apps list, measured now and then (the game is already up).
-                if let Some(sizing) = sizing.take() {
+                if let Some(sizing) = uninstall::register(&dir, updated) {
                     let _ = sizing.join();
                 }
                 return;
@@ -458,12 +458,13 @@ fn ensure_current_shaders(dir: &Path) {
     }
 }
 
-fn run(dir: &Path) -> Result<()> {
+fn run(dir: &Path) -> Result<bool> {
     let _install_lock = transaction::lock(dir)?;
     transaction::recover(dir)?;
     let skip_update = std::env::args().any(|a| a == "--offline");
     let refresh_assets=std::env::args().any(|a|a=="--refresh-assets");
     let first_run = !setup_complete(dir);
+    let mut installed_or_updated = first_run;
     if first_run {
         ui::open();
         ui::stage("Looking for Bloons TD 6");
@@ -474,8 +475,8 @@ fn run(dir: &Path) -> Result<()> {
         match update(dir,refresh_assets) {
             Ok(Update::Installed) => {
                 say!("Updated to the latest build.");
-                // The apps list shows the new version.
-                let _ = uninstall::register(dir);
+                installed_or_updated = true;
+                let _ = uninstall::register_entry(dir);
             }
             Ok(Update::Current) => say!("Up to date."),
             Ok(Update::KeepInstalled) => say!("Starting the installed version."),
@@ -514,22 +515,35 @@ fn run(dir: &Path) -> Result<()> {
         config["shortcuts_asked"] = serde_json::Value::Bool(true);
         let _ = fs::write(dir.join("rrbtd6.json"), serde_json::to_string(&config)?);
         if choice != 0 {
-            return Ok(());
+            return Ok(installed_or_updated);
         }
     }
     say!("Starting rrbtd6...");
     if ui::is_open() {
         ui::stage("Starting RustTD6");
     }
-    let mut game_process=Command::new(dir.join(GAME));
     // A room link the game was opened with (rrbtd6://join/...) goes on to it.
     let room = |a: &String| a.starts_with("rrbtd6://join/") && a.len() <= 200
         && a["rrbtd6://join/".len()..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'/');
     let link = std::env::args().skip(1).find(room).or_else(|| LINK.get().cloned().flatten().filter(room));
+    #[cfg(target_os = "macos")]
+    {
+        sync_macos_app_bundles(dir, false);
+        let me = std::env::current_exe().ok();
+        if let Some(bundled) = macos_game_binary(me.as_deref()) {
+            let mut cmd = Command::new(&bundled);
+            cmd.arg("--from-launcher").args(link.iter()).current_dir(dir)
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            use std::os::unix::process::CommandExt;
+            let err = cmd.exec();
+            say!("Couldn't start bundled {} ({err}); trying installed copy.", bundled.display());
+        }
+    }
+    let mut game_process=Command::new(dir.join(GAME));
     game_process.arg("--from-launcher").args(link).current_dir(dir)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     game_process.spawn().map_err(|e| format!("Couldn't start {GAME} ({e})"))?;
-    Ok(())
+    Ok(installed_or_updated)
 }
 
 /// Whether extraction finished: assets_version.json is the last thing it writes. game.json alone
@@ -632,6 +646,21 @@ fn standalone_install(dir: &Path) -> Result<Install> {
     // binary is strictly newer.
     #[cfg(target_os = "macos")]
     install_macos_app(&me, &target);
+    #[cfg(target_os = "macos")]
+    if !first_copy
+        && setup_complete(&target)
+        && let Some(app) = macos_applications_dirs().into_iter().find(|b| b.join("Contents/MacOS/RustTD6").is_file())
+        && app_bundle_root(&me).as_deref() != Some(app.as_path())
+    {
+        let mut cmd = Command::new("open");
+        cmd.arg("-n").arg(&app);
+        if let Some(Some(link)) = LINK.get() {
+            cmd.arg("--args").arg(link);
+        }
+        if cmd.spawn().is_ok() {
+            return Ok(Install::HandedOver);
+        }
+    }
     let installed_newer = installed_launcher_is_newer(&target, APP_VERSION);
     if cfg!(target_os = "macos") && (first_copy || !setup_complete(&target) || !installed_newer) && std::env::set_current_dir(&target).is_ok() {
         return Ok(Install::CarryOnIn(target));
@@ -659,20 +688,32 @@ fn macos_applications_dirs() -> Vec<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
+fn register_macos_app(bundle: &Path) {
+    let _ = Command::new("touch").arg(bundle).output();
+    let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+    if Path::new(lsregister).is_file() {
+        let _ = Command::new(lsregister).args(["-f"]).arg(bundle).output();
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn copy_app_bundle(src: &Path, dst: &Path) -> Result<()> {
     let stage = dst.with_extension("app.new");
     let _ = fs::remove_dir_all(&stage);
     preserve_user_tree(src, &stage)?;
     let _ = Command::new("xattr").args(["-dr", "com.apple.quarantine"]).arg(&stage).output();
-    let bin = stage.join("Contents/MacOS/RustTD6");
-    if bin.is_file() {
-        make_executable(&bin);
+    for name in ["RustTD6", "rrbtd6-game"] {
+        let bin = stage.join("Contents/MacOS").join(name);
+        if bin.is_file() {
+            make_executable(&bin);
+        }
     }
     let _ = Command::new("codesign").args(["--force", "--deep", "-s", "-"]).arg(&stage).output();
     if dst.exists() {
         let _ = fs::remove_dir_all(dst);
     }
     fs::rename(stage, dst)?;
+    register_macos_app(dst);
     Ok(())
 }
 
@@ -699,23 +740,61 @@ fn install_macos_app(me: &Path, target: &Path) {
 }
 
 #[cfg(target_os = "macos")]
-fn sync_macos_app_bundles(launcher_bin: &Path) {
+fn macos_game_binary(me: Option<&Path>) -> Option<PathBuf> {
+    if let Some(bundle) = me.and_then(app_bundle_root) {
+        let bin = bundle.join("Contents/MacOS/rrbtd6-game");
+        if is_executable(&bin) {
+            return Some(bin);
+        }
+    }
+    macos_applications_dirs()
+        .into_iter()
+        .map(|b| b.join("Contents/MacOS/rrbtd6-game"))
+        .find(|b| is_executable(b))
+}
+
+#[cfg(target_os = "macos")]
+fn sync_bundle_binary(src: &Path, dst: &Path, force: bool) -> bool {
+    if !src.is_file() {
+        return false;
+    }
+    let same = !force
+        && is_executable(dst)
+        && fs::metadata(src).ok().map(|m| m.len()) == fs::metadata(dst).ok().map(|m| m.len());
+    if same {
+        return false;
+    }
+    let stage = dst.with_extension("new");
+    if fs::copy(src, &stage).is_ok() {
+        make_executable(&stage);
+        if fs::rename(&stage, dst).is_ok() {
+            return true;
+        }
+        let _ = fs::remove_file(&stage);
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn sync_macos_app_bundles(dir: &Path, force: bool) {
     let mut bundles = macos_applications_dirs();
     if let Some(running) = std::env::current_exe().ok().as_deref().and_then(app_bundle_root)
         && !bundles.contains(&running)
     {
         bundles.push(running);
     }
+    let launcher_bin = dir.join(LAUNCHER);
+    let game_bin = dir.join(GAME);
     for bundle in bundles {
-        let exe = bundle.join("Contents/MacOS/RustTD6");
-        let stage = exe.with_extension("new");
-        if exe.is_file() && fs::copy(launcher_bin, &stage).is_ok() {
-            make_executable(&stage);
-            if fs::rename(&stage, &exe).is_ok() {
-                let _ = Command::new("codesign").args(["--force", "--deep", "-s", "-"]).arg(&bundle).output();
-            } else {
-                let _ = fs::remove_file(&stage);
-            }
+        let macos = bundle.join("Contents/MacOS");
+        if !macos.join("RustTD6").is_file() {
+            continue;
+        }
+        let mut changed = sync_bundle_binary(&launcher_bin, &macos.join("RustTD6"), force);
+        changed |= sync_bundle_binary(&game_bin, &macos.join("rrbtd6-game"), force);
+        if changed {
+            let _ = Command::new("codesign").args(["--force", "--deep", "-s", "-"]).arg(&bundle).output();
+            register_macos_app(&bundle);
         }
     }
 }
@@ -945,7 +1024,7 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
         drop_depot_download(&g);
     }
     #[cfg(target_os = "macos")]
-    sync_macos_app_bundles(&dir.join(LAUNCHER));
+    sync_macos_app_bundles(dir, true);
     Ok(Update::Installed)
 }
 

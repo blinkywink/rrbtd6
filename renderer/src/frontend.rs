@@ -421,6 +421,7 @@ pub struct FrontEnd {
     tier: usize,
     page: usize,
     map: usize,
+    map_wheel: f32,
     coop_setup:bool,
     /// Rejoin Co-op was asked for and hasn't got back in (or failed) yet.
     pub rejoining:bool,
@@ -827,6 +828,7 @@ impl FrontEnd {
             tier: 0,
             page: 0,
             map: 0,
+            map_wheel: 0.0,
             coop_setup:std::env::var_os("RRBTD6_COOP_SETUP").is_some(),rejoining:false,
             net:Default::default(),
             difficulty: 1,
@@ -2033,9 +2035,19 @@ impl Hud {
                             next = Some(if fe.coop_setup{Screen::Menu(MenuPage::CoopLobby)}else{Screen::Difficulty});
                         }
                     }
-                    let (_, wheel) = mouse_wheel();
-                    let right = m.clicked(&format!("{MAPS}/PageRightBtn/Button")) || is_key_pressed(KeyCode::Right) || wheel < 0.0;
-                    let left = m.clicked(&format!("{MAPS}/PageLeftBtn/Button")) || is_key_pressed(KeyCode::Left) || wheel > 0.0;
+                    let wheel = crate::hud::wheel_notches();
+                    if wheel == 0.0 {
+                        fe.map_wheel = 0.0;
+                    } else {
+                        fe.map_wheel += wheel;
+                    }
+                    let wheel_right = fe.map_wheel <= -0.8;
+                    let wheel_left = fe.map_wheel >= 0.8;
+                    if wheel_right || wheel_left {
+                        fe.map_wheel = 0.0;
+                    }
+                    let right = m.clicked(&format!("{MAPS}/PageRightBtn/Button")) || is_key_pressed(KeyCode::Right) || wheel_right;
+                    let left = m.clicked(&format!("{MAPS}/PageLeftBtn/Button")) || is_key_pressed(KeyCode::Left) || wheel_left;
                     if right{
                         if fe.page+1<pages{fe.page+=1;}
                         else if fe.tier+1<TIERS.len(){fe.tier+=1;fe.page=0;}
@@ -2240,9 +2252,9 @@ impl Hud {
                         fe.binds = kb::Keybinds::defaults();
                         out = Some(FrontAction::Hotkeys(fe.binds.clone()));
                     }
-                    let (_, wheel) = mouse_wheel();
+                    let wheel = crate::hud::wheel_notches();
                     if wheel != 0.0 {
-                        fe.hk_scroll = (fe.hk_scroll - wheel.signum() * 150.0).clamp(0.0, if fe.hk_advanced { 7000.0 } else { 4200.0 });
+                        fe.hk_scroll = (fe.hk_scroll - wheel * 150.0).clamp(0.0, if fe.hk_advanced { 7000.0 } else { 4200.0 });
                     }
                     if let Some(c) = m.find_mut(HK_CONTENT) {
                         c.rt.pos.y = fe.hk_scroll;
@@ -2385,10 +2397,10 @@ impl Hud {
                     // the scrollbar's handle following.
                     let limit = scroll_limit(m, ACC_VIEW, ACC_CONTENT, s);
                     // (An open list's blocker keeps the wheel from the rows.)
-                    let wheel = if fe.adv_dropdown.is_some() { 0.0 } else { mouse_wheel().1 };
+                    let wheel = if fe.adv_dropdown.is_some() { 0.0 } else { crate::hud::wheel_notches() };
                     // (Screenshots: RRBTD6_ADVANCED_SCROLL=<units> scrolls the rows down.)
                     let test_scroll = std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var("RRBTD6_ADVANCED_SCROLL").ok()).and_then(|v| v.parse::<f32>().ok());
-                    fe.adv_scroll = test_scroll.unwrap_or(fe.adv_scroll - wheel.signum() * 150.0 * (wheel != 0.0) as i32 as f32).clamp(0.0, limit);
+                    fe.adv_scroll = test_scroll.unwrap_or(fe.adv_scroll - wheel * 150.0).clamp(0.0, limit);
                     if let Some(cn) = m.find_mut(ACC_CONTENT) {
                         cn.rt.pos.y = fe.adv_scroll;
                     }

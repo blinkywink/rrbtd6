@@ -1336,9 +1336,9 @@ impl ModEditor {
     fn scroll_area(n: &mut Node, viewport: &str, content: &str, offset: &mut f32, k: f32) {
         let (Some(v), Some(c)) = (n.find(viewport).map(|x| x.screen), n.find(content).map(|x| x.unclipped_screen)) else { return };
         let (mx, my) = mouse_position();
-        let wheel = mouse_wheel().1;
+        let wheel = crate::hud::wheel_notches();
         if wheel != 0.0 && v.contains(vec2(mx, my)) {
-            *offset -= wheel.signum() * 250.0;
+            *offset -= wheel * 250.0;
         }
         let max = if k > 0.0 { ((c.h - v.h) / k).max(0.0) } else { 0.0 };
         *offset = offset.clamp(0.0, max);

@@ -201,16 +201,47 @@ fn stamp() -> String {
     }
 }
 
-/// Bytes in `dir` and below, in KB (EstimatedSize's unit).
+/// Unique bytes on disk in `dir` and below, in KB (EstimatedSize's unit).
+/// Hard-linked duplicates (`dedupe`) share storage and are counted once.
 pub fn size_kb(dir: &Path) -> u32 {
-    fn walk(dir: &Path) -> u64 {
-        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| match e.file_type() {
-            Ok(t) if t.is_dir() => walk(&e.path()),
-            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
-            _ => 0,
-        }).sum()
+    let mut seen = std::collections::HashSet::<(u64, u64)>::new();
+    fn file_id(path: &Path) -> Option<(u64, u64, u64)> {
+        #[cfg(windows)]
+        {
+            win::file_id_and_size(path)
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let m = std::fs::metadata(path).ok()?;
+            Some((m.dev(), m.ino(), m.len()))
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            let _ = path;
+            None
+        }
     }
-    (walk(dir) / 1024).min(u32::MAX as u64) as u32
+    fn walk(dir: &Path, seen: &mut std::collections::HashSet<(u64, u64)>) -> u64 {
+        let mut total = 0u64;
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() {
+                total += walk(&e.path(), seen);
+            } else if t.is_file() {
+                let p = e.path();
+                if let Some((dev, ino, len)) = file_id(&p) {
+                    if seen.insert((dev, ino)) {
+                        total += len;
+                    }
+                } else {
+                    total += e.metadata().map_or(0, |m| m.len());
+                }
+            }
+        }
+        total
+    }
+    (walk(dir, &mut seen) / 1024).min(u32::MAX as u64) as u32
 }
 
 #[cfg(windows)]
@@ -223,12 +254,43 @@ mod win {
         pub fn RegDeleteTreeW(key: isize, sub: *const u16) -> i32;
         pub fn RegGetValueW(hkey: isize, sub: *const u16, value: *const u16, flags: u32, ty: *mut u32, data: *mut u8, len: *mut u32) -> i32;
     }
+    #[repr(C)]
+    struct ByHandleFileInfo {
+        attrs: u32,
+        creation: [u32; 2],
+        access: [u32; 2],
+        write: [u32; 2],
+        vol_serial: u32,
+        size_hi: u32,
+        size_lo: u32,
+        links: u32,
+        idx_hi: u32,
+        idx_lo: u32,
+    }
     #[link(name = "kernel32")]
     unsafe extern "system" {
         pub fn GetLocalTime(t: *mut u16);
         pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         pub fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
         pub fn CloseHandle(handle: isize) -> i32;
+        fn CreateFileW(name: *const u16, access: u32, share: u32, sec: *const std::ffi::c_void, disp: u32, flags: u32, tmpl: isize) -> isize;
+        fn GetFileInformationByHandle(file: isize, info: *mut ByHandleFileInfo) -> i32;
+    }
+    pub fn file_id_and_size(path: &std::path::Path) -> Option<(u64, u64, u64)> {
+        let w = wide(&path.as_os_str().to_string_lossy());
+        // 0 access = query metadata only (share R|W|D = 7, OPEN_EXISTING = 3).
+        let h = unsafe { CreateFileW(w.as_ptr(), 0, 7, std::ptr::null(), 3, 0, 0) };
+        if h == -1 || h == 0 {
+            return None;
+        }
+        let mut info = unsafe { std::mem::zeroed::<ByHandleFileInfo>() };
+        let ok = unsafe { GetFileInformationByHandle(h, &mut info) } != 0;
+        unsafe { CloseHandle(h) };
+        ok.then_some((
+            info.vol_serial as u64,
+            ((info.idx_hi as u64) << 32) | (info.idx_lo as u64),
+            ((info.size_hi as u64) << 32) | (info.size_lo as u64),
+        ))
     }
     pub const HKCU: isize = 0x8000_0001u32 as i32 as isize;
 
@@ -306,22 +368,35 @@ fn today() -> u32 {
     (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) / 86_400) as u32
 }
 
-/// Adds or refreshes the Apps entry for the install in `dir` (its location follows the folder the
-/// launcher runs from). The size is measured on another thread when it's a week old or the folder
-/// changed; join the handle before the launcher ends so it gets written.
+/// Writes only the metadata fields (name, version, folder, uninstall command) without sizing.
 #[cfg(windows)]
-pub fn register(dir: &Path) -> Option<std::thread::JoinHandle<()>> {
+pub fn register_entry(dir: &Path) -> bool {
     if crate::unattended() || is_dev_folder(dir) {
+        return false;
+    }
+    let ok = win::set(&key_path(), &entry_values(&dir.join(crate::LAUNCHER), dir, &version(dir)));
+    if !ok {
+        crate::log("Couldn't add RustTD6 to Windows' installed apps.");
+    }
+    ok
+}
+#[cfg(not(windows))]
+pub fn register_entry(_dir: &Path) -> bool {
+    false
+}
+
+/// Adds or refreshes the Apps entry for the install in `dir` (its location follows the folder the
+/// launcher runs from). The size is measured on another thread when it's a week old, `force_size`
+/// is set (right after an install/update), or the folder changed; join the handle before ending.
+#[cfg(windows)]
+pub fn register(dir: &Path, force_size: bool) -> Option<std::thread::JoinHandle<()>> {
+    if !register_entry(dir) {
         return None;
     }
     let key = key_path();
     let moved = win::text(&key, "InstallLocation").is_none_or(|old| !same(Path::new(&old), dir));
-    if !win::set(&key, &entry_values(&dir.join(crate::LAUNCHER), dir, &version(dir))) {
-        crate::log("Couldn't add RustTD6 to Windows' installed apps.");
-        return None;
-    }
     let fresh = win::number(&key, "RustTD6SizeDay").is_some_and(|d| today().saturating_sub(d) < 7);
-    if fresh && !moved {
+    if !force_size && fresh && !moved {
         return None;
     }
     let dir = dir.to_path_buf();
@@ -331,7 +406,7 @@ pub fn register(dir: &Path) -> Option<std::thread::JoinHandle<()>> {
     }))
 }
 #[cfg(not(windows))]
-pub fn register(_dir: &Path) -> Option<std::thread::JoinHandle<()>> {
+pub fn register(_dir: &Path, _force_size: bool) -> Option<std::thread::JoinHandle<()>> {
     None
 }
 
@@ -614,6 +689,8 @@ mod tests {
         std::fs::create_dir_all(d.join("a/b")).unwrap();
         std::fs::write(d.join("a/b/x"), vec![0u8; 3000]).unwrap();
         std::fs::write(d.join("y"), vec![0u8; 2000]).unwrap();
+        // A hardlink shares storage with `a/b/x`, so it must not double the count.
+        let _ = std::fs::hard_link(d.join("a/b/x"), d.join("a/b/x_link"));
         assert_eq!(size_kb(&d), 4);
         std::fs::remove_dir_all(d).unwrap();
     }

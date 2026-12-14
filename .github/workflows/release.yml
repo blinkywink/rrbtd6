@@ -308,7 +308,11 @@ jobs:
           EOF
           sed -i '' 's/^          //' "$app/Contents/Info.plist"
           codesign --force --deep -s - "$app"
-          ditto -c -k --keepParent "$app" dist/RustTD6-macOS.zip
+          dmg_dir="$(mktemp -d)"
+          ditto "$app" "$dmg_dir/RustTD6.app"
+          ln -s /Applications "$dmg_dir/Applications"
+          hdiutil create -volname "RustTD6" -srcfolder "$dmg_dir" -ov -format UDZO dist/RustTD6-macOS.dmg
+          rm -rf "$dmg_dir"
       - uses: actions/upload-artifact@v7
         with:
           name: macos
@@ -393,12 +397,19 @@ jobs:
       - name: Publish release
         run: |
           version="${{ needs.version.outputs.version }}"
-          notes="RustTD6 version $version (${{ github.sha }}).
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$version"
+          notes="$(cat <<EOF
+          ### Downloads
+          - **Windows:** [RustTD6Setup.exe]($base/RustTD6Setup.exe) — run it; it finds BTD6, installs itself and sets everything up.
+          - **macOS (Apple Silicon):** [RustTD6-macOS.dmg]($base/RustTD6-macOS.dmg) — open it and drag RustTD6 into Applications.
+          - **Linux:** [RustTD6-linux.tar.gz]($base/RustTD6-linux.tar.gz) — unpack it and run \`RustTD6\`.
 
-          Windows: download RustTD6Setup.exe and run it. It finds BTD6, installs itself and sets everything up.
-          macOS: unzip RustTD6-macOS.zip and drag RustTD6 into Applications.
-          Linux: unpack RustTD6-linux.tar.gz and run RustTD6.
-          Game data is not included; it is extracted from your own BTD6 install."
+          *(The \`rrbtd6-*\` files and \`version.json\` in Assets are for the built-in auto-updater; you don't need to download them manually.)*
+
+          RustTD6 version $version (${{ github.sha }}). Game data is not included; it is extracted from your own BTD6 install.
+          EOF
+          )"
+          notes="$(printf '%s\n' "$notes" | sed 's/^          //')"
           gh release create "v$version" dist/* -R "$GITHUB_REPOSITORY" --title "Version $version" --notes "$notes" --latest
 
       # Only the current version (and the current Python runtime) stay on the releases page.

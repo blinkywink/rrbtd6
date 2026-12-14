@@ -44,8 +44,8 @@ You need your own copy of Bloons TD 6. Everything else comes from the
 - **Windows:** download `RustTD6Setup.exe` and run it. If Windows warns you, choose More info, then Run anyway.
   It installs itself into `%LOCALAPPDATA%\RustTD6`, finds BTD6 (Steam or Epic), reads the art and data from your
   copy (the first time takes 10 to 30 minutes) and offers desktop and Start menu shortcuts.
-- **macOS (Apple Silicon):** RustTD6 reads BTD6's Windows files, which Steam downloads on a Mac too. Unzip
-  `RustTD6-macOS.zip`, drag RustTD6 into Applications and open it (the first time: right-click it, choose Open, then
+- **macOS (Apple Silicon):** RustTD6 reads BTD6's Windows files, which Steam downloads on a Mac too. Open
+  `RustTD6-macOS.dmg`, drag RustTD6 into Applications and open it (the first time: right-click it, choose Open, then
   Open; or allow it under System Settings > Privacy & Security). If it can't find the Windows files it shows how to
   get them: in Steam's console (`steam://open/console`) type `download_depot 960090 960091`. Once setup has read
   them it deletes them again. It installs into `~/Library/Application Support/RustTD6`.
@@ -101,7 +101,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ### macOS (development builds)
 
-Players use the release's `RustTD6-macOS.zip`. To build one yourself with a game data folder inside it
+Players use the release's `RustTD6-macOS.dmg`. To build one yourself with a game data folder inside it
 (`local_extracted`, from the app's install folder or a Windows install), with the Xcode command line tools and
 [Rust](https://rustup.rs) installed, from this checkout:
 

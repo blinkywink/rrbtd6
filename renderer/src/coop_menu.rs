@@ -78,7 +78,7 @@ fn version_mismatch(status:&str)->bool{status.contains(rrbtd6_coop::identity::UP
 /// Start the launcher (it checks for and installs updates, then starts the game again) and quit.
 fn update_through_launcher(){
     let Some(dir)=std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)) else{return};
-    for name in ["rrbtd6-launcher.exe","rrbtd6-launcher"]{
+    for name in ["rrbtd6-launcher.exe","rrbtd6-launcher","RustTD6"]{
         let launcher=dir.join(name);
         if launcher.is_file()&&std::process::Command::new(&launcher).current_dir(&dir).spawn().is_ok(){std::process::exit(0);}
     }

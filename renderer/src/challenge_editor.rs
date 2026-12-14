@@ -824,7 +824,7 @@ impl ChallengeEditor {
         let n = &mut node;
         // The main screen scrolls (ScrollArea): the wheel, within the content's height.
         if self.sub == Sub::Main {
-            let wheel = mouse_wheel().1;
+            let wheel = crate::hud::wheel_notches();
             // (The last row, the mods, ends the content: Everything's own height runs on.)
             let view = n.find(VIEWPORT).map(|v| v.screen);
             let scale = n.find(MAIN).map_or(0.0, |e| if e.rt.size.y > 0.0 { e.unclipped_screen.h / e.rt.size.y } else { 0.0 });
@@ -834,7 +834,7 @@ impl ChallengeEditor {
                 _ => f32::MAX,
             };
             if wheel != 0.0 {
-                self.scroll -= wheel.signum() * 300.0;
+                self.scroll -= wheel * 300.0;
             }
             self.scroll = self.scroll.clamp(0.0, max);
             if let Some(c) = n.find_mut(CONTENT) {
@@ -843,12 +843,12 @@ impl ChallengeEditor {
         }
         // The mods grid scrolls (its ScrollRect) when it has more rows than show.
         if self.sub == Sub::Mods {
-            let wheel = mouse_wheel().1;
+            let wheel = crate::hud::wheel_notches();
             let rows = |grid: &str| n.find(&format!("{MOD_SLOTS}/{grid}")).map_or(0, |g| g.children.len().div_ceil(2));
             let shown = n.find(&format!("{MOD_SCREEN}/Content/ScrollRect")).map_or(0.0, |r| r.rt.size.y);
             let max = (rows("ExcludedSlots").max(rows("IncludedSlots")) as f32 * SLOT_ROW - shown).max(0.0);
             if wheel != 0.0 {
-                self.mods_scroll -= wheel.signum() * SLOT_ROW;
+                self.mods_scroll -= wheel * SLOT_ROW;
             }
             self.mods_scroll = self.mods_scroll.clamp(0.0, max);
             if let Some(c) = n.find_mut(MOD_SLOTS) {
