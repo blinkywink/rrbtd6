@@ -23,6 +23,7 @@ u32 width, u32 height, u32 levels, then per level u32 width, u32 height, u32 byt
 levels' blocks in order.
 """
 import argparse
+import json
 import os
 import struct
 import sys
@@ -30,6 +31,13 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pathlib import Path
+
+PROGRESS_PREFIX = "@@RRBTD6_PROGRESS "
+
+
+def emit_progress(done, total, label):
+    if total > 0:
+        print(PROGRESS_PREFIX + json.dumps({"done": done, "total": total, "label": label}), flush=True)
 
 import numpy as np
 import texture2ddecoder
@@ -357,11 +365,24 @@ def main():
         with ProcessPoolExecutor(workers()) as pool:
             # Copies (same .bct and PNG bytes: each model's copy of a shared texture) are encoded
             # once; every copy gets the result.
-            inputs = list(pool.map(mip_inputs, files, chunksize=64))
+            scan_total = max(1, len(files)) * 2
+            scan_step = max(1, len(files) // 50)
+            inputs = []
+            for idx, key in enumerate(pool.map(mip_inputs, files, chunksize=64), 1):
+                inputs.append(key)
+                if idx % scan_step == 0 or idx == len(files):
+                    emit_progress(idx, scan_total, f"scanning mips ({idx}/{len(files)})")
             copies = defaultdict(list)
             for f, key in zip(files, inputs):
                 copies[key].append(f)
-            done = sum(pool.map(add_mips_to, list(copies.values()), chunksize=8))
+            groups = list(copies.values())
+            mip_total = max(1, len(groups)) * 2
+            mip_step = max(1, len(groups) // 50)
+            done = 0
+            for idx, encoded in enumerate(pool.map(add_mips_to, groups, chunksize=8), 1):
+                done += encoded
+                if idx % mip_step == 0 or idx == len(groups):
+                    emit_progress(len(groups) + idx, mip_total, f"encoding mips ({idx}/{len(groups)})")
         print(f"mips added to {done} of {len(files)} compressed textures")
         return
     # Every exported texture PNG (per-model tex/ and the deduplicated shared_textures/), keyed by
@@ -419,6 +440,7 @@ def main():
                     done.add(p)
                     written += 1
             print(f"[{bi}/{len(bundles)}] {bundle.name[:60]}: {written} written", flush=True)
+            emit_progress(bi, len(bundles), f"compressed textures ({bi}/{len(bundles)})")
     print(f"done: {written} compressed textures written; {n - written} PNGs without a DXT match (kept as PNG only)")
 
 

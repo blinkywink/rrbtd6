@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 const REPO: &str = "blinkywink/rrbtd6";
 const PYTHON_VERSION: &str = "3.13.1";
+const APP_VERSION: &str = include_str!("../../VERSION");
 const USER_AGENT: &str = "rrbtd6-launcher";
 const DISCORD: &str = "https://discord.gg/GBah4crmpC";
 
@@ -83,11 +84,49 @@ fn open_log(dir: &Path) {
 /// Ends every process the launcher started (and their children): setup was stopped.
 pub fn stop_children() {
     for pid in CHILDREN.lock().unwrap().drain(..) {
-        let mut kill = Command::new("taskkill");
-        kill.args(["/T", "/F", "/PID", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null());
-        hide_console(&mut kill);
-        let _ = kill.status();
+        #[cfg(windows)]
+        {
+            let mut kill = Command::new("taskkill");
+            kill.args(["/T", "/F", "/PID", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null());
+            hide_console(&mut kill);
+            let _ = kill.status();
+        }
+        #[cfg(not(windows))]
+        {
+            // Spawned children lead their own process group (check), so -pid kills the whole tree.
+            let pgid = format!("-{pid}");
+            let p = pid.to_string();
+            let _ = Command::new("pkill").args(["-KILL", "-P", &p]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let _ = Command::new("kill").args(["-TERM", &pgid]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let _ = Command::new("kill").args(["-KILL", &pgid]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let _ = Command::new("kill").args(["-KILL", &p]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
     }
+}
+
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// Marks a downloaded/copied binary executable on Unix and clears macOS quarantine.
+fn make_executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("xattr").args(["-d", "com.apple.quarantine"]).arg(path).output();
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// Console programs started by the launcher (Python, pip, taskkill) get no window of their own.
@@ -247,7 +286,8 @@ rrbtd6 launcher failed: {error}");
                     };
                 }
                 "Open setup log" => {
-                    let _ = Command::new("notepad.exe").arg(dir.join("setup.log")).spawn();
+                    let opener = if cfg!(windows) { "notepad.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                    let _ = Command::new(opener).arg(dir.join("setup.log")).spawn();
                 }
                 "Try again" => break,
                 _ => { ui::close(); std::process::exit(1); }
@@ -318,8 +358,12 @@ impl Problem {
                 body: "RustTD6 couldn't reach GitHub, where it downloads from. Check your internet connection, then press Try again. School and work networks sometimes block GitHub." };
         }
         if has(&["os error 5", "access is denied", "permission", "os error 32", "being used by another process", "os error 225", "virus"]) {
-            return Problem { heading: "Windows blocked a file", retry: true, pick_folder: false,
-                body: "Windows or an antivirus program stopped RustTD6 from using one of its files. Press Try again. If it keeps happening, allow RustTD6's folder in your antivirus." };
+            if cfg!(windows) {
+                return Problem { heading: "Windows blocked a file", retry: true, pick_folder: false,
+                    body: "Windows or an antivirus program stopped RustTD6 from using one of its files. Press Try again. If it keeps happening, allow RustTD6's folder in your antivirus." };
+            }
+            return Problem { heading: "Couldn't access a file", retry: true, pick_folder: false,
+                body: "RustTD6 wasn't allowed to run or change one of its files. Press Try again, or check Open setup log to see which file failed." };
         }
         if has(&["another launcher is installing"]) {
             return Problem { heading: "RustTD6 is already setting up", retry: false, pick_folder: false,
@@ -510,31 +554,43 @@ fn standalone_install(dir: &Path) -> Result<Install> {
     fs::create_dir_all(&target)?;
     let me = std::env::current_exe()?;
     let copy = target.join(LAUNCHER);
-    // Already installed there: keep that launcher (it updates itself and may be newer than this
-    // download) and just start it.
+    // Already installed there: keep a working, current (or newer) launcher; replace it if the
+    // installed binary lacks +x, setup never completed, or this bundle is newer than what's on disk.
     let first_copy = !copy.is_file();
-    if first_copy {
-        fs::copy(&me, &copy).map_err(|e| format!("Couldn't copy RustTD6 into {} ({e})", target.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&copy, fs::Permissions::from_mode(0o755));
+    let refresh_copy = should_refresh_launcher_copy(&target, &copy, APP_VERSION);
+    if refresh_copy {
+        if copy.is_file() {
+            let _ = fs::remove_file(&copy);
         }
-        // macOS: the copy keeps the download's quarantine flag, which would stop it starting; the
-        // player already chose to open the app it came from.
-        #[cfg(target_os = "macos")]
-        let _ = Command::new("xattr").args(["-d", "com.apple.quarantine"]).arg(&copy).output();
+        fs::copy(&me, &copy).map_err(|e| format!("Couldn't copy RustTD6 into {} ({e})", target.display()))?;
+        make_executable(&copy);
     }
-    // A Mac's first install: the copy is this same program, so this run carries on in the new
-    // folder and setup stays in the one window that asked where to install. (Starting the copy
-    // would close this window and open a second one.) Later starts still go to the installed
-    // launcher, which may be newer than the app's.
-    if cfg!(target_os = "macos") && first_copy && std::env::set_current_dir(&target).is_ok() {
+    // A Mac's first setup (or resuming after an interrupted/broken install): carry on in the new
+    // folder so setup stays in the one window that opened. Later starts still hand off to the
+    // installed launcher, which keeps itself up to date.
+    if cfg!(target_os = "macos") && (first_copy || !setup_complete(&target)) && std::env::set_current_dir(&target).is_ok() {
         return Ok(Install::CarryOnIn(target));
     }
     // --here: a folder the player chose isn't the recommended one, and that copy mustn't offer to install again.
     Command::new(&copy).arg("--here").current_dir(&target).spawn()?;
     Ok(Install::HandedOver)
+}
+
+fn should_refresh_launcher_copy(target: &Path, copy: &Path, bundled_version: &str) -> bool {
+    if !copy.is_file() || !is_executable(copy) || !setup_complete(target) {
+        return true;
+    }
+    let installed = fs::read_to_string(target.join("version.json")).ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v["version"].as_str().map(str::to_string));
+    match installed {
+        Some(v) if v.trim() == bundled_version.trim() => false,
+        Some(v) => match (v.trim().parse::<f64>(), bundled_version.trim().parse::<f64>()) {
+            (Ok(iv), Ok(bv)) => iv < bv,
+            _ => true,
+        },
+        None => true,
+    }
 }
 
 /// What `standalone_install` decided.
@@ -672,6 +728,11 @@ fn update(dir: &Path,game:&Path,refresh_assets:bool) -> Result<Update> {
         .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     if local["build"].as_u64().is_some_and(|installed|installed>=build) && dir.join(GAME).is_file()
         && dir.join("tools/extract_all.py").is_file() && dir.join("tools/requirements.txt").is_file() {
+        for bin in [dir.join(GAME), dir.join(LAUNCHER)] {
+            if bin.is_file() && !is_executable(&bin) {
+                make_executable(&bin);
+            }
+        }
         return Ok(Update::Current);
     }
     let assets:serde_json::Value=fs::read(dir.join("local_extracted/assets_version.json")).ok()
@@ -688,11 +749,13 @@ fn update(dir: &Path,game:&Path,refresh_assets:bool) -> Result<Update> {
     let staging = transaction::staging(dir);
     download(asset(ASSETS.0).ok_or("this release has no game for this system")?, &payload.join(GAME))?;
     verify(&remote, ASSETS.0, &payload.join(GAME))?;
+    make_executable(&payload.join(GAME));
     download(asset("rrbtd6-tools.zip").ok_or("release has no rrbtd6-tools.zip")?, &staging.join("tools.zip"))?;
     verify(&remote, "rrbtd6-tools.zip", &staging.join("tools.zip"))?;
     if let Some(url) = asset(ASSETS.1) {
         download(url, &payload.join(LAUNCHER))?;
         verify(&remote, ASSETS.1, &payload.join(LAUNCHER))?;
+        make_executable(&payload.join(LAUNCHER));
     }
     // Tools: replace the folder wholesale so removed scripts disappear too.
     let tools_new = staging.join("tools_new");
@@ -964,6 +1027,11 @@ const UNCHANGED: Duration = Duration::from_secs(30 * 60);
 /// window's bar. Fails if it fails, or if it gets stuck (then it's stopped).
 fn check(cmd: &mut Command) -> Result<()> {
     hide_console(cmd);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {:?} ({e})", cmd.get_program()))?;
     CHILDREN.lock().unwrap().push(child.id());
@@ -1009,6 +1077,7 @@ fn check(cmd: &mut Command) -> Result<()> {
         }
         if heard.elapsed() > SILENT || moved.elapsed() > UNCHANGED {
             say!("No progress for a long time: stopping it.");
+            let _ = child.kill();
             stop_children();
             let _ = child.wait();
             return Err("Setup got stuck".into());
@@ -1040,6 +1109,56 @@ mod update_tests{
         assert_eq!(fs::read_to_string(old.join("local_extracted/game/game.json")).unwrap(),"original");
         let state:serde_json::Value=serde_json::from_slice(&fs::read(stage.join("local_extracted/.extract_state.json")).unwrap()).unwrap();
         assert_eq!(state["done"]["game_data"],1);assert!(state["done"]["dedupe"].is_null());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn problem_permission_wording_matches_platform(){
+        let p=Problem::of("Permission denied (os error 13)");
+        if cfg!(windows){
+            assert_eq!(p.heading,"Windows blocked a file");
+        }else{
+            assert_eq!(p.heading,"Couldn't access a file");
+        }
+    }
+
+    #[test]
+    fn make_executable_preserves_existing_file(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-exec-{}",std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f=dir.join("bin");
+        fs::write(&f,b"test").unwrap();
+        make_executable(&f);
+        assert!(f.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode=fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode & 0o111, 0o111);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn launcher_copy_refreshes_when_incomplete_or_older(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-refresh-{}",std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("local_extracted/game")).unwrap();
+        let copy=dir.join(LAUNCHER);
+        fs::write(&copy,b"bin").unwrap();
+        make_executable(&copy);
+        // Setup incomplete -> always refresh even when version matches.
+        fs::write(dir.join("version.json"),r#"{"version":"0.847"}"#).unwrap();
+        assert!(should_refresh_launcher_copy(&dir,&copy,"0.847"));
+        // Complete setup with older version -> refresh; same or newer -> keep.
+        fs::write(dir.join("local_extracted/game/game.json"),"{}").unwrap();
+        fs::write(dir.join("local_extracted/assets_version.json"),"{}").unwrap();
+        fs::write(dir.join("version.json"),r#"{"version":"0.846"}"#).unwrap();
+        assert!(should_refresh_launcher_copy(&dir,&copy,"0.847"));
+        fs::write(dir.join("version.json"),r#"{"version":"0.847"}"#).unwrap();
+        assert!(!should_refresh_launcher_copy(&dir,&copy,"0.847"));
+        fs::write(dir.join("version.json"),r#"{"version":"0.848"}"#).unwrap();
+        assert!(!should_refresh_launcher_copy(&dir,&copy,"0.847"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -987,8 +987,8 @@ def gpu_assets(c):
             error.append(e)
     beside = threading.Thread(target=spins_and_tweens)
     beside.start()
-    c.py("tools/assets/export_compressed.py", "--game", c.game, "--dirs", "models", "effects")
-    c.py("tools/assets/export_compressed.py", "--dirs", "models", "effects", "--mips")
+    c.py("tools/assets/export_compressed.py", "--game", c.game, "--dirs", "models", "effects", progress=(0., 0.8))
+    c.py("tools/assets/export_compressed.py", "--dirs", "models", "effects", "--mips", progress=(0.8, 0.2))
     beside.join()
     if error:
         raise error[0]

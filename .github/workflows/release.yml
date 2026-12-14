@@ -239,6 +239,7 @@ jobs:
           mkdir -p dist
           cp target/release/btd6-game dist/rrbtd6-macos
           cp target/release/rrbtd6-launcher dist/rrbtd6-launcher-macos
+          codesign --force -s - dist/rrbtd6-macos dist/rrbtd6-launcher-macos
           app=RustTD6.app
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp target/release/rrbtd6-launcher "$app/Contents/MacOS/RustTD6"

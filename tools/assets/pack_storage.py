@@ -14,10 +14,18 @@ tells the extraction driver to unpack first, because exporters read and overwrit
 """
 import argparse
 import hashlib
+import json
 import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+PROGRESS_PREFIX = "@@RRBTD6_PROGRESS "
+
+
+def emit_progress(done, total, label):
+    if total > 0:
+        print(PROGRESS_PREFIX + json.dumps({"done": done, "total": total, "label": label}), flush=True)
 
 import zstandard
 
@@ -167,7 +175,7 @@ def drop_png(paths):
     return freed
 
 
-def drop_pngs(root, threads):
+def drop_pngs(root, threads, report=False):
     base = root / "models"
     if not base.is_dir():
         return 0, 0
@@ -177,11 +185,14 @@ def drop_pngs(root, threads):
                 and parts[0] == "models" and (parts[1].startswith("map_") or parts[1] == "shared_textures"))
     gs = groups(walk(root, base, in_scope))
     freed = n = 0
+    step = max(1, len(gs) // 20)
     with ThreadPoolExecutor(max(1, threads // 2)) as ex:
-        for r in ex.map(drop_png, gs):
+        for idx, r in enumerate(ex.map(drop_png, gs), 1):
             if r:
                 n += 1
                 freed += r
+            if report and (idx % step == 0 or idx == len(gs)):
+                emit_progress(900 + idx * 100 // len(gs), 1000, f"cleaning PNGs ({idx}/{len(gs)})")
     return n, freed
 
 
@@ -215,16 +226,20 @@ def main():
         shutil.rmtree(root / "decoded_mk_engine", ignore_errors=True)
     gs = groups(p for b in bases for p in walk(root, b, wanted))
     raw = packed = n = 0
+    scale = 1000 if args.sub else 900
+    step = max(1, len(gs) // 100)
     with ThreadPoolExecutor(args.threads) as ex:
-        for r, p in ex.map(pack_one, gs):
+        for idx, (r, p) in enumerate(ex.map(pack_one, gs), 1):
             if r:
                 n += 1
                 raw += r
                 packed += p
+            if idx % step == 0 or idx == len(gs):
+                emit_progress(idx * scale // len(gs), 1000, f"packing files ({idx}/{len(gs)})")
     if n or not args.sub:
         (root / MARKER).write_text("1")
     if not args.sub:
-        dropped, freed = drop_pngs(root, args.threads)
+        dropped, freed = drop_pngs(root, args.threads, report=True)
         print(f"left out {dropped} PNGs that their .bct replaces ({freed / 1e6:.0f} MB)", flush=True)
     print(f"packed {n} files: {raw / 1e9:.2f} GB -> {packed / 1e9:.2f} GB", flush=True)
 

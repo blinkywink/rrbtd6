@@ -98,7 +98,9 @@ def finalize(root,client):
     report=None
     try:
         with tempfile.NamedTemporaryFile(suffix=".json",delete=False) as f:report=Path(f.name)
-        subprocess.run([str(Path(client).resolve(strict=True)),"--audit-animation-codec",str(root),str(report)],check=True)
+        client=Path(client).resolve(strict=True)
+        if os.name!="nt":os.chmod(client,client.stat().st_mode|0o111)
+        subprocess.run([str(client),"--audit-animation-codec",str(root),str(report)],check=True)
         decisions=json.loads(report.read_bytes())
         for decision in decisions:decision["directory"]=str(Path(decision["directory"]))
         if {d["directory"] for d in decisions}!=set(snapshots):raise RuntimeError("codec audit inputs changed")
