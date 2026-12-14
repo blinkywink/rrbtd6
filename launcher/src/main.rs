@@ -156,7 +156,15 @@ static LINK: OnceLock<Option<String>> = OnceLock::new();
 
 fn main() {
     #[cfg(target_os = "macos")]
-    let _ = LINK.set(macos_link::launch_link(Duration::from_secs(2)));
+    let _ = LINK.set(
+        if std::env::current_exe().ok().as_deref().and_then(app_bundle_root).is_some()
+            && !std::env::args().any(|a| a == "--here")
+        {
+            macos_link::launch_link(Duration::from_secs(2))
+        } else {
+            None
+        },
+    );
     // macOS / Linux: windows belong to the main thread, so the work runs on another one.
     #[cfg(not(windows))]
     {
@@ -385,6 +393,71 @@ fn repair(dir: &Path) {
     }
 }
 
+fn resolve_btd6(dir: &Path) -> Result<PathBuf> {
+    let config: serde_json::Value = fs::read_to_string(dir.join("rrbtd6.json")).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if let Some(g) = config["game"].as_str().map(PathBuf::from).filter(|g| g.join("GameAssembly.dll").exists()) {
+        return Ok(g);
+    }
+    // Moved or never set: Steam (any library on any drive), Epic, the default folders.
+    let found = system::find_btd6().ok_or("Couldn't find Bloons TD 6")?;
+    let mut config = if config.is_object() { config } else { serde_json::json!({}) };
+    config["game"] = serde_json::Value::String(found.to_string_lossy().into_owned());
+    let _ = fs::write(dir.join("rrbtd6.json"), serde_json::to_string(&config)?);
+    say!("Found BTD6 at {}", found.display());
+    Ok(found)
+}
+
+fn shaders_need_rebuild(dir: &Path) -> bool {
+    let shaders = dir.join("local_extracted/shaders");
+    if !shaders.is_dir() || !dir.join("tools/assets/rebuild_shader_glsl.py").is_file() {
+        return false;
+    }
+    let sample = shaders.join("Shader_Graphs_WaterPanning.json");
+    let check = |p: &Path| {
+        fs::read_to_string(p).ok().is_some_and(|t| {
+            t.contains("movc4(")
+                || (t.contains("vec4 bmask(") && !t.contains("uvec4 bmask("))
+                || t.contains("\\n    vec4 r0 = vec4(0.0);")
+                || t.contains("\n    vec4 r0 = vec4(0.0);")
+        })
+    };
+    if sample.is_file() {
+        return check(&sample);
+    }
+    fs::read_dir(shaders).into_iter().flatten().flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .take(4)
+        .any(|p| check(&p))
+}
+
+fn ensure_current_shaders(dir: &Path) {
+    if !shaders_need_rebuild(dir) {
+        return;
+    }
+    let bundled = python_bin(&dir.join("python"));
+    let py = if bundled.is_file() {
+        bundled
+    } else if cfg!(windows) {
+        PathBuf::from("python")
+    } else {
+        PathBuf::from("python3")
+    };
+    let mut cmd = Command::new(py);
+    cmd.args(["-X", "utf8", "-I"])
+        .arg(dir.join("tools/assets/rebuild_shader_glsl.py"))
+        .arg(dir.join("local_extracted"))
+        .current_dir(dir)
+        .stdin(Stdio::null());
+    hide_console(&mut cmd);
+    match cmd.output() {
+        Ok(out) if out.status.success() => say!("Rebuilt shaders cleanly."),
+        Ok(out) => say!("Shader rebuild skipped ({}): {}", out.status, String::from_utf8_lossy(&out.stderr).trim()),
+        Err(e) => say!("Shader rebuild skipped ({e})."),
+    }
+}
+
 fn run(dir: &Path) -> Result<()> {
     let _install_lock = transaction::lock(dir)?;
     transaction::recover(dir)?;
@@ -394,25 +467,11 @@ fn run(dir: &Path) -> Result<()> {
     if first_run {
         ui::open();
         ui::stage("Looking for Bloons TD 6");
+        let _ = resolve_btd6(dir)?;
     }
-    let config: serde_json::Value = fs::read_to_string(dir.join("rrbtd6.json")).ok()
-        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    let configured = config["game"].as_str().map(PathBuf::from).filter(|g| g.join("GameAssembly.dll").exists());
-    let game = match configured {
-        Some(g) => g,
-        // Moved or never set: Steam (any library on any drive), Epic, the default folders.
-        None => {
-            let found = system::find_btd6().ok_or("Couldn't find Bloons TD 6")?;
-            let mut config = if config.is_object() { config.clone() } else { serde_json::json!({}) };
-            config["game"] = serde_json::Value::String(found.to_string_lossy().into_owned());
-            let _ = fs::write(dir.join("rrbtd6.json"), serde_json::to_string(&config)?);
-            say!("Found BTD6 at {}", found.display());
-            found
-        }
-    };
 
     if !skip_update {
-        match update(dir,&game,refresh_assets) {
+        match update(dir,refresh_assets) {
             Ok(Update::Installed) => {
                 say!("Updated to the latest build.");
                 // The apps list shows the new version.
@@ -428,9 +487,12 @@ fn run(dir: &Path) -> Result<()> {
     // A working install is playable offline and while a new asset revision is deferred.
     if !setup_complete(dir) {
         ui::open();
+        let game = resolve_btd6(dir)?;
         let python = ensure_python(dir)?;
         extract(dir, &python, &game, compatibility::SUPPORTED_BTD6.trim())?;
         drop_depot_download(&game);
+    } else {
+        ensure_current_shaders(dir);
     }
 
     // The first setup ends on a "ready" screen: where to put shortcuts, then Play.
@@ -438,9 +500,9 @@ fn run(dir: &Path) -> Result<()> {
         .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     if first_run && ui::is_open() && !fresh["shortcuts_asked"].as_bool().unwrap_or(false) {
         let launcher = dir.join(LAUNCHER);
-        // A Mac starts it from the app in Applications, so there's nothing to choose there.
+        // A Mac starts it from Applications/RustTD6.app, so there's nothing to choose there.
         let (choice, ticked) = if cfg!(target_os = "macos") {
-            (ui::ask("RustTD6 is ready", "Setup is done. Start RustTD6 from its app any time; it keeps itself up to date.", &["Play RustTD6", "Close"]), vec![false, false])
+            (ui::ask("RustTD6 is ready", "Setup is done. Open RustTD6 from your Applications folder any time; it keeps itself up to date.", &["Play RustTD6", "Close"]), vec![false, false])
         } else {
             ui::ask_checks("RustTD6 is ready",
                 &format!("Setup is done. Choose where you'd like a shortcut to start it from next time. You can also start it from {}.", launcher.display()),
@@ -565,15 +627,109 @@ fn standalone_install(dir: &Path) -> Result<Install> {
         fs::copy(&me, &copy).map_err(|e| format!("Couldn't copy RustTD6 into {} ({e})", target.display()))?;
         make_executable(&copy);
     }
-    // A Mac's first setup (or resuming after an interrupted/broken install): carry on in the new
-    // folder so setup stays in the one window that opened. Later starts still hand off to the
-    // installed launcher, which keeps itself up to date.
-    if cfg!(target_os = "macos") && (first_copy || !setup_complete(&target)) && std::env::set_current_dir(&target).is_ok() {
+    // On macOS, ensure RustTD6.app itself is installed in Applications (or ~/Applications) so
+    // Spotlight / Finder can find it easily, and stay inside the .app unless the installed launcher
+    // binary is strictly newer.
+    #[cfg(target_os = "macos")]
+    install_macos_app(&me, &target);
+    let installed_newer = installed_launcher_is_newer(&target, APP_VERSION);
+    if cfg!(target_os = "macos") && (first_copy || !setup_complete(&target) || !installed_newer) && std::env::set_current_dir(&target).is_ok() {
         return Ok(Install::CarryOnIn(target));
     }
     // --here: a folder the player chose isn't the recommended one, and that copy mustn't offer to install again.
     Command::new(&copy).arg("--here").current_dir(&target).spawn()?;
     Ok(Install::HandedOver)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn app_bundle_root(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent().filter(|p| p.file_name().is_some_and(|n| n == "MacOS"))?;
+    let contents = macos.parent().filter(|p| p.file_name().is_some_and(|n| n == "Contents"))?;
+    let app = contents.parent().filter(|p| p.extension().is_some_and(|e| e == "app"))?;
+    Some(app.to_path_buf())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_applications_dirs() -> Vec<PathBuf> {
+    let mut out = vec![PathBuf::from("/Applications/RustTD6.app")];
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        out.push(home.join("Applications/RustTD6.app"));
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn copy_app_bundle(src: &Path, dst: &Path) -> io::Result<()> {
+    let stage = dst.with_extension("app.new");
+    let _ = fs::remove_dir_all(&stage);
+    preserve_user_tree(src, &stage)?;
+    let _ = Command::new("xattr").args(["-dr", "com.apple.quarantine"]).arg(&stage).output();
+    let bin = stage.join("Contents/MacOS/RustTD6");
+    if bin.is_file() {
+        make_executable(&bin);
+    }
+    let _ = Command::new("codesign").args(["--force", "--deep", "-s", "-"]).arg(&stage).output();
+    if dst.exists() {
+        let _ = fs::remove_dir_all(dst);
+    }
+    fs::rename(stage, dst)
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos_app(me: &Path, target: &Path) {
+    let Some(running_app) = app_bundle_root(me) else { return };
+    let candidates = macos_applications_dirs();
+    if candidates.iter().any(|c| running_app == *c) {
+        return;
+    }
+    for dest in candidates {
+        let Some(parent) = dest.parent() else { continue };
+        if fs::create_dir_all(parent).is_err() {
+            continue;
+        }
+        let installed_bin = dest.join("Contents/MacOS/RustTD6");
+        let need_copy = !dest.exists()
+            || !is_executable(&installed_bin)
+            || should_refresh_launcher_copy(target, &installed_bin, APP_VERSION);
+        if !need_copy || copy_app_bundle(&running_app, &dest).is_ok() {
+            break;
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn sync_macos_app_bundles(launcher_bin: &Path) {
+    let mut bundles = macos_applications_dirs();
+    if let Some(running) = std::env::current_exe().ok().as_deref().and_then(app_bundle_root)
+        && !bundles.contains(&running)
+    {
+        bundles.push(running);
+    }
+    for bundle in bundles {
+        let exe = bundle.join("Contents/MacOS/RustTD6");
+        let stage = exe.with_extension("new");
+        if exe.is_file() && fs::copy(launcher_bin, &stage).is_ok() {
+            make_executable(&stage);
+            if fs::rename(&stage, &exe).is_ok() {
+                let _ = Command::new("codesign").args(["--force", "--deep", "-s", "-"]).arg(&bundle).output();
+            } else {
+                let _ = fs::remove_file(&stage);
+            }
+        }
+    }
+}
+
+fn installed_launcher_is_newer(target: &Path, bundled_version: &str) -> bool {
+    let installed = fs::read_to_string(target.join("version.json")).ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v["version"].as_str().map(str::to_string));
+    match installed {
+        Some(v) => match (v.trim().parse::<f64>(), bundled_version.trim().parse::<f64>()) {
+            (Ok(iv), Ok(bv)) => iv > bv,
+            _ => false,
+        },
+        None => false,
+    }
 }
 
 fn should_refresh_launcher_copy(target: &Path, copy: &Path, bundled_version: &str) -> bool {
@@ -718,7 +874,7 @@ fn download(url: &str, to: &Path) -> Result<()> {
 }
 
 /// Installs the latest release when it is newer than version.json. Returns whether it changed.
-fn update(dir: &Path,game:&Path,refresh_assets:bool) -> Result<Update> {
+fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     let latest: serde_json::Value = get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))?.into_json()?;
     let assets = latest["assets"].as_array().ok_or("release has no assets")?;
     let asset = |name: &str| assets.iter().find(|a| a["name"] == name).and_then(|a| a["browser_download_url"].as_str());
@@ -763,14 +919,16 @@ fn update(dir: &Path,game:&Path,refresh_assets:bool) -> Result<Update> {
     let extracted_tools = if tools_new.join("tools").exists() { tools_new.join("tools") } else { tools_new.clone() };
     fs::rename(extracted_tools, payload.join("tools"))?;
     fs::write(payload.join("version.json"), serde_json::to_string(&remote)?)?;
+    let mut extracted_game = None;
     if needs_assets {
+        let game = resolve_btd6(dir)?;
         ui::stage("Updating game data");
         // Extract beside the staged release: never mutate the playable asset tree on failure.
         seed_assets(dir,&payload)?;
         let python=ensure_python_from(dir,&payload.join("tools"))?;
         // The release being installed says which BTD6 it plays as (older ones don't: then ours).
         let supported=remote["btd6"].as_str().unwrap_or(compatibility::SUPPORTED_BTD6).trim().to_owned();
-        extract(&payload,&python,game,&supported)?;
+        extract(&payload,&python,&game,&supported)?;
         let staged:serde_json::Value=serde_json::from_slice(&fs::read(payload.join("local_extracted/assets_version.json"))?)?;
         if compatibility::needs_assets(&remote,&staged){return Err("New extraction did not satisfy this build's asset requirements".into());}
         // Preserve only user-owned state, never copy stale generated assets into the new tree.
@@ -779,8 +937,14 @@ fn update(dir: &Path,game:&Path,refresh_assets:bool) -> Result<Update> {
             if old.is_file(){fs::copy(old,payload.join("local_extracted").join(name))?;}
         }
         preserve_user_tree(&dir.join("local_extracted").join("online"),&payload.join("local_extracted").join("online"))?;
+        extracted_game = Some(game);
     }
     transaction::install(dir)?;
+    if let Some(g) = extracted_game {
+        drop_depot_download(&g);
+    }
+    #[cfg(target_os = "macos")]
+    sync_macos_app_bundles(&dir.join(LAUNCHER));
     Ok(Update::Installed)
 }
 
@@ -1160,5 +1324,29 @@ mod update_tests{
         fs::write(dir.join("version.json"),r#"{"version":"0.848"}"#).unwrap();
         assert!(!should_refresh_launcher_copy(&dir,&copy,"0.847"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shader_rebuild_detector_finds_legacy_float_temps(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-shader-chk-{}",std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("local_extracted/shaders")).unwrap();
+        fs::create_dir_all(dir.join("tools/assets")).unwrap();
+        fs::write(dir.join("tools/assets/rebuild_shader_glsl.py"),"#").unwrap();
+        let p=dir.join("local_extracted/shaders/Shader_Graphs_WaterPanning.json");
+        fs::write(&p,r#"{"fs":"vec4 bmask(bvec4 b) { return uintBitsToFloat(uvec4(b) * 0xFFFFFFFFu); }"}"#).unwrap();
+        assert!(shaders_need_rebuild(&dir));
+        fs::write(&p,r#"{"fs":"uvec4 bmask(bvec4 b) { return uvec4(b) * 0xFFFFFFFFu; }"}"#).unwrap();
+        assert!(!shaders_need_rebuild(&dir));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn app_bundle_root_recognizes_macos_bundle_paths(){
+        assert_eq!(
+            app_bundle_root(Path::new("/Applications/RustTD6.app/Contents/MacOS/RustTD6")).as_deref(),
+            Some(Path::new("/Applications/RustTD6.app"))
+        );
+        assert_eq!(app_bundle_root(Path::new("/Users/x/Library/Application Support/RustTD6/rrbtd6-launcher")), None);
     }
 }
