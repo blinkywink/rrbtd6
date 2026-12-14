@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://rusttd6.com/</loc></url>
+  <url><loc>https://rusttd6.com/progress/</loc></url>
+  <url><loc>https://rusttd6.com/whats-new/</loc></url>
   <url><loc>https://rusttd6.com/docs/</loc></url>
   <url><loc>https://rusttd6.com/docs/quick-start/</loc></url>
   <url><loc>https://rusttd6.com/docs/first-script/</loc></url>
   <url><loc>https://rusttd6.com/docs/api2/</loc></url>
+  <url><loc>https://rusttd6.com/docs/first-wasm/</loc></url>
   <url><loc>https://rusttd6.com/docs/wasm/</loc></url>
   <url><loc>https://rusttd6.com/docs/recipes/</loc></url>
   <url><loc>https://rusttd6.com/docs/mods-menu/</loc></url>
@@ -27,12 +30,18 @@
   <url><loc>https://rusttd6.com/docs/projectiles/</loc></url>
   <url><loc>https://rusttd6.com/docs/input/</loc></url>
   <url><loc>https://rusttd6.com/docs/versus/</loc></url>
+  <url><loc>https://rusttd6.com/docs/versus-examples/</loc></url>
   <url><loc>https://rusttd6.com/docs/camera/</loc></url>
   <url><loc>https://rusttd6.com/docs/presentation/</loc></url>
+  <url><loc>https://rusttd6.com/docs/presentation-rhai/</loc></url>
+  <url><loc>https://rusttd6.com/docs/presentation-effects/</loc></url>
   <url><loc>https://rusttd6.com/docs/shaders/</loc></url>
+  <url><loc>https://rusttd6.com/docs/shader-targets/</loc></url>
+  <url><loc>https://rusttd6.com/docs/shader-data/</loc></url>
   <url><loc>https://rusttd6.com/docs/coop/</loc></url>
   <url><loc>https://rusttd6.com/docs/sharing/</loc></url>
   <url><loc>https://rusttd6.com/docs/cheat-sheet/</loc></url>
+  <url><loc>https://rusttd6.com/docs/fields/</loc></url>
   <url><loc>https://rusttd6.com/docs/examples/</loc></url>
   <url><loc>https://rusttd6.com/docs/limits/</loc></url>
   <url><loc>https://rusttd6.com/docs/units/</loc></url>

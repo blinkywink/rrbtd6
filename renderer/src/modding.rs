@@ -853,6 +853,13 @@ mod tests{
         assert!((0..3).all(|p|g.next_upgrade(t,p).is_none()));
     }
     #[test]
+    fn the_python_sdks_settings_and_rules_manifest_parses(){
+        // What `mod.setting`, `mod.upgrade_rules` and `mod.generate_tiers` write (tools/tests/test_modsdk.py
+        // builds this file from the docs' sample).
+        let m=Manifest::parse(include_bytes!("../../tools/tests/data/open_paths_mod.json")).unwrap();
+        assert!(m.uses_settings());
+    }
+    #[test]
     fn a_mods_own_settings_are_checked_with_clear_errors(){
         let base=||{let mut m=manifest("rules");m["on_new_sandbox"]=json!({});
             m["settings"]=json!({"paths":{"min":1,"max":3,"step":1,"default":3,"label":"Paths"}});

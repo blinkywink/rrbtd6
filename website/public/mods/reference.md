@@ -326,8 +326,8 @@ only run in new local Sandboxes; two enabled mods setting the same Sandbox value
 
 ## Private co-op
 
-Create a match in Co-op, then use the lobby's Mods button: the host picks the set (none to
-start; it can change until the match starts), and the other players are asked to download it
+In Co-op choose Create Match (Mods): the host ticks the set before the room opens (it is fixed
+from then on; the lobby has no mods menu), and the other players are asked to download it
 (Download / Leave), unless every mod is on the reviewed list (`mods/trusted.json`). The
 host sends hash-checked manifests over the existing encrypted P2P connection, including to
 clients without those mods installed. Room data is held in the room snapshot, isolated from
@@ -561,6 +561,16 @@ anchors adapt to the viewport. Bind descendant paths **relative to the widget ro
 to your own one-argument script functions. An empty path binds the root itself. Your
 callback receives `ctx`, can branch/change `this`, update its UI and issue game commands.
 The topmost modal widget owns input. OK popups block the UI and map underneath.
+A visible widget can set `hide_lives: true` or `hide_round: true` to replace either native
+readout with its own. These flags only affect the local HUD while the widget is visible.
+Both default to false.
+
+A widget with `bloon_tray: true` opens from the shop's bloon button in co-op.
+It replaces the Powers menu while the widget is available. Anchor the tree inside
+the 600-unit-wide tray. Multiple widgets can share the tray, including private
+`player` widgets. Opening it is local to that player. The widget must be nonmodal
+and cannot require a tower selection. Outside co-op or in sandbox, it uses the
+normal HUD canvas. Keep essential match information in separate HUD widgets.
 
 ### Current limits and performance contract
 
@@ -624,6 +634,12 @@ A script that fails is off for the rest of the match, and a toast says which and
 fuel", or for a Rust panic its message and place ("panicked: index out of bounds: the len is 3 but
 the index is 5 (src/lib.rs:9)"). The SDK keeps the message for the host (feature `panic-message`,
 on by default, about 2 KiB in a module that can panic; `default-features = false` leaves it out).
+Debug lines: `log(text)` in a Rust module (`present::frame::log` in a presentation module) and `print` / `debug` in
+Rhai say a line for the mod's author, printed as `Mod log <mod id>:<script id>: <text>`. Nothing reads a line back, so
+it changes nothing in a match, its checksum or a replay. Lines go to the console; with the environment variable
+`RRBTD6_MOD_LOG=screen` each is also a toast in the game, and with `RRBTD6_MOD_LOG=<file>` they are added to that file
+(a Windows build has no console). A line is cut at 200 characters, a text over 1 KiB is refused, 1 fuel a byte, and at
+most 60 lines a second are kept.
 A bloon holds at most 32 mod tags, and at most 100,000 spawns wait in the queue.
 Rhai and Wasm scripts compose. Rhai scripts run in the Rhai interpreter unless compiled.
 

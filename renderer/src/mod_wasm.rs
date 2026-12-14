@@ -40,6 +40,8 @@ struct Host {
     /// What the call published (for the presentation module), and the messages it sent it.
     published: Option<Vec<u8>>,
     to_present: Vec<Vec<u8>>,
+    /// The mod's id, for its `log` lines.
+    owner: String,
 }
 
 pub struct Output {
@@ -266,7 +268,7 @@ impl Script {
         }
         let limits = StoreLimitsBuilder::new().memory_size(MEMORY_BYTES).table_elements(4096)
             .instances(1).memories(1).tables(1).build();
-        let mut store = Store::new(&engine, Host { view: None, limits, decision: Decision::default(), published: None, to_present: Vec::new() });
+        let mut store = Store::new(&engine, Host { view: None, limits, decision: Decision::default(), published: None, to_present: Vec::new(), owner: String::new() });
         store.limiter(|h| &mut h.limits);
         store.set_fuel(CALL_FUEL).map_err(|e| e.to_string())?;
         let mut linker = <Linker<Host>>::new(&engine);
@@ -361,6 +363,16 @@ impl Script {
                 c.set_fuel(left)?;
                 if b.len() <= cap as usize { write_out(&mut c, out, &b)?; }
                 Ok(b.len() as i32)
+            }).map_err(e)?;
+            // `log`: a line for the mod's author (`mod_log`). Nothing reads it back, so it changes
+            // nothing in the match; charged by size, refused over `mod_log::LOG_BYTES`.
+            linker.func_wrap("rtd6", "log", |mut c: Caller<'_, Host>, p: u32, n: u32| -> Result<u32, wasmi::Error> {
+                if n as usize > crate::mod_log::LOG_BYTES { return Ok(crate::mod_refs::INVALID); }
+                let Some(b) = bytes(&c, p, n) else { return Err(wasmi::Error::new("bad pointer")) };
+                let left = c.get_fuel()?.checked_sub(b.len() as u64).ok_or_else(|| wasmi::Error::new("out of fuel"))?;
+                c.set_fuel(left)?;
+                crate::mod_log::line(&c.data().owner, &String::from_utf8_lossy(&b));
+                Ok(0)
             }).map_err(e)?;
             // Projectiles (`mod_spawn`): template `name` at (x, y), facing `dir` radians, credited
             // to a tower reference or 0; the projectile's reference, 0 if refused.
@@ -483,6 +495,8 @@ impl Script {
             }
         }
     }
+    /// Names the mod its `log` lines are said for.
+    pub fn owned_by(mut self, owner: &str) -> Self { self.store.data_mut().owner = owner.to_owned(); self }
     pub fn hooks(&self) -> impl Iterator<Item = &str> { self.hooks.iter().map(|h| h.0.as_str()) }
     /// Runs one hook with at most `fuel`. Returns what it said and the fuel it used.
     pub fn call(&mut self, name: &str, view: &dyn View, fuel: u64) -> (Result<Output, String>, u64) {
@@ -748,6 +762,29 @@ mod tests {
     }
     /// The presentation layer: `publish` and `to_present` hand bytes out of a hook; `message` reads
     /// `on_message`'s bytes (and -1 elsewhere); the presentation imports are not the sim's.
+    #[test]
+    fn log_says_a_line_and_changes_nothing() {
+        let wasm = wat::parse_str(r#"(module
+            (import "rtd6" "log" (func $log (param i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "round 3\0aover")
+            (func (export "on_tick")
+                (i32.store (i32.const 100) (call $log (i32.const 0) (i32.const 12)))
+                (i32.store (i32.const 104) (call $log (i32.const 0) (i32.const 1025))))
+            (func (export "on_round_end") (drop (call $log (i32.const 65530) (i32.const 100)))))"#).unwrap();
+        let mut sim = Script::new(&wasm, 2).unwrap().owned_by("my-mod:main");
+        crate::mod_log::take_seen();
+        let (out, used) = sim.call("on_tick", &Fake, CALL_FUEL);
+        let out = out.unwrap();
+        assert_eq!(crate::mod_log::take_seen(), ["Mod log my-mod:main: round 3 over"]);
+        assert!(out.commands.is_empty() && out.published.is_none() && out.to_present.is_empty() && out.decision == Decision::default());
+        let m = sim.instance.get_memory(&sim.store, "memory").unwrap();
+        let word = |s: &Script, at: usize| i32::from_le_bytes(m.data(&s.store)[at..at + 4].try_into().unwrap());
+        assert_eq!((word(&sim, 100), word(&sim, 104)), (0, 2), "said, too long");
+        assert!(used >= 12, "charged by size");
+        assert!(sim.call("on_round_end", &Fake, CALL_FUEL).0.is_err(), "a pointer outside memory stops the script");
+        assert!(crate::mod_log::take_seen().is_empty());
+    }
     #[test] fn publish_and_message() {
         let wasm = wat::parse_str(r#"(module
             (import "rtd6" "publish" (func $publish (param i32 i32) (result i32)))

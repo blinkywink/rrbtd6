@@ -323,6 +323,73 @@ class Mod:
         self.manifest["content"].append(dict(op="remove",path=path,index=index))
         return self
 
+    def setting(self, name, label, *, default, min, max, step=1, description=None, section=None):
+        """A number setting of this mod's own on the Mods screen. Returns the reference to put wherever
+        content takes a number: `mod.upgrade_rules(max_total=mod.setting("max_tiers", "Max Tiers",
+        default=15, min=7, max=15))`, or as a value of `mod.set`."""
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name) or name in ("starting_cash", "starting_lives"):
+            raise ValueError("A setting's name is 1-32 of a-z, 0-9 and _, starting with a letter (not starting_cash or starting_lives)")
+        if not all(type(v) is int for v in (default, min, max, step)): raise ValueError("A setting's default, min, max and step are whole numbers")
+        if step < 1 or min > max or not min <= default <= max or (default - min) % step:
+            raise ValueError("A setting's default is from min to max, in steps of step")
+        if not 1 <= len(label) <= 48: raise ValueError("A setting's label is 1-48 characters")
+        settings = self.manifest.setdefault("settings", {})
+        own = [k for k in settings if k not in ("starting_cash", "starting_lives")]
+        if name not in settings and len(own) >= 16: raise ValueError("A mod has at most 16 settings of its own")
+        entry = dict(min=min, max=max, step=step, default=default, label=label)
+        if description is not None:
+            if not 1 <= len(description) <= 240: raise ValueError("A setting's description is 1-240 characters")
+            entry["description"] = description
+        if section is not None:
+            if not 1 <= len(section) <= 48: raise ValueError("A setting's section is 1-48 characters")
+            entry["section"] = section
+        settings[name] = entry
+        return {"$setting": name}
+
+    @staticmethod
+    def _limits(what, fields):
+        ranges = dict(max_paths=(1, 3), above_tier=(0, 5), max_above=(0, 3), max_total=(1, 15))
+        out = {}
+        for key, value in fields.items():
+            if value is None: continue
+            if key not in ranges: raise ValueError(f"{what}: unknown limit {key}")
+            low, high = ranges[key]
+            ref = isinstance(value, dict) and list(value) == ["$setting"]
+            if not ref and not (type(value) is int and low <= value <= high):
+                raise ValueError(f"{what}: {key} is {low}-{high} or a mod.setting(...)")
+            out[key] = value
+        return out
+
+    def upgrade_rules(self, *, max_paths=None, above_tier=None, max_above=None, max_total=None, power_pro=None, towers=None):
+        """Which upgrade combinations every non-hero tower may buy (BTD6: max_paths=2, above_tier=2,
+        max_above=1, no max_total). `power_pro` and `towers={"BeastHandler": {...}}` take the same
+        limits for Powers Pro towers and named towers. One enabled mod may set them."""
+        if any(c.get("op") == "upgrade_rules" for c in self.manifest["content"]): raise ValueError("A mod sets upgrade_rules once")
+        op = dict(op="upgrade_rules", **self._limits("upgrade_rules", dict(max_paths=max_paths, above_tier=above_tier, max_above=max_above, max_total=max_total)))
+        if power_pro is not None: op["power_pro"] = self._limits("power_pro", dict(power_pro))
+        if towers is not None: op["towers"] = {tower: self._limits(tower, dict(limits)) for tower, limits in towers.items()}
+        self.manifest["content"].append(op)
+        return self
+
+    def generate_tiers(self, *, towers=None, max_total=None, path_priority=None, **fields):
+        """Builds the upgrade states the game lacks (5-5-3...) by merging the ones it has, for `towers`
+        (default: every non-hero tower with three paths), up to `max_total` upgrades (default 15).
+        `path_priority={"BombShooter": [2, 1, 0], "default": [0, 2, 1]}`; other fields of the operation
+        (`merge`, `fixes`, `attack_displays`) pass through as written."""
+        op = dict(op="generate_tiers")
+        if towers is not None:
+            towers = list(towers)
+            if not towers or not all(isinstance(t, str) for t in towers): raise ValueError("generate_tiers: towers is a list of tower IDs")
+            op["towers"] = towers
+        op.update(self._limits("generate_tiers", dict(max_total=max_total)))
+        if path_priority is not None:
+            for tower, order in path_priority.items():
+                if sorted(order) != [0, 1, 2]: raise ValueError(f"generate_tiers: {tower}'s path order lists 0, 1 and 2 once each")
+            op["path_priority"] = {tower: list(order) for tower, order in path_priority.items()}
+        op.update(fields)
+        self.manifest["content"].append(op)
+        return self
+
     def copy(self, source, target):
         self.manifest["content"].append(dict(op="copy", **{"from": source}, path=target))
         return self

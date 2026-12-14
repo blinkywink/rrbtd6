@@ -47,8 +47,21 @@ HEROES = [("Quincy", "quincy"), ("Gwendolin", "gwen"), ("Striker Jones", "jones"
 LIST = os.path.join(HERE, "recordings_list.txt")
 _listed = None
 
+# Names for the site, by set. Sets that share a name share a row, and a set with no name here is added to its
+# section's "Other checks" row, so a raw set name never reaches the page. The families are described in
+# tools/rec/gen_big_scenarios.py (mp, rt, lg, md, hr) and gen_extra_scenarios.py (x).
 NICE = {"lives": "Lives and leaks", "hero_levels": "Heroes at every level", "update58": "58.0 changes", "modes": "Game modes",
-        "mapdump": "Map data", "hero_maps2": "Heroes on other maps (2)", "scrapper": "Bloonscrapper", "paragon_probe": "Paragon degrees"}
+        "mode": "Game modes", "mapdump": "Map data", "scrapper": "Bloonscrapper", "paragon_probe": "Paragon degrees",
+        "bad": "BADs", "moab": "Single towers vs MOAB-class bloons", "boss": "Boss events",
+        "rt": "Random teams of 8 to 14 towers", "lg": "Long runs with 10 mixed towers", "long": "Long mixed games",
+        "md": "Other modes with a mixed team", "mp": "Every map with a Dart, Mortar or Sub",
+        "hr": "Heroes with a supporting team", "x": "Stacks, buffs, sells and placement edge cases",
+        "maps": "Every map with a Dart Monkey", "maptowers": "Towers on other maps", "t5_maps": "Tier 5 towers on other maps",
+        "pathdump": "Map paths", "custommap": "Custom maps", "paragon": "Paragons", "coop": "Co-op",
+        "power": "Powers", "powers": "Powers", "hero_new": "Newer hero recordings", "silasfreeze": "Silas freezes",
+        "mk": "Every base tower with all knowledge", "mk_hero": "Knowledge with heroes", "mk_maps": "Knowledge on other maps",
+        "mk_maptowers": "Knowledge on other maps", "mk_sub": "Knowledge subsets", "mk_t4": "Knowledge with tier 4 towers",
+        "mk_t5": "Knowledge with tier 5 towers", "mk_combo": "Knowledge with tower combos"}
 
 
 def files(set_name):
@@ -72,8 +85,8 @@ def files(set_name):
 GROUPS = [
     ("Bloon types & BADs", r"^(types_|bad$|moab$)"),
     ("Abilities & timing", r"^(gaps_abil|gaps_midact|ability|mk_ab$|rt$|end$)"),
-    ("Targeting & buffs", r"^(gaps_target|gaps_stack|tower$)"),
-    ("Bosses", r"^(boss$|x_boss|gaps_boss|x$)"),
+    ("Targeting & buffs", r"^(gaps_target|gaps_stack|tower$|x$)"),
+    ("Bosses", r"^(boss$|x_boss|gaps_boss)"),
     ("Maps", r"^(maps|maptowers|map|mp$|mapdump|pathdump|hero_maps|t5_maps|gaps_los|logs$|custommap|mapmech)"),
     ("Full games", r"^(fullgame_|full140|long$|lg$)"),
     ("Game modes & economy", r"^(mode|more_modes|md$|lives$|gaps_play|farm_std|village_std|update58)"),
@@ -94,6 +107,7 @@ GAP_NAMES = {"gaps_abil": "Ability timing (early, mid-MOAB, round start, twin, s
 
 
 def nice(k):
+    """The site's name for a regression set, or None (the set then counts under "Other checks")."""
     m = re.match(r"^types_(xpath_|buff_)?t(\d+)$", k)
     if m:
         what = TYPE_NAMES.get(int(m.group(2)), f"round {m.group(2)}")
@@ -108,7 +122,30 @@ def nice(k):
     m = re.match(r"^mkt_(\w+)$", k)
     if m:
         return f"Knowledge on vs off: {m.group(1)}"
-    return GAP_NAMES.get(k) or NICE.get(k, k.replace("_", " "))
+    if re.match(r"^hero_maps", k):
+        return "Heroes on other maps"
+    if re.match(r"^map_features", k):
+        return "Map features"
+    if re.match(r"^map_\w", k):
+        return "Single-map checks"
+    if re.match(r"^combo(\d+|_open)?$", k):
+        return "Tower combos"
+    return GAP_NAMES.get(k) or NICE.get(k)
+
+
+OTHER = "Other checks"
+
+
+def add_row(rows, k, done, total):
+    """Adds set k's counts to its row in a section (rows: [name, done, total]); "Other checks" stays last."""
+    name = nice(k) or OTHER
+    for r in rows:
+        if r[0] == name:
+            r[1] += done
+            r[2] += total
+            return
+    rows.append([name, done, total])
+    rows.sort(key=lambda r: r[0] == OTHER)
 
 
 def main():
@@ -156,7 +193,7 @@ def main():
         if not n_tot:
             continue
         title = next((t for t, rx in GROUPS if re.search(rx, k)), "Other checks")
-        groups.setdefault(title, []).append([nice(k), n_done, n_tot])
+        add_row(groups.setdefault(title, []), k, n_done, n_tot)
     for title, _ in GROUPS + [("Other checks", "")]:
         if title in groups:
             sections.append([title, groups[title]])

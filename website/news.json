@@ -1,0 +1,16 @@
+{
+  "about": "What's new page (website/build_news.py). 'next' is what is in the code but not in a download yet; 'releases' is newest first. Plain text only; a line may end with a link as [words](/path/).",
+  "next": [
+    ["Mods in Rust", "Mods can be written in Rust and built to WebAssembly, beside Rhai scripts and plain files. This is Mod API 2, the work of Om Duggineni. [Read about Mod API 2](/docs/api2/)"],
+    ["Ultimate Crosspathing", "A new mod that lets a tower go up all three paths, with a setting for how many tiers it may have in all."],
+    ["Mod settings and upgrade rules", "A mod can offer its own number settings in the Mods menu and change which upgrade combinations a tower may buy. [How settings work](/docs/manifest/)"],
+    ["Versus Lanes", "An example mod: a finished two-player match, each player defending a lane and sending bloons to the other. [See the example](/docs/versus-examples/)"],
+    ["Debug lines for mod authors", "A script can print a line while it runs, to the screen or to a file. [How to see them](/docs/wasm/#debugging)"],
+    ["Bigger Mod API docs", "Search, a field reference, a first Wasm mod walkthrough for Windows, and shorter pages. [Open the docs](/docs/)"]
+  ],
+  "releases": [
+    {"version": "0.845", "date": "2026-12-10", "notes": [
+      "The current download for Windows, Mac (Apple Silicon) and Linux."
+    ]}
+  ]
+}

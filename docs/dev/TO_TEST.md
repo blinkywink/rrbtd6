@@ -2,6 +2,55 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Website: downloads, Progress and What's new pages (Claude, 2026-12-13)
+
+Built and link-checked in the cloud; no page was opened in a browser:
+
+- [ ] Home page: the big button reads "Download / for Windows", with "Download for Mac" and "Download for Linux" under it; it
+      looks right on a phone too.
+- [ ] Pressing each of the three starts its download and opens the install steps for that system; Close, Escape and a
+      click outside the box all close it. The box is readable (white box, dark text).
+- [ ] Top menu: Download, Progress, What's new, FAQ, Mod API fit on one line from 700px up; the phone menu lists them.
+- [ ] `/progress/` and `/whats-new/` look like the home page (header, footer, blue page) and their menu link is lit.
+- [ ] The home page's Progress section is now the summary card and a "See every tower, hero and map" button.
+- [ ] `tools/publish.sh` still commits the progress update (it now adds `website/public/progress/index.html` too).
+- Home page about text: reads as a real semi-bold (Inter 600, white, 18px) in a browser, and `/fonts/InterVariable.woff2` loads.
+
+## Docs site upgrades (Claude, 2026-12-13)
+
+Generated and link-checked in the cloud; no page was opened in a browser:
+
+- [ ] `/docs/`: typing in "Search the docs" lists matches; arrows, Enter and Escape work; "/" puts the cursor in the box.
+- [ ] Every code block shows a Copy button that copies the code without the colours; colours read well in light and dark.
+- [ ] Sidebar search box and the Language / API selectors stay usable on a phone-width window.
+- [ ] `/docs/first-wasm/` followed on Windows PowerShell from a fresh folder: the mod builds and shows in Mods.
+- [ ] The Language / API selectors still hide and show the split pages (Shader targets, Shader data, Presentation in Rhai,
+      Presentation: effects and messages, Versus examples) with their parents.
+- [ ] `/docs/fields/` reads well: the wide Commands and Specs tables scroll sideways instead of breaking the page.
+- [ ] VS Code with the `json.schemas` setting from `/docs/manifest/#editor` completes and checks a `mod.json`
+      (needs the site deployed, or point `url` at the local `mods/mod.schema.json`).
+- [ ] A Python SDK mod using `mod.setting`, `mod.upgrade_rules` and `mod.generate_tiers` loads and its slider works in Mods.
+
+## Mod debug lines (Claude, 2026-12-13)
+
+Tested in the cloud with unit tests and built example modules only; not run in the game or on Windows:
+
+- [ ] A Rhai script with `print("hi")` in a hook, game started with `$env:RRBTD6_MOD_LOG = "screen"`: a toast
+      "Mod log <mod>:<script>: hi" shows. Without the variable nothing shows in the game.
+- [ ] `$env:RRBTD6_MOD_LOG = "mod_log.txt"`: the lines are added to that file (in the folder the game was started from).
+- [ ] A Rust module that calls `rtd6_mod::log` in `on_round_end` does the same, and a co-op match with it stays in sync.
+
+## Website (Claude, 2026-12-13)
+
+Built and link-checked from files only; nobody has looked at these in a browser:
+
+- [ ] Home page: "So, what is RustTD6?" is now plain text (no cards); it reads well on a desktop and a phone.
+- [ ] Home page Progress: the "Still to match" list and "Show all details" show readable names, no raw set names.
+- [ ] Docs: the Language (Rhai / Rust) and API (1 / 2) selectors in the sidebar switch the examples and tables, and
+      the choice is kept from page to page. With JavaScript off every page shows everything.
+- [ ] Docs: the 13 new pages (WebAssembly mods to Shaders) open from the sidebar, and the longer sidebar scrolls.
+- [ ] Docs: Players & versus, "A whole mod: Versus Lanes": the sends table fits on a phone.
+
 ## Setup and install (Claude, 2026-11-01)
 
 Checked from files and tests, not yet in a real install from a release:
@@ -644,7 +693,6 @@ accounts for applicable runtime fixes. It exits nonzero on differences.
   toast reads "panicked: ... (src/lib.rs:N)". Copy a Wasm example's folder under another name
   (same id) and check its script still runs.
 
-
 ### Extra tower tiers from a file-authored mod
 
 Use the `add_tier` example in `mods/README.md` and add tier 7 to the same path.
@@ -654,3 +702,7 @@ five-tier tower and confirm its original card sizing returns. Buy both extra tie
 confirm the Paragon remains available when prerequisites are met. The ignored
 `mod_tiers_extend_crosspaths_and_keep_paragon_purchase_available` test covers
 the purchase and applies the real local extract.
+
+- Mac install (Claude, 2026-12-14; none of it run on a Mac): the first install stays in one window from "Install RustTD6" to "RustTD6 is ready"; on "Get BTD6's Windows files", Copy command and Open Steam console both put `download_depot 960090 960091` on the clipboard; after the download, Try again finds it under `~/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steamapps/content` and setup deletes it when done. On the site, the Mac install popup's Copy button copies the command.
+- Mac setup window (Claude, 2026-12-14; not run on a Mac): on a Retina screen the setup window stays 520 wide and fits its text when it changes height (it used to double in size with blank white around the text; if the bottom is cut off or has a gap, the 28-point title bar allowance in `launcher/src/ui.rs` `resize` is off); the Dock shows RustTD6's icon while setup runs from the installed launcher.
+- Mac game window (Claude, 2026-12-14; not run on a Mac): Advanced > Window Size gives a window of the chosen size on a Retina screen, not twice it, with no strip cut off or left over at the bottom (the 28-point title bar allowance in `apply_window_size`, `renderer/src/main.rs`).

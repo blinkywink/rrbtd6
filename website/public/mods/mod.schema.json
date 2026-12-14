@@ -1,0 +1,1639 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RustTD6 mod API 1",
+  "type": "object",
+  "$defs": {
+    "shaderFragmentHook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fragment"],
+      "properties": {
+        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB."}
+      }
+    },
+    "shaderHooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fragment"],
+      "properties": {
+        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB. Mods supply fragment hooks only: a \"vertex\" key is refused."}
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "api_version",
+    "id",
+    "name",
+    "version"
+  ],
+  "properties": {
+    "api_version": {
+      "enum": [1, 2]
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "requires": {
+      "description": "Enabled mod IDs that must be applied before this mod.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      }
+    },
+    "load_after": {
+      "description": "Other mod IDs to apply first when those mods are enabled.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      }
+    },
+    "conflicts": {
+      "description": "Other mod IDs that cannot be enabled together with this mod.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      }
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "author": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "Who made the mod (shown in the Mods screen and the online catalogue)."
+    },
+    "icon": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^(?!/)([A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.png$",
+      "description": "The mod's icon: a PNG in its folder (icon.png when not given), at most 512 x 512 and 1 MiB."
+    },
+    "gallery": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "string",
+        "maxLength": 128,
+        "pattern": "^(?!/)([A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.png$"
+      },
+      "description": "Screenshots shown at the top of the mod's page, clicked through: PNGs in its folder, each at most 2048 x 2048 and 4 MiB."
+    },
+    "accent": {
+      "enum": [
+        "blue",
+        "green",
+        "red",
+        "orange",
+        "yellow",
+        "purple",
+        "pink",
+        "teal"
+      ],
+      "description": "The mod page's accent colour."
+    },
+    "on_new_sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "starting_cash": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "starting_lives": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 1000000000
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/customSetting"
+      },
+      "properties": {
+        "starting_cash": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "step"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000000000
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000000000
+            },
+            "step": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000000
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "description": "The control's label."
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240,
+              "description": "A line shown under the control."
+            },
+            "section": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "description": "The section heading the control sits under."
+            }
+          }
+        },
+        "starting_lives": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "step"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000
+            },
+            "step": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "description": "The control's label."
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240,
+              "description": "A line shown under the control."
+            },
+            "section": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "description": "The section heading the control sits under."
+            }
+          }
+        }
+      },
+      "description": "Controls in the Mods screen: starting_cash and starting_lives (new local Sandbox games), and up to 16 settings of the mod's own, by name.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+      },
+      "maxProperties": 18
+    },
+    "content": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "id",
+              "base"
+            ],
+            "properties": {
+              "op": {
+                "const": "tower"
+              },
+              "id": {
+                "type": "string"
+              },
+              "base": {
+                "type": "string"
+              },
+              "patch": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "id",
+              "base"
+            ],
+            "properties": {
+              "op": {
+                "const": "bloon"
+              },
+              "id": {
+                "type": "string"
+              },
+              "base": {
+                "type": "string"
+              },
+              "patch": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "id",
+              "base"
+            ],
+            "properties": {
+              "op": {
+                "const": "mode"
+              },
+              "id": {
+                "type": "string"
+              },
+              "base": {
+                "type": "string"
+              },
+              "patch": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "path",
+              "value"
+            ],
+            "properties": {
+              "op": {
+                "const": "set"
+              },
+              "path": {
+                "type": "string"
+              },
+              "value": {}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "patch"
+            ],
+            "properties": {
+              "op": {
+                "const": "all_modes"
+              },
+              "patch": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "page",
+              "path"
+            ],
+            "properties": {
+              "op": {
+                "const": "menu"
+              },
+              "page": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "visible": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "from",
+              "path"
+            ],
+            "properties": {
+              "op": {
+                "const": "copy"
+              },
+              "from": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "tower",
+              "asset",
+              "muzzle",
+              "release"
+            ],
+            "properties": {
+              "op": {
+                "const": "tower_model"
+              },
+              "tower": {
+                "type": "string"
+              },
+              "asset": {
+                "type": "string",
+                "pattern": "^mod:[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$"
+              },
+              "muzzle": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "release": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 5
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "tower",
+              "path",
+              "tier"
+            ],
+            "properties": {
+              "op": {
+                "const": "upgrade_patch"
+              },
+              "tower": {
+                "type": "string"
+              },
+              "path": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "tier": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99,
+                "description": "Tower tiers 1-9 or hero levels 1-99."
+              },
+              "create": {
+                "type": "boolean",
+                "description": "Add a missing tier from 6 to 9. Requires the previous tier, name and cost."
+              },
+              "name": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "icon": {
+                "type": ["string", "null"]
+              },
+              "cost": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Not on a hero: a hero level's price comes from its xp."
+              },
+              "xp": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "exclusiveMinimum": 0,
+                "description": "A hero level only: the xp it needs."
+              },
+              "stats": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "weapon": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "projectile": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "muzzle": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "release": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 5
+              },
+              "projectile_from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "if": {
+              "required": ["create"],
+              "properties": { "create": { "const": true } }
+            },
+            "then": {
+              "required": ["name", "cost"],
+              "properties": {
+                "tier": { "minimum": 6, "maximum": 9 },
+                "name": { "type": "string" },
+                "cost": { "type": "number" }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "tower"
+            ],
+            "properties": {
+              "op": {
+                "const": "crosspath"
+              },
+              "tower": {
+                "type": "string"
+              },
+              "paths": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3
+              },
+              "high": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3
+              },
+              "above": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "states": {
+                "type": "object",
+                "maxProperties": 216,
+                "propertyNames": {
+                  "pattern": "^[0-5]{3}$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^[0-5]{3}$"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "tower",
+              "tier",
+              "name"
+            ],
+            "properties": {
+              "op": {
+                "const": "ability"
+              },
+              "tower": {
+                "type": "string"
+              },
+              "path": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "tier": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99,
+                "description": "0: every state; 1-5 on path; on a hero, the level."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "JSON pointer to an ability to copy (a new one only)."
+              },
+              "patch": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "remove": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "id"
+            ],
+            "oneOf": [{"required": ["source"]}, {"required": ["module", "digest"]}],
+            "properties": {
+              "op": {
+                "const": "script"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "source": {
+                "type": "string",
+                "maxLength": 32768
+              },
+              "module": {
+                "type": "string",
+                "maxLength": 140
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{64}$"
+              },
+              "present": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["module", "digest"],
+                "properties": {
+                  "module": {"type": "string", "maxLength": 140, "description": "assets/<folder>/<name>.wasm (a Wasm presentation module exporting on_frame) or assets/<folder>/<name>.rhai (Rhai source defining on_frame(dt); at most 32 KiB, 5,000 operations a frame)."},
+                  "digest": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}
+                }
+              },
+              "tick_interval": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "tower"
+            ],
+            "properties": {
+              "op": {
+                "const": "shop"
+              },
+              "tower": {
+                "type": "string"
+              },
+              "before": {
+                "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              "visible": {
+                "type": "boolean"
+              },
+              "category": {
+                "enum": [
+                  1,
+                  2,
+                  4,
+                  8
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "path",
+              "index",
+              "value"
+            ],
+            "properties": {
+              "op": {
+                "const": "insert"
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "value": {}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "path",
+              "index"
+            ],
+            "properties": {
+              "op": {
+                "const": "remove"
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op"
+            ],
+            "description": "Which tier states towers may be upgraded to, in place of BTD6's 5-2-0 rule. At most one enabled mod may set them.",
+            "properties": {
+              "op": {
+                "const": "upgrade_rules"
+              },
+              "max_paths": {
+                "description": "How many paths may have upgrades (BTD6: 2).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "above_tier": {
+                "description": "The highest tier that still counts as low (BTD6: 2).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "max_above": {
+                "description": "How many paths may go above above_tier (BTD6: 1).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "max_total": {
+                "description": "The most upgrades in all paths together; no limit when not set.",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 15
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "power_pro": {
+                "$ref": "#/$defs/limits",
+                "description": "Towers whose paths stop at tier 3 (Powers Pro)."
+              },
+              "towers": {
+                "type": "object",
+                "maxProperties": 512,
+                "additionalProperties": {
+                  "$ref": "#/$defs/limits"
+                },
+                "description": "One tower's own limits, by tower ID (these win over power_pro)."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op"
+            ],
+            "description": "Builds the tier states towers lack (4-3-0, 5-5-5...) from the ones they have. Existing states are never replaced.",
+            "properties": {
+              "op": {
+                "const": "generate_tiers"
+              },
+              "towers": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 512,
+                "items": {
+                  "type": "string"
+                },
+                "description": "The towers to fill in; every tower with three upgrade paths when not given (never heroes)."
+              },
+              "max_total": {
+                "description": "The most upgrades a new state may have (15 when not given).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 15
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "attack_displays": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array", "maxItems": 216,
+                  "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["tiers", "first", "count"],
+                    "properties": {
+                      "tiers": {"type": "array", "minItems": 1, "maxItems": 216, "items": {"type": "string", "pattern": "^[0-5]{3}$"}},
+                      "first": {"type": "integer", "minimum": -1, "maximum": 255},
+                      "source": {"type": "array", "minItems": 2, "maxItems": 2, "prefixItems": [{"type": "string", "pattern": "^[0-5]{3}$"}, {"type": "integer", "minimum": 0, "maximum": 255}]},
+                      "count": {"type": "integer", "minimum": 1, "maximum": 256}
+                    }
+                  }
+                }
+              },
+              "path_priority": {
+                "type": "object",
+                "maxProperties": 512,
+                "description": "Path order, highest priority first, by tower ID; \"default\" for the rest ([0, 2, 1] when not given).",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      0,
+                      1,
+                      2
+                    ]
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "uniqueItems": true
+                }
+              },
+              "merge": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "How two states are merged (the defaults are doombubbles' Ultimate Crosspathing rules).",
+                "properties": {
+                  "keep": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "keep_containing": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "scale": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "scale_containing": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "list_keys": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    },
+                    "description": "Two objects are the same part when the first of these fields either has is equal."
+                  },
+                  "left_state_fields": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "linked_emission_damage": { "type": "boolean" },
+                  "new_attacks_reach_range": {
+                    "type": "boolean",
+                    "description": "With the merged range above the right state's, every attack (abilities' too) gets at least the merged range."
+                  },
+                  "bitwise_and": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    },
+                    "description": "Bloon property sets: the new state pops what either parent pops."
+                  },
+                  "prefer_true": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^\\S+$"
+                    },
+                    "description": "Flags that are on when either parent's is."
+                  },
+                  "shared_abilities": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "description": "Abilities whose names both start with one of these are the same ability."
+                  },
+                  "attacks_reach_tower_range": {
+                    "type": "boolean",
+                    "description": "The state's own attacks get at least its range."
+                  }
+                }
+              },
+              "fixes": {
+                "type": "array",
+                "maxItems": 256,
+                "description": "Changes made to the new states once all are made, in order (the BTD6 mod's post-merge fixes).",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "actions"
+                  ],
+                  "properties": {
+                    "towers": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 512,
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The towers it is for; every tower filled in when not given."
+                    },
+                    "if_zero": {
+                      "description": "Apply this fix only if this number or resolved setting is zero.",
+                      "oneOf": [{"type": "number"}, {"$ref": "#/$defs/settingRef"}]
+                    },
+                    "when": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 5
+                      },
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "description": "The least tier of each path a state needs for the fix."
+                    },
+                    "actions": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path",
+                              "value"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "set"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "value": {}
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path",
+                              "from"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "set_from"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "from": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "add": {
+                                "type": "number"
+                              },
+                              "mult": {
+                                "type": "number"
+                              },
+                              "from_tier": {
+                                "type": "string",
+                                "maxLength": 16,
+                                "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                              },
+                              "times": {
+                                "type": "array",
+                                "maxItems": 8,
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "tier",
+                                    "path"
+                                  ],
+                                  "properties": {
+                                    "tier": {
+                                      "type": "string",
+                                      "maxLength": 16,
+                                      "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                                    },
+                                    "path": {
+                                      "type": "string",
+                                      "pattern": "^/",
+                                      "maxLength": 256
+                                    }
+                                  }
+                                }
+                              },
+                              "divide": {
+                                "type": "array",
+                                "maxItems": 8,
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "tier",
+                                    "path"
+                                  ],
+                                  "properties": {
+                                    "tier": {
+                                      "type": "string",
+                                      "maxLength": 16,
+                                      "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                                    },
+                                    "path": {
+                                      "type": "string",
+                                      "pattern": "^/",
+                                      "maxLength": 256
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "from",
+                              "to"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "copy"
+                              },
+                              "from": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "to": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "keep": {
+                                "type": "array",
+                                "maxItems": 32,
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "remove": {
+                                "type": "array",
+                                "maxItems": 32,
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "from_tier": {
+                                "type": "string",
+                                "maxLength": 16,
+                                "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                              },
+                              "unless_same_in": {
+                                "type": "string",
+                                "maxLength": 16,
+                                "description": "Another state of the tower: three tiers, each a digit or {0}, {1} or {2} (this state's tier in that path)."
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path",
+                              "where",
+                              "equals"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "keep_first"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "where": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "equals": {}
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "remove"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "set_max"
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "path",
+                              "by"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "scale"
+                              },
+                              "indices": {
+                                "type": "array",
+                                "items": {"type": "integer", "minimum": 0, "maximum": 65535}
+                              },
+                              "path": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              },
+                              "by": {
+                                "type": "number"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["do", "source", "target", "base_path", "cross_limit"],
+                            "properties": {
+                              "do": { "const": "rebase_attack" },
+                              "source": { "type": "string", "minLength": 1, "maxLength": 64 },
+                              "target": { "type": "string", "minLength": 1, "maxLength": 64 },
+                              "base_path": { "type": "integer", "minimum": 0, "maximum": 2 },
+                              "copy_changed": { "type": "string" },
+                              "cross_limit": { "type": "integer", "minimum": 0, "maximum": 5 }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "do",
+                              "from",
+                              "to"
+                            ],
+                            "properties": {
+                              "do": {
+                                "const": "gather"
+                              },
+                              "from": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 16,
+                                "items": {
+                                  "type": "string",
+                                  "pattern": "^/",
+                                  "maxLength": 256
+                                }
+                              },
+                              "to": {
+                                "type": "string",
+                                "pattern": "^/",
+                                "maxLength": 256
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "description": "Paths are /-separated fields in a tier state; * is every part of a list, a number one part, ** the value and every object inside it, [field=a|b] the parts (or objects) with either value, [field] those with the field, [field~=text] those whose field has the text, [=value] list parts that are the value; & joins tests."
+                    },
+                    "below": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 6
+                      },
+                      "minItems": 3,
+                      "maxItems": 3,
+                      "description": "Each path's tier must be below this ([6, 3, 6]: a middle path below tier 3); no limit when not given."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "utility": {
+      "type": "object",
+      "description": "Utility switches the mod offers, with their defaults (turned on or off in the Mods screen). Local single-player only.",
+      "additionalProperties": false,
+      "properties": {
+        "infinite_monkey_money": {
+          "type": "boolean"
+        },
+        "infinite_powers": {
+          "type": "boolean"
+        },
+        "all_knowledge": {
+          "type": "boolean"
+        },
+        "unlimited_knowledge": {
+          "type": "boolean"
+        },
+        "free_continues": {
+          "type": "boolean"
+        },
+        "infinite_cash": {
+          "type": "boolean"
+        },
+        "infinite_lives": {
+          "type": "boolean"
+        }
+      }
+    },
+    "icons": {
+      "type": "array",
+      "description": "Mod API 2 (api_version 2 only): PNGs under assets/ (<folder>/<file>.png, at most 256 x 256, 256 KiB) that statuses' visuals and show() may draw.",
+      "maxItems": 32,
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,60}\\.png$"}
+    },
+    "shaders": {
+      "type": "object",
+      "description": "Mod API 2 (api_version 2 only): GLSL hook functions for the game world's shaders (presentation only): sprites, particles, map, models, post. See mods/README.md, Shaders.",
+      "additionalProperties": false,
+      "required": ["targets"],
+      "properties": {
+        "about": {"type": "string", "maxLength": 200, "description": "One line: what the shaders do."},
+        "data": {
+          "type": "array", "maxItems": 4,
+          "description": "Data textures the script's presentation module fills (RGBA8, at most 4096 texels in all): `<name>_at`, `<name>_slot`, `<name>_uv` in the hooks.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["name", "size"],
+            "properties": {
+              "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$"},
+              "size": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "integer", "minimum": 1, "maximum": 1024}, "description": "[width, height] or [width]."},
+              "filter": {"enum": ["nearest", "linear"]}
+            }
+          }
+        },
+        "uniforms": {"type": "array", "maxItems": 8, "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,23}$"}, "description": "vec4 uniforms the script's presentation module sets (shader_uniform), read by name in the hooks."},
+        "targets": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "sprites": {"$ref": "#/$defs/shaderHooks"},
+            "particles": {"$ref": "#/$defs/shaderHooks"},
+            "map": {"$ref": "#/$defs/shaderFragmentHook"},
+            "post": {"$ref": "#/$defs/shaderFragmentHook"},
+            "models": {"$ref": "#/$defs/shaderFragmentHook"}
+          }
+        }
+      }
+    },
+    "input": {"type": "object", "description": "Mod API 2 (api_version 2 only): keys and mouse buttons this mod claims (the game ignores them in a match; mouse over the map only; their events go to this mod only) and whether on_mouse gets moves. See mods/README.md, Input.", "additionalProperties": false, "properties": {"claim_keys": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"enum": ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "F7", "F8", "F9", "F10", "F12", "Space", "Tab", "Backspace", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Up", "Down", "Left", "Right", "Minus", "Equal", "Comma", "Period", "Slash", "Semicolon", "Apostrophe", "LeftBracket", "RightBracket", "Backslash", "Grave", "Num0", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9"]}}, "claim_mouse": {"type": "array", "uniqueItems": true, "items": {"enum": ["right", "middle"]}}, "mouse_move": {"type": "boolean"}}},
+    "projectiles": {
+      "type": "array",
+      "description": "Mod API 2 (api_version 2 only): projectile templates scripts spawn with spawn_projectile(name, x, y, dir). See mods/README.md, Projectiles.",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "from"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+          "from": {"type": "string", "description": "A Power's projectile (RoadSpikes, GlueTrap, MoabMine, CamoTrap, CashDrop) or a JSON pointer to a projectile under /tower_tiers/, /heroes/ or /power_projectiles/.", "pattern": "^(/(tower_tiers|heroes|power_projectiles)/.{1,500}|[A-Za-z0-9_.-]{1,64})$"},
+          "projectile": {"type": "object", "description": "Fields merged into it (each must already exist on it), e.g. {\"pierce\": 5}."}
+        }
+      }
+    },
+    "statuses": {
+      "type": "array",
+      "description": "Mod API 2 (api_version 2 only): engine-tracked statuses scripts apply with apply(ref, id, ...). See mods/README.md, Statuses.",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "on", "duration"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_-]{1,32}$"},
+          "on": {"enum": ["bloon", "tower"]},
+          "duration": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600, "description": "Seconds, when apply gives none."},
+          "max_stacks": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 1},
+          "reapply": {"enum": ["refresh", "add_refresh", "longest", "ignore"], "default": "refresh"},
+          "tick": {"type": "number", "minimum": 0, "maximum": 3600, "description": "Seconds between ticks (0: none; else at least 1/60)."},
+          "tick_damage_per_stack": {"type": "integer", "minimum": 0, "maximum": 1000000, "description": "Bloon statuses with a tick: damage each tick x stacks."},
+          "inherit": {"type": "boolean", "description": "Bloon statuses: children get it too."},
+          "immune": {"type": "array", "items": {"enum": ["lead", "black", "white", "purple", "frozen", "camo", "fortified", "regrow", "moab"]}},
+          "per_stack": {"type": "boolean", "default": false, "description": "modify applies once per stack: multipliers become m^stacks, damage_taken_add add x stacks, each held to modify's range."},
+          "visual": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Drawn while on (presentation only).",
+            "properties": {
+              "tint": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "icon": {"type": "string", "description": "One of the manifest's icons."},
+              "bar": {"enum": ["stacks", "time"]},
+              "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "effect": {"enum": ["ring", "sparkle"]}
+            }
+          },
+          "modify": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "While on (once, whatever the stacks, unless per_stack). Bloons: speed, damage_taken_add, damage_taken_mult. Towers (after native buffs): range, rate (attack cooldown multiplier; below 1 is faster), damage, pierce.",
+            "properties": {
+              "speed": {"type": "number", "minimum": 0, "maximum": 10},
+              "damage_taken_add": {"type": "number", "minimum": -1000000, "maximum": 1000000},
+              "damage_taken_mult": {"type": "number", "minimum": 0, "maximum": 100},
+              "range": {"type": "number", "minimum": 0.01, "maximum": 10},
+              "rate": {"type": "number", "minimum": 0.01, "maximum": 100},
+              "damage": {"type": "number", "minimum": 0, "maximum": 100},
+              "pierce": {"type": "number", "minimum": 0, "maximum": 100}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "settingRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "$setting"
+      ],
+      "properties": {
+        "$setting": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        }
+      },
+      "description": "The value of one of this mod's own settings (settings.<name>), filled in when the mod is applied."
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_paths": {
+          "description": "How many paths may have upgrades (BTD6: 2).",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            {
+              "$ref": "#/$defs/settingRef"
+            }
+          ]
+        },
+        "above_tier": {
+          "description": "The highest tier that still counts as low (BTD6: 2).",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            {
+              "$ref": "#/$defs/settingRef"
+            }
+          ]
+        },
+        "max_above": {
+          "description": "How many paths may go above above_tier (BTD6: 1).",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            {
+              "$ref": "#/$defs/settingRef"
+            }
+          ]
+        },
+        "max_total": {
+          "description": "The most upgrades in all paths together; no limit when not set.",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 15
+            },
+            {
+              "$ref": "#/$defs/settingRef"
+            }
+          ]
+        }
+      }
+    },
+    "customSetting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max",
+        "step",
+        "default",
+        "label"
+      ],
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "max": {
+          "type": "integer",
+          "minimum": -1000000000000,
+          "maximum": 1000000000000
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000000
+        },
+        "default": {
+          "type": "integer",
+          "description": "The value until the player changes it: from min to max, in steps of step."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "The control's label."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "A line shown under the control."
+        },
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "The section heading the control sits under."
+        }
+      },
+      "description": "One of the mod's own settings, a number the player picks in the Mods screen; content uses it as {\"$setting\": \"<name>\"}."
+    }
+  }
+}

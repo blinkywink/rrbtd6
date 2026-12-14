@@ -381,13 +381,19 @@ pub struct Present {
 impl Present {
     pub fn is_none(&self)->bool{self.module.is_empty()}
 }
+/// A running hook's `print` / `debug` line, said for its mod.
+fn said(text:&str){
+    // SAFETY: as `with_api`: set by `GameScopeGuard::enter` from a reference that outlives the call.
+    if let Some(call)=CURRENT_CALL.with(|c|c.get()){crate::mod_log::line(&unsafe{&*call}.borrow().owner,text);}
+}
 fn engine()->Engine {
     let mut e=Engine::new();
     e.set_module_resolver(rhai::module_resolvers::StaticModuleResolver::new());
     e.set_max_operations(30_000).set_max_call_levels(16).set_max_expr_depths(32,32)
         .set_max_string_size(8192).set_max_array_size(8192).set_max_map_size(8192);
     e.disable_symbol("eval");
-    e.on_print(|_|{});e.on_debug(|_,_,_|{});
+    // `print` / `debug`: lines for the mod's author (`mod_log`); nothing reads them back.
+    e.on_print(|t|said(t));e.on_debug(|t,_,_|said(t));
     deterministic_math(&mut e);
     scoped_helpers(&mut e);
     entity_functions(&mut e);
@@ -823,6 +829,7 @@ impl Runtime {
                 })
             }else{
                 crate::mod_wasm::Script::new(&d.bytes,d.api).map(|m|{
+                    let m=m.owned_by(&d.id);
                     if d.api>=2&&!d.present.bytes.is_empty(){frame_modules.push((d.id.clone(),d.present.bytes.clone()));}
                     let events=m.hooks().map(str::to_owned).collect();(Body::Wasm(Box::new(m)),events)
                 })
@@ -1317,6 +1324,19 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn print_and_debug_reach_the_mod_log(){
+        let e=engine();
+        crate::mod_log::take_seen();
+        assert!(e.eval::<Dynamic>(r#"print("outside a hook"); 1"#).is_ok(),"no hook running: said nowhere");
+        assert!(crate::mod_log::take_seen().is_empty());
+        let call:CallCell=std::cell::RefCell::new(crate::mod_refs::Call::new("my-mod:main".into(),1));
+        CURRENT_CALL.with(|c|c.set(Some(&call as *const CallCell)));
+        let r=e.eval::<Dynamic>(r#"print("cash " + 650); debug(42); 1"#);
+        CURRENT_CALL.with(|c|c.set(None));
+        assert!(r.is_ok());
+        assert_eq!(crate::mod_log::take_seen(),["Mod log my-mod:main: cash 650","Mod log my-mod:main: 42"]);
+    }
     #[test]fn spent_wasm_fuel_skips_calls_and_keeps_a_reserve_for_ticks(){
         let call=crate::mod_wasm::CALL_FUEL;
         let mut f=Fuel::default();

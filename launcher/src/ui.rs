@@ -702,8 +702,28 @@ mod mq {
     }
 
     fn conf() -> Conf {
+        // RustTD6's own icon, the game's (renderer/assets/icon). The installed launcher is a plain
+        // program, not an app with an icon file, so without this a Mac's Dock shows a blank one.
+        let icon = macroquad::miniquad::conf::Icon {
+            small: *include_bytes!("../../renderer/assets/icon/icon16.rgba"),
+            medium: *include_bytes!("../../renderer/assets/icon/icon32.rgba"),
+            big: *include_bytes!("../../renderer/assets/icon/icon64.rgba"),
+        };
         Conf { window_title: "RustTD6 Setup".into(), window_width: WIDTH as i32, window_height: 250, high_dpi: true,
-               window_resizable: false, ..Default::default() }
+               window_resizable: false, icon: Some(icon), ..Default::default() }
+    }
+
+    /// Makes the window `height` tall (in the units the screens are drawn in).
+    fn resize(height: f32) {
+        // macOS: the window takes its size in points and counts the title bar in it, where
+        // request_new_screen_size sends pixels. On a Retina screen that made the window twice as
+        // wide and tall as what's drawn in it, leaving the rest blank white.
+        if cfg!(target_os = "macos") {
+            const TITLE_BAR: f32 = 28.0;
+            macroquad::miniquad::window::set_window_size(WIDTH as u32, (height + TITLE_BAR) as u32);
+        } else {
+            request_new_screen_size(WIDTH, height);
+        }
     }
 
     pub fn run() {
@@ -894,7 +914,7 @@ mod mq {
             drop(s);
             if (want - height).abs() > 1.0 {
                 height = want;
-                request_new_screen_size(WIDTH, height);
+                resize(height);
             }
             next_frame().await;
         }
