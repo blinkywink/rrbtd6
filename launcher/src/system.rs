@@ -150,13 +150,16 @@ pub const BTD6_WINDOWS_DEPOT: u32 = 960091;
 
 /// Where Linux and macOS Steam keep the Windows files: Linux installs BTD6 through Proton into
 /// steamapps/common like Windows does; on a Mac, `download_depot 960090 960091` in Steam's console
-/// saves them under steamapps/content. Steam itself may be the regular, Flatpak or Snap one.
+/// saves them under steamapps/content (by default the one inside Steam.AppBundle, beside the Steam
+/// program). Steam itself may be the regular, Flatpak or Snap one.
 #[cfg_attr(windows, allow(dead_code))]
 fn unix_candidates(home: &Path) -> Vec<PathBuf> {
     let roots = [
         ".steam/steam", ".steam/root", ".local/share/Steam",
         ".var/app/com.valvesoftware.Steam/.local/share/Steam", ".var/app/com.valvesoftware.Steam/data/Steam",
         "snap/steam/common/.local/share/Steam", "Library/Application Support/Steam",
+        // macOS: the Steam console's download_depot saves beside the Steam program itself.
+        "Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS",
     ];
     let mut out = Vec::new();
     for root in roots.iter().map(|r| home.join(r)).filter(|r| r.join("steamapps").is_dir()) {
@@ -285,6 +288,14 @@ pub fn pick_folder(title: &str) -> Option<PathBuf> {
     }
 }
 
+/// Puts `text` on the clipboard (macOS: pbcopy). False when it couldn't.
+pub fn copy_text(text: &str) -> bool {
+    use std::io::Write;
+    let Ok(mut child) = std::process::Command::new("pbcopy").stdin(std::process::Stdio::piped()).spawn() else { return false };
+    let wrote = child.stdin.take().is_some_and(|mut pipe| pipe.write_all(text.as_bytes()).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && wrote
+}
+
 /// A message box with Yes / No / Cancel (6 / 7 / 2), or OK.
 pub fn ask(title: &str, text: &str, yes_no_cancel: bool) -> i32 {
     #[cfg(windows)]
@@ -330,6 +341,10 @@ mod tests {
         assert!(found.contains(&flatpak.join("steamapps/common/BloonsTD6")));
         assert!(found.contains(&PathBuf::from("/mnt/games/Steam").join("steamapps/common/BloonsTD6")));
         assert!(found.contains(&mac.join("steamapps/content/app_960090/depot_960091")));
+        // The Steam console's own download folder, which only exists once a depot was downloaded.
+        let console = mac.join("Steam.AppBundle/Steam/Contents/MacOS");
+        std::fs::create_dir_all(console.join("steamapps/content")).unwrap();
+        assert!(unix_candidates(&home).contains(&console.join("steamapps/content/app_960090/depot_960091")));
         std::fs::remove_dir_all(home).unwrap();
     }
 
