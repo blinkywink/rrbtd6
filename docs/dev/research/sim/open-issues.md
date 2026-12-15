@@ -1213,6 +1213,13 @@
     OPEN: scrapper_040_t17 rt 124 ScrapProjectile 675 hits Red 663 one frame early (pierce 9999998 vs 9999999;
     bloons all match); the charge mutator's expiry remake (UpdatedModel at removal) is not modelled.
   - bananafarm_001/002 (31 position frames in both sets): not type-specific.
+  - FIXED 2026-12-15 Etienne (P-UAVRESYNC, RRBTD6_NO_UAVRESYNC; heroes.md P-ETIENNEBUFF): drones keep his
+    Range:Etienne until the UAV / UCAV's arrival re-syncs them. Newly match etienne_l10_t17/t20/t22/t28/t42/t44/
+    t46/t60/t62/t93, etienne_l20_t17/t20/t22/t33/t42/t60; nothing newly differs. OPEN: etienne_l10_t33 rt 2098 and
+    etienne_l20_t28 rt 2269 (a drone's HM y 2e-6 off: heli repulsion float order), etienne_l20_t93 rt 1195 (drone
+    463 sets off with vy 0.01226 vs game 0.0075; its 4 neighbours 15 away in a ring, sums match, so the goal or
+    the neighbour list differs), etienne_l20_t44 rt 402 (the 10 UCAVMissiles made 400 off by ~0.015: homing),
+    etienne_l20_t46 / t62 / bad untriaged.
   - CLAIMED by the hero session (claude/visual-gaps-cae426, 2026-12-10): every hero recording in types_t17..t46
     (169 differ on 2026-12-10's master + f82f630d / b42a5d87: adora, benjamin, brickell, churchill, corvus, dand,
     etienne, ezili, gwen, jones, obyn, pat, psi, rosalia, sauda, silas at l10 / l20). The type researcher takes the
@@ -1252,9 +1259,15 @@
   frames are off the map by WORLD_X 150, so the clone's cancelIfNoTargets check (activate_can_target, no
   offscreen filter) lets it through and the game's refuses one frame longer. Needs the FilterOffscreen bounds
   the supplier's GetTarget uses (not 150 flat?) before changing activate_can_target.
-- DanD in types_t* (2026-12-14, first look): dand_l10_t17 first diff rt 610, the game's LeapingSmash (cast after rt
-  594 = Teleport's opening 1800 x 0.33, as P-MORPHLINKCD links it) lands at (0, 0) with an Explosion; the clone
-  casts LeapingSmash and Warcry at the 577 morph (game: Warcry at 1188 = 3600 x 0.33). The Mac's
-  ~/rrbtd6-regress-rec game.json (Dec 10, 45 MB) has no morph_self.links; with the PC's Dec 14 game.json the
-  first diffs stay the same (dand_l10/l20_t17), so check why the links don't apply at the morph (names?).
+- DanD in types_t* (2026-12-15): the links do apply (the earlier "577" casts were a misread: SimRecorder
+  writes AB lines before their frame's F line, so an AB under "F n" went off after frame n + 1). Fixed:
+  P-MORPHLINKPRE, P-LEAKCDRLAST, P-DARKSHIFTFINISH, P-DARKSHIFTHIDE, P-PRELEAKUSED (heroes.md DanD). The
+  Mac's game.json was patched with tools/rec/patch_darkshift_finish.py (darkshift finish / hide).
+  dand_l10_t17 first diff rt 610 -> 1190. OPEN: Warcry (WarcryModel, 58.2 Warcry.Activate @0x181256e80,
+  Process @0x181258240, ProcessAttack @0x181257c90, GetTarget @0x181257120, End @0x181257000; decompiles in
+  research/dumps/decomp/Warcry) is not exported or modelled: the clone's Warcry does nothing. The game's
+  (cast after rt 1189) hides the tower (pausedAttacks) and sends a WarcryProjectile (pierce 18, damage 30,
+  TravelStrait 500 for 0.138 s, radius 10) every attackIntervalFrames 12 for up to maxDurationFrames 720
+  (projectileTravelDistance 69, targetRange 9999999); the first one appears at rt 1190 at (-8.23, 32.97),
+  the tower at (0, 0). BlockAbilityDuringAbility: LeapingSmash and Warcry block each other while active.
   Same swap took rosalia_l10_t22 state frames 861 -> 86: refresh that folder's game.json and re-baseline.

@@ -457,7 +457,7 @@ impl Game {
                     let seq = self.effect_seq;
                     let b = &mut self.bloons[i];
                     b.effects.retain(|e| &*e.id != "PauseMovement");
-                    b.effects.push(Effect { src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "PauseMovement".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+                    b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "PauseMovement".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
                 }
             }
             // WaitForSecondsAction.PerformAction (VERIFIED-DECOMP @0x1813396a0, 58.1): startingTime =
@@ -498,7 +498,7 @@ impl Game {
                     let seq = self.effect_seq;
                     let b = &mut self.bloons[i];
                     b.effects.retain(|e| &*e.id != "SetSpeedPercent");
-                    b.effects.push(Effect { src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "SetSpeedPercent".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+                    b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "SetSpeedPercent".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
                 }
             }
             // StunTowersInRadiusAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181332a10): each tower
@@ -706,7 +706,13 @@ impl Game {
         let rc = self.round_clock;
         let Some(tier) = self.boss_game.as_ref().and_then(|b| b.tier.clone()) else { return };
         // (Process asks Bloon.get_IsInvulnerable (vtable 0x778) and fires only when it's false.)
-        let inv = self.boss_is_invulnerable(&self.bloons[i]);
+        // VERIFIED-DECOMP P-BOSSTIMERINV: SpawnDeathAnim.Process (58.2 @0x181363040) clears the
+        // entrance's isInvunerable once endSpawnAnimTime (OnSpawn @0x181362f30: now + duration x 60
+        // + 1) is reached, and it comes before the TimeTriggers in the boss's behaviours, so a
+        // TimeTrigger sees it cleared that same frame, a frame before the projectiles do
+        // (gaps_boss blastapopoulos_glue_500: the 2 s RemoveAllDot at 181 and 301, the boss's
+        // SolverDot gone at 301). RRBTD6_NO_BOSSTIMERINV.
+        let inv = self.boss_is_invulnerable_at(&self.bloons[i], if env_flag!("RRBTD6_NO_BOSSTIMERINV") { 0 } else { 1 });
         let mut runs: Vec<Vec<String>> = Vec::new();
         {
             let bg = self.boss_game.as_mut().unwrap();
@@ -751,11 +757,16 @@ impl Game {
     /// costs no pierce (recording boss_bloonarius_super_300 rt 78 / 79: the Sun Avatar's three
     /// projectiles touch the entering Bloonarius at pierce 6 and keep it).
     pub(super) fn boss_is_invulnerable(&self, b: &Bloon) -> bool {
+        self.boss_is_invulnerable_at(b, 0)
+    }
+
+    /// `boss_is_invulnerable` with the entrance's end `ahead` frames sooner (P-BOSSTIMERINV).
+    pub(super) fn boss_is_invulnerable_at(&self, b: &Bloon, ahead: i64) -> bool {
         if env_flag!("RRBTD6_NO_BOSSINVCOLL") {
             return false;
         }
         let Some(bg) = self.boss_game.as_ref() else { return false };
-        if bg.current.is_some_and(|(id, at)| id == b.id && (bg.invulnerable || self.round_clock - at <= 181)) {
+        if bg.current.is_some_and(|(id, at)| id == b.id && (bg.invulnerable || self.round_clock - at + ahead <= 181)) {
             return true;
         }
         bg.flights.iter().any(|f| f.id == b.id)
@@ -1032,7 +1043,7 @@ impl Game {
         self.effect_seq += 1;
         let seq = self.effect_seq;
         let added = self.sim_elapsed;
-        self.bloons[j].effects.push(Effect {
+        self.bloons[j].effects.push(Effect { glue: 0,
             src: 0,
             kind: EffectKind::Slow { mult: boost, glue: 0, bonus: 0.0 },
             id: "BossBloonBuffSpeed".into(),
@@ -1297,7 +1308,7 @@ impl Game {
         let seq = self.effect_seq;
         let b = &mut self.bloons[i];
         b.effects.retain(|e| &*e.id != "Armour:WeightIncrease");
-        b.effects.push(Effect { src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Armour:WeightIncrease".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Armour:WeightIncrease".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
     }
 
     /// GenerateShieldAction.AddArmour (VERIFIED-DECOMP 58.2 @0x18136f230): a layer with the model's
@@ -1839,7 +1850,7 @@ impl Game {
             let now = self.sim_elapsed;
             self.effect_seq += 1;
             let seq = self.effect_seq;
-            self.bloons[j].effects.push(Effect { overlay: Default::default(), src: 0, seq, kind: EffectKind::MoveToBoss { mult, min, max }, id: "MoveToBoss".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: false });
+            self.bloons[j].effects.push(Effect { glue: 0, overlay: Default::default(), src: 0, seq, kind: EffectKind::MoveToBoss { mult, min, max }, id: "MoveToBoss".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: false });
             self.move_to_boss_attach(j);
         }
     }
@@ -1993,7 +2004,7 @@ impl Game {
             let now = self.sim_elapsed;
             self.effect_seq += 1;
             let seq = self.effect_seq;
-            self.bloons[i].effects.push(Effect { overlay: Default::default(), src: 0, seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "ShieldSpeedBoost".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+            self.bloons[i].effects.push(Effect { glue: 0, overlay: Default::default(), src: 0, seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "ShieldSpeedBoost".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
         } else if !armoured && on {
             self.bloons[i].effects.retain(|e| &*e.id != "ShieldSpeedBoost");
         }

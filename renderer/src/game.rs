@@ -1186,6 +1186,9 @@ pub struct Effect {
     /// keeps the behaviours it has when its model changes and adds new ones last, so this differs
     /// from the mutator list's order (the Vec's) once the middle insert moves a mutator.
     pub seq: u64,
+    /// The glueLevel of a non-slow mutator (an AddBehaviorToBloonModel's: The Bloon Solver's
+    /// SolverDot), for Mutable.highestGlueLevel (P-ABTBGLUE).
+    pub glue: u32,
 }
 
 /// FxHash (rustc's): a fast hasher for the sim's bloon-id maps, looked up thousands of times a
@@ -1359,14 +1362,54 @@ fn rand_pos_offsets(m: &crate::data::RandomPos) -> Vec<[f32; 2]> {
 /// @0x1811cbd20).
 /// P-MORPHLINKCD (MorphTowerModel.UpdateMutatorAndSaveAbilityData): each ability `a` of a
 /// LinkedAbilityCooldowns pair takes the remaining cooldown (and round count) the linked one `b` had.
-fn morph_link_cooldowns(tw: &mut Tower, links: &[(String, String)]) {
+/// How many Blast Chain speed multipliers a child `pid` that projectile `pr` makes takes.
+/// BrickellFreezeMinesMutator.Mutate (VERIFIED-DECOMP 58.2 @0x1815d5e80; the TypeInfo slots
+/// resolved by tools/il2cpp/type_usage.py): on a TowerModel, the TravelStraitModel of every
+/// ProjectileModel descendant named "SeaMineSeeking" (a mine made from the mutated tower model,
+/// `blast_until` i64::MAX); on a ProjectileModel (one in flight at the cast, `blast_direct`),
+/// GetDescendant<TravelStraitModel>, the model's first one, whatever its name
+/// (P-BLASTMEGA: the Mega Mine placed at 1050 throws MegaMineSeeking at x2 after the cast at 1299,
+/// gaps_boss lych_brickell_l20 rt 1697). RRBTD6_NO_BLASTMEGA: the SeaMineSeeking-only rule.
+fn blast_child_n(pr: &Projectile, pid: &str, now: i64) -> i32 {
+    if env_flag!("RRBTD6_NO_BLASTMEGA") {
+        if pr.blast_until > now && pid == "SeaMineSeeking" {
+            return 1 + (!env_flag!("RRBTD6_NO_BLASTFLYING") && pr.blast_until == i64::MAX && pr.blast_direct > now) as i32;
+        }
+        return 0;
+    }
+    let tower = (pr.blast_until == i64::MAX && pid == "SeaMineSeeking") as i32;
+    let own = (!env_flag!("RRBTD6_NO_BLASTFLYING") && pr.blast_direct > now && pr.blast_child.as_deref() == Some(pid)) as i32;
+    tower + own
+}
+
+/// Model.GetDescendant<TravelStraitModel> for a projectile model: itself, else its
+/// sub-projectiles depth first (contact, exhaust, interval creations).
+fn first_travel_strait(p: &crate::data::Proj) -> Option<&crate::data::Proj> {
+    if p.travel_strait {
+        return Some(p);
+    }
+    p.on_contact.iter().map(|c| &c.projectile).chain(p.on_exhaust.iter().map(|c| &c.projectile)).chain(p.on_interval.iter().map(|c| &c.projectile)).find_map(first_travel_strait)
+}
+
+/// `owner`: the ability whose MorphTower this is (P-MORPHLINKPRE: the others keep the cooldown they
+/// had before this frame's count).
+fn morph_link_cooldowns(tw: &mut Tower, links: &[(String, String)], owner: &str) {
+    let saved = tw.morph_cd_saved.take();
+    if let Some(sv) = &saved {
+        for (n, v) in sv {
+            if n != owner && tw.ability_cd.contains_key(n) {
+                tw.ability_cd.insert(n.clone(), *v);
+            }
+        }
+    }
     if env_flag!("RRBTD6_NO_MORPHLINKCD") {
         return;
     }
-    let cd = tw.ability_cd.clone();
+    let cd = saved.unwrap_or_else(|| tw.ability_cd.clone());
     let rounds = tw.ability_round.clone();
     for (a, b) in links {
-        if let Some(&v) = cd.get(b) {
+        let v = cd.get(b).copied();
+        if let Some(v) = v {
             tw.ability_cd.insert(a.clone(), v);
         }
         if let Some(&r) = rounds.get(b) {
@@ -1628,7 +1671,13 @@ impl Bloon {
             .iter()
             .enumerate()
             .filter(|(k, e)| !self.effects[..*k].iter().any(|x| x.id == e.id))
-            .map(|(_, e)| if let EffectKind::Slow { glue, .. } = e.kind { glue } else { 0 })
+            // VERIFIED-DECOMP P-ABTBGLUE: Mutable.ApplyMutation (58.2 @0x1812758b0) sets
+            // highestGlueLevel to the most of its mutators' glueLevel (BehaviorMutator +0x38), which
+            // AddBehaviorToBloonModel.GetMutatorForTower (@0x1811ba000) fills from its own glueLevel,
+            // and FilterGlueLevel.FilterBloon (@0x180f2fb40) passes only a bloon below the filter's:
+            // a boss, never glued, carries The Bloon Solver's SolverDot at 6 (gaps_boss *_glue_500 rt
+            // 188: shot 520 meets Bloonarius after 504's hit and keeps its pierce).
+            .map(|(_, e)| if let EffectKind::Slow { glue, .. } = e.kind { glue } else { e.glue })
             .max()
             .unwrap_or(0)
     }
@@ -2699,6 +2748,8 @@ pub struct Tower {
     pub ability_cd: HashMap<String, f32>,
     /// Ability.activationsThisRound, by ability name (reset by OnRoundStartSim).
     pub ability_round: HashMap<String, u32>,
+    /// AbilityReduceCooldownOnLivesLost.cooldownOnLastUse (+0x70), by ability name (P-LEAKCDRLAST).
+    pub leak_last: HashMap<String, f32>,
     /// Attacks switched on by abilities (ActivateAttackModel), after the tier's own.
     pub temp: Vec<TempAttack>,
     /// An ability attack's weapons' missedRate by (attack, weapon index): ActivateAttack's
@@ -2707,6 +2758,11 @@ pub struct Tower {
     pub temp_missed: HashMap<(String, usize), f32>,
     /// Darkshift.frameToMove (sim frame) and teleportPos: the tower moves there that frame.
     pub shift: Option<(u64, [f32; 2])>,
+    /// Darkshift.pausedAttacks held (P-DARKSHIFTHIDE): (forceSpawnDelayEndAt, the frame the
+    /// reappear effect is gone; u64::MAX until EndDarkshift makes it).
+    pub shift_hide: Option<(u64, u64)>,
+    /// The abilities' cooldowns before this frame's count, kept on a morph's frame (P-MORPHLINKPRE).
+    pub morph_cd_saved: Option<HashMap<String, f32>>,
     /// ActivateLightningRodZap's state (kept between activations: its zapCooldown carries on).
     pub rod_zap: Option<RodZapState>,
     /// SmartTargetTrack.pathIndex (+0x90): the round-robin over pathKeys when no bloon is found.
@@ -2816,6 +2872,8 @@ pub struct Tower {
     pub leap_paused: bool,
     /// SwordCharge (Sauda's Sword Charge) in progress: see `charge_start` / `charge_step`.
     pub charge: Option<ChargeState>,
+    /// Warcry (DanD's) in progress: see `warcry_step`.
+    pub warcry: Option<WarcryState>,
     /// The first frame it is a Paragon: its attacks still act that frame (the pause starts after).
     pub paragon_first: u64,
     /// The attack model names it had before it became a Paragon (those Attacks carry on).
@@ -3119,6 +3177,16 @@ pub struct LeapState {
     pub at: [f32; 2],
 }
 
+/// Warcry (fields per field_offsets): nextAttack (+0x78, Simulation.time; -1 once over), forceEndAt
+/// (+0x7c) and the lastPosition it slashes from (+0xc8, 3D: the tower's, then each slash's end).
+#[derive(Clone)]
+pub struct WarcryState {
+    pub spec: std::sync::Arc<crate::data::Warcry>,
+    pub next: i64,
+    pub end: i64,
+    pub last: [f32; 3],
+}
+
 /// SwordCharge (fields per field_offsets): isPendingStart, isActive, currentIteration,
 /// initialDelayEndsAt / abilityEndsAt (Simulation.time frames, -1 off) and `projectiles` (uids, in
 /// the order made). pathsWithProjectiles is local to OnProjectilePathChanged (cleared each call).
@@ -3397,11 +3465,13 @@ pub struct DroneIdleState {
     pub sync_from: u8,
     /// DroneIdle.Initialise's draw still to come, in its parent's first Process (P-DRONEPROCESS).
     pub idle_pending: bool,
+    /// P-UAVRESYNC: the parent's UAV has landed since this drone's spawn sync (its resync ran).
+    pub uav_synced: bool,
 }
 
 impl Default for DroneIdleState {
     fn default() -> Self {
-        Self { inactive: 0, ignore: 0, fsor: 0, fsvt: 0, fsir: 0, force: false, cur_idle: 0, can_end: true, ttype: TargetMode::First, sync_level: 0, sync_from: 0, idle_pending: false }
+        Self { inactive: 0, ignore: 0, fsor: 0, fsvt: 0, fsir: 0, force: false, cur_idle: 0, can_end: true, ttype: TargetMode::First, sync_level: 0, sync_from: 0, idle_pending: false, uav_synced: false }
     }
 }
 
@@ -4093,6 +4163,11 @@ pub struct Projectile {
     freeze_until: i64,
     freeze_init: bool,
     blast_until: i64,
+    /// The end of the Blast Chain mutator added to this projectile itself (in flight at an
+    /// activation); `blast_until` is i64::MAX for one made from the mutated model (P-BLASTFLYING).
+    blast_direct: i64,
+    /// The pid of its model's first TravelStrait descendant, when not its own (P-BLASTMEGA).
+    blast_child: Option<String>,
     /// WallOfTrees.rbeCollected.
     wall_rbe: f32,
     /// ArriveAtTarget: (startFrame, origPos, targetPos).
@@ -5847,6 +5922,8 @@ pub struct Game {
     /// Simulation.roundTime: frames that ran while a round was on or bloons were out (normal
     /// weapons' clock; Simulation.time is `steps`).
     round_clock: i64,
+    /// Whether this step's Simulation.roundTime advanced (`round_clock` += 1 at the step's start).
+    round_ticked: bool,
     /// Last projectile uid given out.
     next_uid: u64,
     /// BloonManager.GetTotalRbeOfActiveBloons, refreshed each step (Avatar of Wrath).
@@ -5917,6 +5994,9 @@ pub struct Game {
     pub sacrifices: Vec<Sacrifice>,
     /// Towers placed this frame: (position, placement effect prefab, scale).
     pub place_fx: Vec<([f32; 2], String, f32)>,
+    /// EjectEffectModel muzzle effects of aimed (non-linked) shots: (sim position, display height, effect, scale,
+    /// rotation in degrees, as a resting projectile's `dir` turns its effect). Display only; main.rs plays them.
+    pub muzzle_fx: Vec<([f32; 2], f32, String, f32, f32)>,
     /// Jungle Vines grabbing a bloon this step (display only): where, the bloon's kind, the
     /// grab's frames (JungleVineEffect.effectFrames) and the front / back displays.
     pub vine_fx: Vec<([f32; 2], usize, i32, String, String)>,
@@ -6368,7 +6448,13 @@ macro_rules! collide_pass {
             // (Not in the instant pass: a shot made this frame isn't processed until the next, so
             // its Age doesn't count yet; recording sub_030, Ballistic Missile's 0.6 s blast
             // waits 36 frames.)
-            if (!pr.spec.round_time || $s.round_active) && $only.is_none() {
+            // VERIFIED-DECOMP P-AGEROUNDCLOCK: Age.get_OwnerAge (58.0 @0x180c86600; Age.Process 58.2 @0x180fac0c0) with useRoundTime is
+            // Simulation.roundTime - createdAt, so a round-time lifespan runs whenever roundTime does
+            // (round active or bloons out), not only while the round is active: gaps_boss
+            // *_mortar_050 rt 1668, Pop and Awe's projectile (useRoundTime, 480) outlived the game's
+            // by the one frame round 40 ended with the boss out (rt 1370). RRBTD6_NO_AGEROUNDCLOCK.
+            let ticking = if env_flag!("RRBTD6_NO_AGEROUNDCLOCK") { $s.round_active } else { $s.round_ticked };
+            if (!pr.spec.round_time || ticking) && $only.is_none() {
                 pr.frames_left -= 1.0;
             }
             // DestroyProjectileIfTowerDestroyed.Process (VERIFIED-DECOMP @0x180cb8430): its tower gone,
@@ -6882,7 +6968,7 @@ macro_rules! collide_pass {
                             // hero_maps6/map_darkpath_silas_l10_r40 rt 3459: Zebra 3003 depleted keeps it, its
                             // White copy 3732 has it and stays frozen). RRBTD6_NO_IGNLAYERS: one layer.
                             let layers = if env_flag!("RRBTD6_NO_IGNLAYERS") { 1 } else { u32::MAX };
-                            bb.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Unarmor { bits }, id: "IgnoreDmgImmunity".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers, owner: 0, distribute: (true, false), keep: true });
+                            bb.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Unarmor { bits }, id: "IgnoreDmgImmunity".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers, owner: 0, distribute: (true, false), keep: true });
                         } else {
                             bb.ign_checked.push(uid);
                         }
@@ -7336,7 +7422,7 @@ macro_rules! collide_pass {
                 for at in tags {
                     b.effects.retain(|e| !(*e.id == *at.id && matches!(e.kind, EffectKind::Tag { .. })));
                     let f = at.frames as f32;
-                    b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Tag { tag: at.tag.as_str().into() }, id: at.id.as_str().into(), frames_left: f, total: f, added: now, layers: at.layers.dmax(1), owner: 0, distribute: (true, false), keep: false });
+                    b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Tag { tag: at.tag.as_str().into() }, id: at.id.as_str().into(), frames_left: f, total: f, added: now, layers: at.layers.dmax(1), owner: 0, distribute: (true, false), keep: false });
                 }
             }
             // EmitOnDamage.Collide (VERIFIED-DISASM @0xcbb8c0) asks Bloon.WillDamageBloon rather
@@ -7429,9 +7515,12 @@ macro_rules! collide_pass {
                     // (Blast Chain's mutator: the SeaMineSeeking TravelStrait speed x
                     // projectileSpeedMultiplier.)
                     let mut c = c;
-                    if $s.projectiles[$p].blast_until > $s.round_clock && c.projectile.pid == "SeaMineSeeking" {
+                    // (P-BLASTFLYING: a mine made from the mutated model and given the mutator again in
+                    // flight carries both: x2 twice; P-BLASTMEGA, blast_child_n.)
+                    let n = blast_child_n(&$s.projectiles[$p], &c.projectile.pid, $s.round_clock);
+                    if n > 0 {
                         if let Some(fm) = $s.towers.iter().find(|w| w.id == owner).and_then(|w| w.blast.map(|b| b.0)) {
-                            c.projectile.speed *= fm[1];
+                            c.projectile.speed *= fm[1].powi(n);
                         }
                     }
                     let start = $s.projectiles.len();
@@ -8049,7 +8138,7 @@ macro_rules! collide_pass {
                             }
                         }
                         let b = &mut $s.bloons[j];
-                        b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Knock { m: [kb.light, kb.heavy, kb.moab] }, id: "Knockback".into(), frames_left: (kb.lifespan * FPS).round(), total: (kb.lifespan * FPS).round(), added: $s.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
+                        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Knock { m: [kb.light, kb.heavy, kb.moab] }, id: "Knockback".into(), frames_left: (kb.lifespan * FPS).round(), total: (kb.lifespan * FPS).round(), added: $s.sim_elapsed, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
                         if b.dist != b.prev_dist {
                             let s = speed_frames(b.model_speed(&$s.defs[b.kind], b.frozen_speed(&$s.defs[b.kind], b.def_speed(&$s.defs[b.kind]))));
                             b.dist = (b.prev_dist + s * b.track_mult * $s.map_speed * b.mult).dmax(0.0);
@@ -8462,9 +8551,11 @@ macro_rules! collide_pass {
                 // (Blast Chain's mutator: the SeaMineSeeking TravelStrait speed x
                 // projectileSpeedMultiplier.)
                 let mut c = c.clone();
-                if pr.blast_until > $s.round_clock && c.projectile.pid == "SeaMineSeeking" {
+                // (P-BLASTFLYING / P-BLASTMEGA: blast_child_n.)
+                let n = blast_child_n(pr, &c.projectile.pid, $s.round_clock);
+                if n > 0 {
                     if let Some(fm) = $s.towers.iter().find(|w| w.id == pr.owner).and_then(|w| w.blast.map(|b| b.0)) {
-                        c.projectile.speed *= fm[1];
+                        c.projectile.speed *= fm[1].powi(n);
                     }
                 }
                 let cz = if c.at_shot { pr.z } else { hit_z };
@@ -8483,9 +8574,12 @@ macro_rules! collide_pass {
                     // (Blast Chain's mutator: the SeaMineSeeking TravelStrait speed x
                     // projectileSpeedMultiplier.)
                     let mut c = c;
-                    if $s.projectiles[$p].blast_until > $s.round_clock && c.projectile.pid == "SeaMineSeeking" {
+                    // (P-BLASTFLYING: a mine made from the mutated model and given the mutator again in
+                    // flight carries both: x2 twice; P-BLASTMEGA, blast_child_n.)
+                    let n = blast_child_n(&$s.projectiles[$p], &c.projectile.pid, $s.round_clock);
+                    if n > 0 {
                         if let Some(fm) = $s.towers.iter().find(|w| w.id == owner).and_then(|w| w.blast.map(|b| b.0)) {
-                            c.projectile.speed *= fm[1];
+                            c.projectile.speed *= fm[1].powi(n);
                         }
                     }
                     let start = $s.projectiles.len();
@@ -9504,6 +9598,7 @@ impl Game {
             moved_early: Default::default(),
             steps: 0,
             round_clock: 0,
+            round_ticked: false,
             pop_after_move: false,
             pop_in_process: false,
             proj_cursor: usize::MAX,
@@ -9565,6 +9660,7 @@ impl Game {
             track_end_pts: Vec::new().into(),
             sacrifices: Vec::new(),
             place_fx: Vec::new(),
+            muzzle_fx: Vec::new(),
             vine_fx: Vec::new(),
             effect_seq: 0,
             voice_warned: Vec::new(),
@@ -10144,10 +10240,10 @@ impl Game {
     pub fn view(&mut self) -> Game {
         use std::mem::take;
         let queues = (take(&mut self.pops), take(&mut self.bursts), take(&mut self.tracers), take(&mut self.beams), take(&mut self.bolts), take(&mut self.cash_pops), take(&mut self.hit_texts));
-        let queues2 = (take(&mut self.upgrade_fx), take(&mut self.place_fx), take(&mut self.vine_fx), take(&mut self.text_fx), take(&mut self.sacrifices), take(&mut self.sfx));
+        let queues2 = (take(&mut self.upgrade_fx), take(&mut self.place_fx), take(&mut self.muzzle_fx), take(&mut self.vine_fx), take(&mut self.text_fx), take(&mut self.sacrifices), take(&mut self.sfx));
         let mut v = self.clone();
         (v.pops, v.bursts, v.tracers, v.beams, v.bolts, v.cash_pops, v.hit_texts) = queues;
-        (v.upgrade_fx, v.place_fx, v.vine_fx, v.text_fx, v.sacrifices, v.sfx) = queues2;
+        (v.upgrade_fx, v.place_fx, v.muzzle_fx, v.vine_fx, v.text_fx, v.sacrifices, v.sfx) = queues2;
         v
     }
 
@@ -13713,9 +13809,12 @@ impl Game {
             los_z: None,
             face_ids: Vec::new(), face_offs: Vec::new(),
             ability_round: HashMap::new(),
+            leak_last: HashMap::new(),
             temp: Vec::new(),
             temp_missed: HashMap::new(),
             shift: None,
+            shift_hide: None,
+            morph_cd_saved: None,
             rod_zap: None,
             smart_idx: 0,
             rod_cd: 0.0,
@@ -13782,6 +13881,7 @@ impl Game {
             magus_rate: false,
             paused_attacks: Vec::new(),
             leap: None,
+            warcry: None,
             leap_paused: false,
             charge: None,
             paragon_first: 0,
@@ -16304,7 +16404,7 @@ impl Game {
                     }
                     b.held = true;
                     if !b.effects.iter().any(|e| *e.id == *"BeastGrab") {
-                        b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "BeastGrab".into(), frames_left: 2.0, total: 2.0, added: 0, layers: 1, owner: 0, distribute: (true, false), keep: false });
+                        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "BeastGrab".into(), frames_left: 2.0, total: 2.0, added: 0, layers: 1, owner: 0, distribute: (true, false), keep: false });
                     }
                 }
             }
@@ -16601,7 +16701,7 @@ impl Game {
                 self.effect_seq += 1;
                 let f = (secs * 60.0).floor();
                 let seq = self.effect_seq;
-                let e = Effect { src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: g[3], glue: 0, bonus: 0.0 }, id: "GalvanizedStun".into(), frames_left: f, total: f, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false };
+                let e = Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: g[3], glue: 0, bonus: 0.0 }, id: "GalvanizedStun".into(), frames_left: f, total: f, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false };
                 // (Stun puts it on with Mutable.AddMutator, no layer count: the children of a
                 // degrade keep it (recording sky_050 rt 346: the stunned Ceramics' Rainbows stay
                 // put).)
@@ -17877,9 +17977,12 @@ impl Game {
             los_z: None,
             face_ids: Vec::new(), face_offs: Vec::new(),
             ability_round: HashMap::new(),
+            leak_last: HashMap::new(),
             temp: Vec::new(),
             temp_missed: HashMap::new(),
             shift: None,
+            shift_hide: None,
+            morph_cd_saved: None,
             rod_zap: None,
             smart_idx: 0,
             rod_cd: 0.0,
@@ -17946,6 +18049,7 @@ impl Game {
             magus_rate: false,
             paused_attacks: Vec::new(),
             leap: None,
+            warcry: None,
             leap_paused: false,
             charge: None,
             paragon_first: 0,
@@ -18127,8 +18231,31 @@ impl Game {
 
     /// A drone's HeliMovement in its own turn (after its attack), not with the helis after the
     /// tower phase.
+    /// P-UAVRESYNC: a UAV (or UCAV) of tower `pt` made at `born` has been out two frames (its camo
+    /// support on him, his DroneSupports re-synced) since round time `since` (the drone's spawn).
+    fn uav_landed(&self, pt: usize, since: i64) -> bool {
+        let pid = self.towers[pt].id;
+        let rt = self.round_clock;
+        self.towers.iter().any(|o| o.sub.as_ref().is_some_and(|s| s.parent == pid && (s.spec.id == "UAV" || s.spec.id == "UCAV") && s.born + 2 > since && s.born + 2 <= rt))
+    }
+
     fn drone_turn_move(&mut self, t: usize) {
-        if !self.towers[t].sub.as_ref().is_some_and(|s| s.spec.drone.is_some()) || self.towers[t].air.as_ref().is_none_or(|a| a.hm_step == self.sim_elapsed) {
+        if !self.towers[t].sub.as_ref().is_some_and(|s| s.spec.drone.is_some()) {
+            return;
+        }
+        // (P-UAVRESYNC: that resync is for good, whatever later replaces the UAV.)
+        if self.towers[t].air.as_ref().is_some_and(|a| !a.drone.uav_synced) {
+            let pid = self.towers[t].sub.as_ref().map_or(0, |s| s.parent);
+            let since = self.towers[t].sub.as_ref().map_or(0, |s| s.born);
+            if let Some(pt) = self.towers.iter().position(|o| o.id == pid) {
+                if self.uav_landed(pt, since) {
+                    if let Some(a) = self.towers[t].air.as_mut() {
+                        a.drone.uav_synced = true;
+                    }
+                }
+            }
+        }
+        if self.towers[t].air.as_ref().is_none_or(|a| a.hm_step == self.sim_elapsed) {
             return;
         }
         let helis: Vec<(usize, [f32; 2])> = (0..self.towers.len())
@@ -19719,6 +19846,7 @@ impl Game {
             self.towers[t].ability_cd.insert(name.to_string(), a.cooldown * FPS);
             if ds.delay > 0 {
                 self.towers[t].shift = Some((self.sim_elapsed + ds.delay as u64, p));
+                self.darkshift_hide(t, ds);
                 // StartDarkshift (VERIFIED-DECOMP @0x180e22bd0, display only): disappearEffect.
                 if let Some((fx, k)) = ds.out_fx.clone() {
                     self.place_fx.push((from, fx, k));
@@ -19804,10 +19932,23 @@ impl Game {
             && (a.between_rounds || self.rounds_active())
             && !a.toggled_off
             && self.leap_can_use(t, a)
+            && self.block_during_ok(t, a)
             && self.activate_can_target(t, a)
             && self.bounty_can_use(a)
             && !(a.per_round > 0 && self.towers[t].ability_round.get(&a.name).copied().unwrap_or(0) as i32 >= a.per_round)
             && !self.ability_active(t, a)
+    }
+
+    /// VERIFIED-DECOMP P-BLOCKDURING: BlockAbilityDuringAbility.CanUseAbility (58.2 @0x18114ab50):
+    /// false while an ability of the same tower whose displayName is in abilityNames IsActive
+    /// (DanD: Transform and LeapingSmash wait out Warcry, Warcry waits out LeapingSmash; recording
+    /// gaps_boss/*_dand_l20, both at 1613 as Warcry ends). RRBTD6_NO_BLOCKDURING.
+    fn block_during_ok(&self, t: usize, a: &crate::data::Ability) -> bool {
+        if a.block_during.is_empty() || env_flag!("RRBTD6_NO_BLOCKDURING") {
+            return true;
+        }
+        let Some(tr) = self.tier(t) else { return true };
+        !tr.abilities.iter().any(|o| o.name != a.name && a.block_during.contains(&o.name) && self.ability_active(t, o))
     }
 
     /// LeapingSword.CanUseAbility (VERIFIED-DECOMP @0x180e37c60): not pending, finishAt -1, a
@@ -19884,7 +20025,9 @@ impl Game {
     fn leap_can_use(&self, t: usize, a: &crate::data::Ability) -> bool {
         let tw = &self.towers[t];
         let charging = tw.charge.as_ref().is_some_and(|c| c.pending || c.active);
-        (a.leap.is_none() || (tw.leap.is_none() && !charging && self.leap_target(t).is_some()))
+        // Warcry.CanUseAbility (VERIFIED-DECOMP 58.2 @0x181256f80): GetTarget from the tower is valid.
+        (a.warcry.is_none() || env_flag!("RRBTD6_NO_WARCRY") || self.warcry_target(t, tw.pos).is_some())
+            && (a.leap.is_none() || (tw.leap.is_none() && !charging && self.leap_target(t).is_some()))
             && (a.track_charge.is_none() || (!charging && tw.leap.is_none()))
     }
 
@@ -20425,7 +20568,7 @@ impl Game {
     /// Ability.get_IsActive (VERIFIED-DECOMP @0x180dfb610): one of its behaviours is still on;
     /// for an ActivateAttack, its attacks' lifespan hasn't run out.
     fn ability_active(&self, t: usize, a: &crate::data::Ability) -> bool {
-        if a.darkshift.is_some() && self.towers[t].shift.is_some() {
+        if a.darkshift.is_some() && (self.towers[t].shift.is_some() || self.towers[t].shift_hide.is_some()) {
             return true;
         }
         // P-SWITCHACTIVE: SwitchDisplay.IsActive (VERIFIED-DECOMP 58.2 @0x18118fca0): while the
@@ -20514,7 +20657,20 @@ impl Game {
                 return true;
             }
         }
+        // P-BLASTACTIVE: BrickellFreezeMinesAbilityBuff.IsActive (VERIFIED-DECOMP 58.2 @0x18114cbd0):
+        // while the tower's mutator list holds its BrickellFreezeMinesMutator, so Ability.IsReady
+        // refuses (recording gaps_boss/dreadbloon_brickell_l20: the recorder's Blast Chain at 400,
+        // the cooldown ready at 892, ability_auto's next one at 1300 as the 15 s mutator ends).
+        // RRBTD6_NO_BLASTACTIVE.
+        if a.freeze_mines.is_some() && self.towers[t].blast.is_some_and(|b| b.1 > self.round_clock) && !env_flag!("RRBTD6_NO_BLASTACTIVE") {
+            return true;
+        }
         // LeapingSword.IsActive (VERIFIED-DECOMP @0x180e39210): isPendingStart or finishAt != -1.
+        // Warcry.IsActive (VERIFIED-DECOMP 58.2 @0x180f9a970, CallToArms.IsActive's body): nextAttack
+        // (+0x78) > 0.
+        if a.warcry.is_some() && self.towers[t].warcry.as_ref().is_some_and(|w| w.next > 0) {
+            return true;
+        }
         if a.leap.is_some() && self.towers[t].leap.is_some() {
             return true;
         }
@@ -20577,8 +20733,27 @@ impl Game {
         }
     }
 
+    /// P-DARKSHIFTHIDE: StartDarkshift (VERIFIED-DECOMP 58.2 @0x18115ac60) with
+    /// delaySpawnUntilEffectIsFinished: forceSpawnDelayEndAt = frame + maxSpawnDelay x 60 (the
+    /// constant at 0x1843f02a4 is -60, subtracted) and HideTower (@0x181159ce0) pauses the tower's
+    /// attacks; Process (@0x18115a680) shows it once EndDarkshift's reappear effect is destroyed or
+    /// that frame comes. Only DanD's LeapingSmash has it. RRBTD6_NO_DARKSHIFTHIDE.
+    fn darkshift_hide(&mut self, t: usize, ds: &crate::data::Darkshift) {
+        if let Some((max, _)) = ds.hide {
+            if !env_flag!("RRBTD6_NO_DARKSHIFTHIDE") && self.towers[t].shift_hide.is_none() {
+                let end = if max > 0.0 { self.sim_elapsed + (max * FPS) as u64 } else { u64::MAX };
+                self.towers[t].shift_hide = Some((end, u64::MAX));
+            }
+        }
+    }
+
     /// What using ability `a` of tower `t` does (its cooldown is the caller's business).
     fn use_ability(&mut self, t: usize, a: &crate::data::Ability) {
+        // (P-LEAKCDRLAST: AbilityReduceCooldownOnLivesLost.Activate (VERIFIED-DECOMP 58.2
+        // @0x181123110) sets cooldownOnLastUse to the ability's cooldownFrames.)
+        if a.leak_cdr.is_some() {
+            self.towers[t].leak_last.insert(a.name.clone(), (a.cooldown * FPS) as i32 as f32);
+        }
         // VERIFIED-DECOMP P-SHARECD: AbilityShareCooldownWithAbility.Activate (58.2 @0x1811233f0)
         // sets CooldownRemaining = (float) that ability's own AbilityModel +0xa0 (cooldown frames) on
         // each other ability of the tower whose model name contains one of abilityIds (recording
@@ -20699,6 +20874,7 @@ impl Game {
         if let Some(ds) = a.darkshift.as_ref().filter(|d| d.delay > 0) {
             if self.towers[t].shift.is_none() {
                 self.towers[t].shift = Some((self.sim_elapsed + ds.delay as u64, [0.0, 0.0]));
+                self.darkshift_hide(t, ds);
                 if let Some((fx, k)) = ds.out_fx.clone() {
                     self.place_fx.push((self.towers[t].pos, fx, k));
                 }
@@ -20799,7 +20975,35 @@ impl Game {
             let until = now + (fm[2] * FPS) as i64;
             let id = self.towers[t].id;
             self.towers[t].blast = Some((fm, until));
+            let fly = !env_flag!("RRBTD6_NO_BLASTFLYING");
             for pr in self.projectiles.iter_mut().filter(|p| p.owner == id) {
+                // VERIFIED-DECOMP P-BLASTFLYING: BrickellFreezeMinesMutator.Mutate (58.2
+                // @0x1815d5e80) on a projectile's model sets TravelStraitModel.speed x
+                // projectileSpeedMultiplier on each of its ProjectileModel descendants named
+                // SeaMineSeeking, itself included, and TravelStrait.UpdatedModel takes the new
+                // speedFrames: a seeker already in flight goes twice as fast from the next frame
+                // (gaps_boss *_brickell_l20 rt 1301: Seeking 1107 moves 9.22, 9.22, 18.44, 18.44 to
+                // its bloon). A mine made from the tower's mutated model (blast_until i64::MAX) and
+                // given the mutator again in flight carries both: mine 470 (made at 611 under the
+                // forced cast of 400) throws seekers at x4 after the cast at 1300 (Seeking 1541 at
+                // 1646, 18.44 a frame). RRBTD6_NO_BLASTFLYING.
+                // (P-BLASTMEGA: its first TravelStrait, any name: its own, else a child's,
+                // blast_child_n.)
+                let own_ts = if env_flag!("RRBTD6_NO_BLASTMEGA") { pr.spec.pid == "SeaMineSeeking" } else { pr.spec.travel_strait };
+                if fly && !own_ts {
+                    if let Some(c) = first_travel_strait(&pr.spec) {
+                        pr.blast_child = Some(c.pid.clone());
+                    }
+                }
+                if fly && own_ts {
+                    let m = fm[1];
+                    std::sync::Arc::make_mut(&mut pr.spec).speed *= m;
+                    pr.vel = [pr.vel[0] * m, pr.vel[1] * m];
+                    if pr.speed_pf > 0.0 {
+                        pr.speed_pf *= m;
+                    }
+                }
+                pr.blast_direct = until;
                 pr.blast_until = pr.blast_until.dmax(until);
                 if let Some(fz) = pr.spec.freeze_others {
                     pr.freeze_until = now + ((fz * fm[0]) * 60.0) as i64;
@@ -20983,6 +21187,15 @@ impl Game {
         // SwordCharge.Activate (VERIFIED-DECOMP @0x180e5a0c0) = StartCharge.
         if let Some(sc) = &a.track_charge {
             self.charge_start(t, sc);
+        }
+        // VERIFIED-DECOMP P-WARCRY: Warcry.Activate (58.2 @0x181256e80): nextAttack = now, forceEndAt =
+        // now + maxDurationFrames, lastPosition the tower's, every Attack's pauseCount + 1 and the
+        // tower hidden (`leap_paused`, as LeapingSword's HideTower); then `warcry_step`.
+        if let Some(wc) = a.warcry.clone().filter(|_| !env_flag!("RRBTD6_NO_WARCRY")) {
+            let now = self.sim_elapsed as i64;
+            let p = self.towers[t].pos;
+            self.towers[t].warcry = Some(WarcryState { next: now, end: now + wc.max, last: [p[0], p[1], 0.0], spec: wc });
+            self.towers[t].leap_paused = true;
         }
         // LeapingSword.Activate (VERIFIED-DECOMP @0x180e37bb0): GetTarget; none, nothing. The
         // tower's rotation set to 0, then StartJumpTo(the bloon's position, the bloon).
@@ -23545,7 +23758,22 @@ impl Game {
                     let _ = (&intro, &unchanged);
                     let lv = self.towers[pt].tiers[0];
                     let pet = self.towers[t].sub.as_ref().is_some_and(|s| s.pet);
-                    let keep_cap = if pet { lv <= 7 } else { lv <= 9 };
+                    let mut keep_cap = if pet { lv <= 7 } else { lv <= 9 };
+                    // HYPOTHESIS P-UAVRESYNC: the level-8 cut on pets is the UAV's arrival. Its global camo
+                    // support (EtienneUAV) lands on Etienne, his model is mutated again, so
+                    // DroneSupport.UpdatedModel (VERIFIED-DECOMP 58.2 @0x18104c640) sets spawnAndUpdateDrones
+                    // and his next DroneSupport.Process (@0x18104b1f0) runs SyncMutators (@0x18104bbf0), which
+                    // strips the drones' mutators he lacks (his own Range:Etienne). Pets spawned with him
+                    // placed at level >= 8 keep it until then: recording types_t17/etienne_l10_t17, UAV
+                    // made rt 2, the pets' ATR 66 rt 1-3, 60 from rt 4; their rt-2 darts live 32 frames
+                    // (later ones 29). The swarm's level-10 cut is the same: the UCAV ability casts with it
+                    // (types_t28/etienne_l10_t28: UCAV made 399, swarm drones 66 at 400, 60 from 401; the
+                    // swarm of 1807 comes after the UCAV of 1783 and keeps 66 until the UAV is made again
+                    // as the UCAV ends, 60 from 2864). RRBTD6_NO_UAVRESYNC.
+                    if !keep_cap && self.towers[t].air.as_ref().is_some_and(|a| a.drone.sync_from == 0 && !a.drone.uav_synced) && !env_flag!("RRBTD6_NO_UAVRESYNC") {
+                        let since = self.towers[t].sub.as_ref().map_or(0, |s| s.born);
+                        keep_cap = !self.uav_landed(pt, since);
+                    }
                     // HYPOTHESIS P-SYNCFROM: each upgrade's SyncMutators strips the parent's own support from
                     // the drones (Support has no Process: it puts its mutator on only as it is made or its
                     // model changes), so it is back on only when the support is new or changed since the
@@ -25581,7 +25809,7 @@ impl Game {
                         // (A DamageOverTime: priority 1, like any non-freeze; `mutator_slot`.)
                         let at = mutator_slot_p(&self.bloons[i].effects, 1);
                         let src = self.mod_effect_source(owner);
-                        self.bloons[i].effects.insert(at, Effect {
+                        self.bloons[i].effects.insert(at, Effect { glue: 0,
                             src,
                             overlay: Default::default(),
                             seq,
@@ -26592,7 +26820,7 @@ impl Game {
         self.projectiles[p].target = Some(id);
         let now = self.sim_elapsed;
         let b = &mut self.bloons[i];
-        b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: latch.speed, glue: 0, bonus: 0.0 }, id: "LatchToBloon".into(), frames_left: 999_999_999.0, total: 999_999_999.0, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
+        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: latch.speed, glue: 0, bonus: 0.0 }, id: "LatchToBloon".into(), frames_left: 999_999_999.0, total: 999_999_999.0, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
     }
 
     /// LatchToBloon.Process (VERIFIED-DECOMP @0x180cc7200), each latched projectile, after the
@@ -27005,6 +27233,74 @@ impl Game {
                 continue;
             }
             self.towers[t].leap = Some(st);
+        }
+    }
+
+    /// Warcry.GetTarget (VERIFIED-DECOMP 58.2 @0x181257120): BloonManager.GetTarget(targetRange (9999999),
+    /// the tower's targetType, from `from`), no filter.
+    fn warcry_target(&self, t: usize, from: [f32; 2]) -> Option<usize> {
+        let valid = |_: &Self, b: &Bloon| b.hp > 0 && on_map(b.pos, 0.0);
+        let idx = |id: u64| bloon_idx(&self.bloons, &self.bidx, id);
+        let range = 9_999_999.0;
+        match self.towers[t].target {
+            TargetMode::Close => self.closest_target(from, range, |b| valid(self, b), |b| b.pos),
+            m => {
+                let m = if matches!(m, TargetMode::Last | TargetMode::Strong) { m } else { TargetMode::First };
+                self.typed_target_from(from, range, m, &valid).and_then(idx)
+            }
+        }
+    }
+
+    /// Warcry.Process (VERIFIED-DECOMP 58.2 @0x181258240): at nextAttack, before forceEndAt,
+    /// GetTarget from lastPosition; a valid one: ProcessAttack (@0x181257c90), nextAttack = now +
+    /// attackIntervalFrames. Else (or once over) nextAttack = -1 and ShowTower (the attacks'
+    /// pauseCount - 1). ProcessAttack: n = Normalized(Target.Position - lastPosition) (3D), the
+    /// projectile emitted at Target.Position - n x projectileTravelDistance x 0.5 and sent along n
+    /// (its rotation Vector2.get_Rotation(n)); lastPosition = Target.Position + n x that half
+    /// (recording gaps_boss/bloonarius_dand_l20 rt 893: from the tower at z 0 to a Green at z
+    /// 19.4, Projectile 1322 starts at (18.79, -39.17, 15.40) and moves (8.26, -0.52, 0.97)).
+    fn warcry_step(&mut self) {
+        let now = self.sim_elapsed as i64;
+        for t in 0..self.towers.len() {
+            let Some(mut st) = self.towers[t].warcry.clone() else { continue };
+            if st.next > now {
+                continue;
+            }
+            if st.next >= 0 && now < st.end {
+                if let Some(i) = self.warcry_target(t, [st.last[0], st.last[1]]) {
+                    let b = &self.bloons[i];
+                    let bz = if b.height > 0.0 { b.height } else { self.track_height(b.path, b.dist, self.base_z(b.kind)) };
+                    let tp = [b.pos[0], b.pos[1], bz];
+                    // (Vector3.Normalized twice for the offset, as ProcessAttack does; the
+                    // direction is the first. The offset (n x distance) x 0.5, two products.)
+                    let norm = |d: [f32; 3]| {
+                        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                        if l > 1e-5 { [d[0] / l, d[1] / l, d[2] / l] } else { [0.0; 3] }
+                    };
+                    let n = norm([tp[0] - st.last[0], tp[1] - st.last[1], tp[2] - st.last[2]]);
+                    let n2 = norm(n);
+                    let dd = st.spec.dist;
+                    let off = [n2[0] * dd * 0.5, n2[1] * dd * 0.5, n2[2] * dd * 0.5];
+                    let start = [tp[0] - off[0], tp[1] - off[1], tp[2] - off[2]];
+                    let (tiers, owner) = (self.towers[t].tiers, self.towers[t].id);
+                    let first = self.projectiles.len();
+                    let spec = st.spec.clone();
+                    self.emit(&Origin::Tower, [start[0], start[1]], 0.0, &spec.emission, &spec.projectile, None, tiers, owner);
+                    let sp = spec.projectile.speed * FRAME_TIME;
+                    for pr in &mut self.projectiles[first..] {
+                        pr.pos = [start[0], start[1]];
+                        pr.z = start[2];
+                        pr.vel = [n[0] * sp, n[1] * sp];
+                        pr.grot = Some(RAD2DEG * crt_atan2(n[0], -n[1]));
+                    }
+                    st.last = [tp[0] + off[0], tp[1] + off[1], tp[2] + off[2]];
+                    st.next = now + spec.interval;
+                    self.towers[t].warcry = Some(st);
+                    continue;
+                }
+            }
+            self.towers[t].warcry = None;
+            self.towers[t].leap_paused = false;
         }
     }
 
@@ -27770,6 +28066,8 @@ impl Game {
                     .map(|a| (a.name.clone(), a.speed_scale + tech_cd)).collect()).unwrap_or_default();
                 // (The base tier's LinkedAbilityCooldowns, for an ending morph: P-MORPHLINKCD.)
                 let morph_links: Vec<(String, String)> = if self.towers[t].morph.is_some() { self.tower_tiers[self.towers[t].def].as_ref().and_then(|tt| tt.tiers.get(&self.towers[t].tier_key())).and_then(|b| b.abilities.iter().find_map(|a| a.morph_self.as_ref())).map(|m| m.links.clone()).unwrap_or_default() } else { Vec::new() };
+                let morph_owner: String = if self.towers[t].morph.is_some() { self.tower_tiers[self.towers[t].def].as_ref().and_then(|tt| tt.tiers.get(&self.towers[t].tier_key())).and_then(|b| b.abilities.iter().find(|a| a.morph_self.is_some()).map(|a| a.name.clone())).unwrap_or_default() } else { String::new() };
+                let base_abilities: Vec<String> = if self.towers[t].morph.is_some() { self.tower_tiers[self.towers[t].def].as_ref().and_then(|tt| tt.tiers.get(&self.towers[t].tier_key())).map(|b| b.abilities.iter().map(|a| a.name.clone()).collect()).unwrap_or_default() } else { Vec::new() };
                 let tw = &mut self.towers[t];
                 if tw.attack_t < f32::MAX {
                     tw.attack_t += 1.0 / FPS;
@@ -27823,6 +28121,24 @@ impl Game {
                 // (DoorGunner.DisableTower's pause stops its use, not its cooldown: recording
                 // power_lakepro_hover_tw, Turbo Charge used at 60, carried ~560-1650, ready again at
                 // 2780 (2700 frames). RRBTD6_NO_HOVERCDRUN: paused while carried.)
+                // P-MORPHLINKPRE: on a morph's frame only the abilities up to the morphing one count
+                // down. VERIFIED-DECOMP for the linked ones: each Ability and its behaviours are
+                // RootObjects processed in creation order, the tower's abilities made in model order
+                // (RootObject.Create @0x181279bf0 / add_process @0x181281750, sim/open-issues.md
+                // "PROCESS LIST"), so MorphTower.Process -> FinishActivation ->
+                // MorphTowerModel.UpdateMutatorAndSaveAbilityData (58.2 @0x1815e43f0) saves a later
+                // ability's CooldownRemaining before its Ability.Process tick (@0x181127a00), and a
+                // linked ability the new model brings, made during the pass, first runs next frame
+                // (gaps_boss *_dand_l20: Warcry's AB at 892). HYPOTHESIS for the later abilities the
+                // morph keeps (Magic Barrier, QuickThinking): read from the recordings below, they
+                // don't count that frame either
+                // (recording types_t17/dand_l10_t17, morph at rt 577: Teleport's 594-frame opening,
+                // LeapingSmash goes off after rt 595; Battlecry's 1188, Warcry after rt 1189; Magic
+                // Barrier after rt 238 and 959, 721 frames; Transform after rt 397 and 1597, 1200;
+                // the AB lines come before their frame's F line). RRBTD6_NO_MORPHLINKPRE.
+                let ending = tw.morph.as_ref().is_some_and(|m| m.2 <= 1.0);
+                let starting = tw.morph_wait.as_ref().is_some_and(|(ms, start)| now as i64 - *start as i64 >= ms.delay);
+                tw.morph_cd_saved = if (ending || starting) && !env_flag!("RRBTD6_NO_MORPHLINKPRE") { Some(tw.ability_cd.clone()) } else { None };
                 if rounds_on && (!tw.redeploying || !env_flag!("RRBTD6_NO_HOVERCDRUN")) {
                     // AbilityCooldownScaleSupport's mutator (CooldownMutator.Mutate VERIFIED-DECOMP
                     // @0x181171710) adds to the ability model's cooldownSpeedScale; Submerge's
@@ -27919,7 +28235,9 @@ impl Game {
                         tw.morph = None;
                         // (EndMorph: the same save-and-link the other way, P-MORPHLINKCD.)
                         let links = morph_links.clone();
-                        morph_link_cooldowns(tw, &links);
+                        morph_link_cooldowns(tw, &links, &morph_owner);
+                        // (P-LEAKCDRLAST: the base model's abilities the morph lacked come back new.)
+                        tw.leak_last.retain(|n, _| base_abilities.contains(n));
                         // (Its own weapons come back new, ready: recording alch_052, the Dart
                         // Monkey's lastEmission is int.MinValue at 1320.)
                         tw.weapons.clear();
@@ -27976,6 +28294,7 @@ impl Game {
             // water Sub and Buccaneer throw nothing from the eye's opening at rt 4002).
             let paused = self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mute > 0.0 || self.towers[t].boss_stun > 0.0 || self.towers[t].map_freeze > 0 || self.towers[t].suspended || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused || self.towers[t].rd_paused
                 || self.towers[t].morph_wait.is_some()
+                || self.towers[t].shift_hide.is_some()
                 // ParagonTower's pause starts after its first frame: an attack with a target in range
                 // then throws once (recordings boomerang_paragon_r63 / r90: at the purchase, then
                 // 120 frames later).
@@ -27986,6 +28305,7 @@ impl Game {
             // dand_l20_r80: its first throw at 581, so after this frame's attacks).
             if let Some((ms, start)) = self.towers[t].morph_wait.clone() {
                 if self.sim_elapsed as i64 - start as i64 >= ms.delay {
+                    let owner = self.tier(t).and_then(|tr| tr.abilities.iter().find(|a| a.morph_self.is_some()).map(|a| a.name.clone())).unwrap_or_default();
                     let tw = &mut self.towers[t];
                     tw.morph_wait = None;
                     tw.morph = Some((ms.tier.clone(), ms.display.clone(), if ms.lifespan < 0.0 { f32::INFINITY } else { ms.lifespan * FPS + 1.0 }));
@@ -27994,7 +28314,10 @@ impl Game {
                     // the morph, then each new ability named in LinkedAbilityCooldowns takes its linked
                     // one's (Warcry Battlecry's, LeapingSmash Teleport's; dand_l20 Warcry at 891 = Battlecry's
                     // 2700 x 0.33). RRBTD6_NO_MORPHLINKCD.
-                    morph_link_cooldowns(tw, &ms.links);
+                    morph_link_cooldowns(tw, &ms.links, &owner);
+                    // (P-LEAKCDRLAST: an ability the morph brings is a new object, its
+                    // AbilityReduceCooldownOnLivesLost's cooldownOnLastUse 0 again.)
+                    tw.leak_last.retain(|n, _| ms.tier.abilities.iter().any(|a| &a.name == n));
                     // (The new model's weapon behaviours are new objects: an AlternateProjectile counts
                     // from 0 again, the Weapon keeps its lastEmission; recording dand_l03_r20 rt 1436,
                     // the second throw after the morph a plain sword, not the 4th-throw lightning.)
@@ -31582,6 +31905,27 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         self.dup_per_emit(&weapon_origin, t, w, weapon.dup_emit.as_ref(), emission, sb0, tiers, owner);
                                     }
                                 }
+                                // EjectEffectModel / AlternatingEjectEffectModel: the muzzle flash at the eject point,
+                                // turned to the shot (recordings vis_snipermonkey_*, vis_mortarmonkey_*...; the effect
+                                // exists in the data: it was only played for range-linked shots).
+                                if !weapon.eject_fx.is_empty() || weapon.blazing_fx.is_some() {
+                                    let rot = match grot {
+                                        Some(g) => { let gd = game_dir(g); gd[0].atan2(gd[1]).to_degrees() }
+                                        None => 90.0 - dir.to_degrees(),
+                                    };
+                                    let h = ez + self.shot_base_z(t, weapon.from_air);
+                                    for (fx, k) in &weapon.eject_fx {
+                                        self.muzzle_fx.push((from, h, fx.clone(), *k, rot));
+                                    }
+                                    // (blazing_fx: TheBlazingSun's [under stacksToBurn, overheated] muzzle flashes, the
+                                    // Desperado 5-x-x's revolver flashes.)
+                                    if let (Some(fxs), Some([_, burn, ..])) = (&weapon.blazing_fx, weapon.blazing_sun) {
+                                        let hot = self.towers[t].weapons[w].sun_stacks >= burn as i32;
+                                        if let Some((fx, k)) = &fxs[hot as usize] {
+                                            self.muzzle_fx.push((from, h, fx.clone(), *k, rot));
+                                        }
+                                    }
+                                }
                                 if let (true, Some(g)) = (disp, grot) {
                                     let gd = game_dir(g);
                                     for pr in &mut self.projectiles[s0..] {
@@ -32321,7 +32665,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         }
                                         self.beams.push((from, to, lf.clone()));
                                     }
-                                    None => self.tracers.push((from, to)),
+                                    None => {} // (no LineEffectModel: the game draws no streak; was a STAND-IN tracer)
                                 }
                             }
                             // (SilasTrackTarget's Target too: recording silas_l10_r40 rt 105, a shot
@@ -32812,6 +33156,13 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 // Darkshift.Process (VERIFIED-DECOMP @0x180e225e0): EndDarkshift on frameToMove,
                 // after that frame's attacks (recording super_004 rt 135: the last dart leaves
                 // from the old spot, the tower is at the new one as the frame ends).
+                // (P-DARKSHIFTHIDE: not shifting, the attacks come back once the reappear effect is
+                // gone or forceSpawnDelayEndAt comes; from the next frame's attacks, HYPOTHESIS.)
+                if let Some((end, fx_end)) = self.towers[t].shift_hide {
+                    if self.towers[t].shift.is_none() && (self.sim_elapsed >= end || self.sim_elapsed >= fx_end) {
+                        self.towers[t].shift_hide = None;
+                    }
+                }
                 if let Some((at, p)) = self.towers[t].shift {
                     if self.sim_elapsed >= at {
                         self.towers[t].shift = None;
@@ -32833,6 +33184,31 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                         // EndDarkshift (VERIFIED-DECOMP @0x180e214a0, display only): reappearEffect.
                         if let Some((fx, k)) = self.tier(t).and_then(|tr| tr.abilities.iter().find_map(|a| a.darkshift.as_ref().and_then(|d| d.in_fx.clone()))) {
                             self.place_fx.push((p, fx, k));
+                        }
+                        // (P-DARKSHIFTHIDE: the reappear effect (Simulation.SpawnEffect, its model's
+                        // lifespan) is destroyed lifespan x 60 frames on; HYPOTHESIS on the frame.)
+                        if let Some(life) = self.tier(t).and_then(|tr| tr.abilities.iter().find_map(|a| a.darkshift.as_ref().and_then(|d| d.hide.map(|h| h.1)))) {
+                            let now = self.sim_elapsed;
+                            if let Some(h) = self.towers[t].shift_hide.as_mut() {
+                                h.1 = now + (life * FPS) as u64;
+                            }
+                        }
+                        // VERIFIED-DECOMP P-DARKSHIFTFINISH: EndDarkshift (58.2 @0x1811594f0), once the
+                        // tower is placed at teleportPos, has projectileEmission emit
+                        // createProjectileOnFinish at the tower, angle 0 (recording
+                        // types_t17/dand_l10_t17: LeapingSmash cast at rt 594 lands at (0, 0) and its
+                        // Explosion is out at 610, gone 3 frames later). RRBTD6_NO_DARKSHIFTFINISH.
+                        if !env_flag!("RRBTD6_NO_DARKSHIFTFINISH") {
+                            if let Some(fin) = self.tier(t).and_then(|tr| tr.abilities.iter().find_map(|a| a.darkshift.as_ref().and_then(|d| d.finish.clone()))) {
+                                let (tiers, owner) = (self.towers[t].tiers, self.towers[t].id);
+                                let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
+                                let start = self.projectiles.len();
+                                self.emit(&Origin::Tower, p, 0.0, &single, &fin, None, tiers, owner);
+                                for pr in &mut self.projectiles[start..] {
+                                    pr.pos = p;
+                                    pr.vel = [0.0; 2];
+                                }
+                            }
                         }
                     }
                 }
@@ -36552,7 +36928,7 @@ impl Game {
                                 }
                                 let mult = if d.is_moab { cn.moab_mult } else { cn.mult };
                                 self.effect_seq += 1;
-                                let e = Effect { src: 0, overlay: Default::default(), seq: self.effect_seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Skywarden:ChilledRadius".into(), frames_left: f, total: f, added: now, layers: 2, owner: 0, distribute: (true, false), keep: false };
+                                let e = Effect { glue: 0, src: 0, overlay: Default::default(), seq: self.effect_seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Skywarden:ChilledRadius".into(), frames_left: f, total: f, added: now, layers: 2, owner: 0, distribute: (true, false), keep: false };
                                 let b = &mut self.bloons[k];
                                 b.effects.retain(|x| *x.id != *"Skywarden:ChilledRadius");
                                 b.effects.push(e);
@@ -36709,7 +37085,7 @@ impl Game {
             // cascades to has none, never depleted: recording silas_l10_r40, copy 1510 frozen at
             // 2788 stays put after losing 3 layers at 2821 (its source 1419 moves on after 3).)
             let layers = if k == i { sr.layers } else { u32::MAX };
-            b.effects.push(Effect { src: 0, overlay: Default::default(), seq: 0, kind, id: sr.freeze_id.as_str().into(), frames_left: frames, total: frames, added: now, layers, owner, distribute: (true, false), keep: false });
+            b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind, id: sr.freeze_id.as_str().into(), frames_left: frames, total: frames, added: now, layers, owner, distribute: (true, false), keep: false });
         }
     }
 
@@ -37008,7 +37384,7 @@ impl Game {
             // Bloon.AddMutatorForNumLayers (VERIFIED-DISASM @0xfb01f0) gives layer charges only
             // for layers > 0: one with 0 is never depleted and goes to the children
             // (CopyMutatorsFrom; recording engineer_032, a foamed Black's pinned Pink half speed).
-            add.push((Effect { kind, id: if maim_bad { if e.kind == "slow" { "MaimBad" } else { "MaimBad:Damage" } } else { e.id.as_str() }.into(), frames_left: lf, total: lf, added: self.sim_elapsed, layers: if e.layers == 0 { u32::MAX } else { e.layers }, owner, src: mod_src, distribute: (e.distribute, e.distribute_override), keep: e.keep_on_degrade, overlay: e.overlay.as_str().into(), seq: 0 }, e.refresh, (e.replace && !e.for_bloon, e.kind == "slow" && e.unique && !e.cascade && e.only_if_pop, (e.kind == "slow" && !e.cascade && !e.only_if_pop) || (e.kind == "freeze" && e.freeze_cascade == Some(false) && !env_flag!("RRBTD6_NO_FREEZEDUP")))));
+            add.push((Effect { kind, id: if maim_bad { if e.kind == "slow" { "MaimBad" } else { "MaimBad:Damage" } } else { e.id.as_str() }.into(), frames_left: lf, total: lf, added: self.sim_elapsed, layers: if e.layers == 0 { u32::MAX } else { e.layers }, owner, src: mod_src, distribute: (e.distribute, e.distribute_override), keep: e.keep_on_degrade, overlay: e.overlay.as_str().into(), seq: 0, glue: if e.kind == "slow" || env_flag!("RRBTD6_NO_ABTBGLUE") { 0 } else { e.glue } }, e.refresh, (e.replace && !e.for_bloon, e.kind == "slow" && e.unique && !e.cascade && e.only_if_pop, (e.kind == "slow" && !e.cascade && !e.only_if_pop) || (e.kind == "freeze" && e.freeze_cascade == Some(false) && !env_flag!("RRBTD6_NO_FREEZEDUP")))));
         }
         let kind = self.bloons[i].kind;
         add.retain(|(e, _, _)| !self.bad_immune_to(kind, &e.id));
@@ -38703,14 +39079,9 @@ impl Game {
         // Bloonscrapper's suction has none and the game draws nothing for it; its wind is the
         // Hoverscrapper's own particle systems. It was drawn as an orange fire ring every shot.)
         let no_display = spec.display.as_deref().is_none_or(str::is_empty);
-        // Only the Ice Monkey's frost blast keeps a placeholder (STAND-IN until its real effect is
-        // captured: the Ice Monkey's tower display particles, vis_icemonkey_* recordings). Every other
-        // shot's explosion / fire ring is the game's own effect (contact / expire / fraction fx or the
-        // projectile's display prefab, all played in main.rs); the old discs were drawn on top of them.
-        let ice = spec.effects.iter().any(|e| e.kind == "freeze");
-        if ice && if spec.link_radius { !no_display } else { spec.speed == 0.0 && !spec.instant && em.kind != "AtTarget" && em.kind != "InstantDamage" && no_display } {
-            self.bursts.push(Burst { pos: from, radius: spec.radius, fire: false, ice });
-        }
+        // (No placeholder burst discs: bomb / ring-of-fire / brew / Ice Monkey blasts are the game's own
+        // effects, played from the weapon's EjectEffectModel (Permafrost, recording vis_icemonkey_000) and
+        // the shots' fx lists. `bursts` stays for mods / tests and is never filled here.)
         // (No `max(1)`: every emission's loop is a signed `i < count`, so a mod's zero / negative
         // count, clamped to 0 by build_game_data.py, makes no shots; vanilla data has no count 0,
         // tools/assets/emission_zero_count.py. The RandomArc draws above still happen.)
@@ -39178,6 +39549,8 @@ impl Game {
                 // brickell_l07_r40 rt 1306, mine 979 from the thrown mine 968 (1284) seeks at
                 // double speed. HYPOTHESIS P-BLASTINHERIT.)
                 wall_rbe: 0.0,
+                blast_direct: -1,
+                blast_child: None,
                 blast_until: if !env_flag!("RRBTD6_NO_BLASTINHERIT") && (self.emit_blast || self.towers.iter().any(|t| t.id == owner && t.blast.is_some_and(|b| b.1 > self.round_clock))) { i64::MAX } else { -1 },
                 arrive_at: None,
                 regrow: false,
@@ -39537,7 +39910,8 @@ impl Game {
         self.destroyed_late.clear();
         self.destroyed_late_snap.clear();
         // Simulation.Simulate: roundTime counts only while rounds are active (always in sandbox).
-        if self.rounds_active() {
+        self.round_ticked = self.rounds_active();
+        if self.round_ticked {
             self.round_clock += 1;
         }
         for (parent, spec, q) in std::mem::take(&mut self.pending_pets) {
@@ -39610,9 +39984,32 @@ impl Game {
         // as a "<ability>#leak" cooldown entry).
         if std::mem::take(&mut self.leaked) {
             for t in 0..self.towers.len() {
-                let Some(list) = self.tier(t).map(|tr| tr.abilities.iter().filter_map(|a| Some((a.name.clone(), a.leak_cdr?))).collect::<Vec<_>>()) else { continue };
+                let Some(list) = self.tier(t).map(|tr| tr.abilities.iter().filter_map(|a| Some((a.name.clone(), a.leak_cdr?, (a.cooldown * FPS) as i32 as f32))).collect::<Vec<_>>()) else { continue };
+                // VERIFIED-DECOMP P-LEAKCDRLAST: AbilityReduceCooldownOnLivesLost.OnPreLivesLost (58.2
+                // @0x181123250) does nothing while cooldownOnLastUse - CooldownRemaining <
+                // delaySeconds x 60; else CooldownRemaining = min(it - reductionSeconds x 60,
+                // cooldownFrames) and cooldownOnLastUse = that. cooldownOnLastUse is 0 from Initialise
+                // (@0x181123170), so nothing until the ability's first use, where Activate
+                // (@0x181123110) sets it to cooldownFrames (+ the delay with startDelayed, false in
+                // every extracted model: not in the data). Recording types_t17/dand_l10_t17: Warcry
+                // made by the 577 morph with Battlecry's 611 frames left goes off at 1188 despite the
+                // leaks in between (the clone's leak cuts had it at 888). RRBTD6_NO_LEAKCDRLAST.
+                if !env_flag!("RRBTD6_NO_LEAKCDRLAST") {
+                    let tw = &mut self.towers[t];
+                    for (name, (cut, wait), frames) in list {
+                        let Some(cd) = tw.ability_cd.get(&name).copied() else { continue };
+                        let last = tw.leak_last.get(&name).copied().unwrap_or(0.0);
+                        if last - cd < wait * FPS {
+                            continue;
+                        }
+                        let v = (cd - cut * FPS).min(frames);
+                        tw.ability_cd.insert(name.clone(), v.dmax(0.0));
+                        tw.leak_last.insert(name, v);
+                    }
+                    continue;
+                }
                 let cd = &mut self.towers[t].ability_cd;
-                for (name, (cut, wait)) in list {
+                for (name, (cut, wait), _) in list {
                     let key = format!("{name}#leak");
                     if cd.get(&key).copied().unwrap_or(0.0) > 0.0 {
                         continue;
@@ -39982,6 +40379,7 @@ impl Game {
         self.comanche_defence();
         self.final_strike_step();
         self.leap_step();
+        self.warcry_step();
         self.charge_step();
         self.place_step();
         self.move_helis();
@@ -42798,6 +43196,18 @@ mod tests {
             g.defer_drone_idle = !env_flag!("RRBTD6_NO_DRONEPROCESS");
             g.sync_pets(t);
             g.defer_drone_idle = false;
+            // (P-UAVRESYNC: before the first frame no drone exists yet; DroneSupport.Process spawns them
+            // all at the new level, so their first sync is a spawn: sync_from 0.)
+            if !env_flag!("RRBTD6_NO_UAVRESYNC") {
+                let id = g.towers[t].id;
+                for o in g.towers.iter_mut() {
+                    if o.sub.as_ref().is_some_and(|s| s.pet && s.parent == id) {
+                        if let Some(a) = o.air.as_mut() {
+                            a.drone.sync_from = 0;
+                        }
+                    }
+                }
+            }
             // VERIFIED-DECOMP P-HEROLEVELRANDPOS: the new level's model is the tower's model before the
             // first frame, and RandomPosition reshuffles its offsets for a new model then
             // (UpdatedModel), with the set-up draws: recording brickell_l07_r40, 230 `m 230` set-up
@@ -43256,6 +43666,7 @@ mod tests {
                 for (tw, cd) in g.towers.iter_mut().zip(saved) {
                     tw.ability_cd = cd;
                 }
+                let used_any = used.clone();
                 if share {
                     for (t, names) in used.into_iter().enumerate() {
                         let sets: Vec<(String, f32)> = g.tier(t).map_or(Vec::new(), |tr| {
@@ -43275,7 +43686,13 @@ mod tests {
                 // once a round): bomb_* break with it. RRBTD6_NO_PRELEAKCD.
                 if !env_flag!("RRBTD6_NO_PRELEAKCD") {
                     for t in 0..g.towers.len() {
-                        let pl: Vec<(String, f32)> = g.tier(t).map(|tr| tr.abilities.iter().filter(|a| a.pre_leak && !a.on_lives_lost).map(|a| (a.name.clone(), a.cooldown * FPS)).collect()).unwrap_or_default();
+                        // (P-PRELEAKUSED: only one the forcing did use; Ability.Activate(true) needs
+                        // IsReady(true) (VERIFIED-DECOMP 58.2 @0x181126900: not IsActive, among others)
+                        // and CanUseAbility. Recording types_t17/dand_l10_t17: Magic Barrier, used at rt
+                        // 237 by ability_auto, is refused by the forcing at 400 and goes off again 720
+                        // frames after 237, at 958. RRBTD6_NO_PRELEAKUSED.)
+                        let only_used = !env_flag!("RRBTD6_NO_PRELEAKUSED");
+                        let pl: Vec<(String, f32)> = g.tier(t).map(|tr| tr.abilities.iter().filter(|a| a.pre_leak && !a.on_lives_lost && (!only_used || used_any.get(t).is_some_and(|u| u.contains(&a.name)))).map(|a| (a.name.clone(), a.cooldown * FPS)).collect()).unwrap_or_default();
                         for (n, c) in pl {
                             g.towers[t].ability_cd.insert(n, c);
                         }
@@ -44782,7 +45199,7 @@ mod beast_tests {
         assert!(ok);
         let owner = g.towers.last().unwrap().id;
         g.cash = 0.0;
-        let gold = |flat: f32, mult: f32| Effect { kind: EffectKind::Gold { flat, mult, fx: "".into(), fx_life: 0.0 }, id: "G".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: 0, layers: 1, owner, src: 0, distribute: (false, false), keep: false, overlay: "".into(), seq: 0 };
+        let gold = |flat: f32, mult: f32| Effect { kind: EffectKind::Gold { flat, mult, fx: "".into(), fx_life: 0.0 }, id: "G".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: 0, layers: 1, owner, src: 0, distribute: (false, false), keep: false, overlay: "".into(), seq: 0, glue: 0 };
         for (name, flat, mult, want) in [("Lead", 50.0, 0.0, 50.0), ("Pink", 0.0, 1.0, 5.0)] {
             g.spawn(g.by_name[name], 100.0);
             let i = g.bloons.len() - 1;

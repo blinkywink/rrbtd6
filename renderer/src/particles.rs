@@ -1912,6 +1912,18 @@ fn material(blend: Blend, add_color: bool) -> Material {
     .expect("particle shader")
 }
 
+/// The folder of effect `name` under effects/: its own, else `proj_<name>`: a contact / explosion effect the
+/// game names by a projectile-display prefab (FireballExplosionSmall, TempleArcaneBlast...) is exported as
+/// effects/proj_<name> (export_particles.py projectile jobs).
+pub fn effect_dir(root: &Path, name: &str) -> PathBuf {
+    let own = root.join(name);
+    if crate::packed::exists(&own.join("effect.json")) {
+        return own;
+    }
+    let proj = root.join(format!("proj_{name}"));
+    if crate::packed::exists(&proj.join("effect.json")) { proj } else { own }
+}
+
 /// Live effects and their loaded prefabs.
 pub struct Particles {
     root: PathBuf,
@@ -1950,7 +1962,7 @@ impl Particles {
     /// Plays effects/<name> at Unity position `at`, scaled by `scale`. False if it isn't exported.
     pub fn spawn(&mut self, name: &str, at: [f32; 3], scale: f32) -> bool {
         let root = &self.root;
-        let def = self.defs.entry(name.to_string()).or_insert_with(|| EffectDef::load(&root.join(name)).map(Rc::new)).clone();
+        let def = self.defs.entry(name.to_string()).or_insert_with(|| EffectDef::load(&effect_dir(root, name)).map(Rc::new)).clone();
         let Some(def) = def else { return false };
         let mut inst = Instance::new(def, Vec3::from_array(at), scale, &mut self.rng);
         inst.layout();

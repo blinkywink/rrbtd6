@@ -3336,6 +3336,9 @@ pub struct Ability {
     /// FrozenBurialModel (Silas's Frozen Burial: Ice Walls along the track).
     #[serde(default)]
     pub burial: Option<std::sync::Arc<Burial>>,
+    /// WarcryModel (DanD's Warcry: hidden, a slash at a bloon every `interval` frames).
+    #[serde(default)]
+    pub warcry: Option<std::sync::Arc<Warcry>>,
     /// ActivateAbilitiesOnAbilityModel.abilityToFind: used along with this one.
     #[serde(default)]
     pub also: Option<String>,
@@ -3343,6 +3346,9 @@ pub struct Ability {
     /// whose model name contains one of them get their own full cooldown (P-SHARECD).
     #[serde(default)]
     pub share_cd: Vec<String>,
+    /// BlockAbilityDuringAbilityModel.abilityNames: not usable while one of these is active.
+    #[serde(default)]
+    pub block_during: Vec<String>,
     /// AbilityReduceCooldownOnLivesLostModel: (reductionSeconds, delaySeconds).
     #[serde(default)]
     pub leak_cdr: Option<(f32, f32)>,
@@ -3664,6 +3670,18 @@ pub struct Cascade {
     pub bases: Vec<String>,
     pub max: usize,
     pub time_scale: f32,
+    pub projectile: Proj,
+    pub emission: Emission,
+}
+
+/// WarcryModel: targetRange, attackIntervalFrames, maxDurationFrames, projectileTravelDistance,
+/// projectileModel / emissionModel.
+#[derive(Deserialize)]
+pub struct Warcry {
+    pub range: f32,
+    pub interval: i64,
+    pub max: i64,
+    pub dist: f32,
     pub projectile: Proj,
     pub emission: Emission,
 }
@@ -4167,6 +4185,14 @@ pub struct Darkshift {
     pub out_fx: Option<(String, f32)>,
     #[serde(default)]
     pub in_fx: Option<(String, f32)>,
+    /// createProjectileOnFinish, made by projectileEmission at the new spot (EndDarkshift,
+    /// P-DARKSHIFTFINISH; DanD's LeapingSmash Explosion). None in an older game.json.
+    #[serde(default)]
+    pub finish: Option<Box<Proj>>,
+    /// delaySpawnUntilEffectIsFinished: [maxSpawnDelay, the reappear effect's lifespan] (seconds),
+    /// P-DARKSHIFTHIDE. None without it, or in an older game.json.
+    #[serde(default)]
+    pub hide: Option<(f32, f32)>,
 }
 
 #[derive(Deserialize, Clone)]

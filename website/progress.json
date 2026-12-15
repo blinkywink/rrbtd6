@@ -59,7 +59,7 @@
         ],
         [
           "Bomb Shooter",
-          347,
+          348,
           393
         ],
         [
@@ -74,7 +74,7 @@
         ],
         [
           "Glue Gunner",
-          287,
+          293,
           315
         ],
         [
@@ -109,7 +109,7 @@
         ],
         [
           "Mortar Monkey",
-          354,
+          359,
           517
         ],
         [
@@ -129,7 +129,7 @@
         ],
         [
           "Ninja Monkey",
-          296,
+          300,
           386
         ],
         [
@@ -174,7 +174,7 @@
         ],
         [
           "Skywarden",
-          183,
+          184,
           278
         ],
         [
@@ -194,7 +194,7 @@
         ],
         [
           "Gwendolin",
-          63,
+          66,
           76
         ],
         [
@@ -239,7 +239,7 @@
         ],
         [
           "Etienne",
-          46,
+          64,
           120
         ],
         [
@@ -249,7 +249,7 @@
         ],
         [
           "Admiral Brickell",
-          37,
+          57,
           71
         ],
         [
@@ -284,7 +284,7 @@
       [
         [
           "BADs",
-          83,
+          86,
           113
         ],
         [
@@ -294,57 +294,57 @@
         ],
         [
           "Every tier vs regrow (round 17)",
-          368,
+          371,
           387
         ],
         [
           "Every tier vs black (round 20)",
-          368,
+          372,
           387
         ],
         [
           "Every tier vs white (round 22)",
-          361,
+          363,
           387
         ],
         [
           "Every tier vs lead (round 28)",
-          362,
+          365,
           387
         ],
         [
           "Every tier vs camo (round 33)",
-          366,
+          367,
           387
         ],
         [
           "Every tier vs rainbow (round 42)",
-          229,
+          231,
           288
         ],
         [
           "Every tier vs zebra (round 44)",
-          237,
+          240,
           288
         ],
         [
           "Every tier vs fortified ceramic (round 46)",
-          237,
+          239,
           288
         ],
         [
           "Every tier vs BFB (round 60)",
-          234,
+          237,
           288
         ],
         [
           "Every tier vs purple (round 62)",
-          216,
+          218,
           288
         ],
         [
           "Every tier vs DDT (round 93)",
-          204,
+          207,
           287
         ]
       ]
@@ -399,7 +399,7 @@
         ],
         [
           "Every boss vs every tier 5 and hero",
-          267,
+          290,
           594
         ],
         [
@@ -564,7 +564,7 @@
         ],
         [
           "Knowledge combinations",
-          537,
+          541,
           708
         ],
         [
@@ -651,7 +651,7 @@
     ]
   ],
   "totals": [
-    8790,
+    8848,
     12502
   ]
 }

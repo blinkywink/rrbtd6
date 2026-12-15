@@ -758,6 +758,10 @@ def main():
             # mutatorId equals the mutationId.
             for e in effects[n0:]:
                 e["abtb"] = True
+                # AddBehaviorToBloonModel.glueLevel: its mutator's (GetMutatorForTower @0x1811ba000),
+                # in the bloon's highestGlueLevel (Mutable.ApplyMutation), FilterGlueLevel's test.
+                if sf.get("glueLevel"):
+                    e["glue"] = int(sf["glueLevel"])
             # AddBehaviorToBloonModel.chance (Icicles 0.25): a syncedRandom draw per hit.
             if sf.get("chance", 0.0) > 0.0:
                 for e in effects[n0:]:
@@ -2712,6 +2716,11 @@ def main():
                    # their own full cooldown (Bloonscrapper 0-4-x / 0-5-x ScrapCash <-> ScrapProjectile).
                    "share_cd": [i for x in items(bf.get("behaviors")) if x and x["type"] == "AbilityShareCooldownWithAbilityModel"
                                 for i in share_ids(x["f"].get("abilityIds"))],
+                   # BlockAbilityDuringAbilityModel.abilityNames: CanUseAbility (VERIFIED-DECOMP 58.2
+                   # @0x18114ab50) refuses while an ability of the tower with one of these display
+                   # names IsActive (DanD: Transform / LeapingSmash during Warcry and back).
+                   "block_during": [i for x in items(bf.get("behaviors")) if x and x["type"] == "BlockAbilityDuringAbilityModel"
+                                    for i in share_ids(x["f"].get("abilityNames"))],
                    "sounds": behavior_sounds(items(bf.get("behaviors")), "CreateSoundOnAbilityModel", SOUND_KEYS),
                    # ToggleEffectWhileAbilityActiveModel: [effect while active, effect otherwise]
                    # (the Druid Paragon's cyclone and its Wrath cyclone). Display only.
@@ -2958,6 +2967,20 @@ def main():
                                         # spot, reappearEffectModel at the new one (visual).
                                         "out_fx": blazing_one(xf.get("disappearEffectModel")),
                                         "in_fx": blazing_one(xf.get("reappearEffectModel"))}
+                    # EndDarkshift (VERIFIED-DECOMP 58.2 @0x1811594f0): with createProjectileOnFinish
+                    # and projectileEmission, the emission makes it at the tower's new spot (DanD's
+                    # LeapingSmash Explosion, P-DARKSHIFTFINISH).
+                    fin = deref(xf.get("createProjectileOnFinish"))
+                    if isinstance(fin, dict) and fin.get("type") == "ProjectileModel" and deref(xf.get("projectileEmission")):
+                        out["darkshift"]["finish"] = projectile(fin)
+                    # delaySpawnUntilEffectIsFinished: StartDarkshift (VERIFIED-DECOMP 58.2 @0x18115ac60)
+                    # hides the tower (HideTower pauses its attacks) and sets forceSpawnDelayEndAt =
+                    # frame + maxSpawnDelay x 60; Process (@0x18115a680) shows it once the reappear
+                    # effect (lifespan seconds) is gone or that frame comes (P-DARKSHIFTHIDE).
+                    if xf.get("delaySpawnUntilEffectIsFinished"):
+                        ap = deref(xf.get("reappearEffectModel"))
+                        out["darkshift"]["hide"] = [xf.get("maxSpawnDelay", 0.0),
+                                                    (ap or {}).get("f", {}).get("lifespan", 0.0) if isinstance(ap, dict) else 0.0]
                 # TakeAimModel (Desperado): range x rangeModifier on a picked tower.
                 if x["type"] == "TakeAimModel":
                     out["overclock"] = {"frames": xf.get("lifespanFrames", 0), "rate": 1.0, "village_range": 1.0,
@@ -3080,6 +3103,13 @@ def main():
                                       "max": int(xf.get("maxExplosions", 0)), "time_scale": float(xf.get("timeScale", 1.0)),
                                       "projectile": projectile(deref(xf["projectile"])),
                                       "emission": emission(deref(xf.get("emission")))}
+                # WarcryModel (DanD's Warcry; Warcry.Activate / Process / ProcessAttack, VERIFIED-DECOMP
+                # 58.2 @0x181256e80 / 0x181258240 / 0x181257c90).
+                if x["type"] == "WarcryModel" and deref(xf.get("projectileModel")):
+                    out["warcry"] = {"range": float(xf.get("targetRange", 0.0)), "interval": int(xf.get("attackIntervalFrames", 0)),
+                                     "max": int(xf.get("maxDurationFrames", 0)), "dist": float(xf.get("projectileTravelDistance", 0.0)),
+                                     "projectile": projectile(deref(xf["projectileModel"])),
+                                     "emission": emission(deref(xf.get("emissionModel")))}
                 # FrozenBurialModel (Silas's Frozen Burial; FrozenBurial.Activate / Process).
                 if x["type"] == "FrozenBurialModel" and deref(xf.get("icewallProjectile")):
                     out["burial"] = {"spacing": int(xf.get("icewallSpacing", 0)), "delay": int(xf.get("icewallDelay", 0)),

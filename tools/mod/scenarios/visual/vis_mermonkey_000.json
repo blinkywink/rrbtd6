@@ -1,1 +1,1 @@
-{"name": "vis_mermonkey_000", "map": "Logs", "difficulty": "Hard", "mode": "Clicks", "round": 30, "frames": 330, "cash": 10000000, "fast": false, "shots": [90, 150, 210, 300], "fx": true, "fx_particles": true, "towers": [{"id": "Mermonkey", "x": -2.8, "y": 3.0}], "quit": true}
+{"name": "vis_mermonkey_000", "map": "Logs", "difficulty": "Hard", "mode": "Standard", "round": 30, "frames": 330, "cash": 10000000, "fast": false, "shots": [90, 150, 210, 300], "fx": true, "fx_particles": true, "towers": [{"id": "Mermonkey", "x": -2.8, "y": 3.0}], "quit": true}

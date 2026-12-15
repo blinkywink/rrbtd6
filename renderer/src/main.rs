@@ -2450,7 +2450,7 @@ const VINE_END_FRAMES: i32 = 23;
             if effect_upload.is_none(){
                 if let Some(name)=warm_effects.iter().map(String::as_str).chain(predicted_effects.iter().copied())
                     .chain(predicted_projectiles.iter().filter_map(|n|proj_fx.get(n)).map(String::as_str)).find(|name|!particles.is_prepared(name)){
-                    effect_upload=Some((name.to_owned(),Box::pin(particles::EffectDef::load_cooperative(root.join("effects").join(name)))));
+                    effect_upload=Some((name.to_owned(),Box::pin(particles::EffectDef::load_cooperative(particles::effect_dir(&root.join("effects"),name)))));
                 }
             }
             if let Some((name,task))=effect_upload.as_mut(){
@@ -4623,14 +4623,8 @@ const VINE_END_FRAMES: i32 = 23;
                     // A particle-only prefab (Wall of Fire): its own particle effect is all the game
                     // draws.
                     None if display.and_then(|g| proj_index.get(g)).is_some_and(|n| proj_fx.contains_key(n)) => continue,
-                    // STAND-IN for particle-only area projectiles whose effect wasn't exported: a
-                    // fiery disc.
-                    None if p.vel == [0.0, 0.0] && p.frames_left > 6.0 => {
-                        let r = p.spec.radius;
-                        let c = |c: Color| Color::from(mod_visual::multiply(c.into(), mod_tint));
-                        render3d::ground_band(p.pos[0], p.pos[1], r, r, c(Color::new(1.0, 0.75, 0.2, 0.35)), c(Color::new(1.0, 0.3, 0.0, 0.55)));
-                        continue;
-                    }
+                    // (A particle-only area projectile without an exported effect draws nothing, as in the game;
+                    // a scan of 24 towers x 3 paths found none, so the old fiery-disc stand-in is gone.)
                     None => {}
                 }
                 let at = render3d::gl(x, 10.0, z);
@@ -4690,8 +4684,8 @@ const VINE_END_FRAMES: i32 = 23;
                     render3d::ground_band(x, z, rr + 2.5, 2.5, Color::new(1.0, 0.5, 0.1, 0.6 * a), Color::new(0.4, 0.2, 0.1, 0.0));
                 }
             }
-            // Sniper shots. STAND-IN: the game shows a muzzle flash (EjectEffectModel) and, for
-            // bounces, a CreateEffectFromCollisionToCollision streak; drawn as a fading tracer.
+            // Sniper shots: the muzzle flash is the weapon's EjectEffectModel (played in game.rs); only
+            // CreateEffectFromCollisionToCollision's bounce streak is drawn here.
             tracers.extend(game.tracers.drain(..).map(|s| (s, now)));
             tracers.retain(|(_, t0)| (now - t0) * (speed as f32) < TRACER_LIFE);
             // CreateEffectFromCollisionToCollision's BouncingBulletTracer: its Tracer sprite (1.11 x
@@ -4718,7 +4712,7 @@ const VINE_END_FRAMES: i32 = 23;
                             render3d::flat_sprite_tinted(tex, (a[0] + b[0]) * 0.5, 10.0, (a[1] + b[1]) * 0.5, 1.111, len, [0.5, 0.5], [dx / len, dz / len], [255, 255, 255, a8]);
                         }
                     }
-                    None => render3d::flat_segment(a, b, 10.0, 1.2, Color::new(1.0, 0.9, 0.5, 0.15 * k), Color::new(1.0, 1.0, 0.85, 0.9 * k)),
+                    None => {}
                 }
             }
             // LineEffectModel beams (Ray of Doom, Plasma Accelerator): the beam display tiled every
@@ -4856,6 +4850,10 @@ const VINE_END_FRAMES: i32 = 23;
                     Some(&life) => particles.spawn_fullscreen(&fx, [p[0], 0.0, p[1]], k, life),
                     None => particles.spawn(&swapped(&game, p, &fx), [p[0], 0.0, p[1]], k),
                 };
+            }
+            // Muzzle flashes (EjectEffectModel of aimed shots): at the eject point and height, turned to the shot.
+            for (p, h, fx, k, rot) in std::mem::take(&mut game.muzzle_fx) {
+                particles.spawn_display(&swapped(&game, p, &fx), [p[0], h, p[1] - h / tan60], k, rot, false, None);
             }
             // A presentation module's `spawn_effect`: this machine only, never in `game.place_fx`.
             for (p, fx, k) in std::mem::take(&mut present_effects) {
@@ -5692,6 +5690,7 @@ const VINE_END_FRAMES: i32 = 23;
             game.hit_texts.clear();
             game.upgrade_fx.clear();
             game.place_fx.clear();
+            game.muzzle_fx.clear();
             game.text_fx.clear();
             // Map.
             let (lo, hi) = game.bounds;
@@ -5726,7 +5725,8 @@ const VINE_END_FRAMES: i32 = 23;
             // Towers.
             for t in &game.towers {
                 let c = view.to_screen(t.pos);
-                // STAND-IN: sentries as small grey copies of their Engineer.
+                // STAND-IN (2D debug view only, toggled with V): sentries as small grey copies of their Engineer; the
+                // 3D view draws each sentry with its own display.
                 let (size, tint) = if t.sub.is_some() { (10.0 * view.s, GRAY) } else { (20.0 * view.s, WHITE) };
                 if let Some(tx) = tower_tex.get(t.def).and_then(Option::as_ref) {
                     draw_texture_ex(tx, c.x - size / 2.0, c.y - size / 2.0, tint, DrawTextureParams {
