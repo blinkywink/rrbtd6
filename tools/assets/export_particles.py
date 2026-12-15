@@ -937,6 +937,14 @@ def export_projectiles(after=None):
         else:
             import shutil
             shutil.rmtree(os.path.join(OUT, eff), ignore_errors=True)
+            # (The projectile's own prefab has none: the game's particles for it can live in the
+            # same-named prefab of the tower's Effects folder, the Druid's BallLightning.)
+            alt = [q for q in INDEX if q.endswith(f"/Effects/{name}.prefab") and INDEX[q] == b and not q.startswith("Assets/Generated/")]
+            ao = find_prefab(env, alt[0]) if alt else None
+            if ao is not None and export_root(env, ao.read(), eff, None, alt[0], parts=False):
+                out[name] = eff
+            else:
+                shutil.rmtree(os.path.join(OUT, eff), ignore_errors=True)
     json.dump(out, open(os.path.join(OUT, "proj_index.json"), "w"), indent=1)
     print(len(out), "projectiles with particle effects")
 
@@ -999,7 +1007,27 @@ def export_air(prefab):
         shutil.rmtree(os.path.join(OUT, f"air_{name}"), ignore_errors=True)
 
 
+def export_sub(prefab):
+    """`sub:<prefab>`: the particle systems inside a sub-tower's display (the Sentry Paragon turret's
+    lightning) as sub_<name>; its meshes are models/subtowers/<name>, so they're left out here."""
+    name = os.path.splitext(os.path.basename(prefab))[0]
+    b = INDEX[prefab]
+    if b not in _ENVS:
+        _ENVS.clear()
+        _ENVS[b] = load_bundle(bpath(b))
+    obj = find_prefab(_ENVS[b], prefab)
+    if obj is None:
+        print(prefab, "-> not in", b, flush=True)
+        return
+    if not export_root(_ENVS[b], obj.read(), f"sub_{name}", None, prefab, parts=False):
+        import shutil
+        shutil.rmtree(os.path.join(OUT, f"sub_{name}"), ignore_errors=True)
+
+
 def export(prefab):
+    if prefab.startswith("sub:"):
+        export_sub(prefab[4:])
+        return
     if prefab.startswith("proj:"):
         export_one_projectile(prefab[5:])
         return

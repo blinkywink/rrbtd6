@@ -28,6 +28,20 @@ Pending the vis_* recordings; Bloonscrapper hover (x-x-3+) in progress (white st
 - Effect names the game gives as projectile-display prefabs (FireballExplosionSmall...) resolve to effects/proj_<name>
   (particles::effect_dir); extract_all `particles` 8 also exports every [effect, scale] of *_fx lists (GlueSplatter,
   FireballExplosionSmall...).
-- Still real-only (not yet chased): Wizard Lord Phoenix particles + WallOfFireExit, Super 5-x-x Temple blasts / GoldenPlane,
-  Druid BallLightning, Ace SkyShredder, Village Shuriken, Engineer SentryParagonTurret, Glue GlueSplatter,
-  Boomerang PermaChargeRang, Dartling RayOfDoom, Skywarden arrows, WaterPop (real pop effect, ours the flipbook).
+- Fixed 2026-12-15 (batch 5): aircraft displays play their air_<display> particles (Ace SkyShredder smoke trails);
+  sub-tower displays play sub_<model> (new exporter job `sub:`: Engineer Sentry Paragon turret lightning, Wizard Lord
+  Phoenix); exporter picks the Effects-folder prefab of a name with variants (GlueSplatter, IceShards, SuperBrittle,
+  CallToArms) and, for a projectile whose own prefab has no particles, the same-named Effects prefab (Druid
+  BallLightning); particles: EmissionModule.rateOverDistance implemented (PermaChargeRang's trail emits only while it
+  moves). extract_all `particles` is step 11 (rebuild the hosted data pack).
+- Still real-only after a 24-tower x 3 audit (3000 frames, ability at 600; some are timing noise of the short run):
+  Wizard 0-5-0 WallOfFireExit (exhaust_fx of the keep_spent wall; ours never plays it), Mortar 0-0-5 WallOfFireExit,
+  Super 5-x-x Temple blasts / GoldenPlane / SpectreBomb (Temple sacrifice: needs other towers in the capture),
+  Dartling 5-0-0 RayOfDoomHit / RayofDoomVfx (Ray of Doom ability), Dart 5-0-0 UltraJuggernautCloud, Spike 5-0-0
+  ExplosionMedium, Ace 0-5-0 ExplosionLarge, Dartling 0-5-0 ExplosionBloontoniumMad, Beast 0-0-5 PouakaiFx,
+  Village 5-0-0 Shuriken (a Ninja-style root: unknown source), Skywarden arrows (SkyArrow5xx, SkyLightningArcArrow,
+  SkyIceArrow: the effects spawn but our arrows live too short for any particle to be emitted), Sub 5-0-0
+  SubmergeEffect, Mermonkey 5-0-0 (TentacleBase500-n / MermonkeyBase5xx root particle systems: not spawned for the
+  extras), WaterPop (real pop effect on water; ours the flipbook, not investigated).
+- Ours-only (not in the real capture; mostly timing: abilities / placement variants): StrongerStimulant,
+  BananaResearchFacilty, PlacementEffectLarge, Suction-400, MoabAssassin, ClusterExplosion, Embrittlement, IceShards.

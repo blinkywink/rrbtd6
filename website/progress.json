@@ -49,8 +49,8 @@
       [
         [
           "Dart Monkey",
-          699,
-          997
+          707,
+          1005
         ],
         [
           "Boomerang Monkey",
@@ -59,13 +59,13 @@
         ],
         [
           "Bomb Shooter",
-          381,
-          445
+          389,
+          453
         ],
         [
           "Tack Shooter",
-          362,
-          421
+          370,
+          429
         ],
         [
           "Ice Monkey",
@@ -79,13 +79,13 @@
         ],
         [
           "Desperado",
-          269,
-          374
+          276,
+          382
         ],
         [
           "Sniper Monkey",
-          341,
-          419
+          349,
+          427
         ],
         [
           "Monkey Sub",
@@ -119,38 +119,38 @@
         ],
         [
           "Wizard Monkey",
-          305,
-          463
+          312,
+          471
         ],
         [
           "Super Monkey",
-          334,
-          460
+          341,
+          468
         ],
         [
           "Ninja Monkey",
-          324,
-          433
+          332,
+          441
         ],
         [
           "Alchemist",
-          403,
-          546
+          411,
+          554
         ],
         [
           "Druid",
-          309,
-          508
+          317,
+          516
         ],
         [
           "Mermonkey",
-          292,
-          440
+          329,
+          448
         ],
         [
           "Banana Farm",
-          406,
-          498
+          414,
+          506
         ],
         [
           "Spike Factory",
@@ -159,8 +159,8 @@
         ],
         [
           "Monkey Village",
-          436,
-          572
+          444,
+          580
         ],
         [
           "Engineer Monkey",
@@ -189,8 +189,8 @@
       [
         [
           "Quincy",
-          82,
-          133
+          85,
+          136
         ],
         [
           "Gwendolin",
@@ -209,8 +209,8 @@
         ],
         [
           "Rosalia",
-          67,
-          155
+          70,
+          158
         ],
         [
           "Captain Churchill",
@@ -219,8 +219,8 @@
         ],
         [
           "Benjamin",
-          65,
-          111
+          68,
+          114
         ],
         [
           "Pat Fusty",
@@ -229,23 +229,23 @@
         ],
         [
           "Ezili",
-          64,
-          108
+          67,
+          111
         ],
         [
           "Adora",
-          79,
-          118
+          82,
+          121
         ],
         [
           "Etienne",
-          67,
-          132
+          70,
+          135
         ],
         [
           "Sauda",
-          72,
-          111
+          75,
+          114
         ],
         [
           "Admiral Brickell",
@@ -254,23 +254,23 @@
         ],
         [
           "Psi",
-          90,
-          132
+          93,
+          135
         ],
         [
           "Geraldo",
-          114,
-          138
+          117,
+          141
         ],
         [
           "Corvus",
-          80,
-          127
+          83,
+          130
         ],
         [
           "Silas",
-          67,
-          121
+          70,
+          124
         ],
         [
           "DanDMonke",
@@ -284,7 +284,7 @@
       [
         [
           "BADs",
-          87,
+          88,
           113
         ],
         [
@@ -294,22 +294,22 @@
         ],
         [
           "Every tier vs regrow (round 17)",
-          372,
-          387
-        ],
-        [
-          "Every tier vs black (round 20)",
           373,
           387
         ],
         [
+          "Every tier vs black (round 20)",
+          374,
+          387
+        ],
+        [
           "Every tier vs white (round 22)",
-          365,
+          366,
           387
         ],
         [
           "Every tier vs lead (round 28)",
-          366,
+          367,
           387
         ],
         [
@@ -324,27 +324,27 @@
         ],
         [
           "Every tier vs zebra (round 44)",
-          242,
+          244,
           288
         ],
         [
           "Every tier vs fortified ceramic (round 46)",
-          242,
+          243,
           288
         ],
         [
           "Every tier vs BFB (round 60)",
-          239,
+          241,
           288
         ],
         [
           "Every tier vs purple (round 62)",
-          221,
+          223,
           288
         ],
         [
           "Every tier vs DDT (round 93)",
-          209,
+          210,
           287
         ]
       ]
@@ -399,7 +399,7 @@
         ],
         [
           "Every boss vs every tier 5 and hero",
-          299,
+          303,
           594
         ],
         [
@@ -549,7 +549,7 @@
         ],
         [
           "Knowledge on vs off: magic",
-          139,
+          143,
           183
         ],
         [
@@ -564,7 +564,7 @@
         ],
         [
           "Knowledge combinations",
-          549,
+          557,
           708
         ],
         [
@@ -649,14 +649,14 @@
       [
         [
           "Other checks",
-          194,
-          246
+          457,
+          516
         ]
       ]
     ]
   ],
   "totals": [
-    9197,
-    12999
+    9489,
+    13269
   ]
 }

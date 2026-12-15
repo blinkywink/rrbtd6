@@ -2762,6 +2762,11 @@ pub struct Tower {
     /// attacks belong to the tower and keep their Weapons between activations (recording
     /// spike_050: the storms' missed-frame double volleys carry on where the last one left off).
     pub temp_missed: HashMap<(String, usize), f32>,
+    /// An ability attack's weapons' animationStartedAt by (attack, weapon index), kept the same way
+    /// (P-TEMPANIMKEEP).
+    pub temp_anim: HashMap<(String, usize), i64>,
+    /// TargetSelectedPointOrDefault.previousBloonPosition (+0xa8) by attack model name (P-PODPREV).
+    pub pod_prev: HashMap<String, [f32; 2]>,
     /// Darkshift.frameToMove (sim frame) and teleportPos: the tower moves there that frame.
     pub shift: Option<(u64, [f32; 2])>,
     /// Darkshift.pausedAttacks held (P-DARKSHIFTHIDE): (forceSpawnDelayEndAt, the frame the
@@ -13839,6 +13844,8 @@ impl Game {
             leak_last: HashMap::new(),
             temp: Vec::new(),
             temp_missed: HashMap::new(),
+            temp_anim: HashMap::new(),
+            pod_prev: HashMap::new(),
             shift: None,
             shift_hide: None,
             morph_cd_saved: None,
@@ -18065,6 +18072,8 @@ impl Game {
             leak_last: HashMap::new(),
             temp: Vec::new(),
             temp_missed: HashMap::new(),
+            temp_anim: HashMap::new(),
+            pod_prev: HashMap::new(),
             shift: None,
             shift_hide: None,
             morph_cd_saved: None,
@@ -21402,7 +21411,8 @@ impl Game {
             if c.act_chance > 0.0 && self.synced_double() < (1.0 - c.act_chance) as f64 {
                 continue;
             }
-            self.emit(&Origin::Tower, pos, face, &c.emission, &c.projectile, None, tiers, id);
+            let dp = self.desc_pierce(id, &c.projectile);
+            self.emit(&Origin::Tower, pos, face, &c.emission, dp.as_ref().unwrap_or(&c.projectile), None, tiers, id);
         }
         // FrozenCascade.Activate (VERIFIED-DECOMP @0x180e34270): towersToExplode from
         // FindTowersToAffect (<FindTowersToAffect>d__10.MoveNext @0x180e43870: the tower itself,
@@ -27342,6 +27352,37 @@ impl Game {
         }
     }
 
+    /// P-PIERCEDESC: PierceSupport.MutatorTower.Mutate (VERIFIED-DECOMP 58.2 @0x1810a2fc0) adds its
+    /// pierce to every ProjectileModel among TowerModel.GetDescendants (FUN_181b94270), so also to the
+    /// projectiles an ability's behaviour or a projectile behaviour holds (Leaping Sword's impact / DoT,
+    /// CreateProjectileOnAbilityActivate, Frozen Cascade, PsiBloonModel's projectileOnBloonDestroy,
+    /// Silas's rime explosion), which `Buff::projectile` doesn't reach. Recordings update58
+    /// hr_sauda_l5_team rt 624 (Impact 33, data 30), hr_psi_l10_team rt 439 (DestructiveResonance 13),
+    /// hr_dandmonke_l5_team rt 238 (MagicBarrierProjectile 33), hr_silas_l10_team rt 1190 (Explosion
+    /// 48): the True Sun God's TrueTemplePierce +3 on the hero. RRBTD6_NO_PIERCEDESC.
+    fn desc_pierce(&self, owner: u64, p: &Proj) -> Option<Proj> {
+        if env_flag!("RRBTD6_NO_PIERCEDESC") {
+            return None;
+        }
+        let t = self.towers.iter().position(|w| w.id == owner)?;
+        let add = self.buffs.get(t).map_or(0.0, |b| b.pierce_all);
+        if add == 0.0 {
+            return None;
+        }
+        fn all(p: &mut Proj, add: f32) {
+            p.pierce += add;
+            for c in &mut p.on_contact {
+                all(&mut c.projectile, add);
+            }
+            for e in &mut p.on_exhaust {
+                all(&mut e.projectile, add);
+            }
+        }
+        let mut q = p.clone();
+        all(&mut q, add);
+        Some(q)
+    }
+
     /// LeapingSword.StartJumpTo (VERIFIED-DECOMP @0x180e39ff0): while rounds aren't active it is
     /// put off (isPendingStart, pendingPosition). Else landAt = now + landDelayFrames, finishAt =
     /// now + timeUntilFinishFrames, jumpingAtBloon / jumpingAtPosition (the bloon's while it
@@ -27384,7 +27425,8 @@ impl Game {
                     let (tiers, owner) = (self.towers[t].tiers, self.towers[t].id);
                     for proj in std::iter::once(&st.spec.projectile).chain(st.spec.dot.iter()) {
                         let start = self.projectiles.len();
-                        self.emit(&Origin::Tower, st.at, 0.0, &single, proj, None, tiers, owner);
+                        let dp = self.desc_pierce(owner, proj);
+                        self.emit(&Origin::Tower, st.at, 0.0, &single, dp.as_ref().unwrap_or(proj), None, tiers, owner);
                         for pr in &mut self.projectiles[start..] {
                             pr.pos = st.at;
                             pr.vel = [0.0; 2];
@@ -28554,6 +28596,22 @@ impl Game {
                                             if let Some(m) = self.towers[t].temp_missed.get(&(a.model_name.clone(), i - c)) {
                                                 st.missed = *m;
                                             }
+                                            // VERIFIED-DECOMP P-TEMPANIMKEEP: the Weapon keeps its
+                                            // animationStartedAt (+0x68) too: neither ActivateAttack.Activate
+                                            // (58.2 @0x1811293d0: lastEmission = int.MinValue, hasFiredThisFrame
+                                            // off, ApplyStartingCooldown) nor RemoveProcess / RoundStart touch it,
+                                            // so a throw the last activation's end cut short is still pending,
+                                            // and the next activation's first throw spawns it at once (Weapon.Process
+                                            // @0x180f41f80: SpawnDart when animationStartedAt != -1 as a throw
+                                            // starts). Recording types_t17/mermonkey_040_t17 rt 892: Riptide
+                                            // Champion's ability_auto use makes Projectile 990 at the eject point
+                                            // the frame it starts; its 3 s at 120 threw 31 times for 30 shots.
+                                            // RRBTD6_NO_TEMPANIMKEEP.
+                                            if !env_flag!("RRBTD6_NO_TEMPANIMKEEP") {
+                                                if let Some(an) = self.towers[t].temp_anim.get(&(a.model_name.clone(), i - c)) {
+                                                    st.anim = *an;
+                                                }
+                                            }
                                             break;
                                         }
                                         c += a.weapons.len();
@@ -29465,6 +29523,13 @@ impl Game {
                     // TargetMoab as the attack's only supplier (OnlyTargetsMoab true, VERIFIED-DECOMP
                     // @0x1804ee640): MOAB-class bloons only (recording bombshooter_050_ab_mk rt 400,
                     // MOAB Eliminator with no MOAB out throws nothing).
+                    // P-PODPREV: TargetSelectedPointOrDefault's default target (GetDefaultTarget 58.2
+                    // @0x18112bfa0, <GetDefaultTarget>b__27_0 @0x18112e200) is a bloon inside the world
+                    // bounds (recording types_t17/mermonkey_040_t17 rt 1031-1047: Riptide's weapon
+                    // doesn't take the Green at x -160 that comes in). RRBTD6_NO_PODPREV.
+                    if attack.point_default && !attack.fire_without_target && !on_map(b.pos, 0.0) && !env_flag!("RRBTD6_NO_PODPREV") {
+                        continue;
+                    }
                     if attack.prio_moab && attack.targets.is_empty() && !d.tags.iter().any(|t| t == "Moabs") {
                         continue;
                     }
@@ -29935,6 +30000,32 @@ impl Game {
                         }
                     };
                 }
+                // VERIFIED-DECOMP P-PODPREV: TargetSelectedPointOrDefault.GetTargets (58.2
+                // <GetTargets>d__26.MoveNext @0x181135590), not in select mode: the default bloon,
+                // whose position it keeps (previousBloonPosition +0xa8); with none, a Target at that
+                // kept point (valid, no bloon) while it has one. Recording types_t17/mermonkey_040_t17
+                // rt 1030: the frame Projectile 1226 pops the round's last bloon (frozen at
+                // (-98.56, -33.55)), Riptide's weapon still throws ("AT 205 1 -1 1"), the tower's
+                // rotation unchanged. GetTargets runs in Attack.FindTarget, i.e. as a weapon is ready
+                // to throw (Weapon.Process): the point is where the bloon was at the last throw
+                // (types_t28/mermonkey_040_t28 rt 946: the tower turns to -32.656902, the Red's spot
+                // at the 940 throw, not at 945). RRBTD6_NO_PODPREV.
+                if attack.point_default && !attack.fire_without_target && attack.targets.is_empty() && !env_flag!("RRBTD6_NO_PODPREV") {
+                    match best {
+                        Some((_, _, id)) if id != 0 && self.can_throw(t, wi, &attack) => {
+                            if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                                let bp = self.bloons[j].pos;
+                                self.towers[t].pod_prev.insert(attack.model_name.clone(), bp);
+                            }
+                        }
+                        None => {
+                            if let Some(q) = self.towers[t].pod_prev.get(&attack.model_name).copied() {
+                                best = Some((0.0, q, 0));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 // NecromancerTargetTrackWithinRange: a track segment, not a bloon (necro_target).
                 if attack.necro.is_some() {
                     // No track points yet (Tower::necro_points): no target. HYPOTHESIS
@@ -30164,6 +30255,17 @@ impl Game {
                     match held {
                         Some(h) => { self.towers[t].rot_held.insert(attack.model_name.clone(), h); }
                         None => { self.towers[t].rot_held.remove(&attack.model_name); }
+                    }
+                    // (P-PODPREV: a TargetSelectedPointOrDefault point Target turns it too, to the
+                    // point: recording types_t28/mermonkey_040_t28 rt 946, -31.237782 -> -32.656902.)
+                    if let Some((_, q, _)) = best.filter(|b| b.2 == 0 && attack.point_default && !attack.fire_without_target && attack.targets.is_empty() && !env_flag!("RRBTD6_NO_PODPREV")) {
+                        let tp = self.towers[t].pos;
+                        let from = [tp[0], aim_origin_y(tp[1], self.stand_z(tp), DISPLAY_TOWER_HEIGHT)];
+                        let r = RAD2DEG * crt_atan2(q[0] - from[0], -(q[1] - from[1])) + attack.extra_rotation;
+                        if !tier.base_rotation {
+                            self.towers[t].game_rot = Some(r);
+                            self.towers[t].angle = (r - 90.0) * DEG2RAD;
+                        }
                     }
                     if let Some((_, _, id)) = best.filter(|b| b.2 != 0) {
                         if let Some(b) = bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]) {
@@ -33270,9 +33372,15 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 let done = if life { fired || x.frames_left < 0.0 } else if x.one_shot { fired || x.once || x.frames_left < -FPS } else if x.now { x.frames_left < 0.0 } else { x.frames_left <= 0.0 };
                 if done {
                     let gone = tw.temp.remove(k);
+                    // (P-PODPREV: its supplier's previousBloonPosition goes with the activation.
+                    // HYPOTHESIS: TargetSelectedPointOrDefault.Process clears it while the Attack is
+                    // paused (RootObject.PauseCount != 0); when an ended ActivateAttack's attack is
+                    // next processed isn't proven.)
+                    tw.pod_prev.remove(&gone.attack.model_name);
                     if tw.weapons.len() >= i0 + n {
                         for (j, st) in tw.weapons.drain(i0..i0 + n).enumerate() {
                             tw.temp_missed.insert((gone.attack.model_name.clone(), j), st.missed);
+                            tw.temp_anim.insert((gone.attack.model_name.clone(), j), st.anim);
                         }
                     }
                 } else {
@@ -34378,7 +34486,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     let tiers = self.towers.iter().find(|w| w.id == owner).map_or([0; 3], |w| w.tiers);
                     self.emit_z = z;
                     self.emit_target = Some(id);
-                    self.emit(&Origin::Tower, pos, -std::f32::consts::FRAC_PI_2, &c.emission, &c.projectile, None, tiers, owner);
+                    let dp = self.desc_pierce(owner, &c.projectile);
+                    self.emit(&Origin::Tower, pos, -std::f32::consts::FRAC_PI_2, &c.emission, dp.as_ref().unwrap_or(&c.projectile), None, tiers, owner);
                     self.emit_target = None;
                     self.emit_z = 0.0;
                 }
@@ -35130,7 +35239,8 @@ impl Game {
                 }
                 self.cascades[k].2.remove(0);
                 let (tiers, face) = (self.towers[t].tiers, self.towers[t].angle);
-                self.emit(&Origin::Tower, q, face, &fc.emission, &fc.projectile, None, tiers, owner);
+                let dp = self.desc_pierce(owner, &fc.projectile);
+                self.emit(&Origin::Tower, q, face, &fc.emission, dp.as_ref().unwrap_or(&fc.projectile), None, tiers, owner);
             }
             if self.cascades[k].2.is_empty() { self.cascades.remove(k); } else { k += 1; }
         }
@@ -37222,7 +37332,8 @@ impl Game {
                 let tiers = self.towers.iter().find(|w| w.id == owner).map_or([0; 3], |w| w.tiers);
                 self.emit_z = z;
                 self.emit_target = Some(id);
-                self.emit(origin, pos, -std::f32::consts::FRAC_PI_2, &c.emission, &c.projectile, None, tiers, owner);
+                let dp = self.desc_pierce(owner, &c.projectile);
+                self.emit(origin, pos, -std::f32::consts::FRAC_PI_2, &c.emission, dp.as_ref().unwrap_or(&c.projectile), None, tiers, owner);
                 self.emit_target = None;
                 self.emit_z = 0.0;
             }

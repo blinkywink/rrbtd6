@@ -9,10 +9,10 @@ DIR=${TYPES_DIR-types}
 SD=tools/mod/scenarios${DIR:+/$DIR}; P=${DIR:+${DIR}_}
 sets=${*:-$(ls $SD)}
 for t in $sets; do
-  # A set the Mac already holds in full is skipped (FORCE=1 records it again).
+  # A set the Mac already holds (allowing 2% that fail to record) is skipped (FORCE=1 records it again).
   want=$(ls $SD/$t/*.json | wc -l)
   have=$(ssh -i "$KEY" $MAC "ls rrbtd6-regress/$R/pending/${P}$t 2>/dev/null | grep -c '[.]rec$'" 2>/dev/null | head -1)
-  if [ -z "$FORCE" ] && [ "${have:-0}" -ge "$want" ]; then echo "$t: on the Mac already ($have)"; continue; fi
+  if [ -z "$FORCE" ] && [ "${have:-0}" -ge $((want - want / 50)) ]; then echo "$t: on the Mac already ($have)"; continue; fi
   if [ -n "$FORCE" ]; then for j in $SD/$t/*.json; do rm -f $R/$(basename $j .json).rec; done; fi
   # (Scenarios already recorded here, from a stopped run, aren't recorded again.)
   todo=$(for j in $SD/$t/*.json; do [ -f $R/$(basename $j .json).rec ] || echo $j; done)

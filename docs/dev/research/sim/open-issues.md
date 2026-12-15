@@ -1101,6 +1101,14 @@
   Ability.Process's abilityUpdated branch (only AbilitiesChanged, then ticks). Next: whether the mutated (transformed)
   tower model's AbilityModel has other cooldownFrames (UpdatedModel scales by the old model, sets by the new), and
   ActivateAttack createdAt vs the clone's temp attack frames.
+  Not a general ability-timing rule: ability_auto recasts elsewhere are exactly the cooldown (gaps_boss bloonarius_*:
+  ace_050 692 -> 2792, beast_050 496 -> 1996 -> 3496, bomb_050 every 600, boomerang_050 891 -> 3591, desperado_050
+  593 -> 2393). The Tonic is the only ability with IncreaseRange (Tower.AddMutatorIncludeSubTowers, 58.2
+  @0x18116c000) plus turnOffExisting; keeping its range_up through the last frame changes nothing (tested). Its
+  Transformed Attack is on the tower from rt 1 (ATR index 2, lastEmission int.MinValue), where other ActivateAttack
+  attacks aren't listed before use. ActivateAttack.Activate (@0x1811293d0) sets createdAt and AddProcess
+  (@0x181129860) subscribes the attacks to its own root; Process (@0x18112a930) removes them once
+  time - createdAt >= lifespanFrames.
 - P-PRELEAKCD (darkdungeons_dand_l10_r40): the 399 barriers (objects 26e37e92b40 / 900 / 6c0 / 000, 26e474b6d80)
   are destroyed at elapsed 652 and not reused before 1149, so CreateProjectileOnAbilityActivate.IsActive (58.2
   @0x181158060: spawnedProjectiles.Count > 0, Process @0x181158210 drops destroyed ones) is false after it.
@@ -1256,7 +1264,21 @@
     towers. Set counts then: t17 347/385, t20 345, t22 341, t28 347, t33 352, t42 139/286, t44 220, t46 222.
   - Untriaged (first look only): heroes adora, benjamin, brickell, corvus, dand, etienne, jones, rosalia, silas,
     churchill (t20; claimed above); towers desperado_004/040, druid_040/400, engineer_400_t20,
-    mermonkey_003/004/040, mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (FIXED 2026-12-15, P-GZPMSWITCH).
+    mermonkey_003/004, mermonkey_040 (9/11 FIXED 2026-12-15, P-TEMPANIMKEEP / P-PODPREV), mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (FIXED 2026-12-15, P-GZPMSWITCH).
+  - FIXED 2026-12-15 mermonkey_040_t17/t20/t22/t28/t44/t60/t62/t93 (t33 already matched): Riptide Champion's
+    ActivateAttack weapons keep animationStartedAt between activations (P-TEMPANIMKEEP: the throw the last 3 s
+    cut short spawns as the next activation's first throw starts, Weapon.Process 58.2 @0x180f41f80); and
+    TargetSelectedPointOrDefault keeps the default bloon's spot from the last throw and aims there once no bloon
+    is left (P-PODPREV, <GetTargets>d__26.MoveNext @0x181135590; default bloon only inside the world bounds).
+    The reset of that point (Process clears it while the Attack is paused) is cleared at the activation's end in
+    the clone: HYPOTHESIS.
+  - OPEN mermonkey_040_t42 rt 322: ZebraRegrow 310 (degraded at 142 from Rainbow 245 the ability's freeze hit,
+    "M copy 310 from 245") regrows at 322 in the game (142 + 180) with no BM line, i.e. no freeze mutator on the
+    Zebras; the clone keeps "Ice: MermonkeyFreeze" (layers 2) on the immune Zebras, so Bloon::frozen() pauses
+    Grow (the hold is already off by P-FREEZEIMMUNE). Find where the game drops the copied freeze on an immune
+    child (FreezeModel.Mutator.Mutate 58.2 @0x181537f40 has no immunity check; Freeze.Collide @0x180fe4020
+    checks IsImmuneByProperty only on the hit) before porting.
+  - OPEN mermonkey_040_t46 rt 3033: four Whites ~1 unit behind in the game (untriaged).
   - FIXED 2026-12-14 desperado_040 (P-MTPGETTARGET, RRBTD6_NO_MTPGETTARGET): MarkedToPop.Process asks
     Attack.GetTarget (58.2 @0x1810d7550, a fresh supplier query), not hadValidTarget; an unmarked bloon in
     sight at the activation keeps the marking phase. Plus the throw-slot bookkeeping skips an ability with no
@@ -1301,3 +1323,29 @@
   (projectileTravelDistance 69, targetRange 9999999); the first one appears at rt 1190 at (-8.23, 32.97),
   the tower at (0, 0). BlockAbilityDuringAbility: LeapingSmash and Warcry block each other while active.
   Same swap took rosalia_l10_t22 state frames 861 -> 86: refresh that folder's game.json and re-baseline.
+
+### UPDATE58 hr_*_team (hero + Super 5-0-0 / Bomb 4-2-0 / Village 3-2-0 on Tutorial, 2026-12-15)
+
+57 of 80 differ. Leads, most shared first:
+- OPEN frame-1 supports on a levelled hero (biggest: Silas / DanD / Etienne / Obyn teams first differ at rt 1). The hero is
+  placed first, then levelled by `# herolevel` (Hero.UpgradeToLevel @0x180d2eec0 -> TowerManager.UpgradeTower) before
+  frame 1; in the game its rt-1 shots already carry the True Sun God's TrueTemple* supports (Silas 18, data 15; DanD
+  10000002), while the clone's first-frame rule (supports_at_ex `first`: only towers before it) gives it none. An
+  experiment letting a pre-levelled hero take every tower's supports on frame 1 made hr_obyngreenfoot_l10/l15/l20_team
+  match and cleared Silas' / DanD's rt-1 state diffs, nothing else in the team list newly differing. Not committed:
+  the mechanism isn't read. Zoned<__Canon>.Init (58.1 @0x1829b6fc0) only queues existing towers for the zone's next
+  Process, so something in the upgrade (Tower.UpdatedModel -> Simulation.TowerRangeTransformed @0x180bfc370 /
+  TowerTransformed @0x180bfc3c0 events; their subscribers not found) must enter the hero into zones at once, or move
+  its attacks after the support's Process. Next: find who subscribes to TowerTransformed / the zone's two
+  OnDiscordAuthException-typed (Action) delegates in Init.
+- OPEN hr_strikerjones_l10/15/20_team rt 283: a Bomb 4-2-0 shot pierce 11.25 vs 9 (x1.25) right after Artillery Command
+  (L10 ability). game.json's ability holds only cooldown / fx: the extraction drops its pierce / rate mutator. Needs
+  the ability model's behaviours exported (setup session's extractor) before a sim rule.
+  2026-12-15 finding: NOT a missing exported field. The ability model is ArtilleryCommandModel (AbilityModel_ArtillerySupport),
+  whose only fields are givesBuff, buffFrames and otherTowerEffectModel (Assembly-CSharp.txt:128372); there is no pierce/rate
+  mutator in the model. The 1.25 pierce comes from the runtime behaviour Simulation.Towers.Behaviors.Abilities.Behaviors.
+  ArtilleryCommand (txt:46760), which is not decompiled in research/dumps and not implemented in the clone (no
+  `ArtillerySupport` / cooldown-reset / buff handling in game.rs or build_game_data.py). Needs: decompile ArtilleryCommand.Activate
+  (+ the buff it gives Bomb Shooters / Mortars for buffFrames), export givesBuff/buffFrames, then implement the whole ability.
+- OPEN hr_rosalia_l5..l20_team: a projectile on y -22.9 pierce 13 vs 10 / 33 vs 30 (+3 TrueTemplePierce on a path
+  P-PIERCEDESC doesn't cover yet); hr_psi_l15/l20_team rt 331: pierce 1 vs 9 at the Bomb.

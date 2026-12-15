@@ -197,6 +197,9 @@ struct Burst {
 #[derive(Deserialize, Clone)]
 struct Emission {
     rate: Curve,
+    /// EmissionModule.rateOverDistance: particles per world unit the effect moved.
+    #[serde(default)]
+    rate_dist: Option<Curve>,
     #[serde(default)]
     bursts: Vec<Burst>,
 }
@@ -1187,6 +1190,8 @@ struct Instance {
     life: Option<f32>,
     /// FullScreenEffectLayout.Start's moves: (node, local y added).
     nudge: Vec<(usize, f32)>,
+    /// Where the effect was at the last update (rate over distance).
+    prev_at: Option<Vec3>,
 }
 
 struct Rng(u32);
@@ -1297,7 +1302,7 @@ impl Instance {
             .collect();
         let clip_t = vec![0.0; def.clips.len()];
         let clip_state = def.clips.iter().map(|(_, c)| if c.states.is_empty() { 0 } else { c.entry }).collect();
-        Self { def, at, scale, states, age: 0.0, ambient: false, tag: None, back: false, stopped: false, anim_state, disabled: Vec::new(), clip_t, clip_state, text: None, rot: Quat::IDENTITY, overrides: Vec::new(), life: None, nudge: Vec::new() }
+        Self { def, at, scale, states, age: 0.0, ambient: false, tag: None, back: false, stopped: false, anim_state, disabled: Vec::new(), clip_t, clip_state, text: None, rot: Quat::IDENTITY, overrides: Vec::new(), life: None, nudge: Vec::new(), prev_at: None }
     }
 
     /// The nodes' local transforms and sprite colours now (prefab space): the export's, with the
@@ -1545,6 +1550,8 @@ impl Instance {
     /// Advances `dt` seconds; false once every system has finished.
     fn update(&mut self, dt: f32, rng: &mut Rng) -> bool {
         self.age += dt;
+        let moved = self.prev_at.map_or(0.0, |p| p.distance(self.at));
+        self.prev_at = Some(self.at);
         if !self.def.anims.is_empty() || !self.def.clips.is_empty() {
             self.update_parts(dt);
         }
@@ -1718,6 +1725,9 @@ impl Instance {
                 let t = if sys.looping { local_t % dur } else { local_t };
                 let nt = (t / dur).clamp(0.0, 1.0);
                 st.emit_acc += em.rate.at(nt, rng.next()) * dt;
+                if let Some(rd) = &em.rate_dist {
+                    st.emit_acc += rd.at(nt, rng.next()) * moved;
+                }
                 let mut n = st.emit_acc.floor() as u32;
                 st.emit_acc -= n as f32;
                 for (bi, b) in em.bursts.iter().enumerate() {

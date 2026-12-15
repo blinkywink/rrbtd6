@@ -723,6 +723,10 @@ def particles(c):
             print(f"WARNING effect {name}: no prefab of that name; not exported", flush=True)
             continue
         if len(matches) > 1:
+            # (Several variants of one name: the model's own prefab, the baked Assets/Generated copy and
+            # the one in an Effects folder, which is what the effect plays: GlueSplatter, IceShards...)
+            fx_only = [m for m in matches if "/effects/" in m.lower() and not m.startswith("Assets/Generated/")]
+            matches = fx_only or matches
             print(f"WARNING effect {name}: {len(matches)} prefabs of that name; using {matches[0]}", flush=True)
         paths.append(matches[0])
     script, effects = "tools/assets/export_particles.py", c.out / "effects"
@@ -757,6 +761,15 @@ def particles(c):
             air_jobs.append(f"air:{matches[0]}")
     if air_jobs:
         jobs.append([script, c.game, effects, *air_jobs])
+    # Sub-towers' displays (the Sentry Paragon turret's lightning): their particle systems as sub_<model>.
+    sub_jobs = []
+    sub_dir = c.out / "models" / "subtowers"
+    for name in sorted(d.name for d in sub_dir.iterdir()) if sub_dir.is_dir() else []:
+        matches = sorted((p for p in index if p.endswith(f"/{name}.prefab")), key=lambda p: ("/Monkeys/" not in p, p))
+        if matches:
+            sub_jobs.append(f"sub:{matches[0]}")
+    if sub_jobs:
+        jobs.append([script, c.game, effects, *sub_jobs])
     jobs += [[script, c.game, effects, *(f"tiers:{t}" for t in towers[i::groups])] for i in range(groups)]
     # Maps four to a process: most maps' effects take about a second, about what starting a
     # process (Python, UnityPy) costs; each map's bundles are freed before the next.
@@ -1206,7 +1219,7 @@ STEP_VERSIONS["rounds_maps"] = 8
 # map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
 STEP_VERSIONS["map_props"] = 2
 STEP_VERSIONS["particles"] = 6  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers; 5: the Worn Hero's Cape transformation (game.json items' effect_fx); 6: SpriteRenderer colour tracks in effect clips, OffsetTowardsCamera and FullScreenEffectLayout (full-screen effects).
-STEP_VERSIONS["particles"] = 8  # 8: every [effect, scale] entry of the *_fx lists (GlueSplatter...); 7: air units' display effects (air_<display>: the Hoverscrapper's wind circle and jet flames)
+STEP_VERSIONS["particles"] = 11  # 11: a projectile with no particles of its own takes the same-named Effects-folder prefab (Druid BallLightning); 10: sub-towers' display effects (sub_<model>); 9: the Effects-folder prefab of a name with several variants (GlueSplatter, IceShards...); 8: every [effect, scale] entry of the *_fx lists (GlueSplatter...); 7: air units' display effects (air_<display>: the Hoverscrapper's wind circle and jet flames)
 # mapset 2: also at ui/mapset.json, where the menus read it.
 STEP_VERSIONS["mapset"] = 2
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.

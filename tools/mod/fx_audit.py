@@ -18,7 +18,7 @@ def roots(path, real):
     return c
 ours_f = os.path.join(os.environ.get("TEMP", "/tmp"), f"fxa_{tower}_{tiers}.fx")
 env = dict(os.environ, RRBTD6_FXDUMP=ours_f, RRBTD6_SPEED="1", RRBTD6_AUTOTEST=ours_f + ".png", RRBTD6_TOWERS=tower,
-           RRBTD6_PATHS=paths, RRBTD6_CASH="10000000", RRBTD6_ROUND="30", RRBTD6_FRAMES=frames)
+           RRBTD6_PATHS=paths, RRBTD6_ABILITY=os.environ.get("AUDIT_ABILITY", "600"), RRBTD6_CASH="10000000", RRBTD6_ROUND="30", RRBTD6_FRAMES=frames)
 subprocess.run(["./BTD6.exe"], env=env, timeout=150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 rf = os.path.join(REAL, f"vis_{tower.lower()}_{tiers}.fx")
 if not os.path.exists(rf): rf = os.path.join(OLD, os.path.basename(rf))

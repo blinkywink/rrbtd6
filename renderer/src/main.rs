@@ -3707,6 +3707,29 @@ const VINE_END_FRAMES: i32 = 23;
                             m.tilt = Some((a.pitch.to_radians(), a.bank.to_radians(), a.scale));
                             m.draw(&shaders, clip.0, clip.1, ap, heli_yaw(t, a), outline_scale, false, sel_outline);
                             m.tilt = None;
+                            // Its display's particle systems (the SkyShredder's smoke trails...), as a hover's.
+                            if let Some(dn) = game.tier_of(t).and_then(|tr| tr.air.as_ref()).and_then(|s| s.display.as_ref()) {
+                                let name = format!("air_{dn}");
+                                let ok = *hover_fx_ok.entry(name.clone()).or_insert_with(|| crate::packed::exists(&root.join("effects").join(&name).join("effect.json")));
+                                if ok {
+                                    if hover_fx.get(&t.id).map(|x| &x.1) != Some(&name) {
+                                        if let Some((old, _)) = hover_fx.remove(&t.id) {
+                                            particles.kill(old);
+                                        }
+                                        fx_tag += 1;
+                                        if particles.spawn_tagged(&name, ap, fx_tag) {
+                                            hover_fx.insert(t.id, (fx_tag, name));
+                                        }
+                                    }
+                                    if let Some(&(tag, _)) = hover_fx.get(&t.id) {
+                                        if m.has_attach() {
+                                            particles.set_attach(tag, ap, heli_yaw(t, a), &m.attach_mats(clip.0, clip.1));
+                                        } else {
+                                            particles.set_pos(tag, ap);
+                                        }
+                                    }
+                                }
+                            }
                         }
                         None => draw_cube(render3d::gl(ap[0], ap[1], ap[2]), vec3(8.0, 4.0, 8.0), None, GRAY),
                     }
@@ -3775,8 +3798,8 @@ const VINE_END_FRAMES: i32 = 23;
                         m.draw(&shaders, clip.0, clip.1, pos, aim_yaw, outline_scale, false, None);
                         continue;
                     }
-                    for (m, yaw) in [(&s.spec.base, std::f32::consts::PI), (&s.spec.model, aim_yaw)] {
-                        if let Some(m) = m.as_ref().and_then(|m| sub_models.get_mut(m)).and_then(|m| m.as_mut()) {
+                    for (turret, (mn, yaw)) in [(false, (&s.spec.base, std::f32::consts::PI)), (true, (&s.spec.model, aim_yaw))] {
+                        if let Some(m) = mn.as_ref().and_then(|m| sub_models.get_mut(m)).and_then(|m| m.as_mut()) {
                             // A sub-tower is a tower: its MonkeyAnimationController's placement clip
                             // (placementConfigs, priority 5, over the attack's 1) plays as it is
                             // made (the ShootyTurret unfolding), as a placed tower's does (`show`).
@@ -3788,6 +3811,26 @@ const VINE_END_FRAMES: i32 = 23;
                                 _ => (m.idle_clip(), t.idle_t),
                             };
                             m.draw(&shaders, clip.0, clip.1, pos, yaw, outline_scale, false, None);
+                            // Its display's particle systems on their joints (the Sentry Paragon turret's lightning).
+                            let fxk = t.id | ((!turret as u64) << 62);
+                            if let Some(dn) = mn.as_ref().filter(|_| m.has_attach()) {
+                                let name = format!("sub_{dn}");
+                                let ok = *hover_fx_ok.entry(name.clone()).or_insert_with(|| crate::packed::exists(&root.join("effects").join(&name).join("effect.json")));
+                                if ok {
+                                    if hover_fx.get(&fxk).map(|x| &x.1) != Some(&name) {
+                                        if let Some((old, _)) = hover_fx.remove(&fxk) {
+                                            particles.kill(old);
+                                        }
+                                        fx_tag += 1;
+                                        if particles.spawn_tagged(&name, pos, fx_tag) {
+                                            hover_fx.insert(fxk, (fx_tag, name));
+                                        }
+                                    }
+                                    if let Some(&(tag, _)) = hover_fx.get(&fxk) {
+                                        particles.set_attach(tag, pos, yaw, &m.attach_mats(clip.0, clip.1));
+                                    }
+                                }
+                            }
                         }
                     }
                     if t.air.is_none() && s.spec.base.as_ref().and_then(|b| sub_models.get(b)).is_none_or(|m| m.is_none()) {
@@ -4148,7 +4191,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 pet_anims.retain(|id, _| pet_states.contains_key(id));
                 hover_fx.retain(|id, (tag, _)| {
-                    let keep = game.towers.iter().any(|t| t.id == *id && game.tier_of(t).is_some_and(|tr| tr.hover.is_some()));
+                    let keep = game.towers.iter().any(|t| t.id == (*id & !(1 << 62)) && (game.tier_of(t).is_some_and(|tr| tr.hover.is_some() || tr.air.is_some()) || t.sub.is_some()));
                     if !keep {
                         particles.kill(*tag);
                     }
