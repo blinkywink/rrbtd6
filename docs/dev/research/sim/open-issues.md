@@ -205,6 +205,11 @@
 - monkeyace_040_ab_mk / monkeyace_050_ab_mk rt 401: the Ace's PM spot the frame after the ability
   (steps 0.93, 1.12, 0.75, 0.94: two steps' worth over 401 + 402, so only the logged spot at 401 is
   ahead; the non-knowledge ace_040 / 050 match). Look at what knowledge does at Ground Zero / Tsar.
+  (2026-12-15, SETTLED as P-GZPMSWITCH, sim-fixes-done.md) Not knowledge: every Ground Zero / Tsar Bomba cast does it
+  (types_t*/ace_040 rt 693 -> 694, 2793 -> 2794). The ability's GroundZeroBombBuff.Activate (58.2 @0x181169890) adds a
+  tower mutator; the plane is off its path the next Process, as after the boss stun / Glacial freeze mutators. Open:
+  which call under Tower.UpdatedModel (@0x180d17cb0) clears the supplier. (The MK recordings more_mk / mkt_military
+  ace_0x0 match with the patched game.json alone.)
   (2026-12-02, read lane) What knowledge changes (research/dumps/mk/all.mkdump, MonkeyAce-040/-050 `AbilityModel`):
   only the ability's attack (`ActivateAttackModel`/`AttackAirUnitModel` weapon): projectile pierce +1 (and the
   explosion child +1, Tsar's SlowModel lifespan 480 frames), ability cooldown x0.97 (35 -> 33.95), and the weapon
@@ -1083,6 +1088,24 @@
   from rt 119 (5519 = 119 + 5400, 4619 = 119 + 4500) though Ability.Activate(true) @0x1811248c0 doesn't set it.
   heli_050 Marine: TowerManager.CreateTower @0x180e1f3d0 doesn't move an overlapping tower; the 499 Marine's spot
   (10 from the heli, the first Marine still at the 10-up spot) has no source in the recording yet.
+  (2026-12-15) CreateTower.Exhausted (58.2 @0x180fd4f30): with createTowerModel +0x44 the spot is the projectile's
+  Target.Position (Target.get_IsValid is read and ignored), else the projectile's position; +0x40 goes on z only.
+  gaps_boss *_heli_050 (ability_auto only, no pick): Marine 2153 at (-92.96, -28.49), 20 from the heli at the tower
+  spot, from projectile 2145 (exhausted at elapsed 502); no bloon near it. UsePresetTarget.SetTarget (@0x1811379f0)
+  has no direct caller (virtual slot 93): find who sets the Special Poperations attack's target without a pick.
+- alch_050 ability_auto recasts (gaps_boss *_alch_050 rt 3194, mkt_magic/alch_050_mk_off, bad/alch_050_bad, more_mk
+  mkhalf*, types_t62): the game's Total Transforming Tonic is used again 2401 frames later (AB 792 -> 3193, 1319 ->
+  3720 -> 6121), the clone's 2400, and its Transformed Attack throws one frame longer (419 vs 418, the game's #401 at
+  1993; ATR back to 45 in the 1993 block). Ruled out: rounds inactive (the clone never pauses; bloons on through
+  1099), Ability.UpdatedModel's cooldown x (left / frames) float round trip (exact for 2400 / 1200 / 2094 +-1),
+  Ability.Process's abilityUpdated branch (only AbilitiesChanged, then ticks). Next: whether the mutated (transformed)
+  tower model's AbilityModel has other cooldownFrames (UpdatedModel scales by the old model, sets by the new), and
+  ActivateAttack createdAt vs the clone's temp attack frames.
+- P-PRELEAKCD (darkdungeons_dand_l10_r40): the 399 barriers (objects 26e37e92b40 / 900 / 6c0 / 000, 26e474b6d80)
+  are destroyed at elapsed 652 and not reused before 1149, so CreateProjectileOnAbilityActivate.IsActive (58.2
+  @0x181158060: spawnedProjectiles.Count > 0, Process @0x181158210 drops destroyed ones) is false after it.
+  Ability.IsReady's other refusal (model +0x8d, round time >= 10800 frames) does not apply. Still open: the forcing
+  also activates Transform (a morph), which may give Magic Barrier a fresh object or cooldown.
 
 ### GAPS_LOS SET (pending/gaps_los: Tack / Bomb / Boomer / Wizard / Ninja 2-0-0 on every map, 410/410, 2026-12-10)
 - FIXED (P-QUATMULVEC, VERIFIED-DUMP) spillway_* (all 5): not a LOS rule but the track points, 1 ulp off from
@@ -1124,6 +1147,13 @@
   path 2's start 6 from it. Bloon.routed_from; RRBTD6_NO_SEEKROUTESEG.
 
 ### TYPE SETS (pending/types_t<round>, one single-path tier or hero level 10/20 per recording on Tutorial, abilities auto, 2026-12-10)
+- Brickell (2026-12-15): 6 of 7 failing type recordings fixed (P-MINEFIRSTOPEN, P-BLASTFREEZETWICE, P-BLASTMEGA (replaced P-BLASTANYTRAVEL in the merge),
+  P-PLACESIMTIME, sim-fixes-done.md; also gaps_abil/brickell_l20_a1_rstart, update58/hr_admiralbrickell_l10_team). OPEN types_t60/brickell_l20_t60 rt 1768: the Explosion 1088 of SeaMineSeeking 927
+  (at (-22.43, -37.78), radius 35, pierce 20) hits 11 bloons in the game, the 11th Ceramic 1079 (prev (-33.78, -73.09),
+  cell_pos (-35.08, -73.09), 37.09 away, inside 35 + 8) last; the clone has 1079 among its grid candidates and hits the
+  other ten in the same order, then a hit test refuses 1079 (grid_hit passes it; likely `GameGrid::visits`, not
+  checked). Probably a CollisionGrid bucket-walk question
+  (GetInRange / MoveNext), not Brickell's; check against the grid recordings (mortar_025, map_erosion_mortar_502) first.
 - Sets: types_t17 (regrow), types_t20 (black),
   types_t22 (white). Some t20 scenarios add a DartMonkey-205 helper (alchemist). Scenarios tools/mod/scenarios/types/t<round>/.
 - Fixed (2026-12-10): HYPOTHESIS P-WINDGROW (a MoveWithWind-carried bloon whose wind came after it grows before
@@ -1226,7 +1256,7 @@
     towers. Set counts then: t17 347/385, t20 345, t22 341, t28 347, t33 352, t42 139/286, t44 220, t46 222.
   - Untriaged (first look only): heroes adora, benjamin, brickell, corvus, dand, etienne, jones, rosalia, silas,
     churchill (t20; claimed above); towers desperado_004/040, druid_040/400, engineer_400_t20,
-    mermonkey_003/004/040, mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (2 position frames).
+    mermonkey_003/004/040, mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (FIXED 2026-12-15, P-GZPMSWITCH).
   - FIXED 2026-12-14 desperado_040 (P-MTPGETTARGET, RRBTD6_NO_MTPGETTARGET): MarkedToPop.Process asks
     Attack.GetTarget (58.2 @0x1810d7550, a fresh supplier query), not hadValidTarget; an unmarked bloon in
     sight at the activation keeps the marking phase. Plus the throw-slot bookkeeping skips an ability with no

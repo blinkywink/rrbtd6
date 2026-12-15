@@ -3312,6 +3312,10 @@ pub struct Ability {
     /// much of its lives (0: none).
     #[serde(default)]
     pub leak_mult: f32,
+    /// GroundZeroBombBuffModel (Ground Zero / Tsar Bomba): its Activate adds a tower mutator
+    /// (P-GZPMSWITCH).
+    #[serde(default)]
+    pub gz_buff: bool,
     /// ToggleEffectWhileAbilityActiveModel: (effect while active, effect otherwise), display only.
     #[serde(default)]
     pub toggle_fx: Option<(Option<String>, Option<String>)>,

@@ -2676,6 +2676,9 @@ def main():
                    # LeakDamageMultiplierModel (DanD's Magic Barrier, activateOnPreLeak): the leak that
                    # set it off costs x multiplier (LeakDamageMultiplier.CheckMutator @0x180e37900).
                    "leak_mult": next((x["f"].get("multiplier", 0.0) for x in (deref(y) for y in items(bf.get("behaviors"))) if x and x.get("type") == "LeakDamageMultiplierModel"), 0.0),
+                   # GroundZeroBombBuffModel (Ground Zero / Tsar Bomba): Activate (58.2 @0x181169890)
+                   # adds its mutator to the tower (P-GZPMSWITCH).
+                   "gz_buff": any(x and x.get("type") == "GroundZeroBombBuffModel" for x in (deref(y) for y in items(bf.get("behaviors")))),
                    # DetectCamoOnAbilityModel (Monkey Knowledge's GrantCamoDetectForAbility):
                    # lifespanFrames of camo detection on the tower and its sub-towers per activation.
                    # EmergencyUnlockModel (Monkey Knowledge's Dartling ability): [swivelSpeedMultiplier,
