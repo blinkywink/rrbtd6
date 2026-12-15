@@ -335,3 +335,26 @@
     hits Black 419 on frame 23 after the Black has moved at Black speed (Yellows at 194.22 /
     185.62), so the damage is in its Process (after the older bloons move), not the collision
     pass. The clone hits in the collision pass, before the move (194.95 / 184.69).
+
+## Boss set (pending/gaps_boss *_druid_*, 2026-12-14)
+
+- P-BOUNTYUSE (VERIFIED-DECOMP CashPerTowerInRange.Activate @0x180e1d820): Ability.Activate runs
+  every AbilityBehavior's Activate, so Jungle's Bounty pays its cash (and BonusLivesOnAbility its
+  lives) whenever it is used, not only at round end. Spirit of the Forest's PassiveAbility has
+  cooldown 0, so ability_auto uses it every frame: +120 per frame (*_druid_050, rt 2 on).
+  Activate(false) also stops at CashPerTowerInRange.CanUseAbility (P-BOUNTYCANUSE).
+  Harness: the first F line's cash already holds the first frame's AB use, so the clone takes
+  that cash after its own first frame (RRBTD6_NO_FIRSTCASHAFTER).
+- P-WRATHBOSS (VERIFIED-DECOMP BloonManager.UpdateBloonCounts @0x18130bbf0,
+  GetTotalRbeOfActiveBloons @0x18130b8f0, DamageModifierWrath.GetDamageAdditive @0x180fdb900):
+  Avatar of Wrath counts bosses (GetTotalRbeOfActiveBloons(true)); a boss adds its model's
+  maxHealth (+0xb8), other bloons GetTotalLeakDamage. *_druid_005 rt 84: bolts deal 9 (4 + Lych's
+  14000 / 3000) to the MOAB. Note the decomp adds the model value only (no damage taken off), so
+  P-ACTIVERBE's "less the damage taken" for ordinary bloons is still a HYPOTHESIS against it.
+- P-INTVINVULN: CreateProjectileOnInterval's GetTarget (Targetting.GetTargets) skips invulnerable
+  bloons; the spawning boss (Invulnerable mutator) is never a Superstorm ball target
+  (*_druid_500: the clone's Superstorm threw at Lych at 102, the game's none until much later).
+- Result: gaps_boss 250 -> 257/594 (newly match lych / phayze / vortex / bloonarius _druid_005, lych / vortex /
+  dreadbloon _druid_500); nothing newly differs over gaps_boss bad lives types_t20 types_t62 mkt_magic scrapper druid
+  druid_probe _scrapper_582, root druid 38/46. *_druid_050 now first differ at rt 183-1037 (Lych / Blastapopoulos health,
+  Phayze / Dreadbloon pierce 9999999 vs 9999998 at (-157.9, -22.9) rt 1037: next leads).

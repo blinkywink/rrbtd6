@@ -253,3 +253,16 @@ existing game.json: `tools/rec/patch_hover.py <local_extracted> <game.json>`). R
   with BloonFilter(attack), so the AttackAirUnit's FilterOutTag "Moabs" (0-0-3) counts. scrapper_003_hover_view: the
   game hover circled the tower while a MOAB was in range; the clone chased it from rt 81 (135 frames differ -> match).
   The charge GetTarget passes no filter. OPEN scrapper_004_hover_view: 355 bloon frames differ either way.
+## Boss set leads (pending/gaps_boss *_scrapper_*, 2026-12-14, OPEN)
+
+- lych_scrapper_050 (first state diff rt 361): the clone's Lych regrow heal (RegrowHeal, 1.5%) goes at 361
+  (13850 -> 14000) as in lych_dart_500, but the game's Lych never heals at 361 / 901 / 1441 / 1981, only at 2521
+  (after the scrapper stops hitting it). LychBossSuperScript.ProcessRegrow (@0x1813564c0) needs regrowPauseCount < 1
+  and regrowEnabled; RemoveRegrow (@0x180a70a40, a shared stub: regrowEnabled = 0) / PauseRegrow (@0x181356020) have
+  no direct callers (interface / virtual). Lead: the scrapper's suction / shred (cleanse-regrow path) calls the boss's
+  RemoveRegrow on each hit, so only a drain with no scrapper hit for 180 frames after it heals. Find the caller first.
+- lych_scrapper_005 (cash rt 368): the hover's shots drift from rt 226 (0.007) to ~1.0 by 367 (shot 1169 at
+  (-87.15, -21.97) vs the clone's (-86.10, -22.91)); the game's shot then reaches Black 1162 at 67.9 (radius 60 + 8).
+  HoverMovement destination with the boss on the track (GetTarget with the tower's TargetType) is the place to look.
+- lych_scrapper_500 (position rt 93): the held MOAB's suction step 0.0003 off: the known OPEN suction precision (as
+  scrapper_500 in the scrapper set).

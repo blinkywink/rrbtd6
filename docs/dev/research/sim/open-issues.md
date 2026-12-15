@@ -1203,3 +1203,25 @@
   - Untriaged (first look only): heroes adora, benjamin, brickell, corvus, dand, etienne, jones, rosalia, silas,
     churchill (t20; claimed above); towers desperado_004/040, druid_040/400, engineer_400_t20,
     mermonkey_003/004/040, mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (2 position frames).
+  - FIXED 2026-12-14 desperado_040 (P-MTPGETTARGET, RRBTD6_NO_MTPGETTARGET): MarkedToPop.Process asks
+    Attack.GetTarget (58.2 @0x1810d7550, a fresh supplier query), not hadValidTarget; an unmarked bloon in
+    sight at the activation keeps the marking phase. Plus the throw-slot bookkeeping skips an ability with no
+    ActivateAttack weapons (Take Aim; RRBTD6_NO_EMPTYABILSLOT). desperado_040_t17/t22/t60 + desperado_050_t42 match.
+  - OPEN mortar_040_t17 rt 276: Explosion 1641 (r 20) hits Blue(Regrow) 1607 28.72 away (bloon r 8). Read
+    58.2 CollisionState.MoveNext (0x182ac0880, the bloon enumerator in the HS stacks; GetInRange 0x182abfc50 /
+    0x182ac0640): override -1.0 (DAT_1843efc70) so the object's Radius (Bloon+0x150 = BloonModel.radius,
+    UpdatedModel @0x1812f6220); only the query's own bucket or an in-box bucket skips the distance test.
+    Game-only data (tools: scratch scan of H vs B lines): Explosion first-frame hits past 28 are 28.24, 28.52,
+    28.72, 29.78, all bloons in cell (4,14) (x -152..-162, path dist ~174-179, just past the entrance) with the
+    blast in (7,14)/(7,15); non-hits there at 29.47, 29.96, 30.13+ and elsewhere at 28.35-28.6. So a
+    near-entrance radius / position effect (trackScale? Bloon.Process sets display scale from
+    DistanceToExtraPointInfoBloon; whether the grid radius uses it is unread). No clone change.
+
+- OPEN silas_l10/l20 in types_t* (23 recordings), 2026-12-14: types_t17/silas_l10_t17 rt 1100, a frozen
+  (Ice:Regular:Freeze 66/97 left) twice-rimed Blue hit by the main shot (damage 0 + Rime bonus) loses two
+  layers in the game (M deplete 1, two `R d` draws, HB Red destroyed; no Explosion PO, no freeze re-add),
+  one in the clone (Red left). The same projectile and mutators at silas_l03_r20 rt 179 (Pink) lose one
+  layer and emit the Explosion. Counting every Rime stack (no dedup) breaks rt 177. 58.2 SilasApplyRime.Collide
+  @0x1810020b0 has a freezeEnablePercentChangeToFreeze NextDouble branch, but the decoded models have it off.
+  Next: find what draws the two randoms on that hit (Bloon.Damage of a frozen bloon? the freeze's
+  layer deplete?).

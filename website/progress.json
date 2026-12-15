@@ -49,138 +49,138 @@
       [
         [
           "Dart Monkey",
-          429,
-          781
+          622,
+          876
         ],
         [
           "Boomerang Monkey",
-          134,
-          265
+          213,
+          345
         ],
         [
           "Bomb Shooter",
-          188,
-          251
-        ],
-        [
-          "Tack Shooter",
-          183,
-          192
-        ],
-        [
-          "Ice Monkey",
-          147,
-          218
-        ],
-        [
-          "Glue Gunner",
-          161,
-          193
-        ],
-        [
-          "Desperado",
-          157,
-          225
-        ],
-        [
-          "Sniper Monkey",
-          190,
-          216
-        ],
-        [
-          "Monkey Sub",
-          173,
-          301
-        ],
-        [
-          "Monkey Buccaneer",
-          189,
-          233
-        ],
-        [
-          "Monkey Ace",
-          139,
-          189
-        ],
-        [
-          "Heli Pilot",
-          136,
-          222
-        ],
-        [
-          "Mortar Monkey",
-          146,
-          371
-        ],
-        [
-          "Dartling Gunner",
-          150,
-          200
-        ],
-        [
-          "Wizard Monkey",
-          173,
-          271
-        ],
-        [
-          "Super Monkey",
-          193,
-          244
-        ],
-        [
-          "Ninja Monkey",
-          174,
-          251
-        ],
-        [
-          "Alchemist",
-          218,
-          365
-        ],
-        [
-          "Druid",
-          163,
-          292
-        ],
-        [
-          "Mermonkey",
-          181,
-          235
-        ],
-        [
-          "Banana Farm",
-          226,
+          307,
           329
         ],
         [
+          "Tack Shooter",
+          272,
+          284
+        ],
+        [
+          "Ice Monkey",
+          253,
+          295
+        ],
+        [
+          "Glue Gunner",
+          254,
+          267
+        ],
+        [
+          "Desperado",
+          204,
+          274
+        ],
+        [
+          "Sniper Monkey",
+          263,
+          306
+        ],
+        [
+          "Monkey Sub",
+          325,
+          408
+        ],
+        [
+          "Monkey Buccaneer",
+          277,
+          318
+        ],
+        [
+          "Monkey Ace",
+          191,
+          274
+        ],
+        [
+          "Heli Pilot",
+          232,
+          304
+        ],
+        [
+          "Mortar Monkey",
+          319,
+          462
+        ],
+        [
+          "Dartling Gunner",
+          242,
+          276
+        ],
+        [
+          "Wizard Monkey",
+          258,
+          354
+        ],
+        [
+          "Super Monkey",
+          269,
+          351
+        ],
+        [
+          "Ninja Monkey",
+          265,
+          330
+        ],
+        [
+          "Alchemist",
+          347,
+          445
+        ],
+        [
+          "Druid",
+          243,
+          373
+        ],
+        [
+          "Mermonkey",
+          221,
+          295
+        ],
+        [
+          "Banana Farm",
+          335,
+          384
+        ],
+        [
           "Spike Factory",
-          152,
-          196
+          188,
+          253
         ],
         [
           "Monkey Village",
-          252,
-          412
+          369,
+          467
         ],
         [
           "Engineer Monkey",
-          166,
-          236
+          242,
+          294
         ],
         [
           "Beast Handler",
-          193,
-          238
+          267,
+          287
         ],
         [
           "Skywarden",
-          127,
-          157
+          156,
+          217
         ],
         [
           "Bloonscrapper",
-          64,
-          185
+          103,
+          255
         ]
       ]
     ],
@@ -189,93 +189,93 @@
       [
         [
           "Quincy",
-          45,
-          94
+          68,
+          106
         ],
         [
           "Gwendolin",
-          53,
-          56
+          59,
+          67
         ],
         [
           "Striker Jones",
-          59,
-          61
+          68,
+          71
         ],
         [
           "Obyn Greenfoot",
-          37,
-          63
+          47,
+          73
         ],
         [
           "Rosalia",
-          44,
-          116
+          50,
+          128
         ],
         [
           "Captain Churchill",
-          43,
-          61
+          52,
+          71
         ],
         [
           "Benjamin",
-          47,
-          74
+          48,
+          86
         ],
         [
           "Pat Fusty",
           52,
-          70
+          80
         ],
         [
           "Ezili",
-          46,
-          75
+          52,
+          88
         ],
         [
           "Adora",
-          38,
-          76
+          59,
+          89
         ],
         [
           "Etienne",
-          39,
-          93
+          41,
+          105
         ],
         [
           "Sauda",
-          50,
-          76
+          54,
+          88
         ],
         [
           "Admiral Brickell",
           30,
-          51
+          61
         ],
         [
           "Psi",
-          59,
-          85
+          70,
+          97
         ],
         [
           "Geraldo",
-          74,
-          101
+          97,
+          113
         ],
         [
           "Corvus",
-          62,
-          95
+          69,
+          107
         ],
         [
           "Silas",
-          29,
-          75
+          44,
+          87
         ],
         [
           "DanDMonke",
           37,
-          72
+          82
         ]
       ]
     ],
@@ -284,7 +284,7 @@
       [
         [
           "BADs",
-          71,
+          82,
           113
         ],
         [
@@ -294,57 +294,57 @@
         ],
         [
           "Every tier vs regrow (round 17)",
-          351,
+          364,
           387
         ],
         [
           "Every tier vs black (round 20)",
-          348,
+          366,
           387
         ],
         [
           "Every tier vs white (round 22)",
-          343,
+          359,
           387
         ],
         [
           "Every tier vs lead (round 28)",
-          352,
+          361,
           387
         ],
         [
           "Every tier vs camo (round 33)",
-          355,
+          364,
           387
         ],
         [
           "Every tier vs rainbow (round 42)",
-          220,
+          228,
           288
         ],
         [
           "Every tier vs zebra (round 44)",
-          226,
+          235,
           288
         ],
         [
           "Every tier vs fortified ceramic (round 46)",
-          227,
+          235,
           288
         ],
         [
           "Every tier vs BFB (round 60)",
-          225,
+          233,
           288
         ],
         [
           "Every tier vs purple (round 62)",
-          208,
+          216,
           288
         ],
         [
           "Every tier vs DDT (round 93)",
-          197,
+          203,
           287
         ]
       ]
@@ -353,8 +353,13 @@
       "Abilities & timing",
       [
         [
+          "Mid-round sells, upgrades and support removal",
+          79,
+          86
+        ],
+        [
           "Random teams of 8 to 14 towers",
-          29,
+          0,
           650
         ],
         [
@@ -368,13 +373,18 @@
       "Targeting & buffs",
       [
         [
+          "Buff stacking",
+          58,
+          64
+        ],
+        [
           "Stacks, buffs, sells and placement edge cases",
-          130,
+          0,
           227
         ],
         [
           "Other checks",
-          1,
+          0,
           1
         ]
       ]
@@ -384,12 +394,17 @@
       [
         [
           "Boss events",
-          2,
+          0,
           2
         ],
         [
+          "Every boss vs every tier 5 and hero",
+          263,
+          594
+        ],
+        [
           "Long boss fights",
-          3,
+          0,
           19
         ]
       ]
@@ -399,17 +414,17 @@
       [
         [
           "Custom maps",
-          6,
+          0,
           6
         ],
         [
           "Heroes on other maps",
-          200,
+          201,
           209
         ],
         [
           "Single-map checks",
-          3,
+          0,
           15
         ],
         [
@@ -424,22 +439,22 @@
         ],
         [
           "Every map with a Dart Monkey",
-          81,
+          82,
           82
         ],
         [
           "Towers on other maps",
-          93,
+          95,
           96
         ],
         [
           "Every map with a Dart, Mortar or Sub",
-          198,
+          0,
           230
         ],
         [
           "Map paths",
-          3,
+          0,
           4
         ],
         [
@@ -449,8 +464,8 @@
         ],
         [
           "Other checks",
-          103,
-          140
+          59,
+          224
         ]
       ]
     ],
@@ -459,7 +474,7 @@
       [
         [
           "Long runs with 10 mixed towers",
-          10,
+          0,
           93
         ],
         [
@@ -474,22 +489,22 @@
       [
         [
           "Lives and leaks",
-          390,
+          393,
           400
         ],
         [
           "Other modes with a mixed team",
-          6,
+          0,
           24
         ],
         [
           "Game modes",
-          57,
+          12,
           59
         ],
         [
           "58.0 changes",
-          851,
+          891,
           1179
         ]
       ]
@@ -514,12 +529,12 @@
         ],
         [
           "Knowledge on other maps",
-          106,
+          107,
           108
         ],
         [
           "Knowledge subsets",
-          84,
+          85,
           92
         ],
         [
@@ -533,6 +548,26 @@
           75
         ],
         [
+          "Knowledge on vs off: magic",
+          139,
+          183
+        ],
+        [
+          "Knowledge on vs off: military",
+          225,
+          256
+        ],
+        [
+          "Knowledge on vs off: primary",
+          160,
+          174
+        ],
+        [
+          "Knowledge combinations",
+          521,
+          708
+        ],
+        [
           "Other checks",
           94,
           101
@@ -544,12 +579,12 @@
       [
         [
           "Tower combos",
-          22,
+          14,
           36
         ],
         [
           "Heroes with a supporting team",
-          34,
+          0,
           134
         ],
         [
@@ -559,7 +594,7 @@
         ],
         [
           "Other checks",
-          2,
+          0,
           2
         ]
       ]
@@ -579,7 +614,7 @@
         ],
         [
           "Silas freezes",
-          5,
+          0,
           13
         ],
         [
@@ -594,14 +629,24 @@
       [
         [
           "Powers",
-          21,
+          14,
           23
+        ]
+      ]
+    ],
+    [
+      "Other checks",
+      [
+        [
+          "Other checks",
+          194,
+          246
         ]
       ]
     ]
   ],
   "totals": [
-    5744,
-    9610
+    8462,
+    12005
   ]
 }

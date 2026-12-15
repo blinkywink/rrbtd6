@@ -299,6 +299,20 @@ The game can give a boss game's first emitted bloon the boss's own Bloon.Id (lea
 
 Where each stands (first differences, --one on the Mac):
 - gaps_boss (594, 58.2, each boss vs every tier 5 / level-20 hero): 250 match on 2026-12-10 after P-BOSSDESTROYEXPIRE / P-BOSSDESTROYUNMOVED (Phayze 49, Dreadbloon 51, Vortex 44 (was 32), Bloonarius 43, Blastapopoulos 34, Lych 29; none worse; game_data 33 needs build_game_data 8044caf3's boss cash 0). Before: 139 match after P-BOSSROUNDFLUSH (Bloonarius 43, Dreadbloon 51, Vortex 32, Phayze 6, Blastapopoulos 7 (34 after the 2026-12-10 port), Lych 0; 29 after the TombstoneSpawner port, P-LYCHTOMBSPAWNER / P-LYCHTOMBPIERCE). Lych left: scattered (Lych1 / MiniLych health from rt 182, tower-specific pierce and cash), tombstone hits the clone misses or adds (glue_500 rt 616, spike_050 rt 1040, ace_005 rt 1138, quincy_l20 rt 1201; dartling_050 rt 2837: the game never calls CollideBloon for a M.A.D. rocket over Tombstone1 8421, the clone does and spends its pierce), a 1-ulp UndeadMoab-era position at (-50.8, -56.453053) in 6 (tack_500 rt 580...).
+- gaps_boss 2026-12-14 (boss vs tower rules, 257 -> 263/594; nothing newly differs over bad lives types_t20/t62 mkt_*):
+  P-LYCHCLEANSE (RemoveBloonModifiers.GetCleansed 58.2 @0x180ffbc10: cleanseRegrow on baseId "Lych" calls
+  LychBossSuperScript.RemoveRegrow, regrowEnabled 0 till the next drain, model kept; lych_mortar_005 / engineer_050 /
+  ice_500 match, lych_druid_050 361 -> 602). P-PREEMPTBOSS (Pre-emptive Strike: OnBloonEnterTrack @0x1810ab230 skips an
+  invulnerable bloon and, for a boss, subscribes to SpawnDeathAnim's OnBossSpawnAnimFinished, @0x1810ab620 Launches at
+  rt 181; lych / phayze _sub_050 match, dreadbloon / vortex left with a few position frames). P-LINEINVULN (a line's
+  initial hit skips invulnerable / nonTargetable bloons, IsCollisionValid @0x180fb2dc0) + P-LINEDUPS (the weapon line
+  keeps GetInLine's repeats: the boss hit by both initial and line): *_dartling_500 rt 4 -> 316+, vortex matches.
+  P-GYRINVULN (GyrfalconPattern.IsBloonValid 58.2 @0x1810fa9e0: no invulnerable bloon): *_beast_005 rt 67 -> 271.
+  OPEN: *_beast_005 rt 271 (the clone's Pouakai targets the leading Ceramic and snatches the boss with it (can_all from
+  the main target only, as UpdateMovement 58.2 @0x1810f92b0 does); the game only damages them: the main target or its
+  damage-only test (two GetBehavior<T> on the target's model, method specs 262164 / 262205, unresolved) differs);
+  lych_beast_005 rt 208 one extra Lych damage; lych_scrapper_050 heal at 361 (no RemoveBloonModifiers on the
+  scrapper: another RemoveRegrow caller). Desperado *_050 rt 893 is fixed by 327c189f (P-MTPGETTARGET, other branch).
 - Bloonarius (+ elite): rt 294 / 288. The Sun God temple ring noted above (a 9-shot 40-degree ring from (-100.4, -48.0),
   base 37.214 game vs 5.067 clone) and from rt 295 one Green spawn's distance (every synced draw matches in value and
   frame; the use order differs). Open.

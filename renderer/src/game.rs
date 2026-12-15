@@ -1723,7 +1723,10 @@ fn tier_weapons_before_ability(tier: &Tier, slot: usize) -> usize {
     let mut seen = 0;
     for a in &tier.abilities {
         let n: usize = a.activate.iter().flat_map(|x| x.attacks.iter()).map(|x| x.weapons.len()).sum();
-        if slot < seen + n || (n == 0 && slot == seen) {
+        // (An ability with no ActivateAttack weapons holds no slot: recording
+        // types_t17/desperado_040_t17, Take Aim before Marked To Pop, whose marking weapon is the
+        // game's weapon 3, not 2. RRBTD6_NO_EMPTYABILSLOT.)
+        if slot < seen + n || (n == 0 && slot == seen && env_flag!("RRBTD6_NO_EMPTYABILSLOT")) {
             let pos = a.attack_pos.dmin(tier.attacks.len());
             return tier.attacks.iter().enumerate().filter(|(j, x)| x.unlock < a.unlock || (x.unlock == a.unlock && *j < pos)).map(|(_, x)| x.weapons.len()).sum();
         }
@@ -3323,6 +3326,9 @@ pub struct AirUnit {
     pub hm_near_next: Vec<u64>,
     /// Simulation time it was made (a heli made this frame doesn't move until the next).
     pub hm_born: u64,
+    /// A drone made before the first frame: the simulation time of its parent's first turn, when
+    /// DroneSupport.Process really spawns it (P-DRONEZONEBORN; u64::MAX: none).
+    pub hm_zone_born: u64,
     /// Simulation time of its last HeliMovement pass.
     pub hm_step: u64,
     /// HeliMovement.customMovement while isActive.
@@ -7616,7 +7622,22 @@ macro_rules! collide_pass {
                     // 12 s phase). P-PHAYZECAMO, RRBTD6_NO_PHAYZE.
                     let phayze = spec.decamo && !env_flag!("RRBTD6_NO_PHAYZE") && $s.defs[$s.bloons[i].kind].base_id == "Phayze"
                         && !$s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Reanimated");
-                    if phayze {
+                    // VERIFIED-DECOMP P-LYCHCLEANSE: GetCleansed (58.2 @0x180ffbc10), cleanseRegrow on a
+                    // bloon whose baseId is "Lych" (literal 0x1856f6f38): its LychBossSuperScript's
+                    // RemoveRegrow (@0x180a70a40: regrowEnabled = 0, till the next drain) and the
+                    // model kept as it is (gaps_boss lych_druid_050 / scrapper_050 / mortar_005 /
+                    // engineer_050 / ice_500: no heal at rt 361). RRBTD6_NO_LYCHCLEANSE.
+                    let lych = !phayze && spec.cleanse_regrow && !env_flag!("RRBTD6_NO_LYCHCLEANSE")
+                        && $s.defs[$s.bloons[i].kind].base_id == "Lych"
+                        && !$s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Reanimated");
+                    if lych {
+                        if spec.decamo {
+                            $s.bloons[i].decamo = true;
+                        }
+                        if let Some(bg) = $s.boss_game.as_mut() {
+                            bg.lych.regrow.2 = false;
+                        }
+                    } else if phayze {
                         if !$s.boss_game.as_ref().is_some_and(|b| b.phayze.immune) {
                             $s.bloons[i].camo_mut = false;
                         }
@@ -14182,6 +14203,7 @@ impl Game {
                 hm_near: Vec::new(),
                 hm_near_next: Vec::new(),
                 hm_born: self.sim_elapsed,
+                hm_zone_born: u64::MAX,
                 hm_step: u64::MAX,
                 hm_custom: None,
                 rm_pursuit: false,
@@ -15628,6 +15650,19 @@ impl Game {
                 if !moved && !drone_wait {
                     return;
                 }
+                // HYPOTHESIS P-DRONEZONEBORN: a drone made before the first frame is really spawned by
+                // DroneSupport.Process (VERIFIED-DECOMP @0x180d1f650, P-DRONEPROCESS) in its parent's
+                // first turn, and its Zoned<HeliMovement> (HeliMovement.Attatched @0x180d2a160; Zoned
+                // Init 58.1 @0x1829b6fc0 queues the other helis, only Zoned.Process @0x1829b7710 calls
+                // HeliEnter @0x180d2b600) doesn't process in that frame: no repulsion list yet at its
+                // next move. Recording pending/types_t17/etienne_l10_t17 rt 2: both drones set off
+                // straight at their destinations (velocity 5 x direction, game HM 460 (-4.902, -0.984),
+                // 492 (-1.08, 4.88)), with no push from each other 10.35 apart. hero_levels
+                // etienne_l11_r60 (first move rt 31) keeps its lists. RRBTD6_NO_DRONEZONEBORN.
+                let zone_born = self.towers[t].air.as_ref().is_some_and(|a| a.hm_zone_born == self.sim_elapsed);
+                if zone_born && !env_flag!("RRBTD6_NO_DRONEZONEBORN") {
+                    return;
+                }
                 // (HeliEnter / HeliExit: after its move, the others where they are now (moved this
                 // frame or not), in use from the next frame. Recording heli_005: a Comanche drops
                 // the Heli from its list at rt 33, the Heli drops it at 34.)
@@ -16191,7 +16226,12 @@ impl Game {
     /// FilterBloonIfDamageType (ifCantHitBloonProperties, the damage's immunities).
     fn bird_filter(&self, b: &Bloon, g: &crate::data::Grapple) -> bool {
         let d = &self.defs[b.kind];
-        !g.exclude_tags.iter().any(|t| d.tags.iter().any(|x| x == t))
+        // VERIFIED-DECOMP P-GYRINVULN: IsBloonValid (58.2 @0x1810fa9e0) refuses a bloon whose
+        // get_IsInvulnerable (vtable 0x778) holds, as Targetting.GetTargets does for the ones around
+        // the target: gaps_boss *_beast_005 rt 67, the Pouakai leaves the boss alone through its
+        // entrance. RRBTD6_NO_GYRINVULN.
+        (env_flag!("RRBTD6_NO_GYRINVULN") || !(b.psi.is_some() || self.boss_is_invulnerable(b)))
+            && !g.exclude_tags.iter().any(|t| d.tags.iter().any(|x| x == t))
             && !g.exclude_bloons.iter().any(|x| *x == d.base_id)
             && !(g.camo_filter && b.camo(d))
             && (g.immune & 1 == 0 || b.properties(d) & 1 == 0)
@@ -17976,9 +18016,11 @@ impl Game {
             }
             let Some(ds) = self.towers[d].sub.as_ref().and_then(|s| s.spec.drone.clone()) else { continue };
             let cur = self.synced_range(ds.idle_min, ds.idle_max);
+            let now = self.sim_elapsed;
             if let Some(a) = self.towers[d].air.as_mut() {
                 a.drone.cur_idle = cur;
                 a.drone.idle_pending = false;
+                a.hm_zone_born = now;
             }
         }
         self.drone_idle_pending = left;
@@ -19679,6 +19721,44 @@ impl Game {
         }
     }
 
+    /// The ability's CashPerTowerInRange.Activate (VERIFIED-DECOMP @0x180e1d820) and
+    /// BonusLivesOnAbility.Activate: run by Ability.Activate, so both at round end
+    /// (activateOnRoundEnd) and when the ability is used.
+    fn bounty_activate(&mut self, t: usize, a: &crate::data::Ability) {
+        if let Some(b) = &a.bounty {
+            // (ChimpsModModel: CashPerTowerInRangeModel.baseCash 0, extraCashPerTier a
+            // new zeroed array: nothing.)
+            if !self.chimps() && (b.base != 0.0 || b.per_tier.iter().any(|&x| x != 0.0)) {
+                let (pos, range) = (self.towers[t].pos, self.tier(t).map_or(self.tower_defs[self.towers[t].def].1.range, |tr| tr.range) + b.range_add);
+                let mut cash = b.base;
+                for o in 0..self.towers.len() {
+                    let ot = &self.towers[o];
+                    let d = (ot.pos[0] - pos[0]).dhypot(ot.pos[1] - pos[1]);
+                    // HYPOTHESIS P-BOUNTYSUB: a sub-tower by its own TowerModel.baseId (recording
+                    // mk_up/druid_paragon_mk rt 2838: the paragon's five DruidParagonTree trees,
+                    // 20 each over its 240). RRBTD6_NO_BOUNTYSUB.
+                    let base = match ot.sub.as_ref().filter(|s| !s.spec.id.is_empty() && !env_flag!("RRBTD6_NO_BOUNTYSUB")) {
+                        Some(s) => s.spec.id.as_str(),
+                        None => self.tower_defs[ot.def].0.as_str(),
+                    };
+                    if d <= range && b.towers.iter().any(|id| id == base) {
+                        let tier = *ot.tiers.iter().max().unwrap_or(&0) as usize;
+                        cash += b.per_tier.get(tier).copied().unwrap_or(0.0);
+                    }
+                }
+                let v = cash.dmin(b.max) as f64;
+                // (Simulation.AddCash(.., tower owner): co-op pays the owner.)
+                self.earn_for(self.towers[t].id, v);
+                self.towers[t].cash_earned += v;
+                self.cash_pops.push((self.towers[t].pos, v));
+            }
+        }
+        if a.lives != 0.0 {
+            self.add_lives(a.lives);
+            self.towers[t].lives_gained += a.lives;
+        }
+    }
+
     pub(crate) fn ability_ready(&self, t: usize, a: &crate::data::Ability) -> bool {
         // (DoorGunner.DisableTower: a carried tower's abilities are paused.)
         !self.towers[t].redeploying
@@ -20180,6 +20260,10 @@ impl Game {
             if a.toggled_off || !self.leap_can_use(t, &a) || !self.activate_can_target(t, &a) {
                 return false;
             }
+            // (CashPerTowerInRange.CanUseAbility, P-BOUNTYCANUSE: Activate(false) refuses it too.)
+            if !env_flag!("RRBTD6_NO_BOUNTYUSE") && !self.bounty_can_use(&a) {
+                return false;
+            }
             // BloodSacrifice.CanUseAbility (VERIFIED-DECOMP 58.2 @0x18114b650): some tower that
             // IsBanned (@0x18114bd50) doesn't refuse; it refuses heroes (TowerModel.IsHero),
             // paragons (isParagon) and sub-towers (isSubTower, one named model excepted), among
@@ -20472,6 +20556,13 @@ impl Game {
             self.lives -= a.lives_cost;
         }
         self.use_ability_effects(t, a);
+        // VERIFIED-DECOMP P-BOUNTYUSE: Ability.Activate runs every AbilityBehavior's Activate, so
+        // Jungle's Bounty used (not only at round end) pays CashPerTowerInRange.Activate's cash
+        // (@0x180e1d820) and BonusLivesOnAbility's lives (recordings pending/gaps_boss/*_druid_050:
+        // ability_auto uses it every frame (cooldown 0), +120 each, rt 2 on). RRBTD6_NO_BOUNTYUSE.
+        if (a.bounty.is_some() || a.lives != 0.0) && !env_flag!("RRBTD6_NO_BOUNTYUSE") {
+            self.bounty_activate(t, a);
+        }
         if let Some(tag) = &a.custom_tag { if self.mod_runtime.listens("on_ability") {
             use crate::mod_events::ev;
             let (rhai, player) = (self.mod_runtime.rhai_listens("on_ability"), self.mod_actor_player(Some(self.towers[t].id)));
@@ -20622,7 +20713,17 @@ impl Game {
         // (hadValidTarget), so the execution starts; its attack acts in the next frame (recordings
         // desperado_050, 052, 250: the marking weapon never fires, the execution at rt 120).)
         if a.activate.iter().any(|x| x.mtp.is_some()) {
-            let had = self.towers[t].had_target.get("AttackModel_MarkingAttack_").copied().unwrap_or(false);
+            // VERIFIED-DECOMP P-MTPGETTARGET: MarkedToPop.Process (@0x180e3c0b0) asks
+            // Attack.GetTarget (58.2 @0x1810d7550), which queries the target supplier afresh
+            // (GetVisibleTarget / the supplier's GetTarget), not the stale hadValidTarget: the
+            // marking phase stays on when an unmarked bloon is visible at the activation
+            // (recording types_t17/desperado_040_t17: activated at rt 120, the marking shot at 121
+            // and the execution at 133; the pistol keeps firing). RRBTD6_NO_MTPGETTARGET.
+            let had = if env_flag!("RRBTD6_NO_MTPGETTARGET") {
+                self.towers[t].had_target.get("AttackModel_MarkingAttack_").copied().unwrap_or(false)
+            } else {
+                a.activate.iter().flat_map(|x| x.attacks.iter()).filter(|at| at.model_name.contains("MarkingAttack")).any(|at| self.mtp_get_target(t, at))
+            };
             let now = self.round_clock;
             let tw = &mut self.towers[t];
             if !had {
@@ -32006,7 +32107,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         while tt <= span {
                                             let c = [from[0] + lc * tt, from[1] + ls * tt];
                                             for (i, b) in g.bloons.iter().enumerate() {
-                                                if found.iter().any(|f| f.1 == b.id) {
+                                                // (GetInLine yields a bloon at every sample that meets it, as
+                                                // in `exhaust_line`; P-LINEDUPS: a big bloon the initial hit
+                                                // took is still in the line's Skip(index + 1) list: gaps_boss
+                                                // lych_dartling_500 rt 184, the boss hit by both, pierce 998.
+                                                // RRBTD6_NO_LINEDUPS.)
+                                                if env_flag!("RRBTD6_NO_LINEDUPS") && found.iter().any(|f| f.1 == b.id) {
                                                     continue;
                                                 }
                                                 let d = &g.defs[b.kind];
@@ -32037,7 +32143,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 // Projectile.IsCollisionValid: none, no initial hit; recording
                                 // dartling_500 rt 3291, a Camo Rainbow the 5-0-0 can't see.)
                                 let line_sees_camo = self.projectiles.get(start).is_none_or(|pr| pr.buff_camo || !pr.spec.filters.iter().any(|f| f == "FilterInvisibleModel"));
-                                let valid_at = ids.iter().position(|id| bloon_idx(&self.bloons, &self.bidx, *id).map(|j| &self.bloons[j]).is_some_and(|b| line_sees_camo || !b.camo(&self.defs[b.kind])));
+                                // (VERIFIED-DECOMP P-LINEINVULN: IsCollisionValid @0x180fb2dc0 also refuses an
+                                // invulnerable bloon (Bloon.get_IsInvulnerable, vtable 0x778) and a
+                                // nonTargetable one unless ignoreNonTargetable: gaps_boss *_dartling_500 rt 4,
+                                // no initial hit on the boss during its entrance. RRBTD6_NO_LINEINVULN.)
+                                let line_nt = self.projectiles.get(start).is_some_and(|pr| pr.spec.ignore_nontarget);
+                                let valid_at = ids.iter().position(|id| bloon_idx(&self.bloons, &self.bidx, *id).map(|j| &self.bloons[j]).is_some_and(|b| (line_sees_camo || !b.camo(&self.defs[b.kind])) && (env_flag!("RRBTD6_NO_LINEINVULN") || line_nt || !self.bloon_nontarget_now(b))));
                                 if let (Some(ip), Some(k)) = (emission.line_initial.clone(), valid_at) {
                                     let first = ids[k];
                                     ids.drain(..=k);
@@ -33424,6 +33535,21 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         l.contains(&b.layer) || b.lineage.iter().flat_map(|v| v.iter()).any(|x| l.contains(x))
     }
 
+    /// Attack.GetTarget(...).IsValid for a MarkedToPop attack (58.2 @0x1810d7550: the supplier
+    /// asked afresh, GetVisibleTarget through the attack's filters), as P-MTPGETTARGET uses it.
+    fn mtp_get_target(&self, t: usize, at: &crate::data::Attack) -> bool {
+        let buff = self.buffs.get(t).cloned().unwrap_or_default();
+        let ap = self.attack_pos(t);
+        let (range, camo, no_moab) = (buff.attack_range(at), at.camo || buff.camo, attack_no_moab(at));
+        self.bloons.iter().any(|b| {
+            b.hp > 0 && !self.bloon_nontarget(b)
+                && !at.skip_effects.iter().any(|id| b.has_effect(id))
+                && (at.need_effects.is_empty() || at.need_effects.iter().all(|id| b.has_effect(id)))
+                && !(at.mtp_filter && self.mtp_filtered(t, &at.model_name, b))
+                && self.visible_spot(b, ap, range, camo, no_moab, at).is_some()
+        })
+    }
+
     /// MarkedToPop.Process (VERIFIED-DISASM @0x180e3c0b0), before the tower's attacks: marking
     /// while its weapon is ready, its attack has a target (hadValidTarget) and markingTimeFrames
     /// haven't passed since the activation; else the execution phase starts (marking paused,
@@ -33443,7 +33569,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         let base = tw.weapons.len().saturating_sub(extra);
         let wpos = |k: usize| base + tw.temp[..k].iter().map(|x| x.attack.weapons.len()).sum::<usize>();
         let ready = |k: usize| tw.weapons.get(wpos(k)).is_none_or(|w| w.ready(now));
-        let had = |k: usize| tw.had_target.get(&tw.temp[k].attack.model_name).copied().unwrap_or(false);
+        // P-MTPGETTARGET: Process asks Attack.GetTarget afresh, not hadValidTarget (see Activate).
+        let fresh = !env_flag!("RRBTD6_NO_MTPGETTARGET");
+        let had = |k: usize| if fresh { self.mtp_get_target(t, &tw.temp[k].attack) } else { tw.had_target.get(&tw.temp[k].attack.model_name).copied().unwrap_or(false) };
         if m.phase == 1 && ready(mi) && !(had(mi) && ((now - m.act_at) as f32) < m.frames[0]) {
             let tw = &mut self.towers[t];
             tw.temp[mi].delay = f32::INFINITY;
@@ -37450,7 +37578,9 @@ impl Game {
         let n_line = self.projectiles.len() - start;
         let mut ids = scan(self);
         let line_sees_camo = self.projectiles.get(start).is_none_or(|pr| pr.buff_camo || !pr.spec.filters.iter().any(|f| f == "FilterInvisibleModel"));
-        let valid_at = ids.iter().position(|id| bloon_idx(&self.bloons, &self.bidx, *id).map(|j| &self.bloons[j]).is_some_and(|b| line_sees_camo || !b.camo(&self.defs[b.kind])));
+        // (P-LINEINVULN: IsCollisionValid's invulnerable / nonTargetable tests, as the weapon path.)
+        let line_nt = self.projectiles.get(start).is_some_and(|pr| pr.spec.ignore_nontarget);
+        let valid_at = ids.iter().position(|id| bloon_idx(&self.bloons, &self.bidx, *id).map(|j| &self.bloons[j]).is_some_and(|b| (line_sees_camo || !b.camo(&self.defs[b.kind])) && (env_flag!("RRBTD6_NO_LINEINVULN") || line_nt || !self.bloon_nontarget_now(b))));
         let mut initial: Vec<u64> = Vec::new();
         if let (Some(ip), Some(k)) = (emission.line_initial.clone(), valid_at) {
             let first = ids[k];
@@ -37946,7 +38076,13 @@ impl Game {
         let pos = pr.pos;
         let no_moab = pr.spec.exclude_tags.iter().any(|t| t == "Moabs");
         let reach = range + if no_moab { 0.0 } else { 40.0 };
-        let takes = |b: &Bloon| b.hp > 0 && !b.hit_by(&pr.hit) && pr.spec.cant_hit & b.properties(&self.defs[b.kind]) == 0;
+        let now4 = self.sim_elapsed * 4;
+        // VERIFIED-DECOMP P-INTVINVULN: Targetting.GetTargets skips an invulnerable bloon
+        // (Bloon.get_IsInvulnerable, as `bloon_nontarget_now`; see P-INTVGRID below). Recordings
+        // pending/gaps_boss/*_druid_500: the Superstorm made at 80 never throws a ball at the
+        // spawning (Invulnerable) boss; the clone's went at Lych at 102. RRBTD6_NO_INTVINVULN.
+        let no_inv = !env_flag!("RRBTD6_NO_INTVINVULN");
+        let takes = |b: &Bloon| b.hp > 0 && !b.hit_by(&pr.hit) && pr.spec.cant_hit & b.properties(&self.defs[b.kind]) == 0 && !(no_inv && self.bloon_nontarget_now(b));
         let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
         let pre_move = !env_flag!("RRBTD6_NO_INTVPREMOVE");
         for (pi, sg) in self.track_segs.iter().enumerate() {
@@ -39152,7 +39288,18 @@ impl Game {
         self.active_rbe = self
             .bloons
             .iter()
-            .map(|b| (self.rbe[b.kind] - (self.defs[b.kind].max_health - b.hp).dmax(0) as f32).dmax(1.0))
+            .map(|b| {
+                // VERIFIED-DECOMP P-WRATHBOSS: BloonManager.UpdateBloonCounts (@0x18130bbf0) adds a
+                // boss's BloonModel.maxHealth (+0xb8) to lastCachedRbe (not its leak damage), and
+                // DamageModifierWrath.GetDamageAdditive (@0x180fdb900) reads that count with bosses
+                // (GetTotalRbeOfActiveBloons(true) @0x18130b8f0). Recordings pending/gaps_boss/
+                // *_druid_005: the bolts at the MOAB deal 9 (4 + Lych's 14000 / 3000) at rt 84.
+                // RRBTD6_NO_WRATHBOSS.
+                if self.defs[b.kind].is_boss && !env_flag!("RRBTD6_NO_WRATHBOSS") {
+                    return self.defs[b.kind].max_health as f32;
+                }
+                (self.rbe[b.kind] - (self.defs[b.kind].max_health - b.hp).dmax(0) as f32).dmax(1.0)
+            })
             .sum();
         // Emissions: due now, made after this frame's collisions (the process list has the
         // CollisionChecker before the Spawner: recording dart_500, a pop's Red gets its id before
@@ -39346,6 +39493,18 @@ impl Game {
         // MOAB entrance voice and Pre-emptive Strike (recording sub_050: launched the frame after
         // a MOAB first stands on the map, not when it spawns). After the collision pass, so
         // what it makes waits a frame (fresh).
+        // VERIFIED-DECOMP P-PREEMPTBOSS: SpawnDeathAnim.Process (58.2 @0x181363040) raises
+        // OnBossSpawnAnimFinished as the entrance ends; PreEmptiveStrikeLauncher's handler
+        // (@0x1810ab620), subscribed by OnBloonEnterTrack (@0x1810ab230) for an invulnerable boss,
+        // Launches then (gaps_boss *_sub_050: the strike made at rt 181, unmoved that frame, not at
+        // the spawn). RRBTD6_NO_PREEMPTBOSS.
+        if !env_flag!("RRBTD6_NO_PREEMPTBOSS") {
+            if let Some((bid, at)) = self.boss_game.as_ref().and_then(|b| b.current) {
+                if self.round_clock - at == 181 && self.boss_game.as_ref().is_some_and(|b| b.death_end == 0) {
+                    self.preemptive_strikes(bid);
+                }
+            }
+        }
         let mut k = 0;
         while k < self.outside_track.len() {
             let id = self.outside_track[k];
@@ -39355,7 +39514,12 @@ impl Game {
                 }
                 Some((p, kind)) if on_map(p, 0.0) => {
                     self.outside_track.remove(k);
-                    self.preemptive_strikes(id);
+                    // (OnBloonEnterTrack (VERIFIED-DECOMP 58.2 @0x1810ab230): an invulnerable bloon
+                    // gets no strike; a boss's waits for its entrance's end: P-PREEMPTBOSS.)
+                    let inv = bloon_idx(&self.bloons, &self.bidx, id).is_some_and(|j| { let b = &self.bloons[j]; b.psi.is_some() || self.boss_is_invulnerable(b) });
+                    if env_flag!("RRBTD6_NO_PREEMPTBOSS") || !inv {
+                        self.preemptive_strikes(id);
+                    }
                     if self.defs[kind].tags.iter().any(|t| t == "Moabs") {
                         self.enter_voice(kind);
                     }
@@ -40710,38 +40874,7 @@ impl Game {
                     if !self.bounty_can_use(&a) {
                         continue;
                     }
-                    if let Some(b) = &a.bounty {
-                        // (ChimpsModModel: CashPerTowerInRangeModel.baseCash 0, extraCashPerTier a
-                        // new zeroed array: nothing.)
-                        if !self.chimps() && (b.base != 0.0 || b.per_tier.iter().any(|&x| x != 0.0)) {
-                            let (pos, range) = (self.towers[t].pos, self.tier(t).map_or(self.tower_defs[self.towers[t].def].1.range, |tr| tr.range) + b.range_add);
-                            let mut cash = b.base;
-                            for o in 0..self.towers.len() {
-                                let ot = &self.towers[o];
-                                let d = (ot.pos[0] - pos[0]).dhypot(ot.pos[1] - pos[1]);
-                                // HYPOTHESIS P-BOUNTYSUB: a sub-tower by its own TowerModel.baseId (recording
-                                // mk_up/druid_paragon_mk rt 2838: the paragon's five DruidParagonTree trees,
-                                // 20 each over its 240). RRBTD6_NO_BOUNTYSUB.
-                                let base = match ot.sub.as_ref().filter(|s| !s.spec.id.is_empty() && !env_flag!("RRBTD6_NO_BOUNTYSUB")) {
-                                    Some(s) => s.spec.id.as_str(),
-                                    None => self.tower_defs[ot.def].0.as_str(),
-                                };
-                                if d <= range && b.towers.iter().any(|id| id == base) {
-                                    let tier = *ot.tiers.iter().max().unwrap_or(&0) as usize;
-                                    cash += b.per_tier.get(tier).copied().unwrap_or(0.0);
-                                }
-                            }
-                            let v = cash.dmin(b.max) as f64;
-                            // (Simulation.AddCash(.., tower owner): co-op pays the owner.)
-                            self.earn_for(self.towers[t].id, v);
-                            self.towers[t].cash_earned += v;
-                            self.cash_pops.push((self.towers[t].pos, v));
-                        }
-                    }
-                    if a.lives != 0.0 {
-                        self.add_lives(a.lives);
-                        self.towers[t].lives_gained += a.lives;
-                    }
+                    self.bounty_activate(t, &a);
                 }
             }
             // PerRoundCashBonusTowerModel: each tower's per-round cash, shown over it.
@@ -42723,6 +42856,15 @@ mod tests {
                     }
                 }
             }
+            // The first F line's cash is the game's after its first frame and that frame's
+            // ability_auto uses (the AB lines come before the F line: pending/gaps_boss/*_druid_050,
+            // Jungle's Bounty's +120 already in 10000120), so the clone starts from it less what it
+            // made in that frame. RRBTD6_NO_FIRSTCASHAFTER.
+            if fi == 0 && !env_flag!("RRBTD6_NO_FIRSTCASHAFTER") {
+                if let Some(c) = first_cash.filter(|c| *c > 0.0) {
+                    g.cash = c;
+                }
+            }
             // Powers: UnityToSimulation.ActivatePower queues the Power for the simulation's next
             // step, so it shows a frame after `frame` (recordings pending/powers: the road spikes and
             // the storm at rt 121 in the game). Game y flipped.
@@ -44038,8 +44180,9 @@ mod beast_tests {
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn marked_to_pop_fires_after_marking() {
-        // MarkedToPop: activated with no marking target, the execution starts at once (recordings
-        // desperado_050 / 052 / 250) and the ability is over within its 60 frames.
+        // MarkedToPop: marking while an unmarked bloon is in sight (at most markingTimeFrames 120,
+        // P-MTPGETTARGET), then the execution (at most executionTimeMaxFrames 60): over within 181
+        // frames of the activation.
         let run = |use_it: bool| {
             let mut g = game();
             let de = g.tower_defs.iter().position(|(n, _)| n == "Desperado").unwrap();
@@ -44050,14 +44193,14 @@ mod beast_tests {
             g.round = 24;
             g.start_round();
             let mut at = 0;
-            for f in 0..300 {
+            for f in 0..400 {
                 if f == 120 && use_it {
                     g.towers[t].ability_cd.clear();
                     assert!(g.activate_ability("Marked To Pop"));
                     at = g.popped;
                 }
                 g.step();
-                if f == 190 && use_it {
+                if f == 310 && use_it {
                     return (g.popped - at, g.towers[t].mtp.is_none());
                 }
             }
@@ -44065,7 +44208,7 @@ mod beast_tests {
         };
         let (pops, ended) = run(true);
         let _ = pops;
-        assert!(ended, "over after its 60 frames");
+        assert!(ended, "over after its marking and execution frames");
     }
 
     /// Every hero places, levels up and pops bloons (prints a per-hero report).
