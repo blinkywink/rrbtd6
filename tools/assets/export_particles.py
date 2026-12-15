@@ -981,9 +981,30 @@ def export_pet(prefab):
         shutil.rmtree(os.path.join(OUT, f"pet_{name}"), ignore_errors=True)
 
 
+def export_air(prefab):
+    """`air:<prefab>`: the particle systems inside an air unit's display (the Bloonscrapper x-x-3+
+    Hoverscrapper's wind circle and jet flames) as air_<name>; its meshes are models/air/<name>
+    (export_tower_assets.py), so they're left out here."""
+    name = os.path.splitext(os.path.basename(prefab))[0]
+    b = INDEX[prefab]
+    if b not in _ENVS:
+        _ENVS.clear()
+        _ENVS[b] = load_bundle(bpath(b))
+    obj = find_prefab(_ENVS[b], prefab)
+    if obj is None:
+        print(prefab, "-> not in", b, flush=True)
+        return
+    if not export_root(_ENVS[b], obj.read(), f"air_{name}", None, prefab, parts=False):
+        import shutil
+        shutil.rmtree(os.path.join(OUT, f"air_{name}"), ignore_errors=True)
+
+
 def export(prefab):
     if prefab.startswith("proj:"):
         export_one_projectile(prefab[5:])
+        return
+    if prefab.startswith("air:"):
+        export_air(prefab[4:])
         return
     if prefab.startswith("pet:"):
         export_pet(prefab[4:])

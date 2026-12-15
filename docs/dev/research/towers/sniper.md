@@ -30,3 +30,10 @@ fragments on one Black in a frame: game leaves a Green at 343.29, clone a Blue a
 Survey of the other sniper DIFFs (before this): many first differ at rt 73-74 (a cluster of
 shrapnel-like projectiles at ~(-156, -21)) and later pop MOABs early; sniper_020 rt 12 (a Yellow
 in the game only), 500 / 502 a Ceramic.
+
+## Elite Defender vs bosses (2026-12-14)
+
+P-DANGERVALID (RRBTD6_NO_DANGERVALID): LeakDangerAttackSpeed.GetRate reads PathManager.targets[First], filled from
+Path.FindBestBloon (@0x180f8d160), which skips destroyed, invulnerable (vtable +0x778) and nonTargetable (+0x218)
+bloons; Path.Process (@0x180f8e970) files only offTrackCount 0 ones. No such bloon: the rate is unchanged. gaps_boss
+*_sniper_005 (the boss's invulnerable entrance, rt 130): 4 of 6 match; sniper 35/35 unchanged.

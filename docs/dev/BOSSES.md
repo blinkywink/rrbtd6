@@ -308,9 +308,24 @@ Where each stands (first differences, --one on the Mac):
   initial hit skips invulnerable / nonTargetable bloons, IsCollisionValid @0x180fb2dc0) + P-LINEDUPS (the weapon line
   keeps GetInLine's repeats: the boss hit by both initial and line): *_dartling_500 rt 4 -> 316+, vortex matches.
   P-GYRINVULN (GyrfalconPattern.IsBloonValid 58.2 @0x1810fa9e0: no invulnerable bloon): *_beast_005 rt 67 -> 271.
-  OPEN: *_beast_005 rt 271 (the clone's Pouakai targets the leading Ceramic and snatches the boss with it (can_all from
-  the main target only, as UpdateMovement 58.2 @0x1810f92b0 does); the game only damages them: the main target or its
-  damage-only test (two GetBehavior<T> on the target's model, method specs 262164 / 262205, unresolved) differs);
+  2026-12-14 (2) (263 -> 267/594, nothing newly differs over the same sets + sniper heli ace beast): P-DANGERVALID
+  (LeakDangerAttackSpeed's bloon is PathManager.targets[First] = Path.FindBestBloon @0x180f8d160 over what Path.Process
+  @0x180f8e970 files: not destroyed, offTrackCount 0, not get_IsInvulnerable, not nonTargetable; the boss's
+  invulnerable entrance isn't counted): bloonarius / dreadbloon / phayze / vortex _sniper_005 match, blastapopoulos
+  rt 1615 (cash +3), lych rt 903 (Lych health). P-SNATCHIMM (VERIFIED-DECOMP, no recording change yet): the two
+  GetChild<T> slots are 0x18572ddd8 = BadImmunityModel, 0x1857314f0 = MinibossImmunityModel (type_usage.py); SnatchBloon
+  58.2 @0x1810f87c0 only damages such a bloon (or tag 4, or WillDestroyBloon) whatever the main target was.
+  OPEN: *_beast_005 rt 271 (bloonarius_beast_005: the game snatches only the leading Ceramic 476 (-> 164.5), hits the
+  boss for 90 (19910 -> 19820) and leaves Ceramics 487 / 496 / 505 on the track, undamaged, OT 1 + a Gyrfalcon:-1
+  mutator for one frame; the clone snatches all four Ceramics. So the grab loop meets the boss first and stops: its
+  SnatchBloon -> DamageBloon(..., 0) return (the value UpdateMovement subtracts, maybe not the pierce cost) ends it.
+  Lead: GetTargets' order (Targetting.GetTargets 58.2 @0x181313c00 adds GetGlobalBest's target before the bracket walk;
+  BloonManager.GetTargets @0x18130b070 sorts brackets with compareClosePosition) and SnatchBloon's return value.)
+  Heli *_050 rt 500: the Special Poperations Marine's first bullet starts 10.8 degrees off (bloonarius: game
+  (-106.79, -22.21), clone (-103.33, -21.17); marine at (-92.96, -28.49), boss centre 10.4 away): the game aims
+  near the boss's rear circle, the clone at its centre (the segment is in range, so the clone skips CanHitMoab).
+  Ace *_050 rt 694: one plane position frame (+0.2 along its path at 694, back at 695) the frame after the Tsar Bomba
+  weapon fires (693). dand_l20 now first differs at rt 894-906 (not 108).
   lych_beast_005 rt 208 one extra Lych damage; lych_scrapper_050 heal at 361 (no RemoveBloonModifiers on the
   scrapper: another RemoveRegrow caller). Desperado *_050 rt 893 is fixed by 327c189f (P-MTPGETTARGET, other branch).
 - Bloonarius (+ elite): rt 294 / 288. The Sun God temple ring noted above (a 9-shot 40-degree ring from (-100.4, -48.0),

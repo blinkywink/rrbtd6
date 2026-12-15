@@ -1195,6 +1195,23 @@
     processOnActivate shot after an ability_auto cast waits a frame) and its pierce is 10000000 vs 9999999
     (a +1 pierce buff, Sacrificial Totem?, on the ability attack in the clone only).
   - scrapper_003/004 (both sets): the hover air unit, the known scrapper set gap (scrapper 14/17).
+    2026-12-14, types_t17/scrapper_003_t17 (first position diff 92 -> 2709): FIXED P-HOVERDIST3D (the hover's
+    speed boost range test is 3D: a held bloon at z 260 never boosts a stayInTowerRange hover), P-HOVERZONENOW
+    (the hover's followAirUnit slow zone meets bloons moved after the towers from the hover's new spot),
+    P-ZONESAMEID (a zone slow with an id a hit slow already holds adds nothing), P-CHARGEHELD (HYPOTHESIS: the
+    charge's GetTarget finds held bloons near the hover; since backed: GetClosestTarget @0x181309fb0 falls back
+    to a grid query over off-track bloons when offTrackCount +0x224 >= 1, ScrapperBloonBehavior.Attatched raises
+    it, Path.Process @0x1812af4b0 leaves them out of the segments; the centre-point test is INFERRED and
+    wind/trance off-track bloons are not added yet).
+    Then FIXED: P-CHARGEREMAKE (Bloonscrapper.UpdatedModel @0x18102d2f0 always calls UpdateProjectile
+    @0x18102d200: the charge's model update remakes the ShredHitProjectile), P-CHARGESUCTION (ChargeMutator.Mutate
+    @0x18104ec90 x3 suctionSpeed +0x34 while charging), P-SHARECD (AbilityShareCooldownWithAbility.Activate
+    @0x1811233f0: the other abilities named in abilityIds start their own cooldown; data field Ability.share_cd
+    from build_game_data.py; existing game.json patched with tools/rec/patch_share_cooldown.py, so hosted data
+    needs a rebuild), P-SCRAPSTRIP (AddToScrapper.Collide @0x180fa9490 strips Camo/Regrow from a non-MOAB base id).
+    Newly match: scrapper_003_t17/t22, 004_t17, 030_t17/t33/t46, 040_t20/t22/t33/t44/t46/t60, 050_bad/t42/t44.
+    OPEN: scrapper_040_t17 rt 124 ScrapProjectile 675 hits Red 663 one frame early (pierce 9999998 vs 9999999;
+    bloons all match); the charge mutator's expiry remake (UpdatedModel at removal) is not modelled.
   - bananafarm_001/002 (31 position frames in both sets): not type-specific.
   - CLAIMED by the hero session (claude/visual-gaps-cae426, 2026-12-10): every hero recording in types_t17..t46
     (169 differ on 2026-12-10's master + f82f630d / b42a5d87: adora, benjamin, brickell, churchill, corvus, dand,
@@ -1225,3 +1242,19 @@
   @0x1810020b0 has a freezeEnablePercentChangeToFreeze NextDouble branch, but the decoded models have it off.
   Next: find what draws the two randoms on that hit (Bloon.Damage of a frozen bloon? the freeze's
   layer deplete?).
+
+- Rosalia in types_t* (2026-12-14): P-INSTANTLASTPOS fixed rosalia_l20_t17; P-KCFIRSTPREV (HYPOTHESIS, a charge
+  cast between frames meets the bloons at `prev` on its first check) fixed rosalia_l20_t20's rt 1188 pierce.
+  rosalia_l10_t17 / l10_t20 already matched on the pubsync merge. OPEN rosalia_l20_t20 rt 3593 (last 3 frames):
+  the game's ability_auto Scatter Missile goes off after rt 3592 (2701 after the 891 cast; t17's after 3591,
+  2700), the clone's after 3591. Its attack (First/Last/Close/Strong, FilterOffscreen without radius, range
+  9999999) has one candidate, YellowRegrow 9377 at x -153.34 (3591) / -151.67 (3592) / -150 (3593): both cast
+  frames are off the map by WORLD_X 150, so the clone's cancelIfNoTargets check (activate_can_target, no
+  offscreen filter) lets it through and the game's refuses one frame longer. Needs the FilterOffscreen bounds
+  the supplier's GetTarget uses (not 150 flat?) before changing activate_can_target.
+- DanD in types_t* (2026-12-14, first look): dand_l10_t17 first diff rt 610, the game's LeapingSmash (cast after rt
+  594 = Teleport's opening 1800 x 0.33, as P-MORPHLINKCD links it) lands at (0, 0) with an Explosion; the clone
+  casts LeapingSmash and Warcry at the 577 morph (game: Warcry at 1188 = 3600 x 0.33). The Mac's
+  ~/rrbtd6-regress-rec game.json (Dec 10, 45 MB) has no morph_self.links; with the PC's Dec 14 game.json the
+  first diffs stay the same (dand_l10/l20_t17), so check why the links don't apply at the morph (names?).
+  Same swap took rosalia_l10_t22 state frames 861 -> 86: refresh that folder's game.json and re-baseline.

@@ -1169,6 +1169,10 @@ async fn game_main() {
     // The particle systems inside each pet's display (effects/pet_<display>: the Fox's burning
     // tail...), on its joints: tag by tower id; whether a display has any.
     let mut pet_fx: HashMap<u64, u64> = HashMap::new();
+    // The particle systems inside a Bloonscrapper x-x-3+ hover's display (effects/air_<display>: the
+    // wind circle, the jet flames), on its joints: (tag, display) by tower id; whether a display has any.
+    let mut hover_fx: HashMap<u64, (u64, String)> = HashMap::new();
+    let mut hover_fx_ok: HashMap<String, bool> = HashMap::new();
     // Each pet's Animator (models/pets/<display>/animator.json) by tower id; the controllers.
     let mut pet_anims: HashMap<u64, pets::PetAnimator> = HashMap::new();
     let mut pet_animator_defs: HashMap<String, Option<pets::AnimatorDef>> = HashMap::new();
@@ -3711,10 +3715,28 @@ const VINE_END_FRAMES: i32 = 23;
                     let (pos, h, heading) = hover_pose(t);
                     let ap = [pos[0], h, pos[1] - h / tan60];
                     let hv_yaw = std::f32::consts::PI - heading.to_radians();
-                    match air_models.get_mut(m).and_then(|m| m.as_mut()) {
-                        Some(m) => {
-                            let c = m.state_clip(t.anim_state).unwrap_or_else(|| m.idle_clip());
-                            m.draw(&shaders, c, get_time() as f32, ap, hv_yaw, outline_scale, false, sel_outline);
+                    match air_models.get_mut(m).and_then(|am| am.as_mut()) {
+                        Some(am) => {
+                            let c = am.state_clip(t.anim_state).unwrap_or_else(|| am.idle_clip());
+                            let at = get_time() as f32;
+                            am.draw(&shaders, c, at, ap, hv_yaw, outline_scale, false, sel_outline);
+                            // Its display's particle systems on the joints they hang from, as a pet's.
+                            let name = format!("air_{m}");
+                            let ok = *hover_fx_ok.entry(name.clone()).or_insert_with(|| am.has_attach() && crate::packed::exists(&root.join("effects").join(&name).join("effect.json")));
+                            if ok {
+                                if hover_fx.get(&t.id).map(|x| &x.1) != Some(&name) {
+                                    if let Some((old, _)) = hover_fx.remove(&t.id) {
+                                        particles.kill(old);
+                                    }
+                                    fx_tag += 1;
+                                    if particles.spawn_tagged(&name, ap, fx_tag) {
+                                        hover_fx.insert(t.id, (fx_tag, name));
+                                    }
+                                }
+                                if let Some(&(tag, _)) = hover_fx.get(&t.id) {
+                                    particles.set_attach(tag, ap, hv_yaw, &am.attach_mats(c, at));
+                                }
+                            }
                         }
                         None => draw_cube(render3d::gl(ap[0], ap[1], ap[2]), vec3(8.0, 4.0, 8.0), None, GRAY),
                     }
@@ -4125,6 +4147,13 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
                 pet_anims.retain(|id, _| pet_states.contains_key(id));
+                hover_fx.retain(|id, (tag, _)| {
+                    let keep = game.towers.iter().any(|t| t.id == *id && game.tier_of(t).is_some_and(|tr| tr.hover.is_some()));
+                    if !keep {
+                        particles.kill(*tag);
+                    }
+                    keep
+                });
                 pet_fx.retain(|id, tag| {
                     let keep = pet_states.contains_key(id);
                     if !keep {
@@ -4638,8 +4667,8 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             sprite_batch.flush();
-            // Bomb explosions and Ring of Fire bursts. STAND-IN: the game's effects (bomb explosion,
-            // RingOfFireBurst) are particle systems, not exported; drawn as expanding, fading discs.
+            // Bursts: only the Ice Monkey's frost blast (game.rs emit_native). Bomb explosions, Ring of Fire
+            // and brew splashes are the game's own exported effects, played from the shots' fx lists.
             bursts.extend(game.bursts.drain(..).map(|b| (b, now)));
             bursts.retain(|(_, t0)| (now - t0) * (speed as f32) < BURST_LIFE);
             for (b, t0) in &bursts {

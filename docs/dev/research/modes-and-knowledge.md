@@ -86,3 +86,18 @@ doesn't own it. Plan, each step independently testable:
    and without MoMonkeyMoney owned.
 Open: read GameModel.CreateModded's TowerModel.mods handling to confirm whether an ApplyModModel for an
 already-active knowledge re-runs Mutate; check m_cash's multiplier field against research/dumps/mk/all.mkdump.
+
+### MORE_MK SET (2026-12-14, pending/more_mk: 708 = 6 tiers x (mkown + 3 mkhalf) per tower, heroes mkhero + 3 mkhalf; Tutorial r63 Clicks)
+- Before: 525/708 (mkt_primary 160/174, military 225/256, magic 139/183, support 110/126, heroes 40/44,
+  powers 15/15). The 183 failures group by TOWER, not by knowledge: every tower fails in all its 3-4
+  variants with identical diff counts, and the same towers fail in mkt_* `_mk_off` and types_t62
+  (round 62, no knowledge). So no knowledge item is the cause; these are round-63 tower rules.
+- Fixed: P-CLEANSETOWER (engineer_040/050), P-SENTRYSPAWNS (engineer_400); see sim-fixes-done.md.
+- Leads (first diff, mkhalf0): scrapper 004/005/040/050/500 (15, rt 26-630; Bloonscrapper session),
+  druid 040/050/400/500 (16; druid_050 rt 235 is the staged-cash f32 order: one accumulator with the
+  three 0.6 hits at other positions gives the game's cash, so the frame's hit ORDER differs, not the
+  batching), heli_050 (Marine spot, open-issues), dand_l20 rt 315, churchill_l20 rt 344, ace_040/050
+  pos rt 694 (known PM step), sky_400/500 rt 2240 (a Ceramic only in the clone), ice_004 rt 522 (clone
+  projectiles the game lacks; pierce 6 vs 4), ice_005, desperado_005/040, engineer_004/005, wizard,
+  ninja, mermonkey, super_400/500, heroes (adora, benjamin, brickell, etienne, ezili, obyn, pat,
+  rosalia, sauda, silas).

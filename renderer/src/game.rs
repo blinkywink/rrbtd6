@@ -7676,7 +7676,22 @@ macro_rules! collide_pass {
                     // into two Blacks).
                     if spec.cleanse_lead && $s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Lead") {
                         let hp = $s.bloons[i].hp;
+                        // VERIFIED-DECOMP P-CLEANSETOWER: RemoveBloonModifiers.Collide (58.2
+                        // @0x180ffb6a0) passes Bloon.Damage the projectile's tower (vcall +0x7b8,
+                        // as Damage.Collide @0x180fdca20 does), so the Lead's cash is that tower's
+                        // staged cash, paid with the frame's other pops in one AddCash (recording
+                        // more_mk/engineer_040_mkhalf0 rt 441: game +0.8 at once; the clone paid the
+                        // cleanse's 0.2 alone, then 0.6). RRBTD6_NO_CLEANSETOWER: paid at once.
+                        let tower_cash = !env_flag!("RRBTD6_NO_CLEANSETOWER");
+                        if tower_cash {
+                            $s.hit_cash = $s.hit_cash_for($s.projectiles[$p].owner);
+                            $s.hit_tower = Some($s.projectiles[$p].emitted_by);
+                        }
                         $s.damage_from(|g| g.mod_proj_hit($p, false), i, hp, &mut $kids);
+                        if tower_cash {
+                            $s.hit_cash = (1.0, 0.0);
+                            $s.hit_tower = None;
+                        }
                         hit_seen = true;
                     }
                 }
@@ -16138,6 +16153,10 @@ impl Game {
                             let xd = if x.cseq > self.towers[t].cseq { x.prev_dist } else { x.dist };
                             dseg.is_some_and(|(p, k)| self.seg_span(p as usize, k).is_some_and(|(_, max)| max <= xd))
                                 && !self.defs[x.kind].tags.iter().any(|t| t == "Bad")
+                                // (UpdateMovement 58.2 @0x1810f92b0: GetChild<BadImmunityModel> /
+                                // <MinibossImmunityModel> on the target's model, P-SNATCHIMM.)
+                                && (env_flag!("RRBTD6_NO_SNATCHIMM")
+                                    || !(self.defs[x.kind].bad_immunity || self.defs[x.kind].tags.iter().any(|t| t == "Miniboss")))
                         };
                         // (grabAmount + extraGrabAmount, UpdateMovement @0x180dc8130.)
                         let mut left = g.amount as f32 + g.extra;
@@ -16159,8 +16178,17 @@ impl Game {
                                     }
                                 }
                             }
-                            // SnatchBloon @0xdc7620.
-                            let can = can_all && !self.bird_will_destroy(i, g.initial);
+                            // SnatchBloon @0xdc7620. VERIFIED-DECOMP P-SNATCHIMM: SnatchBloon (58.2
+                            // @0x1810f87c0) only damages a bloon whose model has a BadImmunityModel or
+                            // a MinibossImmunityModel (GetChild<T> slots 0x18572ddd8 / 0x1857314f0,
+                            // tools/il2cpp/type_usage.py) or tag 4, whatever the main target was:
+                            // gaps_boss *_beast_005 rt 271, the Pouakai snatches the leading Ceramic
+                            // and only hits the boss beside it. RRBTD6_NO_SNATCHIMM.
+                            let imm = !env_flag!("RRBTD6_NO_SNATCHIMM") && {
+                                let d = &self.defs[self.bloons[i].kind];
+                                d.bad_immunity || d.tags.iter().any(|t| t == "Miniboss" || t == "Bad")
+                            };
+                            let can = can_all && !imm && !self.bird_will_destroy(i, g.initial);
                             if can {
                                 let (p, k) = dseg.unwrap();
                                 let centre = self.seg_span(p as usize, k).unwrap().0;
@@ -19148,9 +19176,19 @@ impl Game {
     /// (BloonManager.GetProportionOfTotalBloonCountByBaseId) and the Sentries of each type out,
     /// the highest score (strictly, from -99999) of crushing, boom, cold, energy; each score the
     /// float Average of its terms (Enumerable.Average: a double sum) - 0.01 per own Sentry.
+    ///
+    /// The counts are BloonManager.UpdateBloonCounts' (VERIFIED-DECOMP 58.2 @0x18130bbf0): every
+    /// bloon in the factory list, which already holds this frame's emissions (the Spawner is before
+    /// the towers in the process list; the clone makes them after the moves, `frame_spawns`).
+    /// VERIFIED-DECOMP P-SENTRYSPAWNS (recording more_mk/engineer_400_mkhalf0: round 63's first
+    /// Lead is sent at rt 1, the frame the first sentry is thrown; the game's sentry is a Boom one,
+    /// lead 1 of 1, the clone's a Crushing one from no bloons). RRBTD6_NO_SENTRYSPAWNS: without them.
     fn typed_tower_choice(&self) -> usize {
-        let total = self.bloons.len();
-        let count = |id: &str| self.bloons.iter().filter(|b| self.defs[b.kind].base_id == id).count();
+        let spawns: &[(usize, u8)] = if env_flag!("RRBTD6_NO_SENTRYSPAWNS") { &[] } else { &self.frame_spawns };
+        let total = self.bloons.len() + spawns.len();
+        let count = |id: &str| {
+            self.bloons.iter().filter(|b| self.defs[b.kind].base_id == id).count() + spawns.iter().filter(|(k, _)| self.defs[*k].base_id == id).count()
+        };
         let prop = |id: &str| if total > 0 { count(id) as f32 / total as f32 } else { 0.0 };
         let sentries = |id: &str| self.towers.iter().filter(|t| t.sub.as_ref().is_some_and(|s| s.spec.id == id)).count() as i32;
         let (pk, bk, wh, ld, pu, zb, rb, ce) = (prop("Pink"), prop("Black"), prop("White"), prop("Lead"), prop("Purple"), prop("Zebra"), prop("Rainbow"), prop("Ceramic"));
@@ -20541,6 +20579,19 @@ impl Game {
 
     /// What using ability `a` of tower `t` does (its cooldown is the caller's business).
     fn use_ability(&mut self, t: usize, a: &crate::data::Ability) {
+        // VERIFIED-DECOMP P-SHARECD: AbilityShareCooldownWithAbility.Activate (58.2 @0x1811233f0)
+        // sets CooldownRemaining = (float) that ability's own AbilityModel +0xa0 (cooldown frames) on
+        // each other ability of the tower whose model name contains one of abilityIds (recording
+        // types_t17/scrapper_040_t17: ScrapCash forced at 120 holds ScrapProjectile, never
+        // auto-cast; the clone cast it at 1485). RRBTD6_NO_SHARECD.
+        if !a.share_cd.is_empty() && !env_flag!("RRBTD6_NO_SHARECD") {
+            let others: Vec<(String, f32)> = self.tier(t).map_or(Vec::new(), |tr| {
+                tr.abilities.iter().filter(|o| o.model != a.model && a.share_cd.iter().any(|id| o.model.contains(id.as_str()))).map(|o| (o.name.clone(), (o.cooldown * FPS).round())).collect()
+            });
+            for (n, cd) in others {
+                self.towers[t].ability_cd.insert(n, cd);
+            }
+        }
         // (Tech Bot Prime's Link mutators on the ability's projectiles.)
         let mutated = self.tech_mutate_ability(t, a);
         let a = mutated.as_ref().unwrap_or(a);
@@ -24740,12 +24791,12 @@ impl Game {
         // (Only the Bloon object hit: the layers a hit pops through are never made, so raise no
         // event; recording _canary582/scrapper_005 rt 92, a Ceramic's 32 Reds would cap the boost.)
         if top && n_kids > 0 {
-            self.hover_bloon_event(pp0, Some(kind));
+            self.hover_bloon_event(pp0, parent_z, Some(kind));
         }
         if n_kids == 0 {
             self.destroyed_tally += 1;
             if top {
-                self.hover_bloon_event(pp0, None);
+                self.hover_bloon_event(pp0, parent_z, None);
             }
             self.bloon_destroyed(parent_id, pp0, parent_z);
             // EmitOnDestroy (recording glue_400: a Liquefied Red the DoT pops leaves a linger).
@@ -24769,7 +24820,7 @@ impl Game {
             // OnBloonDestroy; recording _canary582/scrapper_005 rt 91-107, four Ceramics shredded
             // whole raise the hover's boost by 4 x 0.05.)
             if n_kids > 0 && bloon_idx(&self.bloons, &self.bidx, parent_id).is_none() {
-                self.hover_bloon_event(pp0, None);
+                self.hover_bloon_event(pp0, parent_z, None);
             }
             self.track_pops(kind, hit_camo, popped);
             // Bloon.Degrade raises OnBloonDegrade once per Damage, with the DamageResult.
@@ -31725,6 +31776,17 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                         pr.target = Some(aim_id);
                                         pr.effect_back = Some(pr.pos);
                                     }
+                                    // VERIFIED-DECOMP P-INSTANTLASTPOS: Instant.SetTarget (58.2
+                                    // @0x180fe8060) on a valid Target sets lastBloonPosition =
+                                    // Target.Position, and Instant.Process (@0x180fe79d0) with the Target
+                                    // gone by its first Process puts the shot there, not on the eject
+                                    // point (recording types_t17/rosalia_l20_t17 rt 3593: Scatter
+                                    // Missile's OriginProjectile on Black 7200's emit-frame spot
+                                    // (-98.13, -22.9), the bloon popped in the collision pass before it).
+                                    // RRBTD6_NO_INSTANTLASTPOS.
+                                    if proj.instant && !lost && target_id != 0 && bfound.is_some() && !env_flag!("RRBTD6_NO_INSTANTLASTPOS") {
+                                        pr.instant_pos = Some(target);
+                                    }
                                     // InstantDamageEmission with its target already dead (recording beast_025,
                                     // the Microraptor's shot): no collision, so its pierce is never used; with
                                     // no AgeModel it stays where it was aimed till the round's end, hitting
@@ -33076,6 +33138,13 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     && (z.tag.is_empty() || has_all == z.inclusive)
                     && (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) <= r * r
                     && !seen.contains(&z.id.as_str())
+                    // P-ZONESAMEID: Mutable.ApplyMutation (58.2 @0x1812758b0) applies only the first
+                    // mutator of an id, so a zone's slow whose id a hit's timed slow already holds
+                    // adds nothing (recording types_t17/scrapper_003_t17 rt 1952: Greens 4106 / 4114 in
+                    // the hover's Bloonscrapper:Slow zone, then hit by the BaseProjectile's
+                    // Bloonscrapper:Slow, step 0.703 = 0.75 once; the BM lines list the hit's first).
+                    // RRBTD6_NO_ZONESAMEID: both multiply.
+                    && (env_flag!("RRBTD6_NO_ZONESAMEID") || z.id.is_empty() || !self.bloons[i].effects.iter().any(|e| &*e.id == z.id.as_str()))
                     // P-ZONEBAD: BloonEnter (VERIFIED-DECOMP 58.2 @0x180d91960) adds the zone's
                     // mutator through Bloon.AddMutator (vtable +0x2a8, as Chilled.SlowNearby), so
                     // BadImmunity.FilterMutation drops ids holding a badImmunityTag (ArcticWind,
@@ -35005,9 +35074,15 @@ impl Game {
         // (MaxDistUntilSpawn + MaxDistUntilLeak) = (d - spawnDist) / (leakDist - spawnDist)
         // without routers. HYPOTHESIS P-LEAKDANGER: of the furthest-along bloon (the game takes
         // the first of a map list).
+        // VERIFIED-DECOMP P-DANGERVALID: the bloon is PathManager.targets[First], Path.FindBestBloon
+        // (@0x180f8d160) of the bloons Path.Process (@0x180f8e970) files: not destroyed, offTrackCount
+        // 0, not Bloon.get_IsInvulnerable (vtable +0x778) nor nonTargetable (+0x218); none: no change
+        // (gaps_boss *_sniper_005 rt 130, the boss's invulnerable entrance). RRBTD6_NO_DANGERVALID.
+        let all = env_flag!("RRBTD6_NO_DANGERVALID");
         self.danger = self
             .bloons
             .iter()
+            .filter(|b| all || !(b.off_track() || b.psi.is_some() || self.boss_is_invulnerable(b) || self.bloon_nontarget(b)))
             .max_by(|x, y| x.progress().total_cmp(&y.progress()))
             .map_or(0.0, |b| {
                 let total = self.tracks[b.path as usize].length();
@@ -35661,7 +35736,19 @@ impl Game {
     /// held 900 frames, still held once the stun ends at 490).
     /// The Bloonscrapper model of tower `t` (58.0).
     fn scrapper_model(&self, t: usize) -> Option<std::sync::Arc<crate::data::Scrapper>> {
-        self.tier(t).and_then(|tr| tr.scrapper.clone())
+        let m = self.tier(t).and_then(|tr| tr.scrapper.clone())?;
+        // VERIFIED-DECOMP P-CHARGESUCTION: while the hover's ChargeMutator is on the tower,
+        // ChargeMutator.Mutate (58.2 @0x18104ec90) multiplies BloonscrapperModel.suctionSpeed (+0x34)
+        // by chargeSuctionRateMultiplier (+0x74) and sets isCharging (+0x80); ScrapperBloonBehavior's
+        // move and ApplyWindToMoab read that suctionSpeed. RRBTD6_NO_CHARGESUCTION: unchanged.
+        if self.towers[t].hover.as_ref().is_some_and(|h| h.charge_left > 0) && !env_flag!("RRBTD6_NO_CHARGESUCTION") {
+            if let Some(h) = self.tier(t).and_then(|tr| tr.hover.as_ref()) {
+                let mut c = (*m).clone();
+                c.suction_speed *= h.charge_suction_mult;
+                return Some(std::sync::Arc::new(c));
+            }
+        }
+        Some(m)
     }
 
     /// Bloonscrapper.HasRoom (VERIFIED-DECOMP @0x181025650): fewer held than maxCapacity (scrap mode:
@@ -35779,9 +35866,29 @@ impl Game {
             if s.charge_cd > 0 {
                 s.charge_cd -= 1;
             }
-            if s.charge_left == 0 && s.charge_cd == 0 && d2(tp, s.pos) < range * range && self.typed_target_from(s.pos, h.charge_radius, TargetMode::Close, &ok).is_some() {
+            // VERIFIED-DECOMP P-CHARGEHELD: the charge's GetTarget (TargetType static +0x48) is
+            // BloonManager.GetClosestTarget (58.2 @0x181309fb0): with no track bloon found it falls back,
+            // when the paths have off-track bloons, to a grid query around the point (radius
+            // chargeRadius) over bloons with offTrackCount (+0x224) >= 1 and a clear line; a held bloon
+            // has one (ScrapperBloonBehavior.Attatched +1; Path.Process @0x1812af4b0 leaves such bloons
+            // out of the segments). Recording types_t17/scrapper_003_t17 rt 2698: only three held
+            // bloons, ~21 from the hover, and the game charges (first position difference 2698 ->
+            // 2709). INFERRED: the query tests the bloon's centre; other off-track bloons (wind,
+            // trance) not included yet. RRBTD6_NO_CHARGEHELD: track bloons only.
+            let held_near = || !env_flag!("RRBTD6_NO_CHARGEHELD") && self.bloons.iter().any(|b| b.scrap.is_some() && (b.pos[0] - s.pos[0]).powi(2) + (b.pos[1] - s.pos[1]).powi(2) < h.charge_radius * h.charge_radius);
+            if s.charge_left == 0 && s.charge_cd == 0 && d2(tp, s.pos) < range * range && (self.typed_target_from(s.pos, h.charge_radius, TargetMode::Close, &ok).is_some() || held_near()) {
                 s.charge_left = cd_frames;
                 s.charge_cd = cd_frames;
+                // VERIFIED-DECOMP P-CHARGEREMAKE: Charge's tower.AddMutator updates the tower's model, and
+                // Bloonscrapper.UpdatedModel (58.2 @0x18102d2f0) always calls UpdateProjectile
+                // (@0x18102d200): the shredHit projectile is destroyed and a fresh one made (recording
+                // types_t17/scrapper_003_t17 rt 2698: 402 at pierce -133 destroyed, 5562 at pierce 1).
+                // RRBTD6_NO_CHARGEREMAKE: kept.
+                if !env_flag!("RRBTD6_NO_CHARGEREMAKE") {
+                    if let Some(m) = self.scrapper_model(t) {
+                        self.scrap_make_proj(t, &m);
+                    }
+                }
             }
         }
         // The destination: BloonManager.GetTarget from the tower over its range (stayInTowerRange)
@@ -35862,7 +35969,7 @@ impl Game {
     /// bloon within the tower's range) gains speedBoostPerRedPopped for a bloon destroyed, the
     /// Rainbow / BFB amount for one of those degraded (HYPOTHESIS P-HOVERDEGRADE: the bloon's model
     /// before the pop), capped at speedBoostMax, for speedBoostDurationFrames.
-    fn hover_bloon_event(&mut self, at: [f32; 2], kind: Option<usize>) {
+    fn hover_bloon_event(&mut self, at: [f32; 2], at_z: f32, kind: Option<usize>) {
         if env_flag!("RRBTD6_NO_HOVER") || self.towers.iter().all(|tw| tw.hover.is_none()) {
             return;
         }
@@ -35881,10 +35988,19 @@ impl Game {
                 Some(k) if self.names[k] == "Bfb" => h.boost_bfb,
                 Some(_) => continue,
             };
-            let tp = self.towers[t].pos;
             let range = self.range(t);
-            if h.stay_in_range && range * range < (at[0] - tp[0]) * (at[0] - tp[0]) + (at[1] - tp[1]) * (at[1] - tp[1]) {
-                continue;
+            if h.stay_in_range {
+                // VERIFIED-DECOMP P-HOVERDIST3D: OnBloonDestroy / OnBloonDegrade (58.2 @0x18105cbe0 /
+                // @0x18105ca00) take Vector3Boxed.DistanceSquared (@0x181285f50) of the bloon's Position
+                // and the owner's (EntityBehavior.owner +0x58, ICommonBehaviorProxy.get_Position: the
+                // tower), in 3D: a held bloon at z 260 is out of range (recording
+                // types_t17/scrapper_003_t17 rt 91, a held Red shredded doesn't boost the 0-0-3 hover;
+                // first difference 92 -> 451). RRBTD6_NO_HOVERDIST3D: 2D.
+                let tp = self.towers[t].pos;
+                let z2 = if env_flag!("RRBTD6_NO_HOVERDIST3D") { 0.0 } else { (at_z - self.tower_height(t)) * (at_z - self.tower_height(t)) };
+                if range * range < (at[0] - tp[0]) * (at[0] - tp[0]) + (at[1] - tp[1]) * (at[1] - tp[1]) + z2 {
+                    continue;
+                }
             }
             let s = self.towers[t].hover.as_mut().unwrap();
             s.boost += add;
@@ -36010,6 +36126,23 @@ impl Game {
     /// removed, the eject wind's mutator on it; a MOAB ApplyWindToMoab) once its hits reach
     /// shredBloonHits (a MOAB: its shred damage maxMoabDamage) or, with maxShredTimeFrames, its chips
     /// that. Then SetMainAttackPaused(!HasRoom).
+    /// Bloonscrapper.UpdateProjectile (VERIFIED-DECOMP 58.2 @0x18102d200): the standing
+    /// shredHit projectile (+0xa8) destroyed, a new one made at the tower and parented to it.
+    fn scrap_make_proj(&mut self, t: usize, m: &crate::data::Scrapper) {
+        let tid = self.towers[t].id;
+        if let Some(u) = self.scrappers.get_mut(&tid).and_then(|s| s.proj.take()) {
+            self.projectiles.retain(End::Removed, |q| q.uid != u);
+        }
+        if let Some(spec) = m.shred_hit.clone() {
+            let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
+            let (pos, tiers) = (self.towers[t].pos, self.towers[t].tiers);
+            let n0 = self.projectiles.len();
+            self.emit_native(&Origin::Tower, pos, 0.0, &single, &spec, None, tiers, tid);
+            let uid = self.projectiles.get(n0).map(|p| p.uid);
+            self.scrappers.entry(tid).or_default().proj = uid;
+        }
+    }
+
     fn scrapper_step(&mut self) {
         let now = self.round_clock as i64;
         for t in 0..self.towers.len() {
@@ -36020,14 +36153,7 @@ impl Game {
             // scrapper_000: projectile 403 standing at the tower from rt 1).
             let live = self.scrappers.get(&tid).and_then(|s| s.proj).is_some_and(|u| self.projectiles.iter().any(|p| p.uid == u));
             if !live {
-                if let Some(spec) = m.shred_hit.clone() {
-                    let single = Emission { track_exit: None, at_tower: false, kind: "Single".into(), adora_between: None, cone: 0.0, main_rot: false, line_grow: None, line_end: None, line_target_end: false, line_initial: None, line_fx: None, eject_random: 0.0, use_speed: false, speed_min: 1.0, speed_max: 1.0, count: 1, angle: 0.0, spread: 0.0, offset_start: 0.0, target_spread: 0.0, markers: Vec::new(), secondary: None, random_angle: 0.0, offset: 0.0, dir_off: None, arc_off: None, line_plain: false, line_tower_rot: false, line_ignore_blockers: false, line_from_target: None, pool_every: 0, with_tower: true, air_rot: false, proj_rot: false, towards: false, over_time: None, supply: Vec::new(), closest: Vec::new()};
-                    let (pos, tiers) = (self.towers[t].pos, self.towers[t].tiers);
-                    let n0 = self.projectiles.len();
-                    self.emit_native(&Origin::Tower, pos, 0.0, &single, &spec, None, tiers, tid);
-                    let uid = self.projectiles.get(n0).map(|p| p.uid);
-                    self.scrappers.entry(tid).or_default().proj = uid;
-                }
+                self.scrap_make_proj(t, &m);
             }
             if !self.scrappers.contains_key(&tid) {
                 continue;
@@ -36120,8 +36246,7 @@ impl Game {
 
     /// AddToScrapper.Collide's isScrapMode branch (VERIFIED-DECOMP @0x180fa2c10, amounts from its
     /// disassembly @0x180fa3023 / 0x180fa3083): scrapPerLayer x (1 + one per property stripped:
-    /// camo, regrow) to Bloonscrapper.AddScrap. NOT MODELLED yet: stripping the camo / regrow
-    /// model, the Lead's Bloon.Damage and the fortified branch (no recording has them yet).
+    /// camo, regrow) to Bloonscrapper.AddScrap; the camo / regrow stripped (P-SCRAPSTRIP).
     fn scrap_collide(&mut self, tower: u64, i: usize, sa: &crate::data::ScrapperAdd) {
         let Some(t) = self.towers.iter().position(|tw| tw.id == tower) else { return };
         let Some(m) = self.scrapper_model(t) else { return };
@@ -36132,6 +36257,25 @@ impl Game {
         }
         if d.grow.is_some() {
             n += 1;
+        }
+        // VERIFIED-DECOMP P-SCRAPSTRIP: AddToScrapper.Collide (58.2 @0x180fa9490), a non-MOAB bloon:
+        // its base id without "Camo" (BloonType.IsCamo) and "Regrow" (IsRegrow) becomes its root model
+        // (CosmeticHelper.GetBloonModel, Mutable.UpdateRootModel), as RemoveBloonModifiers does
+        // (recording types_t17/scrapper_040_t17 rt 14: the suction's hit leaves YellowRegrow 455 a
+        // Red, not a RedRegrow). NOT MODELLED: the Lead's Bloon.Damage, the MOAB / fortified
+        // branches. RRBTD6_NO_SCRAPSTRIP.
+        if !env_flag!("RRBTD6_NO_SCRAPSTRIP") && !self.defs[self.bloons[i].kind].is_moab {
+            let name0 = self.names[self.bloons[i].kind].clone();
+            let name = name0.replace("Camo", "").replace("Regrow", "");
+            if name != name0 {
+                if let Some(k) = self.names.iter().position(|x| *x == name) {
+                    let (o, nw) = (self.defs[self.bloons[i].kind].max_health, self.defs[k].max_health);
+                    if o != nw && o != 0 {
+                        self.bloons[i].hp = ((self.bloons[i].hp as f32 / o as f32) * nw as f32) as i32;
+                    }
+                    self.bloons[i].kind = k;
+                }
+            }
         }
         let amount = (n as f32 * sa.scrap_per_layer) as i32 as f32;
         self.add_scrap(t, &m, amount);
@@ -37155,7 +37299,7 @@ impl Game {
                 added: now,
             });
         }
-        self.bursts.push(Burst { pos: to, radius: 8.0, fire: brew.kind == "berserk", ice: false });
+        // (No placeholder disc: the brew splash is the projectile's own BeserkerBrewAcidSplash / AlchemistPotionSplash effect.)
     }
 
     /// TargetFriendly.GetTargets (MoveNext @0x180df2750): the towers in TowerManager order sorted
@@ -37773,11 +37917,19 @@ impl Game {
             // rosalia_l11_r60 rt 401.)
             if !st.flying && !(pend_rest && st.attached.is_none() && st.pended) {
                 let pp = self.projectiles[p].pos;
+                // HYPOTHESIS P-KCFIRSTPREV: that first check is the frame's CollisionChecker, which
+                // runs before this frame's Bloon.Move (the clone's phase 0), so it meets the bloons
+                // where the last frame left them (`prev`), as `pend` does (recording
+                // types_t20/rosalia_l20_t20 rt 1188: the charge cast between frames at
+                // (-112.8, -30.9) touches Pink 3447 at its rt 1187 spot (-108.96, -22.9), 8.88 away,
+                // H 3532 3447 that frame; at its moved spot 9.81 it would miss). RRBTD6_NO_KCFIRSTPREV.
+                let first_prev = pend_rest && st.attached.is_none() && !st.pended && !env_flag!("RRBTD6_NO_KCFIRSTPREV");
                 for b in &self.bloons {
                     let d = &self.defs[b.kind];
                     let r = 2.0 + d.radius;
-                    let e = [b.pos[0] - pp[0], b.pos[1] - pp[1]];
-                    if b.hp > 0 && e[0] * e[0] + e[1] * e[1] <= r * r && circles_hit(pp, 2.0, b.pos, self.mrot(b), &d.circles) && !b.hit_by(&self.projectiles[p].hit) && !newly.contains(&b.layer) {
+                    let bp = if first_prev { b.prev } else { b.pos };
+                    let e = [bp[0] - pp[0], bp[1] - pp[1]];
+                    if b.hp > 0 && e[0] * e[0] + e[1] * e[1] <= r * r && circles_hit(pp, 2.0, bp, self.mrot(b), &d.circles) && !b.hit_by(&self.projectiles[p].hit) && !newly.contains(&b.layer) {
                         newly.push(b.layer);
                     }
                 }
@@ -38547,9 +38699,17 @@ impl Game {
             None => spec,
         };
         // Stationary area hits with no display of their own are drawn as bursts.
-        if spec.link_radius || (spec.speed == 0.0 && !spec.instant && em.kind != "AtTarget" && em.kind != "InstantDamage" && spec.display.as_deref().is_none_or(str::is_empty)) {
-            let ice = spec.effects.iter().any(|e| e.kind == "freeze");
-            self.bursts.push(Burst { pos: from, radius: spec.radius, fire: spec.link_radius && !ice, ice });
+        // (A range-linked shot only when it has a display we lack: the Ring of Fire's. The
+        // Bloonscrapper's suction has none and the game draws nothing for it; its wind is the
+        // Hoverscrapper's own particle systems. It was drawn as an orange fire ring every shot.)
+        let no_display = spec.display.as_deref().is_none_or(str::is_empty);
+        // Only the Ice Monkey's frost blast keeps a placeholder (STAND-IN until its real effect is
+        // captured: the Ice Monkey's tower display particles, vis_icemonkey_* recordings). Every other
+        // shot's explosion / fire ring is the game's own effect (contact / expire / fraction fx or the
+        // projectile's display prefab, all played in main.rs); the old discs were drawn on top of them.
+        let ice = spec.effects.iter().any(|e| e.kind == "freeze");
+        if ice && if spec.link_radius { !no_display } else { spec.speed == 0.0 && !spec.instant && em.kind != "AtTarget" && em.kind != "InstantDamage" && no_display } {
+            self.bursts.push(Burst { pos: from, radius: spec.radius, fire: false, ice });
         }
         // (No `max(1)`: every emission's loop is a signed `i < count`, so a mod's zero / negative
         // count, clamped to 0 by build_game_data.py, makes no shots; vanilla data has no count 0,
@@ -39394,6 +39554,7 @@ impl Game {
             })
             .collect();
         let mut zones = Vec::new();
+        let mut hover_zones: Vec<(usize, usize)> = Vec::new();
         for t in 0..self.towers.len() {
             // (A sub-tower a projectile made last frame hasn't run its first Process yet: recording
             // obyn_l20_r80, the second Nature's Ward Totem, made at 721, slows the ZOMG from 724.)
@@ -39412,6 +39573,9 @@ impl Game {
                     // hover; recording _canary582/scrapper_005 rt 85: a Ceramic 37.7 from the tower,
                     // ~50 from the hover, not slowed by the 40 zone.)
                     let c = self.towers[t].hover.as_ref().filter(|_| !env_flag!("RRBTD6_NO_HOVERZONE")).map_or(self.towers[t].pos, |h| h.pos);
+                    if self.tier(t).is_some_and(|tr| tr.hover.is_some()) {
+                        hover_zones.push((zones.len(), t));
+                    }
                     zones.push((c, r, z.clone()));
                 }
             }
@@ -39767,6 +39931,19 @@ impl Game {
                 self.hover_process(t);
             }
         }
+        // HYPOTHESIS P-HOVERZONENOW: a hover's SlowBloonsZone (followAirUnit: InitialiseZone 58.2
+        // @0x1810c1360 puts the zone on the AirUnit entity's TransformBehavior) meets the bloons
+        // moved after the towers from where the hover is after this frame's move, the bloons where
+        // they were (recording types_t17/scrapper_003_t17 rt 451: Green 1272 at -159.07, 24.97 from
+        // the moved hover, 25.14 from the old spot, takes the 0.75 slow on that frame's move).
+        // RRBTD6_NO_HOVERZONENOW: the hover's spot as the frame began.
+        if !hover_zones.is_empty() && !env_flag!("RRBTD6_NO_HOVERZONENOW") && !env_flag!("RRBTD6_NO_HOVERZONE") {
+            for &(k, t) in &hover_zones {
+                if let Some(h) = self.towers.get(t).and_then(|tw| tw.hover.as_ref()) {
+                    zones[k].0 = h.pos;
+                }
+            }
+        }
         if !self.expire_queue.is_empty() {
             let mut rest: Vec<_> = std::mem::take(&mut self.expire_queue).into_iter().map(|e| e.0).collect();
             rest.append(&mut exhausted);
@@ -40070,6 +40247,9 @@ impl Game {
             // Instant follows it, its previous spot; recording sniper_040 rt 1901, a bounced bullet
             // on Black 1718 at its rt 1900 place.)
             let born = pr.born;
+            // (P-INSTANTLASTPOS: a shot a CreateEffectProjectileAfterTime moved this frame (`effect_back`)
+            // had its Instant.Process before that move; it goes back next frame.)
+            let fallback = pr.instant_pos.filter(|_| pr.effect_back.is_none() || pr.spec.retarget.is_some());
             // (Instant.Process sets the whole Position, so z too: the bloon's height, 120 on a MOAB
             // (recording sniper_250: an Elite shot on a MOAB at z 120 is above the blocker that ends
             // one at 20).)
@@ -40093,12 +40273,14 @@ impl Game {
                     return None;
                 }
                 self.leaked_now.iter().find(|x| x.0 == id && x.2 == self.sim_elapsed && x.3 > born).map(|x| [x.1[0] + off[0], x.1[1] + off[1]])
-            }).or(pr.instant_pos) {
+            }).or(fallback) {
                 pr.pos = q;
                 pr.instant_set = true;
                 // (Instant.Process, target valid: lastBloonPosition = Target.Position. Only a bouncing shot's
                 // is kept here: the others stay put when their target goes, which is the same spot.)
-                if pr.target.is_some() && pr.spec.retarget.is_some() {
+                // (P-INSTANTLASTPOS: every shot's, so a Target lost later sends it to its last spot,
+                // where it already is.)
+                if pr.target.is_some() && (pr.spec.retarget.is_some() || !env_flag!("RRBTD6_NO_INSTANTLASTPOS")) {
                     pr.instant_pos = Some(q);
                 }
             }
@@ -43054,15 +43236,37 @@ mod tests {
                 }
                 // (At most once per tower: an ability with no cooldown would otherwise go on
                 // forever, as Jungle's Bounty did in druid_040.)
+                // (P-SHARECD: an earlier forced ability's AbilityShareCooldownWithAbility sets the
+                // others' cooldowns, which IsReady(true) ignores: cleared again per ability, and set
+                // once the forcing is done, as the game leaves them.)
+                let share = !env_flag!("RRBTD6_NO_SHARECD");
                 for name in g.ability_groups().into_iter().map(|a| a.name).filter(|n| ability_only.as_ref().is_none_or(|o| n.replace(' ', "").contains(o.as_str()))).collect::<Vec<_>>() {
+                    if share {
+                        for tw in &mut g.towers {
+                            tw.ability_cd.remove(&name);
+                        }
+                    }
                     for _ in 0..g.towers.len() {
                         if !g.activate_ability(&name) {
                             break;
                         }
                     }
                 }
+                let used: Vec<Vec<String>> = g.towers.iter().map(|tw| tw.ability_cd.iter().filter(|(_, v)| **v > 0.0).map(|(k, _)| k.clone()).collect()).collect();
                 for (tw, cd) in g.towers.iter_mut().zip(saved) {
                     tw.ability_cd = cd;
+                }
+                if share {
+                    for (t, names) in used.into_iter().enumerate() {
+                        let sets: Vec<(String, f32)> = g.tier(t).map_or(Vec::new(), |tr| {
+                            tr.abilities.iter().filter(|a| names.contains(&a.name) && !a.share_cd.is_empty())
+                                .flat_map(|a| tr.abilities.iter().filter(move |o| o.model != a.model && a.share_cd.iter().any(|id| o.model.contains(id.as_str()))).map(|o| (o.name.clone(), (o.cooldown * FPS).round())))
+                                .collect()
+                        });
+                        for (n, c) in sets {
+                            g.towers[t].ability_cd.insert(n, c);
+                        }
+                    }
                 }
                 // HYPOTHESIS P-PRELEAKCD: an activateOnPreLeak ability's forced activation does start its
                 // cooldown (recording hero_maps2/map_darkdungeons_dand_l10_r40: Magic Barrier forced at 399,

@@ -2648,6 +2648,15 @@ def main():
                     "point_lock": any(x and x["type"] in ("TargetSelectedPointModel", "TargetSelectedPointOrDefaultModel")
                                       and x["f"].get("lockToInsideTowerRange") for x in items(af["behaviors"]))}
 
+        def share_ids(v):
+            """AbilityShareCooldownWithAbilityModel.abilityIds (decoded as one comma-separated string)."""
+            v = deref(v)
+            if isinstance(v, str):
+                return [x.strip() for x in v.split(",") if x.strip()]
+            if isinstance(v, dict) and "items" in v:
+                v = [deref(i) for i in v["items"]]
+            return [str(i) for i in (v or []) if isinstance(i, str)]
+
         def ability(b):
             """AbilityModel: ActivateAttackModel attacks (on for `lifespan` seconds, or one volley
             when isOneShot) and TurboModel (attack rate x multiplier for `lifespan`)."""
@@ -2698,6 +2707,11 @@ def main():
                                               if x and x["type"] == "FlightBoostAbilityModel"), 1.0),
                    # activateOnRoundEnd: it goes off by itself as each round ends (Jungle's Bounty).
                    "round_end": bool(bf.get("activateOnRoundEnd")),
+                   # AbilityShareCooldownWithAbilityModel.abilityIds: Activate (VERIFIED-DECOMP 58.2
+                   # @0x1811233f0) gives the tower's other abilities whose name contains one of them
+                   # their own full cooldown (Bloonscrapper 0-4-x / 0-5-x ScrapCash <-> ScrapProjectile).
+                   "share_cd": [i for x in items(bf.get("behaviors")) if x and x["type"] == "AbilityShareCooldownWithAbilityModel"
+                                for i in share_ids(x["f"].get("abilityIds"))],
                    "sounds": behavior_sounds(items(bf.get("behaviors")), "CreateSoundOnAbilityModel", SOUND_KEYS),
                    # ToggleEffectWhileAbilityActiveModel: [effect while active, effect otherwise]
                    # (the Druid Paragon's cyclone and its Wrath cyclone). Display only.

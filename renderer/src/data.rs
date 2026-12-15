@@ -3339,6 +3339,10 @@ pub struct Ability {
     /// ActivateAbilitiesOnAbilityModel.abilityToFind: used along with this one.
     #[serde(default)]
     pub also: Option<String>,
+    /// AbilityShareCooldownWithAbilityModel.abilityIds: on activation the tower's other abilities
+    /// whose model name contains one of them get their own full cooldown (P-SHARECD).
+    #[serde(default)]
+    pub share_cd: Vec<String>,
     /// AbilityReduceCooldownOnLivesLostModel: (reductionSeconds, delaySeconds).
     #[serde(default)]
     pub leak_cdr: Option<(f32, f32)>,
