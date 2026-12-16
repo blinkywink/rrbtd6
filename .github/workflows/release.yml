@@ -36,6 +36,7 @@ jobs:
   # Decides the version and whether it is released; everything else runs in parallel after it.
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.version.outputs.publish }}
@@ -57,10 +58,25 @@ jobs:
             || { echo "PYTHON_EMBED ($PYTHON_EMBED) differs from the launcher's PYTHON_VERSION"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "btd6=$(tr -d '[:space:]' < BTD6_VERSION)" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          # Only GitHub's "no such release" (404) means the version is new. Any other failure (an
+          # API outage, a rate limit) used to count as "not released" too, which rebuilt and
+          # re-uploaded a version players already have; now it is retried, then stops the run.
+          released=""
+          for try in 1 2 3; do
+            if out="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" --jq .tag_name 2>&1)"; then
+              released=yes; break
+            elif printf '%s' "$out" | grep -q "HTTP 404"; then
+              released=no; break
+            fi
+            echo "Couldn't ask GitHub whether v$version is released (try $try of 3): $out"
+            sleep $((try * 5))
+          done
+          if [ "$released" = yes ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"; echo "Version $version is already released: test and build only."
-          else
+          elif [ "$released" = no ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"; echo "Version $version will be released."
+          else
+            echo "GitHub didn't say whether v$version is released; run this workflow again."; exit 1
           fi
 
 
@@ -68,6 +84,7 @@ jobs:
   # the Windows build, doubling its time). A failure still stops the release.
   tests:
     runs-on: windows-latest
+    timeout-minutes: 60
     env:
       RUSTFLAGS: -C target-feature=+crt-static
       CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -151,6 +168,7 @@ jobs:
   windows:
     needs: version
     runs-on: windows-latest
+    timeout-minutes: 90
     outputs:
       runtime: ${{ steps.runtime.outputs.tag }}
     env:
@@ -253,6 +271,7 @@ jobs:
     needs: version
     if: needs.version.outputs.publish == 'true'
     runs-on: macos-15
+    timeout-minutes: 90
     env:
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
@@ -324,6 +343,7 @@ jobs:
     needs: version
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     env:
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
@@ -362,6 +382,7 @@ jobs:
     needs: [version, tests, windows, macos, linux]
     if: ${{ !cancelled() && needs.tests.result == 'success' && needs.windows.result == 'success' && needs.version.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -371,8 +392,9 @@ jobs:
       - name: Version file
         run: |
           mkdir -p dist
+          # A system whose build failed has no folder and is left out; a copy that fails is an error.
           for system in windows macos linux; do
-            [ -d "artifacts/$system" ] && cp artifacts/$system/* dist/ || echo "no $system files"
+            if [ -d "artifacts/$system" ]; then cp "artifacts/$system"/* dist/; else echo "no $system files"; fi
           done
           revision="$(tr -d ' \r\n' < dist/assets_revision.txt)"; rm dist/assets_revision.txt
           python3 - "$revision" <<'PY'
