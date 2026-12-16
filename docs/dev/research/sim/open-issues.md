@@ -1256,6 +1256,16 @@
     of it; t20 / t22 / t42 0-0-4 charge frames fit to 0.1). P-CHARGEHELD's hover-centred test is now only the
     RRBTD6_NO_CHARGETOWER fallback. Newly match scrapper_003_t20/t60/t93, 004_t20/t22, cmb0209, cmb0354; none newly differ (28 sets).
     Charge times in each recording: ShredHitProjectile destroys (`X destroy 402`) = charges; lives drops = leaks.
+    OPEN scrapper_500 (t42/t44/t46/t60/t62/t93, first diff rt 13-16, a held bloon's first suction step 0.02-0.06
+    off): the suction centre is right but for the tower rotation. types_t62/scrapper_500_t62: the Purple 446 caught
+    at rt 11 steps (1.28561, -0.56099, -1.425655) at rt 13-19 -> centre (-135.362, -26.835, 10) = tower + 24.6
+    Rotate-d by the tower rotation the 2nd shot (rt 17) shows, -66.42551; the clone still has -67.422035 (the rt 11
+    shot's) until rt 17 (then -66.91). The game rot matches aiming at (-143.58, -22.9) (rot = 99 - angle, as rt 11's
+    -67.422 aims at 446's rt 10 spot (-145.94, -22.9)): 446 slowed one more step, though it is held. Find what turns
+    the 5xx tower between rt 11 and 13 (main attack paused at capture; MoabCloseAttack useMainAttackRotation).
+    Other first diffs (post-c5d628b8): 003/004_t28 rt 151 hover shot 0.05 off; 003/004_t62 rt 81 and 003/004_t46
+    rt 183 bloon positions; 004_t60 rt 358 / 004_t93 rt 326 a Bfb 0.03-0.05 off; 004_t42 rt 62; 004_t44 rt 1372;
+    003/004_t33 rt 2655 / 3060; 003_t44 rt 657; 003_t42 rt 118.
   - bananafarm_001/002 (31 position frames in both sets): not type-specific.
   - FIXED 2026-12-15 Etienne (P-UAVRESYNC, RRBTD6_NO_UAVRESYNC; heroes.md P-ETIENNEBUFF): drones keep his
     Range:Etienne until the UAV / UCAV's arrival re-syncs them. Newly match etienne_l10_t17/t20/t22/t28/t42/t44/
@@ -1268,6 +1278,9 @@
     (169 differ on 2026-12-10's master + f82f630d / b42a5d87: adora, benjamin, brickell, churchill, corvus, dand,
     etienne, ezili, gwen, jones, obyn, pat, psi, rosalia, sauda, silas at l10 / l20). The type researcher takes the
     towers. Set counts then: t17 347/385, t20 345, t22 341, t28 347, t33 352, t42 139/286, t44 220, t46 222.
+  - OBYN l10 (2026-12-15): P-WALLCASH (heroes.md); left obyn_l10_t93 (the expiring Totem's zone, heroes.md OPEN), t62 (20 position frames).
+  - SAUDA l20 / NINJA 0-4-0 (2026-12-15): P-SAUDALV19 (heroes.md), P-SABOTAGERT (ninja.md). Left: Sauda's lv7 / lv11
+    affliction bonuses unported (sauda_l10_t62, sauda_l20 t62 / t93 / bad / a1_early); ninja_040_t17 / t42 / t62 not looked at.
   - Untriaged (first look only): heroes adora, benjamin, brickell, corvus, dand, etienne, jones, rosalia, silas,
     churchill (t20; claimed above); towers desperado_004/040, druid_040 (all 9 FIXED 2026-12-15: P-CANCELFILTERS / P-MULTIINSTANT / P-VINEOWNWEAPON / P-INSTANTGRIDMARGIN), druid_400, engineer_400_t20,
     mermonkey_003/004, mermonkey_040 (9/11 FIXED 2026-12-15, P-TEMPANIMKEEP / P-PODPREV), mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (FIXED 2026-12-15, P-GZPMSWITCH).

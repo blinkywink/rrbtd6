@@ -1220,6 +1220,28 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   "X expire / exhausted / destroy", then PO 1412. The clone used to hold the throw. Only Obyn's Wall of Trees has the
   flag. Which game method does the destroy is not read yet. Newly match obyn_l10_t17, obyn_l10_t60, obyn_l20_t17 /
   t20 / t22 / t28 / t44 and obyn_l20_bad; none newly differ.
+  - (2026-12-15) The destroy is LimitProjectile.IsCounted (VERIFIED-DECOMP 58.2 @0x180fa1c70): with the flag a
+    WallOfTrees projectile isn't counted and WallOfTrees.EmitCash runs on it (an EatBloon one: EatBloon.EmitCash).
+- FIXED (2026-12-15) VERIFIED-DECOMP P-WALLCASH (RRBTD6_NO_WALLCASH; data game_data 42 `wall_cash`,
+  tools/rec/patch_wall_cash.py): WallOfTrees.EmitCash (58.2 @0x18101d160): with cashCollected (+0x7c, the eaten
+  bloons' GetModifiedTotalLayers) >= 10 (f32 @0x1843efc40), WallOfTreesModel.emission (RandomEmission 10 x 360)
+  makes its projectile ("Full": CashModel + PickupModel 50, FollowPath, AgeModel 60 s) at the wall's position
+  and rotation, each worth (rbeCashMultiplier - 1) x cashCollected / the count; then vfunc 0x808 (Expire).
+  Called from IsCounted (above: types_t22/obyn_l10_t22 rt 1782, ten "Full" PO lines with 2 + 1 draws each
+  before X expire 787) and from WallOfTrees.Collide (58.2 @0x18101d040) once rbeCollected >= rbeCapacity
+  (types_t62/obyn_l10_t62 rt 1046: HP on a Purple, the ten Fulls, X expire, then the H line; the Fulls
+  first move the next frame). The clone makes them before the hit's damage and spends the wall after it.
+  Newly match obyn_l10_t20 / t22 / t28 / t42 / t44 / t46, obyn_l20_t42 / t46 / t60 / a1_early / mkhalf0-2 /
+  mkhero, gaps_boss bloonarius_obyn_l20 / dreadbloon_obyn_l20; none newly differ (28 sets + every other Obyn
+  recording). obyn_l10_t62 is down to 20 position frames (no bloon / state frames).
+  - OPEN obyn_l10_t93 rt 904: a Nature's Ward Totem's last frame (TowerExpire.Process 58.2 @0x1810e38d0
+    destroys it at lifespanFrames <= roundTime - createdAt). Totem 499 (rt 4 to 903): BfbFortified 484 (first
+    in the bloon list) still steps 0.8x in 904 while 536 / 561 (also Totem-Slow at 903) step at full speed;
+    t22 rt 1984 / t62 rt 1983: every bloon at full speed in the expiring frame (the clone's rule,
+    ZONE_EXPIRE_AHEAD). Letting the expiring zone slow that frame's move fixes 484 but breaks the others
+    (tried, reverted). Next: SlowBloonsZone.DestroyZone (58.2 @0x1810c1090,
+    decompiled) runs the zone entity's destroy callbacks in reverse; read Zone's BloonExit order / what
+    keeps 484's mutator for its move.
 - FIXED (2026-12-10) three Adora rules; together they newly match 19 recordings: adora_l10 t17/t20/t22/t62/t93; adora_l20 t17/t20/t22/t28/t33/t42/t44/t60/t62; adora_l20_a0_early/_moab/_sold; adora_l20_bad; map_blons_adora_l10_r40. None newly differ across the type sets, the hero sets, gaps_abil and 25 tower sets.
   - HYPOTHESIS P-LATEKILLSEEK (RRBTD6_NO_LATEKILLSEEK): a bloon that a tower later in the process list destroyed this frame is still on its segment for a new TrackTarget search (seek_pick), and the turn uses its spot. Extends P-LATEKILL, which covered only a kept Target. Recording types_t17/adora_l10_t17 rt 415: Adora's new bolt 882 pops Green 875, then the older bolt 823 takes 875.
   - P-BLOODSACNONE (RRBTD6_NO_BLOODSACNONE): BloodSacrifice.CanUseAbility (VERIFIED-DECOMP 58.2 @0x18114b650) needs a tower that IsBanned (@0x18114bd50) doesn't refuse. It refuses heroes, paragons and sub-towers. Its other refusals are not modelled yet: another player's tower, Tower +0xbc, the banned list, behaviours. Blood Sacrifice's effect itself is still not implemented in the clone.
@@ -1267,3 +1289,14 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   - P-DARKSHIFTHIDE (VERIFIED-DECOMP, RRBTD6_NO_DARKSHIFTHIDE; frame of the show HYPOTHESIS): delaySpawnUntilEffectIsFinished (LeapingSmash only): StartDarkshift (@0x18115ac60) HideTower (@0x181159ce0, attacks paused) and forceSpawnDelayEndAt = frame + maxSpawnDelay x 60 (0x1843f02a4 = -60); Process (@0x18115a680) shows the tower once the reappear effect (1 s) is destroyed or that frame comes; IsActive (@0x18115a4a0) meanwhile. Data: darkshift.hide [maxSpawnDelay, effect lifespan].
   - P-PRELEAKUSED (RRBTD6_NO_PRELEAKUSED): P-PRELEAKCD's forced cooldown only for a pre-leak ability the forcing used (Magic Barrier from rt 238 is refused at 400, IsReady(true) @0x181126900).
   - Next: Warcry (open-issues "DanD in types_t*").
+
+- FIXED P-SAUDALV19 (2026-12-15): SaudaAfflictionDamageModifierModel's lv19 part. GetDamageAdditive
+  (VERIFIED-DECOMP 58.2 @0x180ffe880): after the lv7 (mutator id contains a lv7 tag, "Stun") and lv11
+  (affliction mutators but lv11ExcludeTags "Stun, SaudaBleed", mutator +0x91) bonuses, the first
+  lv19BloonTags ("Grow, Fortified, Camo") tag HasAfflictionTag (@0x180ffeeb0: Moabs isMoab, Camo isCamo
+  +0x92, Fortified +0x95, Grow +0x94, a Lych via LychBehavior, else HasTag) adds lv19NonMoabBonus (2) /
+  lv19MoabBonus (10). Exported as a tag modifier with `moab_add` (game_data 43; tools/rec/patch_sauda_lv19.py
+  patches older game.json) on projectiles and DoTs. Recording types_t42/sauda_l20_t42 rt 17: 4 + 2 takes a
+  RainbowRegrow to BlueRegrow. RRBTD6_NO_SAUDALV19. Newly match sauda_l20 t28/t42/t44/t46/t60/mkhalf0-2/
+  mkhero, gaps_boss bloonarius_sauda_l20. OPEN: lv7 / lv11 mutator bonuses not ported (Sauda 7 / 11+
+  recordings that still differ: sauda_l10_t62, sauda_l20_t62 / t93 / bad / a1_early, hr_sauda_l10/l15_team).

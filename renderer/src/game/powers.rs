@@ -2494,7 +2494,7 @@ pub(super) fn tech_proj_mod(p: &mut crate::data::Proj, m: f32) {
     if m == 1.0 {
         return;
     }
-    p.tag_mods.push(crate::data::TagMod { tag: String::new(), mult: m, add: 0.0, all: false });
+    p.tag_mods.push(crate::data::TagMod { tag: String::new(), mult: m, add: 0.0, all: false, moab_add: None });
     for c in &mut p.on_contact {
         tech_proj_mod(&mut c.projectile, m);
     }

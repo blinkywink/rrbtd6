@@ -364,6 +364,16 @@ def main():
         return {"tag": b["f"]["tag"], "mult": b["f"]["damageMultiplier"], "add": b["f"]["damageAddative"],
                 "all": bool(b["f"].get("mustIncludeAllTags"))}
 
+    def sauda_mods(ms):
+        """SaudaAfflictionDamageModifierModels' lv19 part as tag modifiers (P-SAUDALV19):
+        GetDamageAdditive (VERIFIED-DECOMP 58.2 @0x180ffe880) adds lv19NonMoabBonus / lv19MoabBonus (by
+        BloonModel.isMoab) once the first lv19BloonTags tag HasAfflictionTag (@0x180ffeeb0: Moabs / Camo /
+        Fortified / Grow the model's flags, else HasTag; the clone's bloon tags carry those). Its lv7 / lv11
+        mutator bonuses aren't ported."""
+        return [{"tag": m["f"]["lv19BloonTags"], "mult": 1.0, "add": m["f"].get("lv19NonMoabBonus", 0.0),
+                 "moab_add": m["f"].get("lv19MoabBonus", 0.0), "all": False}
+                for m in ms if m and m["type"] == "SaudaAfflictionDamageModifierModel" and m["f"].get("lv19BloonTags")]
+
     def brew(pobj, extra_ignore):
         """AddAcidicMixtureToProjectileModel / AddBerserkerBrewToProjectileModel on a brew shot."""
         for x in items(pobj["f"]["behaviors"]):
@@ -653,7 +663,8 @@ def main():
                                     "immune": df.get("immuneBloonProperties", 0),
                                     "trigger_immediate": bool(df.get("triggerImmediate", False)),
                                     "tag_mods": [tag_mod(m) for m in items(df.get("damageModifierModels"))
-                                                 if m and m["type"] == "DamageModifierForTagModel"],
+                                                 if m and m["type"] == "DamageModifierForTagModel"]
+                                                + sauda_mods(items(df.get("damageModifierModels"))),
                                     "initial_delay": df.get("initialDelay", 0.0),
                                     # Mutable.AddMutator: an isUnique mutator the bloon already has
                                     # is left as it is (no new timer, damage or tick).
@@ -998,7 +1009,7 @@ def main():
                          for m in pb.get("CreateEffectProjectileAfterTimeModel", [])
                          for em in [deref(m["f"].get("effectModel"))] if em and prefab_name(em["f"].get("assetId"))],
             "display": "#empty" if disp.get("display") in empty_displays else disp.get("display"),
-            "tag_mods": [tag_mod(b) for b in pb.get("DamageModifierForTagModel", [])],
+            "tag_mods": [tag_mod(b) for b in pb.get("DamageModifierForTagModel", [])] + sauda_mods(pb.get("SaudaAfflictionDamageModifierModel", [])),
             # DamageModifierWrathModel (Avatar of Wrath): + total RBE on screen / rbeThreshold x
             # damage, between 0 and maxDamageBoost (DamageModifierWrath.GetDamageAdditive).
             "wrath": next(({"threshold": b["f"]["rbeThreshold"], "damage": b["f"]["damage"], "max": b["f"]["maxDamageBoost"]}
@@ -1739,6 +1750,15 @@ def main():
         eat = (pb.get("EatBloonModel") or [None])[0]
         out["eat"] = {"capacity": eat["f"]["rbeCapacity"], "cash_mult": eat["f"]["rbeCashMultiplier"]} if eat else None
         out["wall_cap"] = wall_cap
+        # WallOfTrees.EmitCash (VERIFIED-DECOMP 58.2 @0x18101d160): at cashCollected >= 10 its
+        # `projectile` (the "Full" cash) made by its `emission`, each worth (rbeCashMultiplier - 1) x
+        # cashCollected / the count made; then the wall expires (P-WALLCASH).
+        if pb.get("WallOfTreesModel"):
+            wf = pb["WallOfTreesModel"][0]["f"]
+            wp = deref(wf.get("projectile"))
+            we = deref(wf.get("emission"))
+            if wp and we:
+                out["wall_cash"] = {"mult": wf.get("rbeCashMultiplier", 0.0), "projectile": projectile(wp, depth + 1), "emission": emission(we)}
         # EatBloon.PlayEffect (VERIFIED-DECOMP @0x180cba040): effectOnEatModel at the trap on each eat
         # that doesn't fill it (visual).
         if eat:

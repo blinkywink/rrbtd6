@@ -2490,6 +2490,10 @@ pub struct TagMod {
     /// mustIncludeAllTags: every listed tag is needed, not just one.
     #[serde(default)]
     pub all: bool,
+    /// SaudaAfflictionDamageModifierModel's lv19 bonus on a MOAB-class bloon (`add` on the others;
+    /// P-SAUDALV19).
+    #[serde(default)]
+    pub moab_add: Option<f32>,
 }
 
 /// A brew thrown at another tower (Alchemist: AddAcidicMixtureToProjectileModel,
@@ -3252,6 +3256,10 @@ pub struct Proj {
     /// bloon whose total leak damage would take the wall's eaten RBE past it.
     #[serde(default)]
     pub wall_cap: Option<f32>,
+    /// WallOfTreesModel's payout (WallOfTrees.EmitCash): rbeCashMultiplier, its `projectile` (the
+    /// "Full" cash) and `emission`.
+    #[serde(default)]
+    pub wall_cash: Option<Box<WallCash>>,
     /// ScaleDamageWithTimeModel [baseDamage, scalePerSecond, maxDamage].
     #[serde(default)]
     pub scale_damage: Option<[f32; 3]>,
@@ -3280,6 +3288,14 @@ pub struct Proj {
     /// TravelAlongPathModel: moves along the track.
     #[serde(default)]
     pub track_travel: Option<TrackTravel>,
+}
+
+/// WallOfTreesModel (Obyn's Wall of Trees): WallOfTrees.EmitCash's cash projectiles.
+#[derive(Deserialize, Clone)]
+pub struct WallCash {
+    pub mult: f32,
+    pub projectile: Proj,
+    pub emission: Emission,
 }
 
 /// EatBloonModel (Bloon Trap): bloons it touches vanish whole until `capacity` RBE is inside.

@@ -550,7 +550,7 @@ impl Game {
                         None
                     };
                     if let Some(add) = add {
-                        b.tag_mods.push(crate::data::TagMod { tag: "Fortified".into(), mult: 1.0, add, all: false });
+                        b.tag_mods.push(crate::data::TagMod { tag: "Fortified".into(), mult: 1.0, add, all: false, moab_add: None });
                     }
                 }
                 // SharpeningStoneBehaviorModel: +pierceIncrease (+bonusPierce from bonusPierceAtLevel).
@@ -578,7 +578,7 @@ impl Game {
                         b.range_life_mult += scale - 1.0;
                     }
                     if lv >= self.param(i, "upgradeV3At") && self.param(i, "upgradeV3At") > 0.0 {
-                        b.tag_mods.push(crate::data::TagMod { tag: "Camo".into(), mult: 1.0, add: self.param(i, "bonusCamoDamage"), all: false });
+                        b.tag_mods.push(crate::data::TagMod { tag: "Camo".into(), mult: 1.0, add: self.param(i, "bonusCamoDamage"), all: false, moab_add: None });
                     }
                 }
                 // FertilizerBehaviorModel: income x cashScale.

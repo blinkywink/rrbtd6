@@ -49,138 +49,138 @@
       [
         [
           "Dart Monkey",
-          617,
-          843
+          650,
+          885
         ],
         [
           "Boomerang Monkey",
-          216,
-          343
+          261,
+          397
         ],
         [
           "Bomb Shooter",
-          315,
-          333
+          361,
+          387
         ],
         [
           "Tack Shooter",
-          280,
-          291
+          325,
+          345
         ],
         [
           "Ice Monkey",
-          251,
-          292
+          289,
+          346
         ],
         [
           "Glue Gunner",
-          262,
-          267
+          315,
+          321
         ],
         [
           "Desperado",
-          217,
-          282
-        ],
-        [
-          "Sniper Monkey",
-          274,
-          310
-        ],
-        [
-          "Monkey Sub",
-          313,
-          388
-        ],
-        [
-          "Monkey Buccaneer",
-          278,
-          318
-        ],
-        [
-          "Monkey Ace",
-          228,
-          273
-        ],
-        [
-          "Heli Pilot",
-          229,
-          301
-        ],
-        [
-          "Mortar Monkey",
-          323,
-          459
-        ],
-        [
-          "Dartling Gunner",
-          241,
-          270
-        ],
-        [
-          "Wizard Monkey",
-          280,
-          362
-        ],
-        [
-          "Super Monkey",
-          275,
-          357
-        ],
-        [
-          "Ninja Monkey",
-          276,
+          265,
           336
         ],
         [
+          "Sniper Monkey",
+          325,
+          364
+        ],
+        [
+          "Monkey Sub",
+          319,
+          394
+        ],
+        [
+          "Monkey Buccaneer",
+          284,
+          324
+        ],
+        [
+          "Monkey Ace",
+          269,
+          327
+        ],
+        [
+          "Heli Pilot",
+          277,
+          355
+        ],
+        [
+          "Mortar Monkey",
+          366,
+          513
+        ],
+        [
+          "Dartling Gunner",
+          287,
+          324
+        ],
+        [
+          "Wizard Monkey",
+          321,
+          415
+        ],
+        [
+          "Super Monkey",
+          321,
+          411
+        ],
+        [
+          "Ninja Monkey",
+          330,
+          390
+        ],
+        [
           "Alchemist",
-          344,
-          433
+          350,
+          439
         ],
         [
           "Druid",
-          268,
-          378
+          313,
+          432
         ],
         [
           "Mermonkey",
-          258,
-          298
+          263,
+          304
         ],
         [
           "Banana Farm",
-          345,
-          393
+          387,
+          435
         ],
         [
           "Spike Factory",
-          188,
-          250
+          232,
+          304
         ],
         [
           "Monkey Village",
-          355,
-          431
+          359,
+          437
         ],
         [
           "Engineer Monkey",
-          260,
-          294
+          300,
+          348
         ],
         [
           "Beast Handler",
-          270,
-          283
+          319,
+          337
         ],
         [
           "Skywarden",
-          156,
-          211
+          200,
+          265
         ],
         [
           "Bloonscrapper",
-          128,
-          256
+          149,
+          310
         ]
       ]
     ],
@@ -204,7 +204,7 @@
         ],
         [
           "Obyn Greenfoot",
-          51,
+          66,
           73
         ],
         [
@@ -244,7 +244,7 @@
         ],
         [
           "Sauda",
-          58,
+          68,
           91
         ],
         [
@@ -293,23 +293,43 @@
           5
         ],
         [
+          "Buffed towers vs black (round 20)",
+          241,
+          258
+        ],
+        [
+          "Buffed towers vs lead (round 28)",
+          238,
+          258
+        ],
+        [
+          "Buffed towers vs camo (round 33)",
+          250,
+          258
+        ],
+        [
+          "Buffed towers vs purple (round 62)",
+          112,
+          258
+        ],
+        [
           "Every tier vs regrow (round 17)",
           376,
           387
         ],
         [
           "Every tier vs black (round 20)",
-          379,
+          380,
           387
         ],
         [
           "Every tier vs white (round 22)",
-          371,
+          373,
           387
         ],
         [
           "Every tier vs lead (round 28)",
-          372,
+          374,
           387
         ],
         [
@@ -319,22 +339,22 @@
         ],
         [
           "Every tier vs rainbow (round 42)",
-          238,
+          241,
           288
         ],
         [
           "Every tier vs zebra (round 44)",
-          249,
+          252,
           288
         ],
         [
           "Every tier vs fortified ceramic (round 46)",
-          245,
+          249,
           288
         ],
         [
           "Every tier vs BFB (round 60)",
-          243,
+          245,
           288
         ],
         [
@@ -344,8 +364,13 @@
         ],
         [
           "Every tier vs DDT (round 93)",
-          213,
+          214,
           287
+        ],
+        [
+          "Tier 5 crosspaths vs regrow (round 17)",
+          139,
+          161
         ]
       ]
     ],
@@ -399,7 +424,7 @@
         ],
         [
           "Every boss vs every tier 5 and hero",
-          307,
+          312,
           594
         ],
         [
@@ -504,7 +529,7 @@
         ],
         [
           "58.0 changes",
-          900,
+          901,
           1179
         ]
       ]
@@ -564,7 +589,7 @@
         ],
         [
           "Knowledge combinations",
-          563,
+          575,
           708
         ],
         [
@@ -676,7 +701,7 @@
     ]
   ],
   "totals": [
-    10807,
-    15248
+    11823,
+    16441
   ]
 }

@@ -2756,6 +2756,8 @@ pub struct Tower {
     pub ability_round: HashMap<String, u32>,
     /// AbilityReduceCooldownOnLivesLost.cooldownOnLastUse (+0x70), by ability name (P-LEAKCDRLAST).
     pub leak_last: HashMap<String, f32>,
+    /// Ability.lastActivatedAt (round time) of its abilities, by ability name (P-SABOTAGERT).
+    pub ability_rt: HashMap<String, i64>,
     /// Attacks switched on by abilities (ActivateAttackModel), after the tier's own.
     pub temp: Vec<TempAttack>,
     /// An ability attack's weapons' missedRate by (attack, weapon index): ActivateAttack's
@@ -4184,6 +4186,8 @@ pub struct Projectile {
     blast_child: Option<String>,
     /// WallOfTrees.rbeCollected.
     wall_rbe: f32,
+    /// WallOfTrees.cashCollected (the eaten bloons' total layers).
+    wall_cash: f32,
     /// ArriveAtTarget: (startFrame, origPos, targetPos).
     arrive_at: Option<(u64, [f32; 2], [f32; 2])>,
     /// A regrow banana (BananaFarmerRegrowBananasWeaponBehavior.GetProjectile's variant): its
@@ -4740,9 +4744,21 @@ impl Los {
 pub(crate) const BOSS_EMIT_IDX: u32 = u32::MAX;
 
 fn dot_damage(damage: f32, mods: &[TagMod], tags: &[String]) -> f32 {
-    let add: f32 = mods.iter().filter(|m| tag_match(tags, m)).map(|m| m.add).sum();
+    let add: f32 = mods.iter().filter(|m| tag_match(tags, m)).map(|m| tag_add(tags, m)).sum();
     let mult: f32 = mods.iter().map(|m| m.mult).product();
     mult * (damage + add)
+}
+
+/// A tag modifier's addend: SaudaAffliction's lv19 bonus (`moab_add`) by BloonModel.isMoab
+/// (VERIFIED-DECOMP P-SAUDALV19, GetDamageAdditive 58.2 @0x180ffe880; recording
+/// types_t42/sauda_l20_t42 rt 17: the 4-damage BaseProjectile takes a RainbowRegrow 6 layers, to
+/// BlueRegrow). RRBTD6_NO_SAUDALV19: none.
+fn tag_add(tags: &[String], m: &TagMod) -> f32 {
+    match m.moab_add {
+        Some(_) if env_flag!("RRBTD6_NO_SAUDALV19") => 0.0,
+        Some(ma) if tags.iter().any(|t| t == "Moabs") => ma,
+        _ => m.add,
+    }
 }
 
 pub fn tag_match(tags: &[String], m: &TagMod) -> bool {
@@ -7238,7 +7254,23 @@ macro_rules! collide_pass {
             if pr.spec.wall_cap.is_some() {
                 let add = $s.total_leak($s.bloons[i].kind);
                 $s.projectiles[$p].wall_rbe += add;
+                // (cashCollected += GetModifiedTotalLayers: P-WALLCASH.)
+                let layers = $s.pops_in[$s.bloons[i].kind] as f32;
+                $s.projectiles[$p].wall_cash += layers;
+                // WallOfTrees.Collide (VERIFIED-DECOMP 58.2 @0x18101d040): rbeCollected at
+                // rbeCapacity, EmitCash (its cash, then the wall expires; recording
+                // types_t62/obyn_l10_t62 rt 1046: HP on a Purple, ten Full PO lines, X expire, then
+                // the H line). STAND-IN: made before this hit's Bloon.Damage, the wall spent after
+                // it (below). P-WALLCASH.
+                if !env_flag!("RRBTD6_NO_WALLCASH") && $s.projectiles[$p].spec.wall_cap.is_some_and(|c| $s.projectiles[$p].wall_rbe >= c) {
+                    let u = $s.projectiles[$p].uid;
+                    $s.wall_emit_cash(u);
+                }
             }
+            #[allow(unused_variables)]
+            let b = &$s.bloons[i];
+            #[allow(unused_variables)]
+            let d = &$s.defs[b.kind];
             let pr = &$s.projectiles[$p];
             // (CreateProjectileOnExhaustPierce.Collide then sets canCollideWithBloons from the gap,
             // false right after making one: the shot's later hits that frame are refused, H lines
@@ -7355,7 +7387,7 @@ macro_rules! collide_pass {
                         continue;
                     }
                     if tag_match(&d.tags, m) {
-                        dmg = dmg * m.mult + m.add;
+                        dmg = dmg * m.mult + tag_add(&d.tags, m);
                     }
                 }
             }
@@ -8536,6 +8568,10 @@ macro_rules! collide_pass {
             }
             pr.pierce -= pr.spec.pierce_cost;
             pr.last_collide = $s.steps as i64;
+            // (P-WALLCASH: a full wall goes after this hit, above.)
+            if !env_flag!("RRBTD6_NO_WALLCASH") && pr.spec.wall_cap.is_some_and(|c| pr.wall_rbe >= c) {
+                pr.pierce = 0.0;
+            }
 
             // (CollideExtraPierceReduction with a bloonTag: more on such bloons.)
             pr.pierce -= tag_extra;
@@ -13864,6 +13900,7 @@ impl Game {
             face_ids: Vec::new(), face_offs: Vec::new(),
             ability_round: HashMap::new(),
             leak_last: HashMap::new(),
+            ability_rt: HashMap::new(),
             temp: Vec::new(),
             temp_missed: HashMap::new(),
             temp_anim: HashMap::new(),
@@ -18125,6 +18162,7 @@ impl Game {
             face_ids: Vec::new(), face_offs: Vec::new(),
             ability_round: HashMap::new(),
             leak_last: HashMap::new(),
+            ability_rt: HashMap::new(),
             temp: Vec::new(),
             temp_missed: HashMap::new(),
             temp_anim: HashMap::new(),
@@ -20986,6 +21024,8 @@ impl Game {
         if a.leak_cdr.is_some() {
             self.towers[t].leak_last.insert(a.name.clone(), (a.cooldown * FPS) as i32 as f32);
         }
+        let rt_now = self.round_clock;
+        self.towers[t].ability_rt.insert(a.name.clone(), rt_now);
         // VERIFIED-DECOMP P-SHARECD: AbilityShareCooldownWithAbility.Activate (58.2 @0x1811233f0)
         // sets CooldownRemaining = (float) that ability's own AbilityModel +0xa0 (cooldown frames) on
         // each other ability of the tower whose model name contains one of abilityIds (recording
@@ -24273,8 +24313,8 @@ impl Game {
                 // Ceramic (x1 + ceramicDamageBuff) and Moabs (x1 + moabDamageBuff).
                 for (te, cash, stacks) in &trade_empire[t] {
                     b.damage_add += te.damage;
-                    b.tag_mods.push(crate::data::TagMod { tag: "Ceramic".into(), mult: 1.0, add: te.ceramic, all: false });
-                    b.tag_mods.push(crate::data::TagMod { tag: "Moabs".into(), mult: 1.0, add: te.moab, all: false });
+                    b.tag_mods.push(crate::data::TagMod { tag: "Ceramic".into(), mult: 1.0, add: te.ceramic, all: false, moab_add: None });
+                    b.tag_mods.push(crate::data::TagMod { tag: "Moabs".into(), mult: 1.0, add: te.moab, all: false, moab_add: None });
                     b.te_cash += *cash;
                     if let Some(icon) = &te.icon {
                         b.te_icons.push((icon.clone(), te.buff_name.clone(), te.buff_max, *stacks));
@@ -26070,7 +26110,7 @@ impl Game {
                 let id = &z.id;
                 let mut mv: Vec<TagMod> = Vec::new();
                 if !z.tags.is_empty() {
-                    mv.push(TagMod { tag: z.tags.join(","), mult: z.mult, add: z.add, all: false });
+                    mv.push(TagMod { tag: z.tags.join(","), mult: z.mult, add: z.add, all: false, moab_add: None });
                 }
                 mv.extend(z.tag_mods.iter().cloned());
                 let mods: std::sync::Arc<[TagMod]> = mv.into();
@@ -30587,6 +30627,16 @@ impl Game {
                         if weapon.limit_destroyed && !env_flag!("RRBTD6_NO_LIMITDESTROY") {
                             if out >= n as usize {
                                 let drop: Vec<u64> = self.projectiles.iter().filter(|pr| (pr.owner == id || pr.emitted_by == id) && pr.spec.pid == weapon.limit_id).map(|pr| pr.uid).take(out + 1 - n as usize).collect();
+                                // LimitProjectile.IsCounted (VERIFIED-DECOMP 58.2 @0x180fa1c70): with
+                                // limitByDestroyedPriorProjectile a WallOfTrees projectile is not
+                                // counted; WallOfTrees.EmitCash runs on it (its cash, then vfunc 0x808,
+                                // Expire): P-WALLCASH (recording types_t22/obyn_l10_t22 rt 1782: ten
+                                // "Full" PO lines at the old wall, then X expire, then the new wall).
+                                if !env_flag!("RRBTD6_NO_WALLCASH") {
+                                    for &u in &drop {
+                                        self.wall_emit_cash(u);
+                                    }
+                                }
                                 self.projectiles.retain(End::Removed, |pr| !drop.contains(&pr.uid));
                             }
                             return false;
@@ -37368,8 +37418,19 @@ impl Game {
             // lifespanFrames + activation time - now; the projectile is made as the
             // ability goes off (recording ninja_040: Sabotage halves a MOAB's speed).
             let age = self.projectiles[p].age;
+            // HYPOTHESIS P-SABOTAGERT (RRBTD6_NO_SABOTAGERT: lifespan less the projectile's age):
+            // GetLifespanFrames (VERIFIED-DECOMP 58.2 @0x1810045e0) is lifespanFrames +
+            // (int)Ability.lastActivatedAt - Simulation roundTime, the tower's ability whose model id
+            // matches (the clone takes its latest: every user has one ability). The round clock holds
+            // over a round change, the projectile's age doesn't (recording types_t17/ninja_040_t17:
+            // Sabotage auto-cast at rt 1188, the round changes at 1399, the bloons slowed through
+            // 2086's move; the clone stopped at 2084).
+            let act = if env_flag!("RRBTD6_NO_SABOTAGERT") { None } else { self.towers.iter().find(|t| t.id == owner).and_then(|t| t.ability_rt.values().max().copied()) };
             for e in spec.effects.iter_mut().filter(|e| e.minus_age) {
-                e.lifespan = (e.lifespan - age / FPS).dmax(0.0);
+                e.lifespan = match act {
+                    Some(a0) => ((e.lifespan * FPS).round() + (a0 - self.round_clock) as f32).dmax(0.0) / FPS,
+                    None => (e.lifespan - age / FPS).dmax(0.0),
+                };
             }
             // Chilled.Collide (VERIFIED-DECOMP @0x180c99c50): only once Bloon.WillDamageBloon, and
             // its slow only on the projectile's first such hit (hitBloon), not over one already on
@@ -38364,6 +38425,42 @@ impl Game {
                 sub = Some((spec, at, pr.owner, pr.grot.filter(|_| pr.spec.create_proj_rot), pr.spec.create_parent_target || n == 4));
             }
         (out, sub)
+    }
+
+    /// WallOfTrees.EmitCash (VERIFIED-DECOMP 58.2 @0x18101d160) before the wall goes: with
+    /// cashCollected >= 10 (the f32 at 0x1843efc40), WallOfTreesModel.emission makes its
+    /// `projectile` (the "Full" cash) at the wall's position and rotation (recording
+    /// types_t22/obyn_l10_t22 rt 1782: RandomEmission's rotation draw x 360 + the wall's -0.9173 -
+    /// 180), each one's CashModel minimum = maximum = (rbeCashMultiplier - 1) x cashCollected / the
+    /// count made. The caller expires the wall (EmitCash's vfunc 0x808). P-WALLCASH,
+    /// RRBTD6_NO_WALLCASH.
+    fn wall_emit_cash(&mut self, uid: u64) {
+        let Some(i) = self.projectiles.iter().position(|pr| pr.uid == uid) else { return };
+        let pr = &self.projectiles[i];
+        let Some(wc) = pr.spec.wall_cash.clone() else { return };
+        if pr.wall_cash < 10.0 {
+            return;
+        }
+        // (ChimpsModModel: rbeCashMultiplier 1, as EatBloon's.)
+        let mult = if self.chimps() { 1.0 } else { wc.mult };
+        let n = wc.emission.count.max(1);
+        let each = (mult - 1.0) * pr.wall_cash / n as f32;
+        let mut proj = wc.projectile.clone();
+        if let Some(c) = proj.cash.as_mut() {
+            c.min = each;
+            c.max = each;
+        }
+        let (pos, rot, tiers, owner, by, origin) = (pr.pos, pr.grot.unwrap_or_else(|| pr.dir_rot()), pr.tiers, pr.owner, pr.emitted_by, Origin::of(pr));
+        let saved = (self.emit_by, self.emit_rot, self.emit_target, self.emit_dir_rot, self.emit_z);
+        self.emit_by = Some((owner, by));
+        self.emit_rot = Some(rot);
+        self.emit_target = None;
+        self.emit_dir_rot = None;
+        self.emit_z = 0.0;
+        // (Made in the collision pass, they first move on the next frame: recording
+        // types_t62/obyn_l10_t62 rt 1046, the ten at the wall's spot.)
+        self.emit(&origin, pos, 0.0, &wc.emission, &proj, None, tiers, owner);
+        (self.emit_by, self.emit_rot, self.emit_target, self.emit_dir_rot, self.emit_z) = saved;
     }
 
     /// CreateProjectileOnExhaustFraction's projectiles.
@@ -40037,6 +40134,7 @@ impl Game {
                 // brickell_l07_r40 rt 1306, mine 979 from the thrown mine 968 (1284) seeks at
                 // double speed. HYPOTHESIS P-BLASTINHERIT.)
                 wall_rbe: 0.0,
+                wall_cash: 0.0,
                 blast_direct: -1,
                 blast_child: None,
                 blast_until: if !env_flag!("RRBTD6_NO_BLASTINHERIT") && (self.emit_blast || self.towers.iter().any(|t| t.id == owner && t.blast.is_some_and(|b| b.1 > self.round_clock))) { i64::MAX } else { -1 },

@@ -452,3 +452,13 @@ seek / closest, which skip carried bloons anyway.)
 - map_infernal_super_500_r40 (t5_maps, 18 position frames, no bloon difference): at 975 one projectile's direction
   is ~2.4 degrees off (game 2907 along (-0.979, 0.205) from (-77.71, -99.79) at Black 2750; the clone aims its weapons
   at (-134.28, -88.19), which gives nearly the game's direction for weapon 0, so a weapon's angle offset differs).
+
+## P-SABOTAGERT (2026-12-15, HYPOTHESIS)
+SlowMinusAbilityDuration.GetLifespanFrames (VERIFIED-DECOMP 58.2 @0x1810045e0) is lifespanFrames +
+(int)Ability.lastActivatedAt (+0x88) - Simulation roundTime; the clone used lifespan - the projectile's
+age, which drifts over a round change (types_t17/ninja_040_t17: Sabotage auto-cast at rt 1188, round
+change at 1399, the game slows through 2086's move, the clone stopped at 2084). The clone keeps
+Tower.ability_rt (round clock at each use) and takes the owner's latest (which ability's model id
+matches isn't modelled; every user has one). RRBTD6_NO_SABOTAGERT. With P-SAUDALV19: +33 newly match
+(ninja_040 t22/t44/t46/t93/mkhalf0-2/mkown, ninja_050_abr, 2 gaps_boss ninja_050, 2 combos, lg_94),
+none newly differ. Left: ninja_040_t17 / t42 / t62 (other causes, not looked at).
