@@ -5484,6 +5484,11 @@ pub struct Game {
     drone_queue: Vec<(u64, std::sync::Arc<crate::data::SubTowerSpec>)>,
     /// UCAV.Activate: (UCAV tower id, the UAV's spec) for Deactivate to make the UAV again.
     ucav_uav: Vec<(u64, std::sync::Arc<crate::data::SubTowerSpec>)>,
+    /// P-CIRCLESTART: per parent tower id, AbilityCreateTower's createdTower, the created towers
+    /// whose OnDestroyEvent it holds, and its saved prevIndex; plus each watched tower's last
+    /// PathMovementFromScreenCenter pathIndex.
+    phx_track: HashMap<u64, (Option<u64>, Vec<u64>, Option<usize>)>,
+    phx_last: HashMap<u64, usize>,
     /// A kept drone is being remade for its parent's new level (no DroneIdle.Initialise).
     drone_keep: bool,
     /// Some drone's DroneIdle.Initialise draw waits for its parent's turn (P-DRONEPROCESS).
@@ -6823,7 +6828,13 @@ macro_rules! collide_pass {
             let pr = &$s.projectiles[$p];
             // Positions from the frame's start: allow for this frame's movement.
             let at = if pr.spec.instant || (pr.target.is_some() && !pr.spec.only_target) { pr.pos } else { pr.prev };
-            if $s.has_grid_rank && !(pr.spec.instant || (pr.target.is_some() && !pr.spec.only_target)) {
+            // P-INSTANTGRIDMARGIN: the same CollisionChecker query for an instant shot that can't hit
+            // MOABs: margin 0, only the cells its radius spans (Vine Crush's vines, radius 4: their
+            // own cell), so one still at its eject point doesn't meet a bloon a cell away
+            // (recording types_t42/druid_040_t42 rt 121: vine 726 on Red 514, 11.3 from the eject
+            // point, hits it as it lands, not from there). RRBTD6_NO_INSTANTGRIDMARGIN.
+            let inst_cm = pr.spec.instant && pr.spec.cant_moab && !no_cantmoab() && !env_flag!("RRBTD6_NO_INSTANTGRIDMARGIN");
+            if $s.has_grid_rank && (inst_cm || !(pr.spec.instant || (pr.target.is_some() && !pr.spec.only_target))) {
                 // CollisionChecker.Process (VERIFIED-DECOMP 58.1 @0x181276b00): gridMargin 40, 0 for a
                 // cantHitMoab shot. P-CANTHITMOAB: cantHitMoab is Projectile.CalcCantTargetMoab (@0x180fb3de0),
                 // any filter's CantTargetMoab (FilterOutTag "Moabs", FilterWithTag moabTag+inclusive,
@@ -8426,6 +8437,15 @@ macro_rules! collide_pass {
                     let owner = $s.projectiles[$p].owner;
                     if let Some(t) = $s.towers.iter().position(|t| t.id == owner) {
                         let found = $s.tier(t).and_then(|tr| tr.attacks.iter().flat_map(|a| a.weapons.iter()).enumerate().find_map(|(i, w)| w.vine_limit.map(|v| (i, v))));
+                        // VERIFIED-DECOMP P-VINEOWNWEAPON: the limiter goes on the emitting weapon's
+                        // own JungleVineLimitProjectile (Collide @0x180cc23b0 reads the projectile's
+                        // +0x1e0, the Weapon Emission.BaseEmit @0x180f2dd80 stores there), so Vine Crush's vines (the ability attack's weapon, 10 slots) leave
+                        // the main Jungle Vine free (recording types_t22/druid_040_t22: Vine Crush
+                        // grabs three at 121, the main vine fires again at 160). The ability's own
+                        // slots aren't kept: its next cast is 30 s later, every grab long over.
+                        // RRBTD6_NO_VINEOWNWEAPON.
+                        let ws = $s.projectiles[$p].weapon_slot;
+                        let found = found.filter(|&(wi, _)| ws == u32::MAX || ws as usize == wi || env_flag!("RRBTD6_NO_VINEOWNWEAPON"));
                         if let Some((wi, [lim, delay])) = found {
                             let st = &mut $s.towers[t].weapons;
                             if let Some(st) = st.get_mut(wi) {
@@ -9398,6 +9418,8 @@ impl Game {
             pending_pets: Vec::new(),
             drone_queue: Vec::new(),
             ucav_uav: Vec::new(),
+            phx_track: HashMap::new(),
+            phx_last: HashMap::new(),
             drone_keep: false,
             drone_idle_pending: false,
             round_set_done: false,
@@ -14856,6 +14878,39 @@ impl Game {
         out
     }
 
+    /// BloonManager.GetTargets (VERIFIED-DECOMP @0x180fcacc0) First for an attack's supplier, every
+    /// target in order: Targetting.GetGlobalBest's leader (`path_leads`: Path.FindBestBloon
+    /// @0x1812a6ce0 keeps bestFirstNonMoab for a cantTargetMoab attack; recording
+    /// types_t62/druid_040_t62 rt 594, Vine Crush's first vine on Blue 2252, the furthest non-MOAB,
+    /// with two MOABs ahead) when it passes `ok`, then the brackets (`drone_bracket_rank`), each
+    /// segment's bloons in list order. `ok` holds the range / filter tests.
+    fn supplier_first_order(&self, camo: bool, no_moab: bool, ok: &dyn Fn(&Self, &Bloon) -> bool) -> Vec<u64> {
+        let rank = |b: &Bloon| self.path_rank.get(&b.id).map_or(u32::MAX, |r| r.1);
+        let mut out: Vec<u64> = Vec::new();
+        if let Some((bi, _, _)) = self.path_leads(false, camo, no_moab).into_iter().flatten().next() {
+            let b = &self.bloons[bi];
+            if ok(self, b) {
+                out.push(b.id);
+            }
+        }
+        let mut rest: Vec<(u8, usize, u32, u64)> = Vec::new();
+        for b in &self.bloons {
+            if b.off_track() || out.contains(&b.id) {
+                continue;
+            }
+            let pi = b.path as usize;
+            let k = (b.prev_dist / 7.0).dmax(0.0) as usize;
+            if !self.track_seg_ok.get(pi).and_then(|v| v.get(k)).copied().unwrap_or(false) || self.track_segs.get(pi).and_then(|sg| sg.get(k)).is_none() || !ok(self, b) {
+                continue;
+            }
+            rest.push((b.path, k, rank(b), b.id));
+        }
+        let br = self.drone_bracket_rank(false);
+        rest.sort_by_key(|x| (br.get(&(x.0, x.1)).copied().unwrap_or(usize::MAX), x.2));
+        out.extend(rest.into_iter().map(|x| x.3));
+        out
+    }
+
     /// Targetting.GetGlobalBest's First / Last leader for a drone's GetTargets: PathManager.FindGlobalBest
     /// (VERIFIED-DECOMP @0x180f6a7d0) of each path's Path.FindBestBloon (@0x180f8d160: the furthest /
     /// least far distanceTraveled at the frame's start, the first listed on ties; a camo bloon the filter
@@ -18193,7 +18248,11 @@ impl Game {
             // (A pet: BeastHandlerLeash.Process makes it on the handler's next frame, after that
             // frame's Spawner: recording beast_010, its Splash on a Black where it is after its move.)
             let is_pet = self.towers[n].sub.as_ref().is_some_and(|s| s.pet);
-            let stamp = self.sim_elapsed * 4 + self.phase as u64;
+            // HYPOTHESIS P-SUBBETWEEN: one made between frames (an ability from input) comes after
+            // everything the frame just simulated made, its bloons included (recording
+            // types_t28/wizard_040_t28 rt 121: the Phoenix's first shot aims at Lead 720, spawned
+            // at 120, where it is after the 121 move). RRBTD6_NO_SUBBETWEEN: stamped in phase 0.
+            let stamp = if !self.in_step && !env_flag!("RRBTD6_NO_SUBBETWEEN") { self.sim_elapsed * 4 + 3 } else { self.sim_elapsed * 4 + self.phase as u64 };
             let names: Vec<String> = self.towers[n].sub.as_ref().map(|s| s.spec.tier.attacks.iter().map(|a| a.model_name.clone()).collect()).unwrap_or_default();
             for nm in names.into_iter().filter(|_| !is_pet) {
                 self.towers[n].attack_born.insert(nm, stamp);
@@ -19283,6 +19342,23 @@ impl Game {
     /// rotation 7.42, 14.10, 20.11 ...).
     /// HYPOTHESIS P-PHOENIXCIRCLE: point i is at i degrees (cos, sin) in game coordinates.
     fn circle_subs(&mut self) {
+        // (P-CIRCLESTART: OnCreatedTowerDestroyed for each watched tower gone since.)
+        if !self.phx_track.is_empty() {
+            let live: FastSet<u64> = self.towers.iter().map(|t| t.id).collect();
+            let last = &self.phx_last;
+            for e in self.phx_track.values_mut() {
+                while let Some(k) = e.1.iter().position(|id| !live.contains(id)) {
+                    e.1.remove(k);
+                    if let Some(c) = e.0.take() {
+                        if let Some(&i) = last.get(&c) {
+                            e.2 = Some(i);
+                        }
+                        e.1.retain(|&x| x != c);
+                    }
+                }
+            }
+            self.phx_last.retain(|id, _| live.contains(id));
+        }
         for tw in &mut self.towers {
             let Some(s) = &mut tw.sub else { continue };
             let Some(ci) = s.spec.circle.clone() else { continue };
@@ -19315,6 +19391,9 @@ impl Game {
                 idx = (idx + 1) % 360;
             }
             s.path_index = Some(idx);
+            if !self.phx_track.is_empty() {
+                self.phx_last.insert(tw.id, idx);
+            }
             let to = point(idx);
             // Vector3.MoveTowards (VERIFIED-DISASM @0xf47cf0) to (point, 250) by speedFrames
             // (speed x 1/60 in f32, the model's .ctor @0x1225980): dxÂ² + dyÂ² + dzÂ² unfused, sqrt
@@ -20112,8 +20191,28 @@ impl Game {
             if at.fire_without_target || (own_only && at.track_fallback) || at.targets.is_empty() || at.targets.iter().any(|m| !matches!(m.as_str(), "First" | "Last" | "Close" | "Strong")) {
                 return true;
             }
-            self.bloons.iter().any(|b| b.id < cut && b.hp > 0 && !self.bloon_nontarget(b) && self.visible_spot(b, ap, range, camo, no_moab, at).is_some())
+            // P-CANCELFILTERS: the supplier's GetTarget runs the attack's own bloon filters, the
+            // ones its shots' targeting uses (towers_phase): FilterOutOffscreen, the damage-type
+            // filter (cant_hit), glue / frozen / mutator filters. Recordings types_t17/druid_040_t17
+            // (ability_auto leaves Vine Crush alone at rt 609 with only Green 945 off the map at
+            // x -159.07; first cast 2937) and types_t28/druid_040_t28 (none at 594 with only Leads
+            // about, which its Sharp vine can't hit; first cast 2091). RRBTD6_NO_CANCELFILTERS.
+            let filters_ok = |b: &Bloon| env_flag!("RRBTD6_NO_CANCELFILTERS") || self.attack_filters_ok(at, b);
+            self.bloons.iter().any(|b| b.id < cut && b.hp > 0 && !self.bloon_nontarget(b) && filters_ok(b) && self.visible_spot(b, ap, range, camo, no_moab, at).is_some())
         })
+    }
+
+    /// The attack's own bloon filters that `visible_spot` leaves to the targeting loop
+    /// (towers_phase): FilterOutOffscreen, the damage-type filter (cant_hit), glue / frozen /
+    /// mutator filters.
+    fn attack_filters_ok(&self, at: &crate::data::Attack, b: &Bloon) -> bool {
+        let d = &self.defs[b.kind];
+        !((at.offscreen > 0 && !on_map(b.pos, if at.offscreen == 1 { d.radius } else { 0.0 }))
+            || (at.glue_filter > 0 && b.glue() >= at.glue_filter)
+            || (at.skip_frozen && b.frozen())
+            || at.weapons.first().is_some_and(|w| cant_hit(at.cant_hit, &w.projectile, b.properties(d)))
+            || at.skip_effects.iter().any(|id| b.has_effect(id))
+            || (!at.need_effects.is_empty() && !at.need_effects.iter().all(|id| b.has_effect(id))))
     }
 
     fn leap_can_use(&self, t: usize, a: &crate::data::Ability) -> bool {
@@ -21397,6 +21496,27 @@ impl Game {
                 continue;
             }
             self.spawn_sub(spec.clone(), pos, id, false);
+            // VERIFIED-DECOMP P-CIRCLESTART: AbilityCreateTower.Activate (58.2 @0x181121710) with
+            // trackCirclePosition (only Summon Phoenix's models have it, and only they make a
+            // PathMovementFromScreenCenter tower) gives the new tower SetCircleStartPosition(prevIndex,
+            // prevID) (@0x1810a4b40) and subscribes OnCreatedTowerDestroyed (@0x181122470) to its
+            // OnDestroyEvent, never unsubscribing the one before. That handler saves createdTower's
+            // pathIndex / prevTargetId and clears createdTower, so a later Phoenix flies on from where
+            // the last one was (Process @0x180d578d0 keeps pathIndex while prevTargetId equals its
+            // target type id; a fresh one has none and takes the closest point). Recording
+            // types_t60/wizard_040_t60: Phoenix 480 (rt 120) expires at 1319 while 4618 (892) is at
+            // point 91; the Phoenix summoned at 3592 heads for point 91, not the closest (195).
+            // HYPOTHESIS: the target type never changes in between. RRBTD6_NO_CIRCLESTART.
+            if spec.circle.is_some() && !env_flag!("RRBTD6_NO_CIRCLESTART") {
+                let n = self.towers.len() - 1;
+                let nid = self.towers[n].id;
+                let e = self.phx_track.entry(id).or_default();
+                if let (Some(i), Some(s)) = (e.2, self.towers[n].sub.as_mut()) {
+                    s.path_index = Some(i);
+                }
+                e.0 = Some(nid);
+                e.1.push(nid);
+            }
         }
         // MorphTower.Activate (VERIFIED-DECOMP @0x180e3e900), mutateSelf: PauseTower and the delay's
         // start time.
@@ -31604,6 +31724,32 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                             // ejecting from the fan club's point.
                             let fan_emission = buff.fan.as_ref().filter(|_| emission.kind == "Arc").map(|_| crate::data::Emission { count: 1, ..emission.clone() });
                             let emission = fan_emission.as_ref().unwrap_or(emission);
+                            // VERIFIED-DECOMP P-MULTIINSTANT: MultiInstantEmission.Emit (58.2
+                            // @0x180f37bf0), with a Target, walks the attack's activeTargetSupplier's
+                            // targets (weapon +0x60 attack, +0x90 supplier) and BaseEmits one shot per
+                            // target, each at that Target, up to `amount` (Vine Crush: 10). Recording
+                            // types_t22/druid_040_t22 rt 120: projectiles 692 / 704 / 716 at Yellow 599,
+                            // Blue 591, Blue 608. The supplier's targets: BloonManager.GetTargets
+                            // (@0x180fcacc0) First, the global leader then the segments by
+                            // distanceUntilLeak, each one's bloons in list order (`supplier_first_order`;
+                            // recording types_t62/druid_040_t62 rt 120: Blue 642 before Yellow 789,
+                            // 1.4 ahead on the same segment). HYPOTHESIS: the supplier is the attack's
+                            // first target mode, First (Vine Crush's is never changed in the recordings).
+                            // RRBTD6_NO_MULTIINSTANT.
+                            let multi: Option<Vec<u64>> = (emission.kind == "MultiInstant" && !env_flag!("RRBTD6_NO_MULTIINSTANT")).then(|| {
+                                if target_id == 0 {
+                                    return Vec::new();
+                                }
+                                let (mcamo, mrange, mnm) = (attack.camo || buff.camo, buff.attack_range(attack), attack_no_moab(attack));
+                                let mut v = self.supplier_first_order(mcamo, mnm, &|g: &Self, b: &Bloon| {
+                                    b.hp > 0 && !g.bloon_nontarget(b) && g.attack_filters_ok(attack, b) && g.visible_spot(b, pos, mrange, mcamo, mnm, attack).is_some()
+                                });
+                                v.truncate(emission.count.max(0) as usize);
+                                v
+                            });
+                            // (Switched off: one shot at the weapon's Target, as before the data had it.)
+                            let multi_emission = (emission.kind == "MultiInstant").then(|| crate::data::Emission { count: multi.as_ref().map_or(1, |v| v.len()) as _, ..emission.clone() });
+                            let emission = multi_emission.as_ref().unwrap_or(emission);
                             // (BurstWeaponIncreasingArcBehavior's angleIncreases go to the weapon's
                             // RandomArcEmission.randomAngle (Process @0x180c6cb20), yet recording sky_400's
                             // bolts leave at the tower's aim each time (rt 79 / 90 / 101), 3 draws before
@@ -32432,6 +32578,28 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                     if let Some(bp) = bpos {
                                         pr.inst_off = if locked.is_some() { aim_off } else { [target[0] - bp[0], target[1] - bp[1]] };
                                     }
+                                }
+                            }
+                            // (P-MULTIINSTANT: shot k at the k-th target, as the instant branch above
+                            // sets the first.)
+                            if let Some(ids) = multi.as_ref().filter(|v| v.len() > 1) {
+                                let spots: Vec<Option<([f32; 2], f32, _)>> = ids.iter().map(|&id| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).map(|b| (b.pos, b.height, b.obj))).collect();
+                                for (k, pr) in self.projectiles[start..].iter_mut().enumerate().skip(1) {
+                                    let (Some(&id), Some(Some((bp, bz, bo)))) = (ids.get(k), spots.get(k)) else { continue };
+                                    pr.target = Some(id);
+                                    if proj.instant && !env_flag!("RRBTD6_NO_INSTANTLASTPOS") {
+                                        pr.instant_pos = Some(*bp);
+                                    }
+                                    if !(proj.instant && (!emission.markers.is_empty() || !(emission.kind == "AtTarget" || emission.kind == "InstantDamage"))) && !proj.lightning {
+                                        pr.pos = *bp;
+                                        if proj.instant {
+                                            pr.z = *bz;
+                                        }
+                                    }
+                                    pr.target_cache = Some(*bp);
+                                    pr.target_obj = Some(*bo);
+                                    pr.target_moved = early.contains(&id);
+                                    pr.inst_off = [0.0, 0.0];
                                 }
                             }
                             // TheBlazingSun.ProjectilesCreated (VERIFIED-DECOMP @0x180c961a0): see `blazing_created`.
@@ -34223,6 +34391,20 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             }
         }
         self.boss_leaked(leak_id);
+        // VERIFIED-DECOMP P-CHARGELEAK: HoverMovement.OnBloonLeaked (58.2 @0x18105cd10) takes
+        // chargeRefreshAfterLeakFrames (+0x80) off currentChargeCooldown (+0x84), down to 0, on every
+        // leak (0-0-4's chargeRefreshAfterLeak 45 s: types_t22/scrapper_004_t22 leaks at rt 2020 and
+        // charges at 2035, types_t42/scrapper_004_t42 1492 -> 1507, types_t33/scrapper_004_t33 868 ->
+        // 936; 0-0-3's is 0 and its types_t28 / t33 / t42 runs charge only at 2699 despite earlier
+        // leaks). RRBTD6_NO_CHARGELEAK: none.
+        if !env_flag!("RRBTD6_NO_CHARGELEAK") {
+            for t in 0..self.towers.len() {
+                let Some(h) = self.tier(t).and_then(|tr| tr.hover.as_ref()).map(|h| h.charge_refresh_after_leak) else { continue };
+                if let Some(s) = self.towers[t].hover.as_mut() {
+                    s.charge_cd = (s.charge_cd - (h * 60.0) as i32).max(0);
+                }
+            }
+        }
         // VigilanteTowerBehavior.OnBloonLeaked (VERIFIED-DECOMP @0x180dc0f30): while a Vigilante's
         // buff runs (this leak's lives lost may have just started it), the leaked bloon pays
         // GetCashForLayers(all layers from its lowest) x GetIncomeMultiplierForRound(spawnRound) x
@@ -36539,7 +36721,24 @@ impl Game {
             // 2709). INFERRED: the query tests the bloon's centre; other off-track bloons (wind,
             // trance) not included yet. RRBTD6_NO_CHARGEHELD: track bloons only.
             let held_near = || !env_flag!("RRBTD6_NO_CHARGEHELD") && self.bloons.iter().any(|b| b.scrap.is_some() && (b.pos[0] - s.pos[0]).powi(2) + (b.pos[1] - s.pos[1]).powi(2) < h.charge_radius * h.charge_radius);
-            if s.charge_left == 0 && s.charge_cd == 0 && d2(tp, s.pos) < range * range && (self.typed_target_from(s.pos, h.charge_radius, TargetMode::Close, &ok).is_some() || held_near()) {
+            // VERIFIED-DECOMP P-CHARGETOWER: the charge's GetTarget centre is the owner's position
+            // (HoverMovement +0x58, ICommonBehaviorProxy slot 0, the same proxy P-HOVERDIST3D reads: the
+            // tower), with no BloonFilter (camo and offscreen bloons count; GetClosestTarget's camo flag
+            // byte is set), so BloonManager.GetClosestTarget (58.2 @0x181309fb0): segments within
+            // chargeRadius + 2 of the tower, else the off-track grid pass, a bloon within chargeRadius +
+            // its radius. Recordings (Blue / Yellow / Rainbow, radius 8: 25 + 8 = 33 from the tower at
+            // the frame's start): types_t20/scrapper_004_t20 rt 2765 (held Blue 32.97 away, 34.69 the
+            // frame before; the track Blue 23 from the hover at 2758-2761 does not charge),
+            // types_t22/scrapper_004_t22 rt 2035 (32.03 / 33.23), types_t42/scrapper_004_t42 rt 1507
+            // (31.28 / 33.95, the held Rainbow 46 from the hover). INFERRED: the proxy is the tower (the
+            // decompile only shows the interface call). RRBTD6_NO_CHARGETOWER: from the hover, filtered,
+            // with P-CHARGEHELD's held-bloon test.
+            let found = || if env_flag!("RRBTD6_NO_CHARGETOWER") {
+                self.typed_target_from(s.pos, h.charge_radius, TargetMode::Close, &ok).is_some() || held_near()
+            } else {
+                self.closest_target(tp, h.charge_radius, |b| b.hp > 0, |b| b.pos).is_some()
+            };
+            if s.charge_left == 0 && s.charge_cd == 0 && d2(tp, s.pos) < range * range && found() {
                 s.charge_left = cd_frames;
                 s.charge_cd = cd_frames;
                 // VERIFIED-DECOMP P-CHARGEREMAKE: Charge's tower.AddMutator updates the tower's model, and

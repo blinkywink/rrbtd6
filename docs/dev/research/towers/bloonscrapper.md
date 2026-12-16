@@ -163,7 +163,8 @@ Process (once per tick):
 4. A check on this+0x58 (FUN_180003dd0 slot 8; likely the tower's paused/stunned state) true -> return (no charge, no move).
 5. Charge (only chargeCooldownFrames > 0, i.e. 003/004): currentChargeCooldown > 0 -> -= 1. If the tower is not mutated by
    ChargeMutator, cooldown == 0, dist^2(tower pos, hover pos) < range^2: BloonManager.GetTarget(radius chargeRadius,
-   TargetType Close (static +0x48), centre = the hover position, no filter); found -> Charge(); cooldown = chargeCooldownFrames.
+   TargetType Close (static +0x48), centre = the owner proxy's position (+0x58: the TOWER, not the hover; recordings
+   types_t20/t22/t42 scrapper_004, P-CHARGETOWER 2026-12-15), no filter); found -> Charge(); cooldown = chargeCooldownFrames.
    Charge(): lazily new ChargeMutator (id ChargeMutatorId, +0x70 = chargeSpeedMultiplier, +0x74 = chargeSuctionRateMultiplier);
    tower.AddMutator(mutator, duration = chargeCooldownFrames ticks (model +0x78; not maxChargeDuration), ...).
    ChargeMutator.Mutate(TowerModel): finds two behaviour models by type, multiplies the second's +0x34 by the suction mult

@@ -1219,7 +1219,7 @@
   - The t44/t46 tower diffs have no one shared type cause: first diffs differ per tower (druid_050 weapon 2 at 596,
     alch_050 / village_040 a last-frame throw, desperado, engineer_004, dart_040, scrapper set gap, sky_050).
   - heli_030_t42 rt 434: a ZebraRegrow Downdraft blew back to the entrance (173.6) leaves it a frame early in the
-    clone. druid_040_t42 rt 122: the game pops a group (cash +21) the clone doesn't (Jungle's Bounty vines?).
+    clone. druid_040_t42 rt 122: FIXED 2026-12-15 (Vine Crush's MultiInstantEmission, P-MULTIINSTANT).
   - t42 rest (71): untriaged; many heroes (adora, brickell, churchill, corvus, dand, etienne, jones, obyn, psi,
     rosalia, sauda, silas, gwen), desperado_*, druid_*, mermonkey_*, scrapper_*, heli_*, ice_*, engineer_*.
   - Alchemist, every tier in t20 (5-6 state frames): the potion's target is popped by the helper Dart in the
@@ -1250,6 +1250,12 @@
     Newly match: scrapper_003_t17/t22, 004_t17, 030_t17/t33/t46, 040_t20/t22/t33/t44/t46/t60, 050_bad/t42/t44.
     OPEN: scrapper_040_t17 rt 124 ScrapProjectile 675 hits Red 663 one frame early (pierce 9999998 vs 9999999;
     bloons all match); the charge mutator's expiry remake (UpdatedModel at removal) is not modelled.
+    2026-12-15 FIXED P-CHARGELEAK (HoverMovement.OnBloonLeaked @0x18105cd10: cd -= chargeRefreshAfterLeakFrames,
+    0-0-4 45 s, 0-0-3 0) and P-CHARGETOWER (the charge's GetClosestTarget is centred on the owner proxy +0x58 =
+    the tower, no filter: segments within 27 of the tower, else held / off-track bloons within 25 + radius 8 = 33
+    of it; t20 / t22 / t42 0-0-4 charge frames fit to 0.1). P-CHARGEHELD's hover-centred test is now only the
+    RRBTD6_NO_CHARGETOWER fallback. Newly match scrapper_003_t20/t60/t93, 004_t20/t22, cmb0209, cmb0354; none newly differ (28 sets).
+    Charge times in each recording: ShredHitProjectile destroys (`X destroy 402`) = charges; lives drops = leaks.
   - bananafarm_001/002 (31 position frames in both sets): not type-specific.
   - FIXED 2026-12-15 Etienne (P-UAVRESYNC, RRBTD6_NO_UAVRESYNC; heroes.md P-ETIENNEBUFF): drones keep his
     Range:Etienne until the UAV / UCAV's arrival re-syncs them. Newly match etienne_l10_t17/t20/t22/t28/t42/t44/
@@ -1263,7 +1269,7 @@
     etienne, ezili, gwen, jones, obyn, pat, psi, rosalia, sauda, silas at l10 / l20). The type researcher takes the
     towers. Set counts then: t17 347/385, t20 345, t22 341, t28 347, t33 352, t42 139/286, t44 220, t46 222.
   - Untriaged (first look only): heroes adora, benjamin, brickell, corvus, dand, etienne, jones, rosalia, silas,
-    churchill (t20; claimed above); towers desperado_004/040, druid_040/400, engineer_400_t20,
+    churchill (t20; claimed above); towers desperado_004/040, druid_040 (all 9 FIXED 2026-12-15: P-CANCELFILTERS / P-MULTIINSTANT / P-VINEOWNWEAPON / P-INSTANTGRIDMARGIN), druid_400, engineer_400_t20,
     mermonkey_003/004, mermonkey_040 (9/11 FIXED 2026-12-15, P-TEMPANIMKEEP / P-PODPREV), mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (FIXED 2026-12-15, P-GZPMSWITCH).
   - FIXED 2026-12-15 mermonkey_040_t17/t20/t22/t28/t44/t60/t62/t93 (t33 already matched): Riptide Champion's
     ActivateAttack weapons keep animationStartedAt between activations (P-TEMPANIMKEEP: the throw the last 3 s

@@ -1968,6 +1968,10 @@ def main():
         # (-112.82, -30.9), the Macaque's darts from about 13 off).
         if e["type"] == "SingleEmissionAtTowerModel":
             return {"kind": "Single", "count": 1, "at_tower": True}
+        # MultiInstantEmissionModel (Vine Crush): one shot per target of the attack's supplier,
+        # up to `amount` (MultiInstantEmission.Emit 58.2 @0x180f37bf0, P-MULTIINSTANT).
+        if e["type"] == "MultiInstantEmissionModel":
+            return {"kind": "MultiInstant", "count": max(0, f.get("amount", 0))}
         return {"kind": "Single", "count": 1}
 
     def tap_fx(xf):

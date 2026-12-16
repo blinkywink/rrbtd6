@@ -358,3 +358,9 @@
   dreadbloon _druid_500); nothing newly differs over gaps_boss bad lives types_t20 types_t62 mkt_magic scrapper druid
   druid_probe _scrapper_582, root druid 38/46. *_druid_050 now first differ at rt 183-1037 (Lych / Blastapopoulos health,
   Phayze / Dreadbloon pierce 9999999 vs 9999998 at (-157.9, -22.9) rt 1037: next leads).
+- DONE 2026-12-15 Vine Crush (0-4-x / 0-5-x ability; every types_t* druid_040 matches): MultiInstantEmission
+  (amount 10 / 20) emits one instant vine per target of the attack's First supplier (P-MULTIINSTANT),
+  each grab's limiter on the ability weapon's own JungleVineLimitProjectile (P-VINEOWNWEAPON), the
+  vines (cantTargetMoab, radius 4) meet only bloons in their own grid cell (P-INSTANTGRIDMARGIN), and
+  ability_auto waits for a target its filters pass (offscreen, Lead immunity: P-CANCELFILTERS).
+  Details in history/sim-fixes-done.md.

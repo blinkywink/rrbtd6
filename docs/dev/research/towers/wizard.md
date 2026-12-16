@@ -72,3 +72,5 @@
    upgrades_r30 differ only in projectile positions): all now carry the seed; work through their first differences.
 2. **wizard_500** (Guided Magic steering, open rule in TOWERS.md) and wizard_502_strong (2
    frames).
+
+- 2026-12-15 Summon Phoenix recast (P-CIRCLESTART, VERIFIED-DECOMP AbilityCreateTower.Activate 58.2 @0x181121710 / OnCreatedTowerDestroyed @0x181122470): the new Phoenix takes the path index the wizard's last created Phoenix had when it was destroyed (wizard_040_t60 rt 3593: point 91, not the closest 195). wizard_040 types match except t28 / t42 (rt 121: the first Phoenix shot aims at the Lead's pre-move spot; see P-SUBBETWEEN).
