@@ -12,37 +12,52 @@ import math
 from pathlib import Path
 import shutil
 import struct
+import sys
 import zlib
 
 
 def obj(path):
+    """(vertices, triangles) of an OBJ file. A mistake in the file raises ValueError naming the file
+    and the line, since the author fixes it there."""
     positions, uv, vertices, triangles = [], [], [], []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    # (errors="replace": exporters write object names and comments in the system's code page.)
+    for number, line in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
         words = line.split()
         if not words or words[0].startswith('#'):
             continue
-        if words[0] == 'v':
-            positions.append(tuple(map(float, words[1:4])))
-        elif words[0] == 'vt':
-            uv.append(tuple(map(float, words[1:3])))
-        elif words[0] == 'f':
-            face = []
-            for word in words[1:]:
-                fields = word.split('/')
-                def index(value, size):
-                    i = int(value)
-                    if i == 0 or not -size <= i <= size:
-                        raise ValueError('OBJ index is out of bounds')
-                    return i - 1 if i > 0 else size + i
-                xyz = positions[index(fields[0], len(positions))]
-                tex = uv[index(fields[1], len(uv))] if len(fields) > 1 and fields[1] else (0., 0.)
-                face.append(len(vertices)); vertices.append((*xyz, *tex))
-            for i in range(1, len(face) - 1):
-                triangles.extend((face[0], face[i], face[i+1]))
-    if not vertices or len(vertices) > 60000 or len(triangles) > 180000:
-        raise ValueError('Use a nonempty triangulated model below 60,000 split vertices / 60,000 triangles')
+        try:
+            if words[0] == 'v':
+                if len(words) < 4:
+                    raise ValueError('a vertex needs three numbers (v x y z)')
+                positions.append(tuple(map(float, words[1:4])))
+            elif words[0] == 'vt':
+                if len(words) < 3:
+                    raise ValueError('a texture coordinate needs two numbers (vt u v)')
+                uv.append(tuple(map(float, words[1:3])))
+            elif words[0] == 'f':
+                if len(words) < 4:
+                    raise ValueError('a face needs at least three corners')
+                face = []
+                for word in words[1:]:
+                    fields = word.split('/')
+                    def index(value, size, what):
+                        i = int(value)
+                        if i == 0 or not -size <= i <= size:
+                            raise ValueError(f'{what} {i} is out of bounds (the file has {size} so far)')
+                        return i - 1 if i > 0 else size + i
+                    xyz = positions[index(fields[0], len(positions), 'vertex')]
+                    tex = uv[index(fields[1], len(uv), 'texture coordinate')] if len(fields) > 1 and fields[1] else (0., 0.)
+                    face.append(len(vertices)); vertices.append((*xyz, *tex))
+                for i in range(1, len(face) - 1):
+                    triangles.extend((face[0], face[i], face[i+1]))
+        except ValueError as error:
+            raise ValueError(f'{path}, line {number}: {error}') from None
+    if not vertices:
+        raise ValueError(f'{path}: no faces found. Export the mesh as a Wavefront OBJ with its faces (f lines)')
+    if len(vertices) > 60000 or len(triangles) > 180000:
+        raise ValueError(f'{path}: the model has {len(vertices):,} split vertices and {len(triangles) // 3:,} triangles; the limit is 60,000 of each')
     if not all(math.isfinite(v) for row in vertices for v in row):
-        raise ValueError('Model contains non-finite coordinates')
+        raise ValueError(f'{path}: the model contains non-finite coordinates (nan or inf)')
     return vertices, triangles
 
 
@@ -151,24 +166,40 @@ tower.upgrade(0, 1, cost=150, stats={"range":40}, weapon={"rate":0.5},
     (out/'mod.py').write_text(script,encoding='utf-8')
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     sub=parser.add_subparsers(dest='command',required=True)
     t=sub.add_parser('template');t.add_argument('out',type=Path);t.add_argument('--force',action='store_true')
     i=sub.add_parser('import');i.add_argument('obj',type=Path);i.add_argument('--out',required=True,type=Path)
     i.add_argument('--texture',type=Path);i.add_argument('--attack',nargs='+',type=Path)
     i.add_argument('--fps',type=float,default=60);i.add_argument('--muzzle',nargs=3,type=float,default=[0,8,5]);i.add_argument('--release',type=float,default=.15)
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
+    # A console in another code page prints a path it can't show as \\x.. instead of raising.
+    for stream in (sys.stdout,sys.stderr):
+        if hasattr(stream,'reconfigure'):stream.reconfigure(errors='backslashreplace')
+    # A mistake in the author's files is one line saying what to fix, not a Python traceback.
+    try:run(args)
+    except (ValueError,OSError) as error:
+        missing=isinstance(error,FileNotFoundError) and error.filename
+        print(f"mod_model: {'no such file: '+str(missing) if missing else error}",file=sys.stderr)
+        return 1
+    return 0
+
+
+def run(args):
     if args.command=='template':template(args.out,overwrite=args.force);return
+    for path in [args.obj,*(args.attack or []),*([args.texture] if args.texture else [])]:
+        if not path.is_file():raise FileNotFoundError(2,'No such file',str(path))
+    if args.texture and args.texture.suffix.lower()!='.png':raise ValueError('Use a PNG texture')
     vertices,indices=obj(args.obj);clips=[('CustomIdle',[[v[:3] for v in vertices]],args.fps,True)]
     if args.attack:
         poses=[]
         for path in args.attack:
             frame,triangles=obj(path)
-            if triangles!=indices or len(frame)!=len(vertices):raise ValueError('Attack OBJ files must use identical topology and face order')
+            if triangles!=indices or len(frame)!=len(vertices):raise ValueError(f'{path}: attack OBJ files must use the same topology and face order as {args.obj}')
             poses.append([v[:3] for v in frame])
         clips.append(('CustomAttack',poses,args.fps,False))
     bake(args.out,vertices,indices,clips,texture=args.texture,muzzle=args.muzzle,release=args.release)
 
 
-if __name__=='__main__':main()
+if __name__=='__main__':sys.exit(main())
