@@ -345,7 +345,11 @@ impl Problem {
             return Problem { heading: "Update Bloons TD 6 first", retry: false, pick_folder: false,
                 body: "Your BTD6 is older than the version RustTD6 is built for, so your copy lacks art RustTD6 uses. Update BTD6, then press Try again. Steam: restart Steam, or right-click Bloons TD 6 > Properties > Updates. Epic: open the Epic Games Launcher; it updates BTD6 from your Library." };
         }
-        if has(&["not enough free disk space"]) {
+        // The launcher's own check, or the disk filling up mid-download or mid-extraction (Rust's
+        // and Python's wording; the OS error numbers because Windows words its message in the
+        // system language).
+        let disk_full_code = if cfg!(windows) { "os error 112" } else { "os error 28" };
+        if has(&["not enough free disk space", "no space left on device", "not enough space on the disk", "errno 28", "winerror 112", "disk quota exceeded", disk_full_code]) {
             return Problem { heading: "Not enough disk space", retry: false, pick_folder: false,
                 body: "Setup needs about 15 GB free the first time (the game data is about 7 GB). Free up some space, then press Try again." };
         }
@@ -1364,6 +1368,29 @@ mod update_tests{
         }else{
             assert_eq!(p.heading,"Couldn't access a file");
         }
+    }
+
+    #[test]
+    fn a_full_disk_is_reported_as_disk_space_not_as_a_download_or_generic_failure(){
+        let own=Problem::of("Not enough free disk space: setup needs about 15 GB free on the drive with /x and 1.0 GB are free.");
+        assert_eq!(own.heading,"Not enough disk space");
+        assert!(!own.retry);
+        // Python's extraction, and a download (its URL names GitHub) that ran out of room.
+        for error in [
+            "\"python\" stopped (exit status: 1): OSError: [Errno 28] No space left on device",
+            "\"python.exe\" stopped (exit code: 1): OSError: [WinError 112] There is not enough space on the disk",
+            "https://github.com/blinkywink/rrbtd6/releases/download/v1/rrbtd6-tools.zip: No space left on device",
+            "Disk quota exceeded",
+        ]{
+            let p=Problem::of(error);
+            assert_eq!(p.heading,"Not enough disk space","{error}");
+            assert!(!p.retry,"{error}");
+        }
+        let code=if cfg!(windows){"Der Speicherplatz reicht nicht aus. (os error 112)"}else{"write failed (os error 28)"};
+        assert_eq!(Problem::of(code).heading,"Not enough disk space");
+        // Other failures keep their own wording.
+        assert_eq!(Problem::of("connection timed out").heading,"Couldn't download RustTD6");
+        assert_eq!(Problem::of("Setup got stuck").heading,"Setup got stuck");
     }
 
     #[test]
