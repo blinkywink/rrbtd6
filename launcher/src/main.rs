@@ -1413,6 +1413,70 @@ mod update_tests{
         }
     }
 
+    #[test]
+    fn make_executable_preserves_existing_file(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-exec-{}",std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f=dir.join("bin");
+        fs::write(&f,b"test").unwrap();
+        make_executable(&f);
+        assert!(f.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode=fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode & 0o111, 0o111);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn launcher_copy_refreshes_when_incomplete_or_older(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-refresh-{}",std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("local_extracted/game")).unwrap();
+        let copy=dir.join(LAUNCHER);
+        fs::write(&copy,b"bin").unwrap();
+        make_executable(&copy);
+        // Setup incomplete -> always refresh even when version matches.
+        fs::write(dir.join("version.json"),r#"{"version":"0.847"}"#).unwrap();
+        assert!(should_refresh_launcher_copy(&dir,&copy,"0.847"));
+        // Complete setup with older version -> refresh; same or newer -> keep.
+        fs::write(dir.join("local_extracted/game/game.json"),"{}").unwrap();
+        fs::write(dir.join("local_extracted/assets_version.json"),"{}").unwrap();
+        fs::write(dir.join("version.json"),r#"{"version":"0.846"}"#).unwrap();
+        assert!(should_refresh_launcher_copy(&dir,&copy,"0.847"));
+        fs::write(dir.join("version.json"),r#"{"version":"0.847"}"#).unwrap();
+        assert!(!should_refresh_launcher_copy(&dir,&copy,"0.847"));
+        fs::write(dir.join("version.json"),r#"{"version":"0.848"}"#).unwrap();
+        assert!(!should_refresh_launcher_copy(&dir,&copy,"0.847"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shader_rebuild_detector_finds_legacy_float_temps(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-shader-chk-{}",std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("local_extracted/shaders")).unwrap();
+        fs::create_dir_all(dir.join("tools/assets")).unwrap();
+        fs::write(dir.join("tools/assets/rebuild_shader_glsl.py"),"#").unwrap();
+        let p=dir.join("local_extracted/shaders/Shader_Graphs_WaterPanning.json");
+        fs::write(&p,r#"{"fs":"vec4 bmask(bvec4 b) { return uintBitsToFloat(uvec4(b) * 0xFFFFFFFFu); }"}"#).unwrap();
+        assert!(shaders_need_rebuild(&dir));
+        fs::write(&p,r#"{"fs":"uvec4 bmask(bvec4 b) { return uvec4(b) * 0xFFFFFFFFu; }"}"#).unwrap();
+        assert!(!shaders_need_rebuild(&dir));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn app_bundle_root_recognizes_macos_bundle_paths(){
+        assert_eq!(
+            app_bundle_root(Path::new("/Applications/RustTD6.app/Contents/MacOS/RustTD6")).as_deref(),
+            Some(Path::new("/Applications/RustTD6.app"))
+        );
+        assert_eq!(app_bundle_root(Path::new("/Users/x/Library/Application Support/RustTD6/rrbtd6-launcher")), None);
+    }
+
     /// A one-thread HTTP server on this machine: answers each connection with the next entry of
     /// `answers` (the raw bytes to send before closing) and returns the requests it got.
     fn serve(answers:Vec<Vec<u8>>)->(String,std::thread::JoinHandle<Vec<String>>){
@@ -1516,69 +1580,5 @@ mod update_tests{
         assert_eq!(content_range_start(Some("bytes */1000")),None);
         assert_eq!(content_range_start(Some("items 5-9/10")),None);
         assert_eq!(content_range_start(None),None);
-    }
-
-    #[test]
-    fn make_executable_preserves_existing_file(){
-        let dir=std::env::temp_dir().join(format!("rrbtd6-exec-{}",std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let f=dir.join("bin");
-        fs::write(&f,b"test").unwrap();
-        make_executable(&f);
-        assert!(f.is_file());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode=fs::metadata(&f).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode & 0o111, 0o111);
-        }
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn launcher_copy_refreshes_when_incomplete_or_older(){
-        let dir=std::env::temp_dir().join(format!("rrbtd6-refresh-{}",std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("local_extracted/game")).unwrap();
-        let copy=dir.join(LAUNCHER);
-        fs::write(&copy,b"bin").unwrap();
-        make_executable(&copy);
-        // Setup incomplete -> always refresh even when version matches.
-        fs::write(dir.join("version.json"),r#"{"version":"0.847"}"#).unwrap();
-        assert!(should_refresh_launcher_copy(&dir,&copy,"0.847"));
-        // Complete setup with older version -> refresh; same or newer -> keep.
-        fs::write(dir.join("local_extracted/game/game.json"),"{}").unwrap();
-        fs::write(dir.join("local_extracted/assets_version.json"),"{}").unwrap();
-        fs::write(dir.join("version.json"),r#"{"version":"0.846"}"#).unwrap();
-        assert!(should_refresh_launcher_copy(&dir,&copy,"0.847"));
-        fs::write(dir.join("version.json"),r#"{"version":"0.847"}"#).unwrap();
-        assert!(!should_refresh_launcher_copy(&dir,&copy,"0.847"));
-        fs::write(dir.join("version.json"),r#"{"version":"0.848"}"#).unwrap();
-        assert!(!should_refresh_launcher_copy(&dir,&copy,"0.847"));
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn shader_rebuild_detector_finds_legacy_float_temps(){
-        let dir=std::env::temp_dir().join(format!("rrbtd6-shader-chk-{}",std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("local_extracted/shaders")).unwrap();
-        fs::create_dir_all(dir.join("tools/assets")).unwrap();
-        fs::write(dir.join("tools/assets/rebuild_shader_glsl.py"),"#").unwrap();
-        let p=dir.join("local_extracted/shaders/Shader_Graphs_WaterPanning.json");
-        fs::write(&p,r#"{"fs":"vec4 bmask(bvec4 b) { return uintBitsToFloat(uvec4(b) * 0xFFFFFFFFu); }"}"#).unwrap();
-        assert!(shaders_need_rebuild(&dir));
-        fs::write(&p,r#"{"fs":"uvec4 bmask(bvec4 b) { return uvec4(b) * 0xFFFFFFFFu; }"}"#).unwrap();
-        assert!(!shaders_need_rebuild(&dir));
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn app_bundle_root_recognizes_macos_bundle_paths(){
-        assert_eq!(
-            app_bundle_root(Path::new("/Applications/RustTD6.app/Contents/MacOS/RustTD6")).as_deref(),
-            Some(Path::new("/Applications/RustTD6.app"))
-        );
-        assert_eq!(app_bundle_root(Path::new("/Users/x/Library/Application Support/RustTD6/rrbtd6-launcher")), None);
     }
 }
