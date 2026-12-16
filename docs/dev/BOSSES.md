@@ -328,6 +328,14 @@ Where each stands (first differences, --one on the Mac):
   weapon fires (693). dand_l20 now first differs at rt 894-906 (not 108).
   lych_beast_005 rt 208 one extra Lych damage; lych_scrapper_050 heal at 361 (no RemoveBloonModifiers on the
   scrapper: another RemoveRegrow caller). Desperado *_050 rt 893 is fixed by 327c189f (P-MTPGETTARGET, other branch).
+- gaps_boss 2026-12-16: P-SOULONTRACK (VERIFIED-DECOMP SpawnBloon 58.2 @0x181330ad0 returns before
+  AddAnimatorMutator when the curve id is empty, so a MiniLych soul starts on its track point, never Lerp(boss, point,
+  1): one ulp of y at lych_bomb_050 rt 201) was the first diff of 13 lych_* recordings (bomb_050 now matches; the rest
+  move on, e.g. ace_005 356 -> 655). Open, grouped by first diff over gaps_boss + more_mk: *_alch_050 (~20: the
+  transformed weapon throws one frame early after a recast; the game resets at el 3194 and throws 3195; the same shape as
+  the rejected Tonic +1 frame, not taken), *_super_500 (True Sun God seeker pairs turn differently in their first frames),
+  benjamin_l20 (Trojan's first heading 34.5 vs 34.95 degrees), pat_l20 (Big Squeeze stun 822: the game hits only the
+  MOAB, pierce 40 -> 39; the clone also its children), rosalia pierce +-1, heli_050 Marine (above).
 - Bloonarius (+ elite): rt 294 / 288. The Sun God temple ring noted above (a 9-shot 40-degree ring from (-100.4, -48.0),
   base 37.214 game vs 5.067 clone) and from rt 295 one Green spawn's distance (every synced draw matches in value and
   frame; the use order differs). Open.

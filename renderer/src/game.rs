@@ -6238,6 +6238,9 @@ pub struct Game {
     pub freeplay: bool,
     /// The mode's last round (EndRoundModel); the round set goes on to 140 for freeplay.
     pub end_round: usize,
+    /// P-PASTENDWIN: set past the mode's last round (SimRecorder's SetRound), the game is won at
+    /// the next round end (no freeplay was chosen).
+    pub past_end_win: bool,
     /// The map's difficulty (`GameData::map_difficulty`); None earns no XP.
     pub map_difficulty: Option<usize>,
     /// Bridge.Xp: what this game has earned since the last drain (InGame.RoundEnd ->
@@ -9764,6 +9767,7 @@ impl Game {
             start_shield: if mode.no_mana_shield { 0.0 } else { mk_shield.0 },
             block_auto: false,
             end_round: mode.end_round.dmin(d.rounds.len()),
+            past_end_win: false,
             map_difficulty: d.map_difficulty,
             xp_account: 0.0,
             xp_towers: Vec::new(),
@@ -42503,7 +42507,13 @@ impl Game {
             if let Some([base, per]) = self.round_bonus {
                 self.earn(base + per * self.round as f64);
             }
-            if self.round == self.end_round && !self.freeplay {
+            // P-PASTENDWIN (recording more_combo1/cmb0752_farm_tack: Medium Standard set to round 71
+            // (endRound 59); round 71 ends at frame 1904 and the game's frame count stops there for
+            // the rest of the recording, no round 72; the same for every Medium combo past round 60
+            // that ends a round, and Hard Standard / Reverse / ABR past 80). HYPOTHESIS: the victory
+            // check is the round index reaching endRound or more. RRBTD6_NO_PASTENDWIN.
+            let past_end = self.past_end_win && self.round > self.end_round && !env_flag!("RRBTD6_NO_PASTENDWIN");
+            if (self.round == self.end_round && !self.freeplay) || past_end {
                 self.won = true;
                 self.sound(&["VictoryCampaign".to_string()], None);
             }
@@ -43671,6 +43681,9 @@ mod tests {
         // already is, the 58.1 ones (update58/) on the platform: the recorder's start towers went in
         // before the platforms reached their round-40 spots.
         let mut placed_base: Vec<bool> = Vec::new();
+        // (Each placed start tower's id, `# placedarea k id ...`, in placement order.)
+        let mut placed_ids: Vec<u64> = Vec::new();
+        let mut placed_gear: Vec<bool> = Vec::new();
         // SimRecorder's `# refused k`: the game refused start tower k (forcePlace off): not made.
         let mut refused: Vec<usize> = Vec::new();
         let mut flips: Vec<usize> = Vec::new();
@@ -43743,6 +43756,8 @@ mod tests {
             let f: Vec<&str> = line.split_whitespace().collect();
             if f.first() == Some(&"#") && f.get(1) == Some(&"placedarea") && f.len() >= 7 {
                 placed_base.push(f[5].starts_with("AreaModel_BaseArea") && f[6].parse::<f32>().is_ok_and(|z| z == 0.0));
+                placed_ids.push(f[3].parse().unwrap_or(0));
+                placed_gear.push(f[5].starts_with("AreaModel_GearArea"));
             }
             if f.first() == Some(&"P") && f.len() >= 9 && proj_first.len() < 400 && proj_seen.insert(f[1].to_string()) {
                 if let (Ok(ox), Ok(oy), Ok(z)) = (f[6].parse::<f32>(), f[7].parse::<f32>(), f[8].parse::<f32>()) {
@@ -44000,14 +44015,35 @@ mod tests {
         // (Only where the map's logic turns areas: elsewhere a first W line can be a sub-tower's,
         // recording beast_010's beast.)
         let start_w: Vec<([f32; 2], f32)> = if g.logic_turns_areas() { first_w.iter().filter(|w| w.1 == 0).map(|w| (w.2, w.3)).collect() } else { Vec::new() };
+        // P-STARTWID (harness): with a refused start tower or one without weapons (no W line) the
+        // first W lines don't line up with the scenario's towers; match them by tower id instead
+        // (`# placedarea k id`, the placed towers in order, the refused ones skipped). Recordings
+        // more_combo*/ on Geared (cmb1641_spike_alch_boomerang_obyn: towers 1 and 3 refused, the
+        // Spike Factory placed at (60, -46) starts at (-3.36, -69.46) after the catch-up turn).
+        // RRBTD6_NO_STARTWID.
+        let start_w_id: Vec<Option<([f32; 2], f32)>> = if g.logic_turns_areas() && start_w.len() != towers.len() && !env_flag!("RRBTD6_NO_STARTWID") && placed_ids.len() + refused.len() == towers.len() {
+            let mut ids = placed_ids.iter();
+            (0..towers.len()).map(|ti| if refused.contains(&ti) { None } else { ids.next().and_then(|id| first_w.iter().find(|w| w.0 == *id && w.1 == 0)).map(|w| (w.2, w.3)) }).collect()
+        } else {
+            Vec::new()
+        };
+        // (Placed on Geared's gear, `# placedarea k id AreaModel_GearArea`: the W line's spot even when the
+        // catch-up's whole turns leave it only float error away (cmb0130_desperado_dart_spike_mortar_quincy:
+        // Spike Factory (-20, -66) at (-19.99989, -66.00002) after 720 degrees). Same switch.)
+        let on_gear: Vec<bool> = if placed_gear.len() + refused.len() == towers.len() && !env_flag!("RRBTD6_NO_STARTWID") {
+            let mut it = placed_gear.iter();
+            (0..towers.len()).map(|ti| !refused.contains(&ti) && it.next().copied().unwrap_or(false)).collect()
+        } else {
+            Vec::new()
+        };
         let place_tower = |g: &mut Game, ti: usize| {
             let (id, x, y) = &towers[ti];
             // (And its rotation, Tower.Rotation, the W line's: the catch-up turned it with the gear;
             // recording gaps_los/geared_tack, the 2-0-0's ring at rt 714 goes out from -1530.0001
             // degrees, its tacks' low bits off at 0. RRBTD6_NO_STARTWROT.)
             let mut start_rot: Option<f32> = None;
-            let (xv, yv): (f32, f32) = match start_w.get(ti).filter(|_| start_w.len() == towers.len()) {
-                Some((w, r)) if (w[0] - *x).abs() > 0.5 || (-w[1] - *y).abs() > 0.5 => {
+            let (xv, yv): (f32, f32) = match start_w.get(ti).filter(|_| start_w.len() == towers.len()).or_else(|| start_w_id.get(ti).and_then(|w| w.as_ref())) {
+                Some((w, r)) if (w[0] - *x).abs() > 0.5 || (-w[1] - *y).abs() > 0.5 || (on_gear.get(ti) == Some(&true) && (w[0] != *x || -w[1] != *y)) => {
                     start_rot = Some(*r);
                     (w[0], -w[1])
                 }
@@ -44230,6 +44266,7 @@ mod tests {
         // (Past the mode's last round the game plays on as freeplay: SetRound(89) on Hard.)
         if g.round >= g.end_round {
             g.freeplay = true;
+            g.past_end_win = true;
         }
         g.start_round();
         // The game's frame count when the recording starts (its flush every 60 frames keys off it).
@@ -44421,7 +44458,20 @@ mod tests {
             // `ability_auto`: every ability whenever it is ready (Ability.Activate(false): IsReady
             // and CanUseAbility, the cooldown started), towers in order.
             if ability_auto {
+                // P-AUTOONCE (harness): each tower's ability at most once a frame. Jungle's Bounty is a
+                // PassiveAbility with cooldown 0, still ready after its use, so "the first ready tower"
+                // took the same Druid again for every tower in the game (more_combo5/cmb2874_beast_druid:
+                // game +120 a frame, one AB line; the clone +360 with three towers). RRBTD6_NO_AUTOONCE.
+                let once = !env_flag!("RRBTD6_NO_AUTOONCE");
                 for name in g.ability_groups().into_iter().map(|a| a.name).collect::<Vec<_>>() {
+                    if once {
+                        for t in 0..g.towers.len() {
+                            if g.ability_on_tower_plain(t, &name) && env_flag!("DBGE") {
+                                eprintln!("DBGAB rt {} {}", g.round_clock, name);
+                            }
+                        }
+                        continue;
+                    }
                     for _ in 0..g.towers.len() {
                         if !g.activate_ability(&name) {
                             break;
@@ -44637,6 +44687,13 @@ mod tests {
                         for tw in &mut g.towers {
                             tw.ability_cd.remove(&name);
                         }
+                    }
+                    // (P-AUTOONCE: each tower once, also for a cooldown-0 ability. Same switch.)
+                    if !env_flag!("RRBTD6_NO_AUTOONCE") {
+                        for t in 0..g.towers.len() {
+                            g.ability_on_tower_plain(t, &name);
+                        }
+                        continue;
                     }
                     for _ in 0..g.towers.len() {
                         if !g.activate_ability(&name) {

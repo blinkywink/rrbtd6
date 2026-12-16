@@ -1248,3 +1248,22 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
 - P-MORPHAGAIN (2026-12-16, HYPOTHESIS; RRBTD6_NO_MORPHAGAIN): a recast on a tower that is still transformed transforms it again with fresh weapons (alch_050_t42 / t44).
 - P-LASTTHROWKEEP (2026-12-16, harness only; RRBTD6_NO_LASTTHROWKEEP): an ability attack's throw in its last frame is still counted (alch_050_t46).
 - P-RECASTSAME (2026-12-16, VERIFIED-DECOMP ActivateAttack.Activate @0x1811293d0; RRBTD6_NO_RECASTSAME): a recast replaces the earlier activation's attacks (spike_050_t46 closer, 181 -> 153 bloon frames). Together +48 newly match over 76 sets, none newly differ.
+
+### DONE MiniLych souls start on the track, combo harness start spots, past-endRound victory (2026-12-16)
+- P-SOULONTRACK (VERIFIED-DECOMP, bosses.rs): SpawnBloon 58.2 @0x181330ad0 returns before AddAnimatorMutator when the
+  curve id is empty, so Bloon.SetPath @0x1812f4c10 leaves the soul at its track point (gaps_boss/lych_bomb_050 rt 201:
+  y -56.453053 game, -56.453056 = Lerp(boss, point, 1) clone). 13 lych_* first diffs. RRBTD6_NO_SOULONTRACK.
+- P-STARTWID (harness, game.rs compare_recording): with a refused start tower or one without a W line, the first W lines
+  are matched to towers by `# placedarea k id` instead of by index; a tower placed on Geared's gear
+  (AreaModel_GearArea) always takes its W spot (whole catch-up turns leave float error). more_combo Geared
+  (cmb1641_spike_alch_boomerang_obyn, cmb0130_desperado_dart_spike_mortar_quincy, cmb3530_ninja_spike_village_heli_gwen
+  match). Left: cmb1954 / 0602 / 2898 rt 4 (a gear tower's rotation, float). RRBTD6_NO_STARTWID.
+- P-PASTENDWIN (HYPOTHESIS, game.rs round end + harness flag): a recording set past the mode's endRound (Medium 60,
+  Hard 80) is won when that round ends; the game's frame count stops for the rest of the recording
+  (more_combo1/cmb0752_farm_tack: Medium round 71 ends at frame 1904, frozen to 3600). Only the harness sets
+  Game.past_end_win (start round > end_round); normal play is unchanged. RRBTD6_NO_PASTENDWIN.
+- P-AUTOONCE (harness): ability_auto (and the forced Activate(true) pass) uses each tower's ability at most once a
+  frame. Jungle's Bounty is a PassiveAbility with cooldown 0, still ready after its use, so "the first ready tower" took
+  the same Druid once per tower in the game (more_combo5/cmb2874_beast_druid: game +120 a frame and one AB line, clone
+  +360 with three towers). cmb1204_druid_dart matches; cmb2874 / cmb3797 move from rt 2 to 1763 / 2612.
+  RRBTD6_NO_AUTOONCE.

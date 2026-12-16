@@ -925,6 +925,13 @@ impl Game {
                     if !animated && !env_flag!("RRBTD6_NO_BOSSSPAWNUNPLACED") {
                         self.bloons[j].unplaced = true;
                     }
+                    // P-SOULONTRACK (VERIFIED-DECOMP: SpawnBloon 58.2 @0x181330ad0 returns before
+                    // AddAnimatorMutator when the curve id is empty, so Bloon.SetPath @0x1812f4c10's
+                    // track point is where the soul is, never a Lerp from the boss): recording
+                    // gaps_boss/lych_bomb_050 rt 201, MiniLych1 at 436.11 is y -56.453053 (the track
+                    // point) in the game, -56.453056 (Lerp(boss, point, 1)) in the clone.
+                    // RRBTD6_NO_SOULONTRACK.
+                    let start = if !animated && !env_flag!("RRBTD6_NO_SOULONTRACK") { end } else { start };
                     self.bloons[j].pos = start;
                     self.bloons[j].prev = start;
                     // AddAnimatorMutator's animateToTrackPosition is spawnTrackMax > 0 (SpawnBloon

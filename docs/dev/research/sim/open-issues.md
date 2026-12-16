@@ -1400,3 +1400,17 @@
   (+ the buff it gives Bomb Shooters / Mortars for buffFrames), export givesBuff/buffFrames, then implement the whole ability.
 - OPEN hr_rosalia_l5..l20_team: a projectile on y -22.9 pierce 13 vs 10 / 33 vs 30 (+3 TrueTemplePierce on a path
   P-PIERCEDESC doesn't cover yet); hr_psi_l15/l20_team rt 331: pierce 1 vs 9 at the Bomb.
+### MORE_COMBO (pending/more_combo0-7, 2-5 towers + hero, checked placement, 2026-12-16)
+- ~1340 differ on main 0.865. Failure grows with round (61-79 about half). Fixed: P-PASTENDWIN (rounds past endRound
+  end the game: every Medium combo past 60 and Hard Standard / Reverse / ABR past 80 that ends a round froze the frame
+  count) and P-STARTWID (Geared start spots), see sim-fixes-done.md.
+- First diffs of the 133 two-tower DIFFs: rt 2 cash in Druid combos (cmb1204 / 2874 / 3797: game +240, clone +360 /
+  +480 at rt 2), rt 7 Alchemist projectile positions (cmb1613 / 1700 / 1843 / 2779), Reverse rt 1 bloon spots
+  (cmb0346 / 1669 / 2098), Village pierce at rt 2092 (cmb0720 / 1985 / 3422), regrow children at rt 715,
+  cmb0091_boomerang_ace_gwen rt 373 (one extra clone projectile), cmb0112 (Reverse, BFB health at rt 1001).
+  Druid rt 2 fixed (P-AUTOONCE).
+- Village x-5-x (Homeland Defense) in CHIMPS combos, rt 2092 (cmb0720 / 1985 / 3422): the clone keeps the other
+  tower's Call to Arms one frame longer than CallToArms.Process @0x18114d720 (removed in the frame lifespan hits 0);
+  P-CTAEND (a frame earlier) makes all three match, regression pending.
+- Alchemist rt 7 (cmb1613 / 1700 / 1843 / 2779, the alch with a second tower): the first potion's first move is
+  shorter in the clone (cmb2779 projectile 133 from (-16.36, -100.36): game 5.76, clone 5.03), equal again at rt 8.

@@ -54,17 +54,17 @@
         ],
         [
           "Boomerang Monkey",
-          442,
+          444,
           578
         ],
         [
           "Bomb Shooter",
-          532,
+          533,
           567
         ],
         [
           "Tack Shooter",
-          492,
+          493,
           513
         ],
         [
@@ -99,12 +99,12 @@
         ],
         [
           "Monkey Ace",
-          358,
+          360,
           421
         ],
         [
           "Heli Pilot",
-          346,
+          348,
           446
         ],
         [
@@ -119,12 +119,12 @@
         ],
         [
           "Wizard Monkey",
-          486,
+          487,
           590
         ],
         [
           "Super Monkey",
-          420,
+          421,
           519
         ],
         [
@@ -479,7 +479,7 @@
         ],
         [
           "Every boss vs every tier 5 and hero",
-          321,
+          330,
           594
         ],
         [
@@ -704,42 +704,42 @@
         ],
         [
           "Random towers & heroes, batch 1",
-          306,
+          317,
           497
         ],
         [
           "Random towers & heroes, batch 2",
-          307,
+          317,
           497
         ],
         [
           "Random towers & heroes, batch 3",
-          324,
+          335,
           493
         ],
         [
           "Random towers & heroes, batch 4",
-          330,
+          341,
           495
         ],
         [
           "Random towers & heroes, batch 5",
-          324,
+          330,
           497
         ],
         [
           "Random towers & heroes, batch 6",
-          326,
+          338,
           493
         ],
         [
           "Random towers & heroes, batch 7",
-          345,
+          352,
           495
         ],
         [
           "Random towers & heroes, batch 8",
-          299,
+          308,
           494
         ],
         [
@@ -801,7 +801,7 @@
     ]
   ],
   "totals": [
-    15500,
+    15586,
     20760
   ]
 }

@@ -51,9 +51,9 @@ Pending the vis_* recordings; Bloonscrapper hover (x-x-3+) in progress (white st
     every sacrifice although one tower was placed, so the comparison needs a scenario that really sacrifices.
   - Skywarden arrows: proj_Sky* exported and indexed; the real captures have particles on only 9 lines
     (SkyArrow5xx WindTrail), none for the Ice / LightningArc arrows. Nothing to change in the data.
-  - WaterPop: in many captures, referenced by no model in the decoded game data (Unity side); not traced.
-  - A projectile's trail lingers ~1 s after the projectile is gone; the game drops it at once (Village capture:
-    every trail line full). Global behaviour, left alone.
+  - (closed) WaterPop: a Trophy Store pop cosmetic the recording account has equipped
+    (Assets/Bloons/Graphics/Effects/TrophyStorePops), shown by the clone when enabled there.
+  - (fixed 2026-12-16) a projectile's trail no longer lingers after the projectile.
 - Ours-only (not in the real capture; mostly timing: abilities / placement variants): StrongerStimulant,
   BananaResearchFacilty, PlacementEffectLarge, Suction-400, MoabAssassin, ClusterExplosion, Embrittlement, IceShards.
 

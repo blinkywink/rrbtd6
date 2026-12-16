@@ -5590,7 +5590,8 @@ const VINE_END_FRAMES: i32 = 23;
                 proj_fx_live.retain(|uid| {
                     let keep = seen.contains(uid);
                     if !keep {
-                        particles.release(PROJ_FX_TAG | uid);
+                        // (Its display node goes with it: the real captures hold no dying trails.)
+                        particles.kill(PROJ_FX_TAG | uid);
                     }
                     keep
                 });
