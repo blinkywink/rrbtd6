@@ -1279,8 +1279,10 @@
     etienne, ezili, gwen, jones, obyn, pat, psi, rosalia, sauda, silas at l10 / l20). The type researcher takes the
     towers. Set counts then: t17 347/385, t20 345, t22 341, t28 347, t33 352, t42 139/286, t44 220, t46 222.
   - OBYN l10 (2026-12-15): P-WALLCASH (heroes.md); left obyn_l10_t93 (the expiring Totem's zone, heroes.md OPEN), t62 (20 position frames).
-  - SAUDA l20 / NINJA 0-4-0 (2026-12-15): P-SAUDALV19 (heroes.md), P-SABOTAGERT (ninja.md). Left: Sauda's lv7 / lv11
-    affliction bonuses unported (sauda_l10_t62, sauda_l20 t62 / t93 / bad / a1_early); ninja_040_t17 / t42 / t62 not looked at.
+  - SAUDA l20 / NINJA 0-4-0 (2026-12-15): P-SAUDALV19 (heroes.md), P-SABOTAGERT (ninja.md). Left: ninja_040_t17 / t42 / t62
+    not looked at. (2026-12-15, later) Sauda's lv7 / lv11 bonuses ported (P-SAUDALV7); the Sauda-only failures were Sword
+    Charge's ClearHitBloonsWhenNoLongerColliding (HYPOTHESIS P-FORGETGRID, heroes.md): sauda_l20_bad / a1_early match;
+    OPEN sauda_l10_t62 rt 1022 (MOAB re-hit the rule doesn't give), sauda_l20_t62 rt 1035, sauda_l20_t93 rt 982.
   - Untriaged (first look only): heroes adora, benjamin, brickell, corvus, dand, etienne, jones, rosalia, silas,
     churchill (t20; claimed above); towers desperado_004/040, druid_040 (all 9 FIXED 2026-12-15: P-CANCELFILTERS / P-MULTIINSTANT / P-VINEOWNWEAPON / P-INSTANTGRIDMARGIN), druid_400, engineer_400_t20,
     mermonkey_003/004, mermonkey_040 (9/11 FIXED 2026-12-15, P-TEMPANIMKEEP / P-PODPREV), mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (FIXED 2026-12-15, P-GZPMSWITCH).
@@ -1302,6 +1304,11 @@
     Attack.GetTarget (58.2 @0x1810d7550, a fresh supplier query), not hadValidTarget; an unmarked bloon in
     sight at the activation keeps the marking phase. Plus the throw-slot bookkeeping skips an ability with no
     ActivateAttack weapons (Take Aim; RRBTD6_NO_EMPTYABILSLOT). desperado_040_t17/t22/t60 + desperado_050_t42 match.
+  - FIXED 2026-12-15 desperado_040 (HYPOTHESIS P-MTPENDLATE, RRBTD6_NO_MTPENDLATE): when MarkedToPop ends (the
+    execution weapon ready with no target or its time up) the tower's other attacks stay paused that frame and act
+    from the next (types_t62/desperado_040_t62: last execution shot rt 271, the rifle at 275 in the game, 274 in the
+    clone). desperado_040_t20 / t28 / a1_moab match; OPEN desperado_040_t62 rt 2926 (MoabFortified health 200 vs
+    240), desperado_040_t93 rt 298 (BfbFortified health 1644 vs 1654).
   - OPEN mortar_040_t17 rt 276: Explosion 1641 (r 20) hits Blue(Regrow) 1607 28.72 away (bloon r 8). Read
     58.2 CollisionState.MoveNext (0x182ac0880, the bloon enumerator in the HS stacks; GetInRange 0x182abfc50 /
     0x182ac0640): override -1.0 (DAT_1843efc70) so the object's Radius (Bloon+0x150 = BloonModel.radius,
@@ -1330,6 +1337,13 @@
   frames are off the map by WORLD_X 150, so the clone's cancelIfNoTargets check (activate_can_target, no
   offscreen filter) lets it through and the game's refuses one frame longer. Needs the FilterOffscreen bounds
   the supplier's GetTarget uses (not 150 flat?) before changing activate_can_target.
+- Rosalia in types_t* (2026-12-16): P-KCCAMO (recording-backed: the charge's touch skips Camo while its
+  FilterInvisibleModel is on; rosalia_l10_t33's resting charge takes nothing from RedCamo/YellowCamo for 1700
+  frames) newly matches rosalia_l10/l20 t33, t42, t44 and l10_t46. OPEN: rosalia_l10_t62 rt 461 (game -2 as the
+  charge flies at MOAB 558: the HP lines drop Purple 938 from charge 912's hit list at 459-460, when it's 10.4 /
+  11.9 away, and list it again at 461; clearing every untouched bloon (tried, P-KCREHIT) breaks l20_t20 / l20_t46,
+  so it's flight-only or something else), l10_t93 rt 638, l20_t60 rt 1249 (one pierce each), l20_t46 rt 3482,
+  l10_t60 rt 1738 (Scatter Missile 0.015 off), l20_t93 rt 1249 (missile).
 - DanD in types_t* (2026-12-15): the links do apply (the earlier "577" casts were a misread: SimRecorder
   writes AB lines before their frame's F line, so an AB under "F n" went off after frame n + 1). Fixed:
   P-MORPHLINKPRE, P-LEAKCDRLAST, P-DARKSHIFTFINISH, P-DARKSHIFTHIDE, P-PRELEAKUSED (heroes.md DanD). The

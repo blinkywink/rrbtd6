@@ -2494,6 +2494,24 @@ pub struct TagMod {
     /// P-SAUDALV19).
     #[serde(default)]
     pub moab_add: Option<f32>,
+    /// SaudaAfflictionDamageModifierModel's lv7 / lv11 mutator bonuses (P-SAUDALV7).
+    #[serde(default)]
+    pub sauda: Option<Box<SaudaAffl>>,
+}
+
+/// SaudaAfflictionDamageModifierModel's lv7 and lv11 parts: + lv7 [non-MOAB, MOAB] on a bloon a
+/// SlowMutator whose id holds a `lv7_tags` tag affects (or a SlowMaimMoab on a MOAB), + lv11 on one
+/// with an affliction mutator (slow, freeze, damage over time) whose id holds no `lv11_exclude` tag.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct SaudaAffl {
+    #[serde(default)]
+    pub lv7_tags: Vec<String>,
+    #[serde(default)]
+    pub lv7: [f32; 2],
+    #[serde(default)]
+    pub lv11_exclude: Vec<String>,
+    #[serde(default)]
+    pub lv11: [f32; 2],
 }
 
 /// A brew thrown at another tower (Alchemist: AddAcidicMixtureToProjectileModel,

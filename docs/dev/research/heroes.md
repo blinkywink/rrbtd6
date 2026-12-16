@@ -1214,6 +1214,15 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   used to count down every step. types_t17/benjamin_l10_t17: forced after rt 398, the game's spawn at 1000 still
   comes as a Blue; the clone's countdown had ended a frame earlier. Newly matches benjamin_l10_t17; none newly
   differ (types_t*, hero sets, mk_hero, bad, lives, paragon).
+- FIXED (2026-12-16) P-SYPHONACTIVE (VERIFIED-DECOMP SyphonFunding.IsActive 58.2 @0x1808d70e0, RRBTD6_NO_SYPHONACTIVE): the
+  ability isn't ready while its Syphon Funding is active (active +0x74 until Process clears it). types_t22/benjamin_l20_t22:
+  the forced cast at 400 (20 s) runs to 1600; ability_auto's next goes off after 1600, the clone's went at 1287.
+  P-SYPHONHOLD (Syphon.OnBloonCreate VERIFIED-DECOMP @0x180d9f650 swaps the model after SetPath; the spawn frame's
+  unclamped spot is HYPOTHESIS; RRBTD6_NO_SYPHONHOLD): a downgraded bloon sits at the original model's entrance
+  (spawnDist - 1.25 x its radius) in its spawn frame, its own from the next (benjamin_l20_t93 rt 534: MoabFortified
+  from a BFB at 146.1, then 157.35). Newly match benjamin_l20_t22 / t28 / t33 / t46.
+  OPEN: benjamin_l20_t44 rt 2302, t62 rt 377, t93 rt 948 (bloons all match now): his shot's flight a little off
+  (t62: shot 836 made 375 at Purple 740, game step (3.33, 0.077), clone ~0.04 lower in y at 377); lives follow.
 - FIXED P-LIMITDESTROY (FilterEmission VERIFIED-DECOMP 58.2 @0x180fa15f0; the destroy is HYPOTHESIS; RRBTD6_NO_LIMITDESTROY):
   with LimitProjectileModel.limitByDestroyedPriorProjectile (+0x40), FilterEmission passes, and IsEmissionLimitedByTime
   never limits. The prior projectile goes as the new one is made. types_t17/obyn_l10_t17 rt 1782: Wall of Trees 699
@@ -1300,3 +1309,32 @@ other towers' MOAB-class targets on curves, where this shared offset matters mos
   RainbowRegrow to BlueRegrow. RRBTD6_NO_SAUDALV19. Newly match sauda_l20 t28/t42/t44/t46/t60/mkhalf0-2/
   mkhero, gaps_boss bloonarius_sauda_l20. OPEN: lv7 / lv11 mutator bonuses not ported (Sauda 7 / 11+
   recordings that still differ: sauda_l10_t62, sauda_l20_t62 / t93 / bad / a1_early, hr_sauda_l10/l15_team).
+- PORTED P-SAUDALV7 (2026-12-15, VERIFIED-DECOMP GetDamageAdditive 58.2 @0x180ffe880; RRBTD6_NO_SAUDALV7; data
+  game_data 44 tag_mods `sauda`, tools/rec/patch_sauda_affl.py): the lv7 / lv11 parts. Mutator classes from the
+  TypeInfo slots (tools/il2cpp/type_usage.py): 0x1856b45c8 SlowModel.SlowMutator (+0x91 didMutatorAffectBloon,
+  +0x78 mutationId), 0x1856b4480 SlowMaimMoabModel.Mutator, 0x185696058 FreezeModel.Mutator (+0x80 mutationId),
+  0x1856ee298 AddBehaviorToBloonModel.Mutator (behaviors[0] a DamageOverTimeModel 0x18573d188; +0x80 mutationId).
+  lv7 [non-MOAB, MOAB]: going down bloon.mutators, a SlowMutator that affected the bloon with an id containing a
+  lv7Tags tag ("Stun"), or a SlowMaimMoab mutator on a MOAB without TypedTags 0x1000 / 0x8000; lv11: the first
+  slow / freeze / DoT mutator whose id holds no lv11ExcludeTags tag ("Stun", "SaudaBleed": her own bleed never
+  counts). On projectiles (collide pass) and DoT ticks (dot_damage with the bloon's mutator snapshot, AfflSnap).
+  Not modelled: a Freeze mutator kept on a MOAB as a x1 slow (clone Slow) doesn't count for lv11.
+  - P-SAUDAPAUSE (2026-12-16, RRBTD6_NO_SAUDAPAUSE): a boss's "PauseMovement" is a PauseMovementMutator
+    (: BehaviorMutator), not a SlowModel.SlowMutator, so it counts for neither lv7 nor lv11 (the clone keeps it as a
+    x0 Slow). gaps_boss/bloonarius_sauda_l20 rt 2052 (+11 on Bloonarius in the clone) newly differed after
+    P-SAUDALV7; matches again.
+  The Sauda-only recordings named under P-SAUDALV19's OPEN weren't this (no other tower to afflict); they were
+  Sword Charge's hit list, P-FORGETGRID below.
+- HYPOTHESIS P-FORGETGRID (2026-12-15, RRBTD6_NO_FORGETGRID): ClearHitBloonsWhenNoLongerColliding.Process (58.2
+  @0x180fc1d90) builds currentCollisionList from a CollisionGrid query (GetInRange @0x182abfc50 at the projectile's
+  x / y and radius +0x150, radius override -1.0) and drops collidedWithLayerIds no listed bloon carries. The clone
+  now tests each bloon as the frame's Fill filed it (cell_pos, cell_kind: radius and, for MOAB-class, the collision
+  circles), bloons made since not at all. Recordings: bad/sauda_l20_bad rt 1269-1271 (Sword Charge leaves the BAD's
+  circles though within 22.5 + 40 of its centre and hits it again at 1271), gaps_abil/sauda_l20_a1_early rt 132
+  (the MOAB it popped at 131 is still filed as the MOAB, so its four Ceramics 33 away keep its layer and take no
+  damage: the game's HP / H lines with health unchanged). OPEN, against it: types_t62/sauda_l10_t62 rt 1022 (game
+  frame label 1021): MOAB 1438 is re-hit at a centre distance of 39.7 where its circles still reach the 22.5
+  charge by ~2 (kept at 33.4 the frame before); a radius-only rule with a ~12.5 query fits t62 and the BAD but not
+  a1_early. Read CollisionState / MoveNext (0x182ac0880) for the exact test before going further.
+  Still differ: sauda_l10_t62 (above), sauda_l20_t62 rt 1035 (the charge hits a Black / White the game spawns a
+  frame later at the entrance), sauda_l20_t93 (now rt 982, was 967).

@@ -1809,6 +1809,11 @@ pub struct BarrageState {
     pub owner: u64,
 }
 
+/// P-KCCAMO: a Kinetic Charge that doesn't see Camo doesn't touch a Camo bloon (see `kc_target`).
+fn kc_camo_skip(sees_camo: bool, b: &Bloon, d: &BloonDef) -> bool {
+    !sees_camo && b.camo(d) && !env_flag!("RRBTD6_NO_KCCAMO")
+}
+
 /// `bloons.iter().position(|b| b.id == id)` through `Game::bidx`, which every change to the bloon
 /// list keeps exact (spawn_at, bidx_swap_remove, swap_bloons, clear_bloons, the hex retain and the
 /// first child taking its parent's id). RRBTD6_BIDX_CHECK compares each lookup with the scan.
@@ -3072,7 +3077,7 @@ pub struct Tower {
 /// MarkedToPop's state (Activate @0x180e3b6d0 / Process @0x180e3c0b0).
 #[derive(Clone, Default)]
 pub struct MtpState {
-    /// 1 marking, 2 executing.
+    /// 1 marking, 2 executing, 3 over this frame (P-MTPENDLATE: the others still paused).
     pub phase: u8,
     pub act_at: i64,
     pub exec_at: i64,
@@ -4743,8 +4748,9 @@ impl Los {
 /// The emission index of a boss action's Spawner emission (`boss_emit`): after the round's own.
 pub(crate) const BOSS_EMIT_IDX: u32 = u32::MAX;
 
-fn dot_damage(damage: f32, mods: &[TagMod], tags: &[String]) -> f32 {
-    let add: f32 = mods.iter().filter(|m| tag_match(tags, m)).map(|m| tag_add(tags, m)).sum();
+fn dot_damage(damage: f32, mods: &[TagMod], tags: &[String], snap: Option<&AfflSnap>) -> f32 {
+    let add: f32 = mods.iter().filter(|m| tag_match(tags, m)).map(|m| tag_add(tags, m)).sum::<f32>()
+        + snap.map_or(0.0, |sn| mods.iter().map(|m| sauda_bonus(sn, tags, m)).sum());
     let mult: f32 = mods.iter().map(|m| m.mult).product();
     mult * (damage + add)
 }
@@ -4759,6 +4765,71 @@ fn tag_add(tags: &[String], m: &TagMod) -> f32 {
         Some(ma) if tags.iter().any(|t| t == "Moabs") => ma,
         _ => m.add,
     }
+}
+
+/// A bloon's mutators as SaudaAfflictionDamageModifier.GetDamageAdditive reads them, in mutator
+/// order: (0, id) a SlowModel.SlowMutator that affected the bloon (didMutatorAffectBloon +0x91: the
+/// clone's slow that isn't x1), (1, id) a SlowMaimMoabModel.Mutator, (2, id) a FreezeModel.Mutator
+/// or an AddBehaviorToBloonModel.Mutator whose first behaviour is a DamageOverTimeModel (P-SAUDALV7).
+#[derive(Default)]
+pub struct AfflSnap(Vec<(u8, std::sync::Arc<str>)>);
+
+fn affl_snap(effects: &[Effect]) -> AfflSnap {
+    AfflSnap(effects.iter().filter_map(|e| {
+        let k = match e.kind {
+            EffectKind::Slow { .. } if &*e.id == "SlowMaimMoab" || &*e.id == "MaimBad" => 1,
+            // P-SAUDAPAUSE (RRBTD6_NO_SAUDAPAUSE): a boss's "PauseMovement" is a PauseMovementMutator
+            // (Simulation.Bloons.Behaviors.PauseMovementMutator : BehaviorMutator; the
+            // ReanimateMoabsActionModel one too), not a SlowModel.SlowMutator (TypeInfo 0x1856b45c8,
+            // a BehaviorMutatorWithFilters), so GetDamageAdditive's class tests skip it (VERIFIED-DECOMP
+            // 58.2 @0x180ffe880; recording gaps_boss/bloonarius_sauda_l20 rt 2052: Bloonarius under
+            // PauseMovement + SaudaBleed takes no lv11 +11).
+            EffectKind::Slow { .. } if &*e.id == "PauseMovement" && !env_flag!("RRBTD6_NO_SAUDAPAUSE") => return None,
+            EffectKind::Slow { mult, .. } if mult != 1.0 => 0,
+            EffectKind::Freeze { .. } | EffectKind::Dot { .. } => 2,
+            _ => return None,
+        };
+        Some((k, e.id.clone()))
+    }).collect())
+}
+
+/// SaudaAfflictionDamageModifier.GetDamageAdditive's lv7 and lv11 parts (VERIFIED-DECOMP 58.2
+/// @0x180ffe880, P-SAUDALV7): lv7 [non-MOAB, MOAB by BloonModel.isMoab] once, going down the
+/// mutators, a SlowMutator that affected the bloon has an id (mutationId +0x78) containing a lv7Tags
+/// tag ("Stun"), or a SlowMaimMoab mutator is on a MOAB-class bloon without the Bad (0x1000) and
+/// Miniboss (0x8000) tag bits (that mutator skips the stun check); then lv11 once for the first
+/// affliction mutator (an affected slow, a freeze, a DamageOverTime AddBehaviorToBloon) whose
+/// mutationId contains no lv11ExcludeTags tag ("Stun", "SaudaBleed"). RRBTD6_NO_SAUDALV7: none.
+fn sauda_bonus(snap: &AfflSnap, tags: &[String], m: &TagMod) -> f32 {
+    let Some(s) = m.sauda.as_ref() else { return 0.0 };
+    if env_flag!("RRBTD6_NO_SAUDALV7") {
+        return 0.0;
+    }
+    let has = |t: &str| tags.iter().any(|x| x == t);
+    let moab = has("Moabs");
+    let i = moab as usize;
+    let mut add = 0.0;
+    let mut stun = false;
+    for (k, id) in &snap.0 {
+        if *k == 0 && s.lv7_tags.iter().any(|t| id.contains(t.as_str())) {
+            stun = true;
+        }
+        if *k == 1 {
+            if moab && !has("Bad") && !has("Miniboss") {
+                add += s.lv7[i];
+                break;
+            }
+            continue;
+        }
+        if stun {
+            add += s.lv7[i];
+            break;
+        }
+    }
+    if snap.0.iter().any(|(k, id)| *k != 1 && !s.lv11_exclude.iter().any(|t| id.contains(t.as_str()))) {
+        add += s.lv11[i];
+    }
+    add
 }
 
 pub fn tag_match(tags: &[String], m: &TagMod) -> bool {
@@ -5977,6 +6048,10 @@ pub struct Game {
     pub thrives: Vec<(i32, f32)>,
     /// The Spawner's emissions due this frame (bloon kind, path), made after the movement.
     frame_spawns: Vec<(usize, u8)>,
+    /// P-SYPHONHOLD: each `frame_spawns` entry's model as the Spawner made it (before Syphon's
+    /// downgrade), in order; and the bloons held at that model's entrance in their spawn frame.
+    frame_spawn_orig: std::collections::VecDeque<usize>,
+    syphon_hold: Vec<(u64, usize)>,
     /// Dart Time running (powers.rs): its endFrame (round_clock), bloonSpeed, towerAttackSpeed.
     pub dart_time: Option<(i64, f32, f32)>,
     debt_rate: f64,
@@ -7385,6 +7460,9 @@ macro_rules! collide_pass {
                 for m in &pr.spec.tag_mods {
                     if strips && m.tag == "Camo" {
                         continue;
+                    }
+                    if m.sauda.is_some() {
+                        dmg += sauda_bonus(&affl_snap(&b.effects), &d.tags, m);
                     }
                     if tag_match(&d.tags, m) {
                         dmg = dmg * m.mult + tag_add(&d.tags, m);
@@ -9723,6 +9801,8 @@ impl Game {
             power_boosts: Vec::new(),
             thrives: Vec::new(),
             frame_spawns: Vec::new(),
+            frame_spawn_orig: std::collections::VecDeque::new(),
+            syphon_hold: Vec::new(),
             dart_time: None,
             debt_rate: 0.0,
             lives: mode.lives,
@@ -10666,7 +10746,13 @@ impl Game {
 
     /// A round / sandbox emission onto a spawn path.
     pub(crate) fn spawn_emitted(&mut self, kind: usize, path: u8) -> u64 {
-        let id = self.spawn_on(kind, 0.0, path);
+        self.spawn_emitted_held(kind, path, kind)
+    }
+
+    /// `spawn_emitted` held at model `hold`'s entrance (P-SYPHONHOLD).
+    fn spawn_emitted_held(&mut self, kind: usize, path: u8, hold: usize) -> u64 {
+        let d0 = self.held_at_spawn(hold, path, 0.0);
+        let id = self.spawn_on_unheld(kind, d0, path);
         let base = self.base_z(kind);
         if let Some(b) = self.bloons.last_mut() {
             b.fresh = true;
@@ -20486,7 +20572,22 @@ impl Game {
         // and 3237's ~0 last in its spawn frame, so recording sub_052_village_r102's rt 1696
         // missile aims by ~0.)
         let saved = self.kind_rot.clone();
-        let id = self.spawn_emitted(k, path);
+        // P-SYPHONHOLD: Syphon.OnBloonCreate (VERIFIED-DECOMP @0x180d9f650) gives the bloon its
+        // downgraded model (UpdatedModel) after the Spawner's SetPath placed it, so in its spawn frame
+        // it is held at the original model's entrance (spawnDist - 1.25 x that radius), and Bloon.Move
+        // clamps it to its own from the next frame (recording types_t93/benjamin_l20_t93 rt 534: a
+        // BfbFortified sent as MoabFortified at 146.1, the BFB's spot, then 157.35). HYPOTHESIS for
+        // the spawn frame's Move not clamping it. RRBTD6_NO_SYPHONHOLD.
+        let orig = self.frame_spawn_orig.pop_front().unwrap_or(k);
+        let id = if orig != k && !env_flag!("RRBTD6_NO_SYPHONHOLD") {
+            let id = self.spawn_emitted_held(k, path, orig);
+            if let Some(b) = self.bloons.last() {
+                self.syphon_hold.push((b.id, orig));
+            }
+            id
+        } else {
+            self.spawn_emitted(k, path)
+        };
         let now = self.steps;
         for (g, r) in saved {
             if self.kind_rot_moved.get(&g) == Some(&now) {
@@ -20714,13 +20815,34 @@ impl Game {
         // collidedWithLayerIds, kept while a bloon carrying that layer (its own or its lineage's)
         // still touches; recording sauda_l20_r80 rt 532-545, Sword Charge meets a ZOMG (object 2,
         // layer 1) every frame and damages it once.)
+        // HYPOTHESIS P-FORGETGRID (RRBTD6_NO_FORGETGRID: where the bloons are now, by the one
+        // radius): the currentCollisionList is a CollisionGrid query (58.2 Process @0x180fc1d90:
+        // GetInRange @0x182abfc50 at the projectile's x / y and radius +0x150), which meets each
+        // object as the frame's Fill filed it (CollisionState: where it was, what it was then, a
+        // MOAB-class bloon by its collision circles); bloons made since aren't in the grid. Recordings
+        // bad/sauda_l20_bad rt 1269-1271: Sword Charge (radius 22.5) leaves the BAD's circles at 1269
+        // though within 22.5 + 40 of its centre and hits it again at 1271 (BAD 23960 -> 23760);
+        // gaps_abil/sauda_l20_a1_early rt 132: the MOAB it popped at 131, filed as the MOAB, keeps its
+        // layer on the hit list, so its Ceramics (33 away, radius 8) aren't hit.
+        let grid = !env_flag!("RRBTD6_NO_FORGETGRID");
+        let rots: Vec<f32> = if grid { self.bloons.iter().map(|b| self.mrot(b)).collect() } else { Vec::new() };
         let mut touching: Vec<(u64, [f32; 2], f32)> = Vec::new();
         for pr in self.projectiles.iter_mut().filter(|p| p.spec.clear_off && !p.hit.is_empty()) {
             let (p, r) = (pr.pos, pr.spec.radius);
             touching.clear();
-            for b in &self.bloons {
-                let br = self.defs[b.kind].radius;
-                if (b.pos[0] - p[0]).powi(2) + (b.pos[1] - p[1]).powi(2) <= (r + br) * (r + br) {
+            for (bi, b) in self.bloons.iter().enumerate() {
+                let (bp, d) = if grid {
+                    if b.fresh || b.unplaced || !b.cell_pos[0].is_finite() {
+                        continue;
+                    }
+                    (b.cell_pos, &self.defs[b.cell_kind])
+                } else {
+                    (b.pos, &self.defs[b.kind])
+                };
+                let br = d.radius;
+                if (bp[0] - p[0]).powi(2) + (bp[1] - p[1]).powi(2) <= (r + br) * (r + br)
+                    && (!grid || circles_hit(p, r, bp, rots[bi], &d.circles))
+                {
                     touching.push((b.layer, b.pos, br));
                     if let Some(l) = b.lineage.as_ref() {
                         touching.extend(l.iter().map(|x| (*x, b.pos, br)));
@@ -20828,6 +20950,15 @@ impl Game {
             if self.towers.iter().any(|x| x.sub.as_ref().is_some_and(|s| s.parent == id && !s.pet && s.spec.drone.is_some() && s.spec.lifespan > 0.0)) {
                 return true;
             }
+        }
+        // P-SYPHONACTIVE: SyphonFunding.IsActive (VERIFIED-DECOMP 58.2 @0x1808d70e0, active +0x74):
+        // set by Activate, cleared by Process (@0x1811929c0) once roundTime - lastActive >
+        // lifespanFrames, so Ability.IsReady refuses until then (recording
+        // types_t22/benjamin_l20_t22: the forced cast at 400 (20 s at level 20) runs to 1600, and
+        // ability_auto's next one goes off after 1600, not at 1287 when the cooldown allowed it).
+        // The clone keeps one Syphon Funding (`syphon_since`). RRBTD6_NO_SYPHONACTIVE.
+        if a.syphon > 0.0 && self.syphon_since.is_some() && !env_flag!("RRBTD6_NO_SYPHONACTIVE") {
+            return true;
         }
         // P-DMGTYPEACTIVE: ChangeDamageType.IsActive (VERIFIED-DECOMP 58.2 @0x181156590): while the tower
         // carries a mutator with its mutatorId, so Ability.IsReady refuses (recording
@@ -24313,8 +24444,8 @@ impl Game {
                 // Ceramic (x1 + ceramicDamageBuff) and Moabs (x1 + moabDamageBuff).
                 for (te, cash, stacks) in &trade_empire[t] {
                     b.damage_add += te.damage;
-                    b.tag_mods.push(crate::data::TagMod { tag: "Ceramic".into(), mult: 1.0, add: te.ceramic, all: false, moab_add: None });
-                    b.tag_mods.push(crate::data::TagMod { tag: "Moabs".into(), mult: 1.0, add: te.moab, all: false, moab_add: None });
+                    b.tag_mods.push(crate::data::TagMod { tag: "Ceramic".into(), mult: 1.0, add: te.ceramic, all: false, moab_add: None, sauda: None });
+                    b.tag_mods.push(crate::data::TagMod { tag: "Moabs".into(), mult: 1.0, add: te.moab, all: false, moab_add: None, sauda: None });
                     b.te_cash += *cash;
                     if let Some(icon) = &te.icon {
                         b.te_icons.push((icon.clone(), te.buff_name.clone(), te.buff_max, *stacks));
@@ -25253,7 +25384,7 @@ impl Game {
                 .filter(|(k, e)| !(e.keep || KEPT_ON_MOAB_POP.contains(&&*e.id)) && !b.effects[..*k].iter().any(|x| x.id == e.id))
                 .filter_map(|(_, e)| match e.kind {
                     EffectKind::Dot { damage, interval, tick, immune, ref mods, .. } if clock - tick as i64 >= interval as i32 as i64 => {
-                        Some((dot_damage(damage, mods, &self.defs[kind].tags), immune, e.owner, e.distribute))
+                        Some((dot_damage(damage, mods, &self.defs[kind].tags, mods.iter().any(|m| m.sauda.is_some()).then(|| affl_snap(&b.effects)).as_ref()), immune, e.owner, e.distribute))
                     }
                     _ => None,
                 })
@@ -26110,7 +26241,7 @@ impl Game {
                 let id = &z.id;
                 let mut mv: Vec<TagMod> = Vec::new();
                 if !z.tags.is_empty() {
-                    mv.push(TagMod { tag: z.tags.join(","), mult: z.mult, add: z.add, all: false, moab_add: None });
+                    mv.push(TagMod { tag: z.tags.join(","), mult: z.mult, add: z.add, all: false, moab_add: None, sauda: None });
                 }
                 mv.extend(z.tag_mods.iter().cloned());
                 let mods: std::sync::Arc<[TagMod]> = mv.into();
@@ -28661,7 +28792,7 @@ impl Game {
             // @0x180f42111..0x180f4213e) returns when attack.<tower proxy>.IsSuspended
             // (ICommonBehaviorProxy slot 7) holds (recordings mapmech_polyphemus_suspend_*: the
             // water Sub and Buccaneer throw nothing from the eye's opening at rt 4002).
-            let paused = self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mute > 0.0 || self.towers[t].boss_stun > 0.0 || self.towers[t].map_freeze > 0 || self.towers[t].suspended || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused || self.towers[t].rd_paused
+            let paused = self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mtp.as_ref().is_some_and(|m| m.phase == 3) || self.towers[t].mute > 0.0 || self.towers[t].boss_stun > 0.0 || self.towers[t].map_freeze > 0 || self.towers[t].suspended || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused || self.towers[t].rd_paused
                 || self.towers[t].morph_wait.is_some()
                 || self.towers[t].shift_hide.is_some()
                 // ParagonTower's pause starts after its first frame: an attack with a target in range
@@ -29171,7 +29302,7 @@ impl Game {
                 let fresh_attack = self.towers[t].paragon.is_some() && self.sim_elapsed < self.towers[t].paragon_active_at
                     && !self.towers[t].paragon_kept.contains(&attack.model_name);
                 let paused = paused && (self.towers[t].paragon.is_none() || self.towers[t].paragon_kept.contains(&attack.model_name)
-                    || self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mute > 0.0 || self.towers[t].boss_stun > 0.0 || self.towers[t].map_freeze > 0 || self.towers[t].suspended || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused || self.towers[t].rd_paused);
+                    || self.towers[t].temp.iter().any(|x| x.pauses && x.delay <= 0.0) || self.towers[t].mtp.as_ref().is_some_and(|m| m.phase == 3) || self.towers[t].mute > 0.0 || self.towers[t].boss_stun > 0.0 || self.towers[t].map_freeze > 0 || self.towers[t].suspended || self.towers[t].fstrike.is_some() || self.rosalia_jumping(t) || self.towers[t].leap_paused || self.towers[t].rd_paused);
                 // At zero health, bloons keep moving but neither base nor temporary ability attacks
                 // may start or release shots; timers above still advance. Weapon.Process (VERIFIED-DECOMP
                 // 58.2 @0x180f41f80: Simulation.get_Health <= 0 returns) in any mode, not only Sandbox
@@ -34242,7 +34373,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // 1.25 x its radius; a child made behind it this frame stays put until it moves
             // (recording dart_400: a Lead's fourth Pink sits at 169.2, then 173.6).
             if let Some(sd) = self.track_ends.get(b.path as usize).and_then(|e| e.0) {
-                let m = sd - self.defs[b.kind].radius * 1.25;
+                let hk = self.syphon_hold.iter().find(|h| h.0 == b.id).map_or(b.kind, |h| h.1);
+                let m = sd - self.defs[hk].radius * 1.25;
                 if b.dist <= m {
                     if env_flag!("DBGCLAMP") {
                         eprintln!("DBGCLAMP bloon {} dist {} seg {} step {} -> {}", b.id, b.dist, b.seg_dist, step, m);
@@ -34521,6 +34653,10 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         let now = self.round_clock;
         let tw = &self.towers[t];
         let Some(m) = tw.mtp.clone() else { return };
+        if m.phase == 3 {
+            self.towers[t].mtp = None;
+            return;
+        }
         let mi = tw.temp.iter().position(|x| x.attack.model_name.contains("MarkingAttack"));
         let ei = tw.temp.iter().position(|x| x.attack.model_name.contains("ExecutionAttack"));
         let (Some(mi), Some(ei)) = (mi, ei) else {
@@ -34547,7 +34683,16 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         if m.phase == 2 && ready(ei) && !(had(ei) && ((now - m.exec_at) as f32) < m.frames[1]) {
             let tw = &mut self.towers[t];
             tw.temp.retain(|o| !(o.attack.model_name.contains("MarkingAttack") || o.attack.model_name.contains("ExecutionAttack")));
-            tw.mtp = None;
+            // HYPOTHESIS P-MTPENDLATE (RRBTD6_NO_MTPENDLATE: unpaused at once): the tower's other
+            // attacks stay paused for the frame the execution ends in and act from the next
+            // (recordings types_t62/desperado_040_t62: the execution's last shot at rt 271, its weapon
+            // ready at 274, the rifle's next shot at 275 in the game, 274 in the clone; the same
+            // one-frame lead after the ability in desperado_040_t20 / t28 / t93 / mk*, a1_moab).
+            if env_flag!("RRBTD6_NO_MTPENDLATE") {
+                tw.mtp = None;
+            } else if let Some(mm) = tw.mtp.as_mut() {
+                mm.phase = 3;
+            }
         }
     }
 
@@ -34729,6 +34874,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             }
         }
         let b = &mut self.bloons[i];
+        // (The mutators as the ticks below see them: P-SAUDALV7.)
+        let snap = b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Dot { mods, .. } if mods.iter().any(|m| m.sauda.is_some()))).then(|| affl_snap(&b.effects));
         // In behaviour order (`Effect::seq`).
         let mut by_seq: Vec<usize> = (0..b.effects.len()).collect();
         by_seq.sort_by_key(|&k| b.effects[k].seq);
@@ -34758,7 +34905,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     if round_clock - *tick as i64 >= *interval as i32 as i64 {
                         let prev = *tick;
                         *tick = round_clock as f32;
-                        dots.push((b.id, dot_damage(*damage, mods, &self.defs[b.kind].tags), *immune, e.owner, e.distribute, e.id.clone(), prev, e.seq));
+                        dots.push((b.id, dot_damage(*damage, mods, &self.defs[b.kind].tags, snap.as_ref()), *immune, e.owner, e.distribute, e.id.clone(), prev, e.seq));
                     }
                 }
                 EffectKind::Emit { interval, tick, proj, on_destroy } => {
@@ -38333,6 +38480,13 @@ impl Game {
             if pr.pierce <= 0.0 {
                 self.sound(&pr.spec.exhaust_sounds, None);
             }
+            // (A wall kept past its pierce plays its burn-out on its lifespan's end too, Expire
+            // running Exhausted as below: captures vis_wizard_050 / vis_mortar_005 WallOfFireExit.)
+            if pr.pierce > 0.0 && pr.spec.keep_spent {
+                for (fx, k) in &pr.spec.exhaust_fx {
+                    self.place_fx.push((pr.pos, fx.clone(), *k));
+                }
+            }
             // (Projectile.Expire and .Exhausted both run its Exhausted: any not done yet.
             // Only Expire, its lifespan run out, first runs Expired: CreateProjectileOnExpire,
             // VERIFIED-DISASM Projectile.Expire @0xcab2a0; recording sub_003, an Airburst
@@ -38804,6 +38958,12 @@ impl Game {
         }
     }
 
+    /// P-KCCAMO (recording types_t33/rosalia_l10_t33): the Kinetic Charge's touch (the CollisionChecker
+    /// pass taking its pierce) skips Camo bloons while its projectile's FilterInvisibleModel is on
+    /// (Projectile.FilterBloon; a support buff's camo turns it off). In the game the charge resting at
+    /// (-117.26, -23.11) on the track takes no pierce from the RedCamo / YellowCamo going over it for
+    /// 1700 frames (first touch rt 2117, a plain bloon); the clone took one from RedCamo 627 at rt 401
+    /// while it deployed. RRBTD6_NO_KCCAMO.
     /// KineticChargeProjectile.GetBloonTarget (VERIFIED-DECOMP @0x180cc4800): BloonManager.GetTarget of
     /// the emitting tower's target type from the projectile, range 99999, through IsBloonValid
     /// (@0x180cc5370: not destroyed, camo only if it can hit camo, not untargetable, BloonModel.isMoab).
@@ -38862,6 +39022,12 @@ impl Game {
         // rosalia_l10_r40 rt 479 and map_sanctuary_rosalia_l10_r40 rt 475: the bloon it attaches
         // to). Touches found at the end of a step (`pend`) are taken at the start of the next.
         let kc_pierce = !env_flag!("RRBTD6_NO_KCPIERCE");
+        // P-KCCAMO: the projectile's own FilterInvisibleModel (every Rosalia level has it), off
+        // when a support buff gives its tower camo.
+        let kc_sees_camo = {
+            let pr = &self.projectiles[p];
+            pr.buff_camo || !pr.spec.filters.iter().any(|f| f == "FilterInvisibleModel")
+        };
         if kc_pierce {
             let attach_pierce = std::mem::take(&mut st.attach_pierce);
             let mut newly = std::mem::take(&mut st.pend);
@@ -38886,6 +39052,9 @@ impl Game {
                 let first_prev = pend_rest && st.attached.is_none() && !st.pended && !env_flag!("RRBTD6_NO_KCFIRSTPREV");
                 for b in &self.bloons {
                     let d = &self.defs[b.kind];
+                    if kc_camo_skip(kc_sees_camo, b, d) {
+                        continue;
+                    }
                     let r = 2.0 + d.radius;
                     let bp = if first_prev { b.prev } else { b.pos };
                     let e = [bp[0] - pp[0], bp[1] - pp[1]];
@@ -39010,6 +39179,9 @@ impl Game {
             let mut newly = Vec::new();
             for b in &self.bloons {
                 let d = &self.defs[b.kind];
+                if kc_camo_skip(kc_sees_camo, b, d) {
+                    continue;
+                }
                 let r = 2.0 + d.radius;
                 let e = [b.pos[0] - pp[0], b.pos[1] - pp[1]];
                 if b.hp > 0 && e[0] * e[0] + e[1] * e[1] <= r * r && circles_hit(pp, 2.0, b.pos, self.mrot(b), &d.circles) && !b.hit_by(&self.projectiles[p].hit) && !newly.contains(&b.layer) {
@@ -40428,6 +40600,8 @@ impl Game {
         // CollisionChecker before the Spawner: recording dart_500, a pop's Red gets its id before
         // the round's next Black).
         self.frame_spawns.clear();
+        self.frame_spawn_orig.clear();
+        self.syphon_hold.clear();
         if self.round_active {
             // Spawner.Process (VERIFIED-DISASM @0xf930c0): an emission goes once its time <= the
             // round's elapsed frames, which already count 1 on the round's first frame (recorded:
@@ -40437,6 +40611,7 @@ impl Game {
                     break;
                 }
                 self.pending.pop();
+                let orig = k;
                 // STAND-IN P-SYPHON: while Syphon Funding runs, each bloon the round sends comes
                 // one rank lower (its first child type; BADs excepted). Its extra cash isn't
                 // modelled.
@@ -40449,6 +40624,7 @@ impl Game {
                 let routed = if idx == BOSS_EMIT_IDX { None } else { self.spawn_route.as_ref().and_then(|r| r.route(idx as i32, self.round as i32, &self.defs[k].tags)) };
                 let path = routed.unwrap_or(self.spawn_tracks[if idx == BOSS_EMIT_IDX { 0 } else { idx as usize % self.spawn_tracks.len() }]) as u8;
                 self.frame_spawns.push((k, path));
+                self.frame_spawn_orig.push_back(orig);
                 // (The Spawner runs before the towers: its bloon's SetPath -> SetRotation sets the
                 // family's shared circle offsets the towers' targeting reads this frame; the clone
                 // makes the bloon itself after the moves (`emit_frame_spawn`). Recording
@@ -40836,7 +41012,7 @@ impl Game {
             if immune & self.bloons[i].properties(&self.defs[self.bloons[i].kind]) != 0 || self.bloon_nontarget(&self.bloons[i]) {
                 continue;
             }
-            let dmg = dot_damage(damage, &mods, &self.defs[self.bloons[i].kind].tags);
+            let dmg = dot_damage(damage, &mods, &self.defs[self.bloons[i].kind].tags, mods.iter().any(|m| m.sauda.is_some()).then(|| affl_snap(&self.bloons[i].effects)).as_ref());
             // (GetModifiedBloonDamage's bonusDamagePerHit as for the ticks: RRBTD6_NO_DOTBONUS.)
             let dmg = dmg + if env_flag!("RRBTD6_NO_DOTBONUS") { 0.0 } else { self.bloons[i].bonus_damage() };
             let tally0 = self.damage_tally;
@@ -41419,6 +41595,7 @@ impl Game {
                 if let Some(i) = bloon_idx(&self.bloons, &self.bidx, id) {
                     let tags = self.defs[self.bloons[i].kind].tags.clone();
                     let b = &mut self.bloons[i];
+                    let snap = b.effects.iter().any(|e| matches!(&e.kind, EffectKind::Dot { mods, .. } if mods.iter().any(|m| m.sauda.is_some()))).then(|| affl_snap(&b.effects));
                     let mut more = Vec::new();
                     // (The behaviour list's order: the order they were made, `seq`, not the
                     // mutators'; recording druid_050 rt 157, a Black's Far, Middle, Close.)
@@ -41438,7 +41615,7 @@ impl Game {
                                 if clock as i64 - *tick as i64 >= *interval as i32 as i64 {
                                     let prev = *tick;
                                     *tick = clock;
-                                    more.push((id, dot_damage(*damage, mods, &tags), *immune, e.owner, e.distribute, e.id.clone(), prev, e.seq));
+                                    more.push((id, dot_damage(*damage, mods, &tags, snap.as_ref()), *immune, e.owner, e.distribute, e.id.clone(), prev, e.seq));
                                 }
                             }
                         }

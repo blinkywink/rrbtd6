@@ -2358,8 +2358,10 @@ impl Particles {
                     let (s, co) = (-p.rot).sin_cos();
                     // Quad axes (GL space) by render mode.
                     let (ax, ay) = match (sd.ren.mode, sd.ren.align) {
-                        // Horizontal billboard: flat on the ground.
-                        (2, _) => (vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0)),
+                        // Horizontal billboard: flat on the ground, its side the size over √2
+                        // (BakeMesh quads: MermonkeyInkWhirlpool Center 72 -> 49.3, MissileGlow
+                        // 40 -> 28.2).
+                        (2, _) => (vec3(std::f32::consts::FRAC_1_SQRT_2, 0.0, 0.0), vec3(0.0, 0.0, -std::f32::consts::FRAC_1_SQRT_2)),
                         // Stretched along the velocity.
                         (1, _) => {
                             let v = if p.tvel == Vec3::ZERO { p.vel } else { p.tvel };

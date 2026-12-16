@@ -1,6 +1,6 @@
 {
   "_how": "python website/count_progress.py (recording counts + website/regression_last.txt), then python website/build_progress.py. Sections: recorded scenarios that match the real game frame by frame / all recorded. Areas: rough estimates out of 10.",
-  "updated": "2026-12-15",
+  "updated": "2026-12-16",
   "areas": [
     [
       "Bloons & MOABs",
@@ -79,7 +79,7 @@
         ],
         [
           "Desperado",
-          265,
+          279,
           336
         ],
         [
@@ -209,7 +209,7 @@
         ],
         [
           "Rosalia",
-          60,
+          67,
           131
         ],
         [
@@ -219,7 +219,7 @@
         ],
         [
           "Benjamin",
-          52,
+          64,
           89
         ],
         [
@@ -244,7 +244,7 @@
         ],
         [
           "Sauda",
-          68,
+          69,
           91
         ],
         [
@@ -284,7 +284,7 @@
       [
         [
           "BADs",
-          88,
+          89,
           113
         ],
         [
@@ -319,47 +319,47 @@
         ],
         [
           "Every tier vs black (round 20)",
-          380,
+          381,
           387
         ],
         [
           "Every tier vs white (round 22)",
-          373,
+          374,
           387
         ],
         [
           "Every tier vs lead (round 28)",
-          374,
+          376,
           387
         ],
         [
           "Every tier vs camo (round 33)",
-          374,
+          377,
           387
         ],
         [
           "Every tier vs rainbow (round 42)",
-          241,
+          243,
           288
         ],
         [
           "Every tier vs zebra (round 44)",
-          252,
+          255,
           288
         ],
         [
           "Every tier vs fortified ceramic (round 46)",
-          249,
+          252,
           288
         ],
         [
           "Every tier vs BFB (round 60)",
-          245,
+          246,
           288
         ],
         [
           "Every tier vs purple (round 62)",
-          226,
+          228,
           288
         ],
         [
@@ -379,7 +379,7 @@
       [
         [
           "Mid-round sells, upgrades and support removal",
-          79,
+          80,
           86
         ],
         [
@@ -424,7 +424,7 @@
         ],
         [
           "Every boss vs every tier 5 and hero",
-          312,
+          320,
           594
         ],
         [
@@ -529,7 +529,7 @@
         ],
         [
           "58.0 changes",
-          901,
+          903,
           1179
         ]
       ]
@@ -589,7 +589,7 @@
         ],
         [
           "Knowledge combinations",
-          575,
+          579,
           708
         ],
         [
@@ -701,7 +701,7 @@
     ]
   ],
   "totals": [
-    11823,
+    11857,
     16441
   ]
 }

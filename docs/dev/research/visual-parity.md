@@ -34,14 +34,15 @@ Pending the vis_* recordings; Bloonscrapper hover (x-x-3+) in progress (white st
   CallToArms) and, for a projectile whose own prefab has no particles, the same-named Effects prefab (Druid
   BallLightning); particles: EmissionModule.rateOverDistance implemented (PermaChargeRang's trail emits only while it
   moves). extract_all `particles` is step 11 (rebuild the hosted data pack).
-- Still real-only after a 24-tower x 3 audit (3000 frames, ability at 600; some are timing noise of the short run):
-  Wizard 0-5-0 WallOfFireExit (exhaust_fx of the keep_spent wall; ours never plays it), Mortar 0-0-5 WallOfFireExit,
-  Super 5-x-x Temple blasts / GoldenPlane / SpectreBomb (Temple sacrifice: needs other towers in the capture),
-  Dartling 5-0-0 RayOfDoomHit / RayofDoomVfx (Ray of Doom ability), Dart 5-0-0 UltraJuggernautCloud, Spike 5-0-0
-  ExplosionMedium, Ace 0-5-0 ExplosionLarge, Dartling 0-5-0 ExplosionBloontoniumMad, Beast 0-0-5 PouakaiFx,
-  Village 5-0-0 Shuriken (a Ninja-style root: unknown source), Skywarden arrows (SkyArrow5xx, SkyLightningArcArrow,
-  SkyIceArrow: the effects spawn but our arrows live too short for any particle to be emitted), Sub 5-0-0
-  SubmergeEffect, Mermonkey 5-0-0 (TentacleBase500-n / MermonkeyBase5xx root particle systems: not spawned for the
-  extras), WaterPop (real pop effect on water; ours the flipbook, not investigated).
+- Fixed 2026-12-15 (batch 6): WallOfFireExit also at a kept wall's lifespan end; fraction effects also fire on the
+  pierce used and when the projectile goes (UltraJuggernautCloud, Ace pineapple ExplosionLarge); Mermonkey tentacle
+  puddles (attack displays' joint particles) and the 5xx base whirlpool (extra displays, particles step 12); horizontal
+  billboards drawn at size/sqrt(2) (BakeMesh quads; affects every flat glow / swirl / shockwave).
+- Not missing after all (the 3-tower autotest was the cause; fx_audit now places the one tower where the scenario had
+  it): Ray of Doom hit/beam effects, Bomb ExplosionXL, Dartling ExplosionBloontoniumMad.
+- Still real-only: Spike 5-0-0 ExplosionMedium (Spikeageddon explosions export no effect; we play
+  SpikeageddonExplosionExhaust, which the capture lacks), Beast 0-0-5 PouakaiFx, Village 5-0-0 Shuriken (unknown
+  source), Super 5-x-x Temple blasts / GoldenPlane (Temple sacrifice needs other towers), Skywarden arrow trails
+  (real ones have particles on only ~8% of frames; ours die first), Sub 5-0-0 SubmergeEffect, WaterPop (not looked at).
 - Ours-only (not in the real capture; mostly timing: abilities / placement variants): StrongerStimulant,
   BananaResearchFacilty, PlacementEffectLarge, Suction-400, MoabAssassin, ClusterExplosion, Embrittlement, IceShards.

@@ -1,7 +1,7 @@
 """Compare the effect root names a real-game vis_* capture shows with what the clone plays.
 usage: python tools/mod/fx_audit.py <Tower> <path-digits or ''> <tiers e.g. 500|000> [frames]
 Runs the dev BTD6.exe autotest with RRBTD6_FXDUMP and prints only-real / only-ours root names."""
-import os, re, subprocess, sys, collections
+import json, os, re, subprocess, sys, collections
 tower, paths, tiers = sys.argv[1], sys.argv[2], sys.argv[3]
 frames = sys.argv[4] if len(sys.argv) > 4 else "900"
 REAL = r"C:\Program Files (x86)\Steam\steamapps\common\BloonsTD6\UserData\SimRecorder"
@@ -19,7 +19,14 @@ def roots(path, real):
 ours_f = os.path.join(os.environ.get("TEMP", "/tmp"), f"fxa_{tower}_{tiers}.fx")
 env = dict(os.environ, RRBTD6_FXDUMP=ours_f, RRBTD6_SPEED="1", RRBTD6_AUTOTEST=ours_f + ".png", RRBTD6_TOWERS=tower,
            RRBTD6_PATHS=paths, RRBTD6_ABILITY=os.environ.get("AUDIT_ABILITY", "600"), RRBTD6_CASH="10000000", RRBTD6_ROUND="30", RRBTD6_FRAMES=frames)
+# Place the one tower where the capture's scenario had it (the clone's y is the game's negated).
+sc = os.path.join(os.path.dirname(__file__), "scenarios", "visual", f"vis_{tower.lower()}_{tiers}.json")
+if os.path.exists(sc):
+    env["RRBTD6_PLACE_AT"] = ";".join(f"{t['x']},{-t['y']}" for t in json.load(open(sc))["towers"])
 subprocess.run(["./BTD6.exe"], env=env, timeout=150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+# (An aircraft's recorded spot can be on the track: the clone places nothing, so again with its own.)
+if "UpgradeEffect" not in open(ours_f, errors="replace").read() and env.pop("RRBTD6_PLACE_AT", None):
+    subprocess.run(["./BTD6.exe"], env=env, timeout=150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 rf = os.path.join(REAL, f"vis_{tower.lower()}_{tiers}.fx")
 if not os.path.exists(rf): rf = os.path.join(OLD, os.path.basename(rf))
 real = roots(rf, True)

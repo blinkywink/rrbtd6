@@ -365,14 +365,29 @@ def main():
                 "all": bool(b["f"].get("mustIncludeAllTags"))}
 
     def sauda_mods(ms):
-        """SaudaAfflictionDamageModifierModels' lv19 part as tag modifiers (P-SAUDALV19):
+        """SaudaAfflictionDamageModifierModels as tag modifiers. Their lv19 part (P-SAUDALV19):
         GetDamageAdditive (VERIFIED-DECOMP 58.2 @0x180ffe880) adds lv19NonMoabBonus / lv19MoabBonus (by
         BloonModel.isMoab) once the first lv19BloonTags tag HasAfflictionTag (@0x180ffeeb0: Moabs / Camo /
-        Fortified / Grow the model's flags, else HasTag; the clone's bloon tags carry those). Its lv7 / lv11
-        mutator bonuses aren't ported."""
-        return [{"tag": m["f"]["lv19BloonTags"], "mult": 1.0, "add": m["f"].get("lv19NonMoabBonus", 0.0),
-                 "moab_add": m["f"].get("lv19MoabBonus", 0.0), "all": False}
-                for m in ms if m and m["type"] == "SaudaAfflictionDamageModifierModel" and m["f"].get("lv19BloonTags")]
+        Fortified / Grow the model's flags, else HasTag; the clone's bloon tags carry those). Their lv7 /
+        lv11 mutator bonuses as `sauda` (P-SAUDALV7: lv7Tags, [lv7NonMoabBonus, lv7MoabBonus],
+        lv11ExcludeTags, [lv11NonMoabBonus, lv11MoabBonus]; the tag lists split at ',' and trimmed)."""
+        def split(t):
+            return [x.strip() for x in (t or "").split(",") if x.strip()]
+        out = []
+        for m in ms:
+            if not (m and m["type"] == "SaudaAfflictionDamageModifierModel"):
+                continue
+            f = m["f"]
+            sa = {"lv7_tags": split(f.get("lv7Tags")), "lv7": [f.get("lv7NonMoabBonus", 0.0), f.get("lv7MoabBonus", 0.0)],
+                  "lv11_exclude": split(f.get("lv11ExcludeTags")),
+                  "lv11": [f.get("lv11NonMoabBonus", 0.0), f.get("lv11MoabBonus", 0.0)]}
+            has7 = sa["lv7_tags"] and any(sa["lv7"])
+            if not (f.get("lv19BloonTags") or has7 or any(sa["lv11"])):
+                continue
+            # (No lv19 tags: an empty tag matches every bloon, with nothing added.)
+            out.append({"tag": f.get("lv19BloonTags") or "", "mult": 1.0, "add": f.get("lv19NonMoabBonus", 0.0),
+                        "moab_add": f.get("lv19MoabBonus", 0.0), "all": False, "sauda": sa})
+        return out
 
     def brew(pobj, extra_ignore):
         """AddAcidicMixtureToProjectileModel / AddBerserkerBrewToProjectileModel on a brew shot."""

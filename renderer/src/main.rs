@@ -1345,6 +1345,9 @@ async fn game_main() {
     let mut warm_effects=Vec::<String>::new();
     // Projectiles' fraction effects already played: (uid, index in fraction_fx).
     let mut fraction_fired=std::collections::HashSet::<(u64,u8)>::new();
+    // Each live projectile's fraction effects not yet played (name, scale, where it last was),
+    // played when it goes.
+    let mut fraction_left = std::collections::HashMap::<u64, (Vec<(String, f32)>, [f32; 2])>::new();
     let mut effect_upload:Option<(String,std::pin::Pin<Box<dyn std::future::Future<Output=Option<particles::EffectDef>>>>)>=None;
     // Pop flipbook (Assets/Bloons/Graphics/Effects/Pop.prefab).
     let pop_dir = root.join("effects").join("pop");
@@ -4007,17 +4010,16 @@ const VINE_END_FRAMES: i32 = 23;
                             } else {
                                 (state >= 1).then(|| m.state_clip(state)).flatten().or_else(|| m.attack_clip_n(throws))
                             };
-                            let (b, o) = match clip {
-                                _ if shown(m).is_some() => {
-                                    let (c, at) = shown(m).unwrap();
-                                    m.meshes(c, at, p, aim_yaw, outline_scale, blink, sel_outline)
-                                }
-                                Some(a) if elapsed < m.clip_duration(a) => m.meshes(a, elapsed, p, aim_yaw, outline_scale, blink, sel_outline),
-                                _ => {
-                                    let (c, at) = m.idle_pose(elapsed < f32::MAX, t.idle_t, &mut (usize::MAX, 0.0));
-                                    m.meshes(c, at, p, aim_yaw, outline_scale, blink, sel_outline)
-                                }
+                            let (c, at) = match clip {
+                                _ if shown(m).is_some() => shown(m).unwrap(),
+                                Some(a) if elapsed < m.clip_duration(a) => (a, elapsed),
+                                _ => m.idle_pose(elapsed < f32::MAX, t.idle_t, &mut (usize::MAX, 0.0)),
                             };
+                            // (Its joint particle systems, as the body's: a Mermonkey tentacle's puddle.)
+                            if m.has_attach() {
+                                model_poses.insert((t.id, dir.clone()), (c, at, p, aim_yaw));
+                            }
+                            let (b, o) = m.meshes(c, at, p, aim_yaw, outline_scale, blink, sel_outline);
                             ab.extend(b);
                             ao.extend(o);
                         }
@@ -4388,11 +4390,16 @@ const VINE_END_FRAMES: i32 = 23;
             // 0.7 of its fall, its explosion at the end).
             for p in game.projectiles.iter().filter(|p| !p.spec.fraction_fx.is_empty()) {
                 let total = p.age + p.frames_left;
-                if !total.is_finite() || total <= 0.0 {
-                    continue;
-                }
+                let used = if p.spec.pierce > 0.0 { 1.0 - p.pierce / p.spec.pierce } else { 0.0 };
+                let mut left = Vec::new();
                 for (k, (fx, scale, fraction, follow)) in p.spec.fraction_fx.iter().enumerate() {
-                    if p.age + 1.0 >= fraction * total && fraction_fired.insert((p.uid, k as u8)) {
+                    // (Its age over its lifespan, or, as CreateProjectileOnExhaustFraction, the
+                    // pierce it has used: captures vis_dartmonkey_500 UltraJuggernautCloud.)
+                    let due = (total.is_finite() && total > 0.0 && p.age + 1.0 >= fraction * total) || (*fraction > 0.0 && used >= *fraction);
+                    if !due && !*follow && !fraction_fired.contains(&(p.uid, k as u8)) {
+                        left.push((fx.clone(), *scale));
+                    }
+                    if due && fraction_fired.insert((p.uid, k as u8)) {
                         if *follow {
                             particles.spawn_tagged(fx, [p.pos[0], p.z, p.pos[1]], FRACTION_FX_TAG | p.uid);
                         } else {
@@ -4400,6 +4407,19 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                     }
                 }
+                fraction_left.insert(p.uid, (left, p.pos));
+            }
+            if !fraction_left.is_empty() {
+                let live: std::collections::HashSet<u64> = game.projectiles.iter().map(|p| p.uid).collect();
+                fraction_left.retain(|uid, (left, at)| {
+                    let alive = live.contains(uid);
+                    if !alive {
+                        for (fx, scale) in left {
+                            particles.spawn(fx, [at[0], 0.0, at[1]], *scale);
+                        }
+                    }
+                    alive
+                });
             }
             if !fraction_fired.is_empty() {
                 let live: std::collections::HashSet<u64> = game.projectiles.iter().filter(|p| !p.spec.fraction_fx.is_empty()).map(|p| p.uid).collect();
@@ -5361,6 +5381,14 @@ const VINE_END_FRAMES: i32 = 23;
                         let dirs = tier_index[t.def].get(&key).into_iter().chain(attack_index[t.def].get(&key).into_iter().flatten().map(|(d, _, _)| d));
                         let attached = |d: &String| tier_anims.get(&(t.def, d.clone())).and_then(|m| m.as_ref()).is_some_and(|m| m.has_attach());
                         want.extend(dirs.filter(|d| !attached(d)).filter_map(|d| tier_fx[t.def].get(d).cloned()));
+                    }
+                    // The particle systems of its extra mesh displays (a Mermonkey 5xx base's ink
+                    // whirlpool), where the tower is.
+                    for ex in game.tier_of(t).map(|tr| tr.extras.as_slice()).unwrap_or(&[]) {
+                        let name = format!("sub_{}", ex.name);
+                        if *hover_fx_ok.entry(name.clone()).or_insert_with(|| crate::packed::exists(&root.join("effects").join(&name).join("effect.json"))) {
+                            want.push(name);
+                        }
                     }
                     // Avatar of Wrath's glow for how strong Wrath is now.
                     if let Some((lvl, v)) = game.towers.iter().position(|o| o.id == t.id).and_then(|i| game.wrath_level(i)) {
