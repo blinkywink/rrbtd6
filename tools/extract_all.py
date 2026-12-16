@@ -1379,6 +1379,20 @@ def asset_revision():
     return hashlib.sha256(json.dumps(STEP_VERSIONS, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def game_problem(c):
+    """Why setup can't read this BTD6 folder (None: it can). A folder Steam is still downloading or
+    updating has GameAssembly.dll but not yet the files setup reads first."""
+    if not (c.game / "GameAssembly.dll").is_file():
+        return f"Not a BTD6 install: {c.game}"
+    needed = [(c.meta, c.meta.is_file()), (c.aa.parent.parent / "catalog.bin", (c.aa.parent.parent / "catalog.bin").is_file()),
+              (c.aa, any(c.aa.glob("*.bundle")) if c.aa.is_dir() else False)]
+    missing = [str(path.relative_to(c.game)).replace(os.sep, "/") for path, there in needed if not there]
+    if missing:
+        return (f"BTD6's files are incomplete in {c.game} (missing: {', '.join(missing)}). "
+                "Let Steam or Epic finish downloading BTD6, or have it verify the game's files, then try again.")
+    return None
+
+
 def raise_open_file_limit():
     """macOS allows 256 open files per process by default and Linux often 1024; reading the game's
     bundles opens far more. Raise this process's limit (its workers inherit it) as far as the system
@@ -1412,8 +1426,9 @@ def main():
     ap.add_argument("--keep-bundle-cache", action="store_true", help="retain temporary decompressed bundles for exporter development")
     args = ap.parse_args()
     c = Ctx(args.game, args.root)
-    if not (c.game / "GameAssembly.dll").exists():
-        sys.exit(f"Not a BTD6 install: {c.game}")
+    problem = game_problem(c)
+    if problem:
+        sys.exit(problem)
     c.out.mkdir(parents=True, exist_ok=True)
     install_hook(c.root)
     state_file = c.out / ".extract_state.json"
@@ -1444,10 +1459,7 @@ def main():
     # the previous build's decoded model and container index (58.2: the Bloonscrapper's 58.1
     # camo, an icon path the old index put in the wrong bundle).
     stamps_path = c.out / ".extract_stamps.json"
-    try:
-        stamps = json.loads(stamps_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        stamps = {}
+    stamps = load_history(stamps_path)  # ({} when absent, unreadable or not a JSON object)
     run = set(args.only or [])
     for n in args.only or []:
         for need in STEP_INPUTS.get(n, ()):
