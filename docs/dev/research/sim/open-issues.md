@@ -1279,10 +1279,24 @@
     etienne, ezili, gwen, jones, obyn, pat, psi, rosalia, sauda, silas at l10 / l20). The type researcher takes the
     towers. Set counts then: t17 347/385, t20 345, t22 341, t28 347, t33 352, t42 139/286, t44 220, t46 222.
   - OBYN l10 (2026-12-15): P-WALLCASH (heroes.md); left obyn_l10_t93 (the expiring Totem's zone, heroes.md OPEN), t62 (20 position frames).
-  - SAUDA l20 / NINJA 0-4-0 (2026-12-15): P-SAUDALV19 (heroes.md), P-SABOTAGERT (ninja.md). Left: ninja_040_t17 / t42 / t62
-    not looked at. (2026-12-15, later) Sauda's lv7 / lv11 bonuses ported (P-SAUDALV7); the Sauda-only failures were Sword
+  - SAUDA l20 / NINJA 0-4-0 (2026-12-15): P-SAUDALV19 (heroes.md), P-SABOTAGERT (ninja.md). ninja_040_t17 / t42 / t62 FIXED
+    2026-12-16 (P-SABOTAGEFRAMES / P-WINDGROWCOPY, ninja.md). (2026-12-15, later) Sauda's lv7 / lv11 bonuses ported (P-SAUDALV7); the Sauda-only failures were Sword
     Charge's ClearHitBloonsWhenNoLongerColliding (HYPOTHESIS P-FORGETGRID, heroes.md): sauda_l20_bad / a1_early match;
     OPEN sauda_l10_t62 rt 1022 (MOAB re-hit the rule doesn't give), sauda_l20_t62 rt 1035, sauda_l20_t93 rt 982.
+  - EZILI (2026-12-16): P-IGNMUTATOR (Heartstopper's IgnoreDmgImmunity mutator) / P-HEXJUMP (MOAB Hex jumps
+    on pop), heroes.md EZILI. Left: l10_t22 / t46 (Heartstopper pierce, rt 3586), l10_t60 / t93 / l20_t60
+    (list order only), l10_t62 / l20_t62 (position only), l20_t93 (bloons exact after P-CLEANSEMORE,
+    2026-12-16; list order from rt 776 and one health frame at 812 left: heroes.md).
+  - CORVUS l20 (2026-12-16): FIXED VERIFIED-DECOMP P-HAUNTPURPLE (RRBTD6_NO_HAUNTPURPLE): Haunt.Initialise
+    (58.2 @0x1813518d0) clears bit 8 (Purple) of the haunted bloon's model bloonProperties (+0x80), which
+    Bloon.PreCheckDamageOutcome (@0x1812f3d20) tests (types_t62/corvus_l20_t62 rt 26: the Spirit, immune 73,
+    pops haunted Purple 533). Newly match corvus_l10_t22 / l10_t62 / l20_t60. Left: corvus_l20_t62 rt 2463
+    only (Spirit pops MOAB 1263 at the track end into Ceramics at 1093.28 - 6.675 k; the 1093.28 one leaks
+    at once in both; Ceramic 3046 at 1086.60 (radius 8, past the Ceramic leak point 1076.2-1077.5) is hit
+    at rt 2464 by the Spirit and by the Haunt Explosion made at 2463 before it leaks in the game, while
+    the clone moves / leaks it first (rt 2464 DBGDMG: Explosion hits only 3055 and Purple 635). Look at
+    how a bloon made in a tower's turn takes its first Bloon.Process leak check); l20 t22 rt 1721, t33 1939, t42 526, t46 1086:
+    the Spirit's projectile 0.3-0.8 off (the Spirit movement family, heroes.md).
   - Untriaged (first look only): heroes adora, benjamin, brickell, corvus, dand, etienne, jones, rosalia, silas,
     churchill (t20; claimed above); towers desperado_004/040, druid_040 (all 9 FIXED 2026-12-15: P-CANCELFILTERS / P-MULTIINSTANT / P-VINEOWNWEAPON / P-INSTANTGRIDMARGIN), druid_400, engineer_400_t20,
     mermonkey_003/004, mermonkey_040 (9/11 FIXED 2026-12-15, P-TEMPANIMKEEP / P-PODPREV), mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (FIXED 2026-12-15, P-GZPMSWITCH).

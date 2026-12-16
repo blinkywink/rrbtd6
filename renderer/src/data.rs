@@ -2820,6 +2820,10 @@ pub struct Proj {
     pub cleanse_exclude: Vec<String>,
     #[serde(default)]
     pub cleanse_require: Vec<String>,
+    /// The projectile's later RemoveBloonModifiersModels (the fields above are its first one), in
+    /// behaviour order (Ezili's Splat: SplatRemoveDdtCamo, camo off DDTs only; P-CLEANSEMORE).
+    #[serde(default)]
+    pub cleanse_more: Vec<CleanseMore>,
     /// ProjectileModel.id ("Collidable" for a Bloon Trap).
     #[serde(default)]
     pub pid: String,
@@ -4279,6 +4283,25 @@ pub struct CorvusSpec {
     pub balance: Option<[f32; 4]>,
 }
 
+/// A RemoveBloonModifiersModel after a projectile's first (Proj.cleanse_more).
+#[derive(Deserialize, Clone, Default)]
+pub struct CleanseMore {
+    #[serde(default)]
+    pub decamo: bool,
+    #[serde(default = "yes")]
+    pub needs_damage: bool,
+    #[serde(default)]
+    pub regrow: bool,
+    #[serde(default)]
+    pub fortified: bool,
+    #[serde(default)]
+    pub lead: bool,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    #[serde(default)]
+    pub require: Vec<String>,
+}
+
 #[derive(Deserialize, Clone)]
 pub struct HauntSpec {
     pub bonus: f32,
@@ -4895,6 +4918,9 @@ pub struct EffectSpec {
     /// SlowOnPopModel: only on a hit Bloon.WillPopBloon says pops it.
     #[serde(default)]
     pub only_if_pop: bool,
+    /// "mark": its IgnoreDmgImmunityModel's removeBloonProperties (0: none; P-IGNMUTATOR).
+    #[serde(default)]
+    pub ign: u32,
     /// AddBehaviorToBloonModel.chance (0: always).
     #[serde(default)]
     pub chance: f32,

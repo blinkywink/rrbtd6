@@ -1285,7 +1285,8 @@ pub enum EffectKind {
     /// degrade's other children.
     DestroyEmit { proj: std::sync::Arc<Proj>, emission: std::sync::Arc<Emission>, dont_copy: bool },
     /// DesperadoMarkModel: x `damage_mult` damage from Desperados, x `cash_mult` pop cash.
-    Mark { damage_mult: f32, cash_mult: f32 },
+    /// `ign`: its IgnoreDmgImmunity behaviour's removeBloonProperties (P-IGNMUTATOR; 0: none).
+    Mark { damage_mult: f32, cash_mult: f32, ign: u32 },
     /// GiveCashOnPop (Lead to Gold, Rubber to Gold): its model's flatCashAmount, cashMultiplier,
     /// and the text effect (assetId, lifespan) PreDegrade shows the cash with.
     Gold { flat: f32, mult: f32, fx: std::sync::Arc<str>, fx_life: f32 },
@@ -1665,7 +1666,16 @@ impl Bloon {
         // hero_maps6/map_darkpath_silas_l10_r40 rt 3459, a White under Silas's WhiteResist held.
         // P-IGNLAYERS.)
         let removed = if env_flag!("RRBTD6_NO_IGNLAYERS") { 0 } else { self.effects.iter().fold(0, |m, e| if let EffectKind::Unarmor { bits } = e.kind { m | bits } else { m }) };
-        self.effects.iter().find(|e| matches!(e.kind, EffectKind::Freeze { immune } if immune & (def.bloon_properties & !removed) == 0))
+        self.effects.iter().find(|e| matches!(e.kind, EffectKind::Freeze { immune } if immune & (self.model_props(def) & !removed) == 0))
+    }
+
+    /// The bloon's model bloonProperties. VERIFIED-DECOMP P-HAUNTPURPLE (RRBTD6_NO_HAUNTPURPLE):
+    /// Haunt.Initialise (58.2 @0x1813518d0) clears bit 8 (Purple) of its bloon's (mutated) model's
+    /// bloonProperties (+0x80), which Bloon.PreCheckDamageOutcome (@0x1812f3d20) tests: a haunted
+    /// Purple takes Purple-blocked damage (recording types_t62/corvus_l20_t62 rt 26: the Spirit's
+    /// MainProjectile, immune 73, pops haunted Purple 533).
+    pub fn model_props(&self, def: &BloonDef) -> u32 {
+        if self.haunt.is_some() && !env_flag!("RRBTD6_NO_HAUNTPURPLE") { def.bloon_properties & !8 } else { def.bloon_properties }
     }
 
     pub fn frozen(&self) -> bool {
@@ -1760,7 +1770,7 @@ impl Bloon {
 
     pub fn properties(&self, def: &BloonDef) -> u32 {
         let removed = self.effects.iter().fold(0, |m, e| if let EffectKind::Unarmor { bits } = e.kind { m | bits } else { m });
-        (def.bloon_properties | if self.frozen() { FROZEN } else { 0 }) & !removed
+        (self.model_props(def) | if self.frozen() { FROZEN } else { 0 }) & !removed
     }
 }
 
@@ -2763,6 +2773,9 @@ pub struct Tower {
     pub leak_last: HashMap<String, f32>,
     /// Ability.lastActivatedAt (round time) of its abilities, by ability name (P-SABOTAGERT).
     pub ability_rt: HashMap<String, i64>,
+    /// HexManager.findNewTarget / ticksRemaining (P-HEXJUMP): a hexed MOAB it owned popped with
+    /// these frames of its Hex left.
+    pub hex_jump: Option<i64>,
     /// Attacks switched on by abilities (ActivateAttackModel), after the tier's own.
     pub temp: Vec<TempAttack>,
     /// An ability attack's weapons' missedRate by (attack, weapon index): ActivateAttack's
@@ -7075,6 +7088,7 @@ macro_rules! collide_pass {
             // puts on a mutator removing those properties for good (this hit too); a miss marks the
             // projectile checked.
             let ign = $s.ignore_zone;
+            let hit_id = b.id;
             if let Some((bits, chance)) = ign {
                 let uid = $s.projectiles[$p].uid;
                 let bi = bloon_idx(&$s.bloons, &$s.bidx, b.id);
@@ -7095,6 +7109,25 @@ macro_rules! collide_pass {
                         } else {
                             bb.ign_checked.push(uid);
                         }
+                    }
+                }
+            }
+            // HYPOTHESIS P-IGNMUTATOR (RRBTD6_NO_IGNMUTATOR): an IgnoreDmgImmunity behaviour a bloon
+            // mutator brought (Ezili's HeartstopperBreakPurple, removeBloonProperties 72, chance 1)
+            // runs the same PreCollision (VERIFIED-DECOMP @0x180ff8120): at the bloon's next contact
+            // it puts on the lasting RemoveBloonProperty mutator (time -1), so a Purple Heartstopper
+            // marked pops to a Splat (recording types_t62/ezili_l10_t62: Purple 934 marked at rt 400,
+            // RemoveBloonProperty listed from 402, after Heartstopper's next contact at 401; Purple
+            // 918 splatted at 414). Its layers / copies as Jones's (P-IGNLAYERS): HYPOTHESIS.
+            if !env_flag!("RRBTD6_NO_IGNMUTATOR") {
+                if let Some(bi) = bloon_idx(&$s.bloons, &$s.bidx, hit_id) {
+                    let bits = $s.bloons[bi].effects.iter().fold(0, |m, e| if let EffectKind::Mark { ign, .. } = e.kind { m | ign } else { m });
+                    let has = $s.bloons[bi].effects.iter().fold(0, |m, e| if let EffectKind::Unarmor { bits } = e.kind { if &*e.id == "RemoveBloonProperty" { m | bits } else { m } } else { m });
+                    if bits & !has != 0 {
+                        let now = $s.sim_elapsed;
+                        let layers = if env_flag!("RRBTD6_NO_IGNLAYERS") { 1 } else { u32::MAX };
+                        $s.bloons[bi].effects.retain(|x| &*x.id != "RemoveBloonProperty");
+                        $s.bloons[bi].effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Unarmor { bits: bits | has }, id: "RemoveBloonProperty".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers, owner: 0, distribute: (true, false), keep: true });
                     }
                 }
             }
@@ -7455,8 +7488,10 @@ macro_rules! collide_pass {
                 // before its damage, so its own +Camo modifier doesn't count (recording combo2_big rt
                 // 1196: the 0-2-4 Ninja's flash bomb, 3 + 1 and +4 Camo, takes 4 off a DdtFortifiedCamo
                 // that is a DdtFortified from then). RRBTD6_NO_DECAMOFIRST.
-                let strips = pr.spec.decamo && !env_flag!("RRBTD6_NO_DECAMOFIRST")
-                    && !pr.spec.cleanse_exclude.iter().any(|t| d.tags.contains(t)) && pr.spec.cleanse_require.iter().all(|t| d.tags.contains(t));
+                // (A later RemoveBloonModifiersModel strips too: P-CLEANSEMORE.)
+                let strips = !env_flag!("RRBTD6_NO_DECAMOFIRST")
+                    && ((pr.spec.decamo && !pr.spec.cleanse_exclude.iter().any(|t| d.tags.contains(t)) && pr.spec.cleanse_require.iter().all(|t| d.tags.contains(t)))
+                        || (!env_flag!("RRBTD6_NO_CLEANSEMORE") && pr.spec.cleanse_more.iter().any(|c| c.decamo && !c.exclude.iter().any(|t| d.tags.contains(t)) && c.require.iter().all(|t| d.tags.contains(t)))));
                 for m in &pr.spec.tag_mods {
                     if strips && m.tag == "Camo" {
                         continue;
@@ -7832,37 +7867,50 @@ macro_rules! collide_pass {
             if !immune {
                 // (Mod API 2: `on_hit` once per hit, at its first Bloon.Damage.)
                 let mut hit_seen = false;
-                let spec = &$s.projectiles[$p].spec;
                 // (RemoveBloonModifiers.Collide (VERIFIED-DECOMP @0x180cd5820): not on a bloon with a
                 // tag of bloonTagExcludeList or missing one of bloonTagExplicitList; recording
                 // mortar_205_village_r102 rt 635, Shattering Shells leave a ZomgFortified fortified.)
-                let tags_ok = {
+                // VERIFIED-DECOMP P-CLEANSEMORE: each RemoveBloonModifiersModel is its own behaviour,
+                // Collide in turn; Ezili's Splat has a second (SplatRemoveDdtCamo: camo off DDTs; recording
+                // types_t93/ezili_l20_t93 rt 796, DdtCamo 1054 decamoed). RRBTD6_NO_CLEANSEMORE: the
+                // first only.
+                let n_more = if env_flag!("RRBTD6_NO_CLEANSEMORE") { 0 } else { $s.projectiles[$p].spec.cleanse_more.len() };
+                for ci in 0..=n_more {
+                let (c_decamo, c_needs, c_regrow, c_fort, c_lead, tags_ok, c_dmg_model) = {
+                    let spec = &$s.projectiles[$p].spec;
                     let d0 = &$s.defs[$s.bloons[i].kind];
-                    !spec.cleanse_exclude.iter().any(|t| d0.tags.contains(t)) && spec.cleanse_require.iter().all(|t| d0.tags.contains(t))
+                    let ok = |ex: &[String], req: &[String]| !ex.iter().any(|t| d0.tags.contains(t)) && req.iter().all(|t| d0.tags.contains(t));
+                    if ci == 0 {
+                        (spec.decamo, spec.decamo_needs_damage, spec.cleanse_regrow, spec.cleanse_fortified, spec.cleanse_lead,
+                         ok(&spec.cleanse_exclude, &spec.cleanse_require), spec.damage_model)
+                    } else {
+                        let c = &spec.cleanse_more[ci - 1];
+                        (c.decamo, c.needs_damage, c.regrow, c.fortified, c.lead, ok(&c.exclude, &c.require), spec.damage_model)
+                    }
                 };
-                let cleanse = tags_ok && (spec.decamo || spec.cleanse_regrow || spec.cleanse_fortified || spec.cleanse_lead);
+                let cleanse = tags_ok && (c_decamo || c_regrow || c_fort || c_lead);
                 // (cleanseOnlyIfDamaged's WillDamageBloon needs the projectile's DamageModel: without
                 // one Collide skips the test; recording mortar_205_village_r102 rt 1354, the Shattering
                 // Shells' StripExplosion halves a DdtFortifiedCamo to a DdtCamo.)
-                if cleanse && (dmg >= 0.5 || !spec.decamo_needs_damage || !spec.damage_model) {
+                if cleanse && (dmg >= 0.5 || !c_needs || !c_dmg_model) {
                     // RemoveBloonModifiers.GetCleansed (VERIFIED-DECOMP 58.2 @0x180ffbc10): with
                     // cleanseCamo, a bloon (not Reanimated) whose BloonModel.baseId is "Phayze" gets
                     // PhayzeBehavior.RemoveCamo (@0x18135c930: nothing while isInCamoImmunityPhase,
                     // else its AddCamoMutator off) in place of the "Camo" cut (recording
                     // x_boss_phayze: the Shimmer hits it from rt 182, the camo goes at 918, after the
                     // 12 s phase). P-PHAYZECAMO, RRBTD6_NO_PHAYZE.
-                    let phayze = spec.decamo && !env_flag!("RRBTD6_NO_PHAYZE") && $s.defs[$s.bloons[i].kind].base_id == "Phayze"
+                    let phayze = c_decamo && !env_flag!("RRBTD6_NO_PHAYZE") && $s.defs[$s.bloons[i].kind].base_id == "Phayze"
                         && !$s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Reanimated");
                     // VERIFIED-DECOMP P-LYCHCLEANSE: GetCleansed (58.2 @0x180ffbc10), cleanseRegrow on a
                     // bloon whose baseId is "Lych" (literal 0x1856f6f38): its LychBossSuperScript's
                     // RemoveRegrow (@0x180a70a40: regrowEnabled = 0, till the next drain) and the
                     // model kept as it is (gaps_boss lych_druid_050 / scrapper_050 / mortar_005 /
                     // engineer_050 / ice_500: no heal at rt 361). RRBTD6_NO_LYCHCLEANSE.
-                    let lych = !phayze && spec.cleanse_regrow && !env_flag!("RRBTD6_NO_LYCHCLEANSE")
+                    let lych = !phayze && c_regrow && !env_flag!("RRBTD6_NO_LYCHCLEANSE")
                         && $s.defs[$s.bloons[i].kind].base_id == "Lych"
                         && !$s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Reanimated");
                     if lych {
-                        if spec.decamo {
+                        if c_decamo {
                             $s.bloons[i].decamo = true;
                         }
                         if let Some(bg) = $s.boss_game.as_mut() {
@@ -7872,7 +7920,7 @@ macro_rules! collide_pass {
                         if !$s.boss_game.as_ref().is_some_and(|b| b.phayze.immune) {
                             $s.bloons[i].camo_mut = false;
                         }
-                    } else if spec.decamo {
+                    } else if c_decamo {
                         $s.bloons[i].decamo = true;
                     }
                     // RemoveBloonModifiers.Collide (@0xcd5820): Mutable.UpdateRootModel to
@@ -7882,13 +7930,13 @@ macro_rules! collide_pass {
                     let d0 = &$s.defs[$s.bloons[i].kind];
                     if !d0.tags.iter().any(|t| t == "Reanimated") {
                         let mut name = $s.names[$s.bloons[i].kind].clone();
-                        if spec.decamo {
+                        if c_decamo {
                             name = name.replace("Camo", "");
                         }
-                        if spec.cleanse_regrow {
+                        if c_regrow {
                             name = name.replace("Regrow", "");
                         }
-                        if spec.cleanse_fortified {
+                        if c_fort {
                             name = name.replace("Fortified", "");
                         }
                         if let Some(k) = $s.names.iter().position(|n| *n == name) {
@@ -7905,7 +7953,7 @@ macro_rules! collide_pass {
                     // cleanseLead: a Lead takes its health (Bloon.Damage, ebp = health):
                     // its layer goes (recording engineer_030: Cleansing Foam pops a Lead
                     // into two Blacks).
-                    if spec.cleanse_lead && $s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Lead") {
+                    if c_lead && $s.defs[$s.bloons[i].kind].tags.iter().any(|t| t == "Lead") {
                         let hp = $s.bloons[i].hp;
                         // VERIFIED-DECOMP P-CLEANSETOWER: RemoveBloonModifiers.Collide (58.2
                         // @0x180ffb6a0) passes Bloon.Damage the projectile's tower (vcall +0x7b8,
@@ -7925,6 +7973,7 @@ macro_rules! collide_pass {
                         }
                         hit_seen = true;
                     }
+                }
                 }
                 // MorphBloon.Collide (VERIFIED-DISASM @0xccec80): not a BAD, a boss or a single-layer
                 // bloon: Bloon.Damage for its total health less 1 with children blocked, then (still
@@ -13987,6 +14036,7 @@ impl Game {
             ability_round: HashMap::new(),
             leak_last: HashMap::new(),
             ability_rt: HashMap::new(),
+            hex_jump: None,
             temp: Vec::new(),
             temp_missed: HashMap::new(),
             temp_anim: HashMap::new(),
@@ -18249,6 +18299,7 @@ impl Game {
             ability_round: HashMap::new(),
             leak_last: HashMap::new(),
             ability_rt: HashMap::new(),
+            hex_jump: None,
             temp: Vec::new(),
             temp_missed: HashMap::new(),
             temp_anim: HashMap::new(),
@@ -20324,6 +20375,44 @@ impl Game {
             let filters_ok = |b: &Bloon| env_flag!("RRBTD6_NO_CANCELFILTERS") || self.attack_filters_ok(at, b);
             self.bloons.iter().any(|b| b.id < cut && b.hp > 0 && !self.bloon_nontarget(b) && filters_ok(b) && self.visible_spot(b, ap, range, camo, no_moab, at).is_some())
         })
+    }
+
+    /// HexManager.Process (VERIFIED-DECOMP 58.2 @0x18105b880, P-HEXJUMP), after the tower's attacks:
+    /// with findNewTarget, seconds = ticksRemaining / 60 (0 under 60); under 2 it waits (the flag
+    /// stays). Else the first target of the attack of its ability whose model name has "hex" /
+    /// "Hex" (literals 0x18574e2e0 / 0x185742cd8: AbilityModel_HexAbility, the MOAB Hex attack:
+    /// MOAB-class, not Bad / Boss, not already hexed) gets the tower's Hex mutator for seconds x 60
+    /// frames, 999999 layers, its Hex ticksLeft the same; the flag clears either way. HYPOTHESIS: the
+    /// supplier's first target as the clone's typed targeting over that attack picks it.
+    fn hex_jump_turn(&mut self, t: usize) {
+        let Some(ticks) = self.towers[t].hex_jump else { return };
+        let secs = if ticks < 60 { 0 } else { ticks / 60 };
+        if secs < 2 {
+            return;
+        }
+        self.towers[t].hex_jump = None;
+        let Some(tr) = self.tier(t) else { return };
+        let Some(at) = tr.abilities.iter().filter(|a| a.model.contains("hex") || a.model.contains("Hex")).flat_map(|a| a.activate.iter()).flat_map(|x| x.attacks.iter()).next().cloned() else { return };
+        let Some(eff) = at.weapons.iter().flat_map(|w| w.projectile.effects.iter()).find(|e| e.id == "EziliHex").cloned() else { return };
+        let mode = if at.targets.iter().any(|m| *m == format!("{:?}", self.towers[t].target)) { self.towers[t].target } else { TargetMode::First };
+        let pos = self.towers[t].pos;
+        let ok = |g: &Self, b: &Bloon| {
+            let d = &g.defs[b.kind];
+            b.hp > 0 && !g.bloon_nontarget(b)
+                && at.require_tags.iter().all(|r| r.split('|').any(|x| d.tags.iter().any(|t| t == x)))
+                && !at.exclude_tags.iter().any(|x| d.tags.iter().any(|t| t == x))
+                && (at.camo || !b.camo(d))
+                && g.attack_filters_ok(&at, b)
+        };
+        let Some(id) = self.typed_target_from(pos, at.range, mode, &ok) else { return };
+        let Some(i) = bloon_idx(&self.bloons, &self.bidx, id) else { return };
+        let f = (secs * 60) as f32;
+        let e = Effect { kind: EffectKind::Mark { damage_mult: eff.mult, cash_mult: eff.damage, ign: 0 }, id: "EziliHex".into(), frames_left: f, total: f, added: self.sim_elapsed, layers: 999_999, owner: self.towers[t].id, src: 0, distribute: (false, false), keep: eff.keep_on_degrade, overlay: eff.overlay.as_str().into(), seq: self.effect_seq, glue: 0 };
+        self.effect_seq += 1;
+        let b = &mut self.bloons[i];
+        b.hex_last = -1;
+        let at_slot = mutator_slot(&b.effects, &e);
+        b.effects.insert(at_slot, e);
     }
 
     /// The attack's own bloon filters that `visible_spot` leaves to the targeting loop
@@ -24813,6 +24902,17 @@ impl Game {
         // goes through every layer (UpdateDamageResult 999999999): nothing comes out (recording
         // ezili_l10_r40 rt 463: the hexed MOAB popped by a DoT tick, no Ceramics).
         let hexed = self.pop_depth == 0 && dmg >= self.bloons[i].hp as i32 && self.bloons[i].effects.iter().any(|e| *e.id == *"EziliHex");
+        // HYPOTHESIS P-HEXJUMP (RRBTD6_NO_HEXJUMP): Hex.PostDegrade (VERIFIED-DECOMP 58.2 @0x181352fb0)
+        // with its tower still there: ticksLeft - now + firstTick (Initialise @0x181352d90: the clock
+        // as it went on; ticksLeft its totalDuration frames, or a jump's) goes to the tower's
+        // HexManager.JumpHexToNextTarget (@0x18105b860) as ticksRemaining (recording
+        // types_t62/ezili_l10_t62 rt 719: hexed MOAB 570 (on at 400, 1500) popped, MOAB 909 gets
+        // EziliHex for 1140 = 19 whole seconds of the 1182 left).
+        let hex_left = if hexed && !env_flag!("RRBTD6_NO_HEXJUMP") {
+            self.bloons[i].effects.iter().find(|e| *e.id == *"EziliHex").map(|e| (e.owner, e.total as i64 - (self.sim_elapsed as i64 - e.added as i64)))
+        } else {
+            None
+        };
         let k0 = out_children.len();
         // (One Haunt explosion per hit: a bloon popped through in one hit makes no objects for its
         // layers (BloonDegradeStepper), so CorvusManager.OnBloonDegrade runs once for it; recording
@@ -24831,6 +24931,11 @@ impl Game {
         self.hex_through = false;
         if haunt_top {
             self.haunt_in_hit = None;
+        }
+        if let Some((owner, left)) = hex_left {
+            if let Some(tw) = self.towers.iter_mut().find(|w| w.id == owner) {
+                tw.hex_jump = Some(left);
+            }
         }
         if hexed && n > 0 && !hex_pay {
             let gone: Vec<u64> = out_children.drain(k0..).collect();
@@ -26063,6 +26168,14 @@ impl Game {
                 child.wind_direct = n == 0 && parent_wind_direct;
                 child.wind_model = parent_wind_model.clone();
                 child.wind_seq = parent_wind_seq;
+                // HYPOTHESIS P-WINDGROWCOPY (RRBTD6_NO_WINDGROWCOPY): a copy's MoveWithWind comes from
+                // CopyMutatorsFrom after the new object's model behaviours (Grow), so P-WINDGROW's
+                // grow-first order holds for it whatever the parent's (recording
+                // types_t42/ninja_040_t42 rt 1017: PinkRegrow 1354, copied from blown 636 at 996,
+                // grows to Black and steps 0.46875, the Black's sabotaged speed, not the Pink's 0.911).
+                if n > 0 && !env_flag!("RRBTD6_NO_WINDGROWCOPY") {
+                    child.wind_seq = child.wind_seq.max(child.cseq + 1);
+                }
                 child.pos = pp0;
                 child.prev = pp0;
                 if n > 0 {
@@ -28387,6 +28500,7 @@ impl Game {
                     // pending/chinook ch_sub_dartling_aim, the Dartling picked up at rt 940 and
                     // dropped at 1023 before its own attack those frames.)
                     self.redeploy_end_turn(pt);
+                    self.hex_jump_turn(pt);
                 }
             }
             if only_temp.is_none() {
@@ -33744,6 +33858,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             self.spirit_grow(pt);
             self.drone_turn_move(pt);
             self.redeploy_end_turn(pt);
+            self.hex_jump_turn(pt);
         }
         // (Simulation.DestroyTower for Monkeyopolis's farms: gone, no refund; their sub-towers
         // with them.)
@@ -37575,7 +37690,15 @@ impl Game {
             let act = if env_flag!("RRBTD6_NO_SABOTAGERT") { None } else { self.towers.iter().find(|t| t.id == owner).and_then(|t| t.ability_rt.values().max().copied()) };
             for e in spec.effects.iter_mut().filter(|e| e.minus_age) {
                 e.lifespan = match act {
-                    Some(a0) => ((e.lifespan * FPS).round() + (a0 - self.round_clock) as f32).dmax(0.0) / FPS,
+                    // HYPOTHESIS P-SABOTAGEFRAMES (RRBTD6_NO_SABOTAGEFRAMES): GetLifespanFrames returns int
+                    // frames, used as they are; n / 60 in f32 truncated back by P-LIFEFRAMES's
+                    // (int)(lifespan x 60) can lose one (recording types_t17/ninja_040_t17: Greens hit
+                    // at rt 1834 / 1961 lost Sabotage at 2085, the game's at 2086 with the rest), so
+                    // the clone carries n + 0.5 frames.
+                    Some(a0) => {
+                        let n = ((e.lifespan * FPS).round() + (a0 - self.round_clock) as f32).dmax(0.0);
+                        if env_flag!("RRBTD6_NO_SABOTAGEFRAMES") || n == 0.0 { n / FPS } else { (n + 0.5) / FPS }
+                    }
                     None => (e.lifespan - age / FPS).dmax(0.0),
                 };
             }
@@ -38006,7 +38129,7 @@ impl Game {
                     Some(p) => EffectKind::Emit { interval: e.interval, tick: 0.0, proj: p.clone(), on_destroy: e.emit_on_destroy },
                     None => continue,
                 },
-                "mark" => EffectKind::Mark { damage_mult: e.mult, cash_mult: e.damage },
+                "mark" => EffectKind::Mark { damage_mult: e.mult, cash_mult: e.damage, ign: e.ign },
                 "gold" => EffectKind::Gold { flat: e.mult, mult: e.damage, fx: e.fx.as_ref().map_or("", |f| f.0.as_str()).into(), fx_life: e.fx.as_ref().map_or(0.0, |f| f.1) },
                 "strip" => EffectKind::Strip,
                 "unarmor" => EffectKind::Unarmor { bits: e.immune },

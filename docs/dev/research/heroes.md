@@ -574,6 +574,32 @@
   ProjectileModel of the tower, sub-projectiles too, as SubCommanderSupport's does: Sacrificial
   Totem's +1 on Ezili's Splat (recording ezili_l11_r60 rt 901: the Splat at 6, data 5).
   RRBTD6_NO_PIERCEALL turns it off; the full regression is unchanged.
+- 2026-12-16 (types sets): HYPOTHESIS P-IGNMUTATOR: IgnoreDmgImmunity.PreCollision (VERIFIED-DECOMP
+  @0x180ff8120) on a bloon whose mutators carry an IgnoreDmgImmunityModel (Heartstopper's
+  HeartstopperBreakPurple, removeBloonProperties 72 = Purple | Frozen) adds a RemoveBloonProperty
+  mutator at the first collision, so Purples marked by the Heartstopper take Splat / Projectile damage
+  (types_t62/ezili_l10_t62: Purple 934 marked rt 400, RemoveBloonProperty from 402, 918 splatted at 414).
+  Data: mark effects' `ign` (build_game_data, game_data 45, tools/rec/patch_ign_mutator.py).
+  RRBTD6_NO_IGNMUTATOR. ezili_l10_t44 matches.
+- HYPOTHESIS P-HEXJUMP: Hex.PostDegrade (VERIFIED-DECOMP 58.2 @0x181352fb0) with its tower alive passes
+  ticksLeft - (now - firstTick) to HexManager.JumpHexToNextTarget (@0x18105b860); HexManager.Process
+  (@0x18105b880), after the tower's attacks: seconds = ticks / 60 (0 under 60), under 2 waits, else the
+  first target of the ability attack named "hex"/"Hex" (MOAB Hex: MOAB-class, not Bad / Boss / hexed,
+  range 9999999) gets EziliHex for seconds x 60 frames, 999999 layers (ezili_l10_t62 rt 719: hexed MOAB
+  570 popped, "M add 909 EziliHex time 1140"). The clone takes the target with typed_target_from in the
+  tower's TargetMode. RRBTD6_NO_HEXJUMP. ezili_l10_t62 / l20_t62: no bloon or state differences left,
+  only position (rt 1006 / 2200) and list order frames.
+- OPEN: ezili_l10_t22 / t46 rt 3586 Heartstopper pierce 10000000 vs 9999999; ezili_l10_t60 / t93 /
+  l20_t60 list order only (t60 rt 1675: ZebraRegrow 5275 is listed 25th in the game, last in the clone,
+  same frame it appears there: a list re-insert); ezili_l20_t93 now list order from rt 776 (DdtCamo
+  1091, listed last, goes to the front when BfbFortified 487 at index 0 is removed: a swap-remove?) and
+  a BfbFortified health frame at rt 812 (534 vs 623, likely the same order).
+- FIXED (2026-12-16) VERIFIED-DECOMP P-CLEANSEMORE (RRBTD6_NO_CLEANSEMORE): Ezili levels 16-20's
+  BaseProjectile and Splat carry a second RemoveBloonModifiersModel (RemoveDdtCamo /
+  SplatRemoveDdtCamo: cleanseCamo, cleanseOnlyIfDamaged, explicit ["Ddt"]) after the first (exclude
+  Moabs); each is its own Collide in behaviour order. build_game_data exports the later ones as
+  `cleanse_more` (game_data 46, tools/rec/patch_cleanse_more.py); the clone's cleanse block loops over
+  them and P-DECAMOFIRST counts them (ezili_l20_t93 rt 796: DdtCamo 1054 loses camo; no bloon frames left).
 
 ### DANDMONKE levels (pending/hero_levels, 2026-11-29)
 - FIXED l04: DestroyWhenCollidingWithModel (collisionCount 4) counts the bloons in the

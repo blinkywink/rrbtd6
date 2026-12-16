@@ -462,3 +462,13 @@ Tower.ability_rt (round clock at each use) and takes the owner's latest (which a
 matches isn't modelled; every user has one). RRBTD6_NO_SABOTAGERT. With P-SAUDALV19: +33 newly match
 (ninja_040 t22/t44/t46/t93/mkhalf0-2/mkown, ninja_050_abr, 2 gaps_boss ninja_050, 2 combos, lg_94),
 none newly differ. Left: ninja_040_t17 / t42 / t62 (other causes, not looked at).
+
+## P-SABOTAGEFRAMES / P-WINDGROWCOPY (2026-12-16, HYPOTHESIS)
+- P-SABOTAGEFRAMES: GetLifespanFrames is an int frame count; the clone stored it as n / 60 seconds and
+  P-LIFEFRAMES truncated (n / 60) x 60 to n - 1 for some n (types_t17/ninja_040_t17: Greens hit at rt
+  1834 / 1961 lost Sabotage at 2085, game 2086). The lifespan is now (n + 0.5) / 60. RRBTD6_NO_SABOTAGEFRAMES.
+  Fixes ninja_040_t17 and t62.
+- P-WINDGROWCOPY: a copy made by a hit (CopyMutatorsFrom after its Grow) takes its WindMutator's move
+  after its own Grow, as P-WINDGROW's late-wind case: child.wind_seq >= child.cseq + 1
+  (types_t42/ninja_040_t42 rt 1017: PinkRegrow 1354, copied from 636 at 996, grows to Black and steps
+  0.46875). RRBTD6_NO_WINDGROWCOPY. Fixes ninja_040_t42.

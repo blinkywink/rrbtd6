@@ -825,9 +825,19 @@ def main():
             # A mutator with no behaviour this exports: still on the bloon for its lifespan,
             # which FilterMutatedTarget looks for.
             if len(effects) == n0 and sf.get("mutationId"):
-                effects.append({"kind": "mark", "id": sf["mutationId"], "lifespan": sf.get("lifespan", 0.0), "overlay": sf.get("overlayType") or "",
-                                "layers": sf.get("layers", 0), "mult": 1.0, "damage": 1.0,
-                                "keep_on_degrade": bool(sf.get("dontRemoveOnBloonDegrade", False))})
+                mark = {"kind": "mark", "id": sf["mutationId"], "lifespan": sf.get("lifespan", 0.0), "overlay": sf.get("overlayType") or "",
+                        "layers": sf.get("layers", 0), "mult": 1.0, "damage": 1.0,
+                        "keep_on_degrade": bool(sf.get("dontRemoveOnBloonDegrade", False))}
+                # IgnoreDmgImmunityModel on the bloon (Ezili's HeartstopperBreakPurple): its PreCollision
+                # (VERIFIED-DECOMP @0x180ff8120) puts on a lasting RemoveBloonProperty mutator at the
+                # bloon's next collision (P-IGNMUTATOR; data: tools/rec/patch_ign_mutator.py).
+                for d in items(sf.get("behaviors")):
+                    if d and d["type"] == "IgnoreDmgImmunityModel":
+                        if d["f"].get("chance", 0.0) >= 1.0:
+                            mark["ign"] = d["f"].get("removeBloonProperties", 0)
+                        else:
+                            print(f"WARNING: IgnoreDmgImmunity chance < 1 on {sf['mutationId']}; left out", file=sys.stderr)
+                effects.append(mark)
         # RemoveDamageTypeModifierModel (Embrittlement, Relentless Glue): the hit bloon (and
         # `layers` of its children) loses these bloonProperties (Lead 1, Frozen 16) for
         # `lifespan`: sharp shots can pop it.
@@ -1350,6 +1360,17 @@ def main():
             # tag of bloonTagExcludeList, nor on one missing a tag of bloonTagExplicitList.
             out["cleanse_exclude"] = [t for t in (deref(rf.get("bloonTagExcludeList")) or []) if isinstance(t, str)]
             out["cleanse_require"] = [t for t in (deref(rf.get("bloonTagExplicitList")) or []) if isinstance(t, str)]
+            # The later RemoveBloonModifiersModels, each its own Collide in behaviour order (Ezili's
+            # BaseProjectile / Splat: RemoveDdtCamo / SplatRemoveDdtCamo, cleanseCamo on Ddt only;
+            # recording types_t93/ezili_l20_t93 rt 796, P-CLEANSEMORE).
+            more = [{"decamo": bool(mf.get("cleanseCamo")), "needs_damage": bool(mf.get("cleanseOnlyIfDamaged", False)),
+                     "regrow": bool(mf.get("cleanseRegen")), "fortified": bool(mf.get("cleanseFortified")),
+                     "lead": bool(mf.get("cleanseLead")),
+                     "exclude": [t for t in (deref(mf.get("bloonTagExcludeList")) or []) if isinstance(t, str)],
+                     "require": [t for t in (deref(mf.get("bloonTagExplicitList")) or []) if isinstance(t, str)]}
+                    for mf in (m["f"] for m in pb["RemoveBloonModifiersModel"][1:])]
+            if more:
+                out["cleanse_more"] = more
         # TravelAlongPathModel (Sword Charge): moves along the track at `speed` for `lifespan`,
         # from its end back when `reverse`.
         if pb.get("TravelAlongPathModel"):

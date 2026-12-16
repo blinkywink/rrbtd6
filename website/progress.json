@@ -104,7 +104,7 @@
         ],
         [
           "Heli Pilot",
-          277,
+          279,
           355
         ],
         [
@@ -129,7 +129,7 @@
         ],
         [
           "Ninja Monkey",
-          330,
+          346,
           390
         ],
         [
@@ -229,7 +229,7 @@
         ],
         [
           "Ezili",
-          56,
+          60,
           91
         ],
         [
@@ -264,7 +264,7 @@
         ],
         [
           "Corvus",
-          73,
+          76,
           110
         ],
         [
@@ -314,7 +314,7 @@
         ],
         [
           "Every tier vs regrow (round 17)",
-          376,
+          377,
           387
         ],
         [
@@ -324,7 +324,7 @@
         ],
         [
           "Every tier vs white (round 22)",
-          374,
+          376,
           387
         ],
         [
@@ -339,32 +339,32 @@
         ],
         [
           "Every tier vs rainbow (round 42)",
-          243,
+          247,
           288
         ],
         [
           "Every tier vs zebra (round 44)",
-          255,
+          258,
           288
         ],
         [
           "Every tier vs fortified ceramic (round 46)",
-          252,
+          253,
           288
         ],
         [
           "Every tier vs BFB (round 60)",
-          246,
+          247,
           288
         ],
         [
           "Every tier vs purple (round 62)",
-          228,
+          231,
           288
         ],
         [
           "Every tier vs DDT (round 93)",
-          214,
+          215,
           287
         ],
         [
@@ -574,7 +574,7 @@
         ],
         [
           "Knowledge on vs off: magic",
-          145,
+          150,
           183
         ],
         [
@@ -589,7 +589,7 @@
         ],
         [
           "Knowledge combinations",
-          579,
+          583,
           708
         ],
         [
@@ -701,7 +701,7 @@
     ]
   ],
   "totals": [
-    11857,
+    11882,
     16441
   ]
 }
