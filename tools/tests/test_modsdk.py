@@ -330,6 +330,77 @@ class ModSdkTests(unittest.TestCase):
             finally:
                 sdk.Mod.author_directory = Path(".")
 
+class CommandLineTests(unittest.TestCase):
+    """`python tools/modsdk.py build ...` as a mod author runs it: plain errors, not tracebacks."""
+
+    def build(self, folder, source, *extra, python_flags=("-X", "utf8", "-I"), env=None):
+        script = Path(folder) / "mod.py"
+        if source is not None:
+            script.write_text(source, encoding="utf-8")
+        return subprocess.run([sys.executable, *python_flags, str(ROOT / "tools/modsdk.py"), "build", str(script), *extra],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+
+    def test_a_missing_script_is_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.build(folder, None)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("no such mod script", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_a_wasm_module_that_is_not_built_yet_says_so_with_the_script_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = 'mod = Mod("ricochet", "Ricochet", api_version=2)\n\nmod.wasm_script("ricochet", file="target/ricochet.wasm")\n'
+            result = self.build(folder, source)
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn("mod.py, line 3: can't find", result.stderr)
+            self.assertIn("ricochet.wasm", result.stderr)
+            self.assertIn("cargo build --release --target wasm32-unknown-unknown", result.stderr)
+            self.assertFalse((Path(folder) / "mod.json").exists())
+            self.assertEqual(result.stdout, "")
+
+    def test_an_sdk_validation_error_is_one_line_and_keeps_an_existing_manifest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "mod.json").write_text("original", encoding="utf-8")
+            result = self.build(folder, 'mod = Mod("test", "Test")\nmod.script("s", "fn on_tick(ctx) { [] }", tick_interval=0)\n')
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn("mod.py, line 2: tick_interval must be", result.stderr)
+            self.assertEqual((Path(folder) / "mod.json").read_text(encoding="utf-8"), "original")
+            # An error found while writing (no script line to point at) is still one line.
+            result = self.build(folder, 'mod = Mod("test", "Test")\nmod.set("/start/cash", float("nan"))\n')
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertTrue(result.stderr.startswith("modsdk: "), result.stderr)
+            self.assertEqual((Path(folder) / "mod.json").read_text(encoding="utf-8"), "original")
+
+    def test_traceback_flag_and_script_bugs_keep_python_details(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.build(folder, 'mod = Mod("bad id", "Test")\n', "--traceback")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Traceback", result.stderr)
+            # A bug in the author's own Python is not an SDK message: Python reports it.
+            result = self.build(folder, 'mod = Mod("test", "Test")\nundefined_name\n')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("NameError", result.stderr)
+
+    def test_a_folder_with_spaces_and_non_ascii_letters_builds_even_on_an_ascii_console(self):
+        with tempfile.TemporaryDirectory() as parent:
+            folder = Path(parent) / "Jos\u00e9 \u00c5ngstr\u00f6m mods"
+            folder.mkdir()
+            result = self.build(folder, 'mod = Mod("test", "Test")\nmod.set("/start/cash", 900)\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads((folder / "mod.json").read_text(encoding="utf-8"))["id"], "test")
+            # A console that cannot show the folder name (as a Windows code page can't for some
+            # user names): the path is printed with escapes instead of failing after the write.
+            (folder / "mod.json").unlink()
+            import os
+            env = dict(os.environ, PYTHONIOENCODING="ascii", PYTHONUTF8="0")
+            result = self.build(folder, None, python_flags=(), env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("mod.json", result.stdout)
+            self.assertTrue((folder / "mod.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

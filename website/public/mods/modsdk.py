@@ -610,18 +610,65 @@ class Mod:
         return path
 
 
+def _author_line(error, script):
+    """The author script's line an SDK call failed on ("mod.py, line 12: "), or ""."""
+    import traceback
+    script = str(Path(script).resolve())
+    for frame in reversed(traceback.extract_tb(error.__traceback__)):
+        try:
+            same = str(Path(frame.filename).resolve()) == script
+        except OSError:
+            same = False
+        if same:
+            return f"{Path(script).name}, line {frame.lineno}: "
+    return ""
+
+
+def _explain(error):
+    """One plain line for an authoring mistake the SDK reported."""
+    if isinstance(error, FileNotFoundError) and error.filename:
+        missing = Path(error.filename)
+        text = f"can't find {missing}"
+        if missing.suffix == ".wasm":
+            text += (". A Wasm module is built before the mod (a Rust one: `cargo build --release --target"
+                     " wasm32-unknown-unknown` in its crate folder); build it, then build the mod again")
+        return text
+    if isinstance(error, OSError):
+        return f"{error.strerror or error}" + (f": {error.filename}" if error.filename else "")
+    return str(error) or type(error).__name__
+
+
 def main():
+    import sys
+    # A folder name the console can't show (a non-ASCII user name on a Windows code page) is printed
+    # with escapes instead of stopping the build after the mod was written.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["build"])
     parser.add_argument("script", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--traceback", action="store_true", help="show the full Python traceback for an SDK error")
     args = parser.parse_args()
+    if not args.script.is_file():
+        parser.error(f"no such mod script: {args.script}")
     Mod.author_directory = args.script.resolve().parent
-    namespace = runpy.run_path(str(args.script), init_globals={"Mod": Mod})
-    mod = namespace.get("mod")
-    if not isinstance(mod, Mod):
-        parser.error("The script must define mod = Mod(...)")
-    print(mod.write(args.out or args.script.parent / "mod.json"))
+    try:
+        namespace = runpy.run_path(str(args.script), init_globals={"Mod": Mod})
+        mod = namespace.get("mod")
+        if not isinstance(mod, Mod):
+            parser.error("The script must define mod = Mod(...)")
+        written = mod.write(args.out or args.script.parent / "mod.json")
+    except (ValueError, OSError) as error:
+        # What the SDK raises for a mistake in the mod (a bad id, a value out of range, a missing
+        # file). Anything else is a bug in the script itself and keeps Python's traceback.
+        if args.traceback:
+            raise
+        print(f"modsdk: {_author_line(error, args.script)}{_explain(error)}", file=sys.stderr)
+        print("modsdk: mod.json was not written (add --traceback for the Python details)", file=sys.stderr)
+        raise SystemExit(1)
+    print(written)
 
 
 if __name__ == "__main__":
