@@ -2,24 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "RustTD6 mod API 1",
   "type": "object",
-  "$defs": {
-    "shaderFragmentHook": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["fragment"],
-      "properties": {
-        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB."}
-      }
-    },
-    "shaderHooks": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["fragment"],
-      "properties": {
-        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB. Mods supply fragment hooks only: a \"vertex\" key is refused."}
-      }
-    }
-  },
   "additionalProperties": false,
   "required": [
     "api_version",
@@ -264,6 +246,96 @@
                   "object",
                   "null"
                 ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "entries"
+            ],
+            "properties": {
+              "op": {
+                "const": "text"
+              },
+              "entries": {
+                "type": "object",
+                "maxProperties": 512,
+                "description": "Text key to the text shown for it.",
+                "additionalProperties": {
+                  "type": "string",
+                  "maxLength": 1024
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "id",
+              "definition"
+            ],
+            "properties": {
+              "op": {
+                "const": "map"
+              },
+              "id": {
+                "type": "string"
+              },
+              "definition": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "difficulty",
+                  "model",
+                  "data"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "difficulty": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "A model this mod ships, as mod:<mod id>/<name>."
+                  },
+                  "data": {
+                    "type": "object",
+                    "description": "The map's path, placement areas and terrain bounds; the game checks these when the mod loads."
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "id",
+              "base"
+            ],
+            "properties": {
+              "op": {
+                "const": "round_set"
+              },
+              "id": {
+                "type": "string"
+              },
+              "base": {
+                "type": "string",
+                "description": "The round set to copy; DefaultRoundSet is the plain rounds list."
               }
             }
           },
@@ -1512,6 +1584,22 @@
     }
   },
   "$defs": {
+    "shaderFragmentHook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fragment"],
+      "properties": {
+        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB."}
+      }
+    },
+    "shaderHooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fragment"],
+      "properties": {
+        "fragment": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,59}\\.glsl$", "description": "<folder>/<file>.glsl under assets/ defining vec4 rtd6_fragment(vec4 stock); at most 16 KiB. Mods supply fragment hooks only: a \"vertex\" key is refused."}
+      }
+    },
     "settingRef": {
       "type": "object",
       "additionalProperties": false,
