@@ -361,7 +361,7 @@ impl Problem {
             return Problem { heading: "This BTD6 version isn't supported yet", retry: false, pick_folder: false,
                 body: "BTD6 has updated in a way RustTD6's setup doesn't understand yet. RustTD6 updates itself when support is added, so try again in a day or two." };
         }
-        if has(&["dns", "connect", "timed out", "timeout", "network", "resolve", "github", "403", "429", "502", "503", "certificate", "tls"]) {
+        if has(&["dns", "connect", "timed out", "timeout", "network", "resolve", "github", "403", "429", "502", "503", "certificate", "tls", "response body closed"]) {
             return Problem { heading: "Couldn't download RustTD6", retry: true, pick_folder: false,
                 body: "RustTD6 couldn't reach GitHub, where it downloads from. Check your internet connection, then press Try again. School and work networks sometimes block GitHub." };
         }
@@ -896,9 +896,9 @@ fn shortcuts(launcher: &Path, dir: &Path, desktop: bool, start_menu: bool) {
     let _ = ps.status();
 }
 
-fn get(url: &str) -> Result<ureq::Response> {
+fn agent() -> &'static ureq::Agent {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    let agent = AGENT.get_or_init(|| {
+    AGENT.get_or_init(|| {
         let mut b = ureq::AgentBuilder::new()
             .timeout_connect(std::time::Duration::from_secs(10))
             .timeout_read(std::time::Duration::from_secs(60))
@@ -908,8 +908,11 @@ fn get(url: &str) -> Result<ureq::Response> {
             b = b.proxy(p);
         }
         b.build()
-    });
-    Ok(agent.get(url).set("User-Agent", USER_AGENT).call()?)
+    })
+}
+
+fn get(url: &str) -> Result<ureq::Response> {
+    Ok(agent().get(url).set("User-Agent", USER_AGENT).call()?)
 }
 
 /// A downloaded release file against the SHA-256 the release lists (version.json "sha256"; older
@@ -924,33 +927,77 @@ fn verify(remote: &serde_json::Value, name: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Downloads `url` to `to`, trying up to three times (flaky Wi-Fi, a GitHub hiccup). A 404 isn't
-/// retried: the file isn't there.
+/// Downloads `url` to `to`, trying up to three times (flaky Wi-Fi, a GitHub hiccup). A retry
+/// carries on from the bytes the try before it saved instead of starting the file again. A 404
+/// isn't retried: the file isn't there.
 fn download(url: &str, to: &Path) -> Result<()> {
+    download_with(agent(), url, to, Duration::from_secs(4))
+}
+
+fn download_with(agent: &ureq::Agent, url: &str, to: &Path, pause: Duration) -> Result<()> {
     say!("  downloading {}", url.rsplit('/').next().unwrap_or(url));
+    let part = to.with_extension("part");
+    // A leftover from an earlier run may be another release's file: only this call's tries resume.
+    let _ = fs::remove_file(&part);
     let mut last = None;
-    for attempt in 0..3 {
+    for attempt in 0..3u32 {
         if attempt > 0 {
-            std::thread::sleep(Duration::from_secs(2 << attempt));
+            std::thread::sleep(pause * attempt);
             say!("  retrying the download");
         }
-        let result = (|| -> Result<()> {
-            let mut body = get(url)?.into_reader();
-            let part = to.with_extension("part");
-            let mut file = fs::File::create(&part)?;
-            io::copy(&mut body, &mut file)?;
-            file.flush()?;
-            drop(file);
-            fs::rename(&part, to)?;
-            Ok(())
-        })();
-        match result {
+        match download_part(agent, url, &part).and_then(|()| Ok(fs::rename(&part, to)?)) {
             Ok(()) => return Ok(()),
-            Err(e) if e.to_string().contains("404") => return Err(e),
+            Err(e) if e.to_string().contains("404") => {
+                let _ = fs::remove_file(&part);
+                return Err(e);
+            }
             Err(e) => last = Some(e),
         }
     }
+    let _ = fs::remove_file(&part);
     Err(last.unwrap_or_else(|| "download failed".into()))
+}
+
+/// One try: appends to `part` when it already holds the start of the file and the server agrees
+/// to send the rest (206 with a Content-Range starting where `part` ends); otherwise the whole file.
+fn download_part(agent: &ureq::Agent, url: &str, part: &Path) -> Result<()> {
+    let have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    let mut request = agent.get(url).set("User-Agent", USER_AGENT);
+    if have > 0 {
+        request = request.set("Range", &format!("bytes={have}-"));
+    }
+    let response = match request.call() {
+        // "Range not satisfiable": what was saved isn't a start of this file. Begin again.
+        Err(ureq::Error::Status(416, _)) => {
+            let _ = fs::remove_file(part);
+            return Err("the server refused to continue the download; starting it again".into());
+        }
+        other => other?,
+    };
+    let resumed = have > 0 && response.status() == 206 && content_range_start(response.header("Content-Range")) == Some(have);
+    if response.status() == 206 && !resumed {
+        // Part of the file, but not the part asked for: nothing of it can be kept.
+        let _ = fs::remove_file(part);
+        return Err("the server sent a different part of the download than asked for; network error, starting it again".into());
+    }
+    let expected: Option<u64> = response.header("Content-Length").and_then(|n| n.trim().parse().ok());
+    let mut file = if resumed {
+        say!("  continuing after {:.1} MB", have as f64 / 1_048_576.0);
+        fs::OpenOptions::new().append(true).open(part)?
+    } else {
+        fs::File::create(part)?
+    };
+    let copied = io::copy(&mut response.into_reader(), &mut file)?;
+    file.flush()?;
+    if expected.is_some_and(|n| n != copied) {
+        return Err(format!("the download stopped early ({copied} of {} bytes); network connection lost", expected.unwrap_or(0)).into());
+    }
+    Ok(())
+}
+
+/// The first byte a `Content-Range: bytes 100-999/1000` answer starts at.
+fn content_range_start(header: Option<&str>) -> Option<u64> {
+    header?.trim().strip_prefix("bytes")?.trim_start().split('-').next()?.trim().parse().ok()
 }
 
 /// Installs the latest release when it is newer than version.json. Returns whether it changed.
@@ -1364,6 +1411,111 @@ mod update_tests{
         }else{
             assert_eq!(p.heading,"Couldn't access a file");
         }
+    }
+
+    /// A one-thread HTTP server on this machine: answers each connection with the next entry of
+    /// `answers` (the raw bytes to send before closing) and returns the requests it got.
+    fn serve(answers:Vec<Vec<u8>>)->(String,std::thread::JoinHandle<Vec<String>>){
+        use std::io::Read;
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url=format!("http://{}/file.zip",listener.local_addr().unwrap());
+        let handle=std::thread::spawn(move||{
+            let mut requests=Vec::new();
+            for answer in answers{
+                // Give up (instead of hanging the test run) when the launcher makes fewer requests.
+                listener.set_nonblocking(true).unwrap();
+                let started=Instant::now();
+                let mut stream=loop{
+                    match listener.accept(){
+                        Ok((stream,_))=>break stream,
+                        Err(_) if started.elapsed()<Duration::from_secs(10)=>std::thread::sleep(Duration::from_millis(5)),
+                        Err(_)=>return requests,
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let mut request=Vec::new();
+                let mut byte=[0u8;1];
+                while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0)==1{
+                    request.push(byte[0]);
+                }
+                requests.push(String::from_utf8_lossy(&request).to_ascii_lowercase());
+                let _=stream.write_all(&answer);
+            }
+            requests
+        });
+        (url,handle)
+    }
+
+    fn download_dir(name:&str)->PathBuf{
+        // A folder name with a space and non-ASCII letters, as a Windows user folder can have.
+        let dir=std::env::temp_dir().join(format!("rrbtd6 t\u{e9}l\u{e9}chargement {name} {}",std::process::id()));
+        let _=fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_download_cut_off_midway_continues_from_the_saved_bytes(){
+        let dir=download_dir("resume");
+        let to=dir.join("tools.zip");
+        let (url,server)=serve(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123".to_vec(),
+            b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-9/10\r\nContent-Length: 6\r\nConnection: close\r\n\r\n456789".to_vec(),
+        ]);
+        download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap();
+        let requests=server.join().unwrap();
+        assert!(!requests[0].contains("range:"));
+        assert!(requests[1].contains("range: bytes=4-"),"{}",requests[1]);
+        assert_eq!(fs::read(&to).unwrap(),b"0123456789");
+        assert!(!dir.join("tools.part").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_server_that_sends_the_whole_file_again_replaces_the_saved_bytes(){
+        let dir=download_dir("restart");
+        let to=dir.join("tools.zip");
+        // A stale file from an earlier run must not be continued either.
+        fs::write(dir.join("tools.part"),b"old release").unwrap();
+        let (url,server)=serve(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123".to_vec(),
+            // Wrong start: not what was asked for, so nothing may be appended.
+            b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/10\r\nContent-Length: 4\r\nConnection: close\r\n\r\n0123".to_vec(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789".to_vec(),
+        ]);
+        download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap();
+        let requests=server.join().unwrap();
+        assert!(!requests[0].contains("range:"),"a leftover .part was continued: {}",requests[0]);
+        assert_eq!(fs::read(&to).unwrap(),b"0123456789");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_file_is_not_retried_and_three_failures_leave_nothing_behind(){
+        let dir=download_dir("fail");
+        let to=dir.join("tools.zip");
+        let (url,server)=serve(vec![b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()]);
+        let error=download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap_err().to_string();
+        assert!(error.contains("404"),"{error}");
+        assert_eq!(server.join().unwrap().len(),1);
+        let cut=b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n".to_vec();
+        let (url,server)=serve(vec![cut.clone(),cut.clone(),cut]);
+        let error=download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap_err().to_string();
+        assert_eq!(server.join().unwrap().len(),3);
+        // Worded so the setup window shows the "check your connection" screen.
+        assert_eq!(Problem::of(&error).heading,"Couldn't download RustTD6","{error}");
+        assert!(!to.exists() && !dir.join("tools.part").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn content_range_start_reads_the_first_byte(){
+        assert_eq!(content_range_start(Some("bytes 100-999/1000")),Some(100));
+        assert_eq!(content_range_start(Some(" bytes 0-0/*")),Some(0));
+        assert_eq!(content_range_start(Some("bytes */1000")),None);
+        assert_eq!(content_range_start(Some("items 5-9/10")),None);
+        assert_eq!(content_range_start(None),None);
     }
 
     #[test]
