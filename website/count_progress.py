@@ -176,9 +176,16 @@ def main():
             allrec.append((d, nm, set(nm.lower().split("_"))))
     allrec = list({(d, nm): (d, nm, tk) for d, nm, tk in allrec}.values())
 
+    # A recording counts for a tower / hero only when no other tower or hero is in its name: a
+    # combo (cmb0174_dart_boomerang_super_mermonkey) that differs says nothing about which of them
+    # is wrong, and the combo sets have their own rows.
+    entity_keys = [set([k for k in sets if not k.endswith("_open")] + ALIAS.get(name, [])) for name, sets in TOWERS]
+    entity_keys += [{key} for _, key in HEROES]
+
     def by_token(keys):
         keys = set(keys)
-        hit = [(d, nm) for d, nm, tk in allrec if tk & keys]
+        others = set().union(*(e for e in entity_keys if not (e & keys))) - keys
+        hit = [(d, nm) for d, nm, tk in allrec if tk & keys and not tk & others]
         return sum(1 for d, nm in hit if (d, nm) in matched and not d.endswith("_open") and d != "hero_new"), len(hit)
 
     sections = [["Towers", [[name, *by_token([k for k in sets if not k.endswith("_open")] + ALIAS.get(name, []))] for name, sets in TOWERS]]]
