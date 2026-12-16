@@ -40,9 +40,33 @@ Pending the vis_* recordings; Bloonscrapper hover (x-x-3+) in progress (white st
   billboards drawn at size/sqrt(2) (BakeMesh quads; affects every flat glow / swirl / shockwave).
 - Not missing after all (the 3-tower autotest was the cause; fx_audit now places the one tower where the scenario had
   it): Ray of Doom hit/beam effects, Bomb ExplosionXL, Dartling ExplosionBloontoniumMad.
-- Still real-only: Spike 5-0-0 ExplosionMedium (Spikeageddon explosions export no effect; we play
-  SpikeageddonExplosionExhaust, which the capture lacks), Beast 0-0-5 PouakaiFx, Village 5-0-0 Shuriken (unknown
-  source), Super 5-x-x Temple blasts / GoldenPlane (Temple sacrifice needs other towers), Skywarden arrow trails
-  (real ones have particles on only ~8% of frames; ours die first), Sub 5-0-0 SubmergeEffect, WaterPop (not looked at).
+- Fixed 2026-12-16 (batch 7; game_data 47, particles 13): Spikeageddon / Super Mines ExplosionMedium
+  (CreateProjectileOnExhaustPierceModel's own assetId, `cpoep_fx`); Pouakai PouakaiFx (GyrfalconPatternModel
+  noGrabEffectModel when a strike leaves nothing held, turned to the bird's heading); Village 5-0-0 Shuriken trail
+  (same-named prefabs now get their own effect by display GUID; all-prewarm effects prewarm on spawn); Sub
+  SubmergeEffect (SubmergeModel.attackDisplayPath stays on the Sub while under; pulses only SubmergeEffectModel's).
+  fx_audit loads the scenario's map.
+- Still open:
+  - Super 5-x-x TempleArcaneBlast / TempleStormBlast / GoldenPlane: already exported; the capture's Temple has
+    every sacrifice although one tower was placed, so the comparison needs a scenario that really sacrifices.
+  - Skywarden arrows: proj_Sky* exported and indexed; the real captures have particles on only 9 lines
+    (SkyArrow5xx WindTrail), none for the Ice / LightningArc arrows. Nothing to change in the data.
+  - WaterPop: in many captures, referenced by no model in the decoded game data (Unity side); not traced.
+  - A projectile's trail lingers ~1 s after the projectile is gone; the game drops it at once (Village capture:
+    every trail line full). Global behaviour, left alone.
 - Ours-only (not in the real capture; mostly timing: abilities / placement variants): StrongerStimulant,
   BananaResearchFacilty, PlacementEffectLarge, Suction-400, MoabAssassin, ClusterExplosion, Embrittlement, IceShards.
+
+## Track arrows (2026-12-16)
+
+- Done: `renderer/src/game/track_arrows.rs` (display only) with `tools/assets/export_track_arrows.py`
+  (game_data 48): TrackArrowData timing and colours, the TrackArrow prefab sprite, per-map overrides
+  (Spa Pits 400 / 20 arrows, Sunset Gulch's two hidden paths). Rules from TrackArrowManager /
+  TrackArrow are in the module's header.
+- Size (game_data 49): sprite rect / ppu = 11.11 units; `Scene.PresentModels` overwrites the prefab
+  root's 0.6 with the entity scale. Likely also true of projectile sprites whose prefab root is
+  scaled (export_projectiles uses it): check against a capture.
+- Not handled: MapEvent `trackArrowsOnTrigger` (Erosion, Skulltweak, Spa Pits show them again on a
+  map event).
+- Not checked against the real game: SimRecorder starts its round at once, so no capture shows the
+  arrows. `RRBTD6_NOSTART=1` keeps the autotest before the round.

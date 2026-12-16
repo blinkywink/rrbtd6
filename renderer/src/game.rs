@@ -122,6 +122,8 @@ mod coop_state;
 mod coop_cash;
 #[path = "game/continue_game.rs"]
 mod continue_game;
+#[path = "game/track_arrows.rs"]
+pub(crate) mod track_arrows;
 pub(crate) mod coop_areas;
 
 use crate::data::{AREA_LAND, AREA_SKIPPED, Area, BloonDef, Brew, Emission, GameData, Proj, TagMod, Tier, TowerDef, TowerTiers};
@@ -5914,6 +5916,8 @@ pub struct Game {
     /// Per track: the tracks its entry splitter routes back to, and that splitter's index.
     track_entry: Shared<Vec<(Vec<usize>, usize)>>,
     spawn_tracks: Shared<Vec<usize>>,
+    /// Per track: its MapPath id (the track arrows' hidden paths).
+    track_ids: Shared<Vec<i64>>,
     /// The map's spawner when it isn't a plain splitter (map_routes.rs).
     spawn_route: Option<crate::map_routes::SpawnRoute>,
     /// Removeables and map events (map_logic.rs).
@@ -7689,6 +7693,9 @@ macro_rules! collide_pass {
                 // churchill_l03_r20 rt 393: the shell gone with its third explosion, pierce left).
                 let expire_now = now.iter().any(|(_, c, _)| c.gap > 0.0 && c.destroy_at_count && made + 1 >= c.max_count);
                 for (at, c, skip) in now {
+                    for (fx, k) in &c.cpoep_fx {
+                        $s.place_fx.push((at, fx.clone(), *k));
+                    }
                     // (Blast Chain's mutator: the SeaMineSeeking TravelStrait speed x
                     // projectileSpeedMultiplier.)
                     let mut c = c;
@@ -9696,6 +9703,7 @@ impl Game {
             track_exit: track_exit.into(),
             track_entry: track_entry.into(),
             spawn_tracks: spawn_tracks.into(),
+            track_ids: tracks.iter().map(|p| p.id).collect::<Vec<_>>().into(),
             spawn_route,
             logic,
             idle_segs: idle_segs.into(),
@@ -16603,6 +16611,12 @@ impl Game {
                         if let Some(n) = next {
                             st.target = GyrTarget::Bloon(n.0, n.1);
                         } else if held.is_empty() {
+                            // (Turned to the bird's heading: the way it moved this frame.)
+                            let from = self.towers[t].air.as_ref().map_or(pos, |a| a.pos);
+                            let rot = (pos[0] - from[0]).atan2(pos[1] - from[1]).to_degrees();
+                            for (fx, k) in &g.no_grab_fx {
+                                self.muzzle_fx.push((pos, 0.0, fx.clone(), *k, rot));
+                            }
                             self.bird_release(&mut held, &mut st, rt);
                             st.target = GyrTarget::None;
                         } else if let Some((p, k)) = dseg {
@@ -21427,7 +21441,15 @@ impl Game {
             for (k, at) in x.attacks.iter().enumerate() {
                 let here = slot;
                 slot += at.weapons.len();
-                tw.temp.push(TempAttack {
+                // VERIFIED-DECOMP P-RECASTSAME: ActivateAttack.Activate (58.2 @0x1811293d0) on an
+                // ActivateAttack still processing first RemoveProcess-es it, then adds the same
+                // Attacks again; each Weapon gets lastEmission int.MinValue and ApplyStartingCooldown
+                // (its fraction and animation stay). So a recast replaces the old activation's
+                // attacks rather than running beside them (recording types_t46/spike_050_t46: Spike
+                // Storm auto-cast at 1023 while the last one's 2 s ends; the clone's old copies threw
+                // again at 1024). RRBTD6_NO_RECASTSAME: a second copy alongside.
+                let same = if env_flag!("RRBTD6_NO_RECASTSAME") || x.mtp.is_some() { None } else { tw.temp.iter().position(|o| o.slot == here && o.attack.model_name == at.model_name) };
+                let made = TempAttack {
                     slot: here,
                     attack: at.clone(),
                     frames_left: if x.mtp.is_some() { f32::INFINITY } else { x.lifespan * FPS },
@@ -21438,7 +21460,29 @@ impl Game {
                     counted: None,
                     once: (x.one_shot || x.process_on_activate) && x.mtp.is_none() && x.lifespan <= 0.0 && x.delay <= 0.0,
                     round_end: x.end_on_round_end,
-                });
+                };
+                match same {
+                    Some(ek) => {
+                        let total: usize = tw.temp.iter().map(|o| o.attack.weapons.len()).sum();
+                        if tw.weapons.len() >= total {
+                            let i0 = tw.weapons.len() - total + tw.temp[..ek].iter().map(|o| o.attack.weapons.len()).sum::<usize>();
+                            for (j, w) in at.weapons.iter().enumerate() {
+                                if let Some(st) = tw.weapons.get_mut(i0 + j) {
+                                    st.last = NEVER;
+                                    if w.start_cooldown {
+                                        st.last = now_rc;
+                                        let custom = (w.custom_start * 60.0) as i32 as i64;
+                                        if custom > 0 {
+                                            st.last = now_rc + custom - (w.rate * 60.0) as i32 as i64;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        tw.temp[ek] = made;
+                    }
+                    None => tw.temp.push(made),
+                }
             }
         }
         // (Ability.Activate runs MarkedToPop.Process at once: the marking attack has no target yet
@@ -21946,9 +21990,12 @@ impl Game {
             // has 8); taken iff affectList.Contains(baseId) (String.Contains on the whole comma
             // list) until maxTowers. No sub-tower, hero or power model has a baseId in any
             // affectList (checked over every TowerModel), so `sub` stands in for the baseId test.
-            // HYPOTHESIS P-MORPHAGAIN: a tower still transformed (TransformedBaseMonkey: baseId
-            // Alchemist, tier 0) would be taken again in the game; not modelled (skipped): the
-            // cooldown (40 s) outlasts the lifespan (20 s) and only one x-5-x Alchemist exists.
+            // HYPOTHESIS P-MORPHAGAIN: a tower still transformed (TransformedBaseMonkey) is taken
+            // again, its morph made new: lifespan from now and fresh weapons (lastEmission
+            // int.MinValue, no carried fraction) (recording types_t44/alch_050_t44: the Dart Monkey
+            // transformed by the forced cast at 120 is transformed again by the auto-cast at 1320,
+            // its last frame; W 446 reset at 1320, first throw 1326). RRBTD6_NO_MORPHAGAIN: skipped.
+            let again = !env_flag!("RRBTD6_NO_MORPHAGAIN");
             let p = self.towers[t].pos;
             let list = m.affect.join(",");
             let mut near: Vec<(f32, usize)> = Vec::new();
@@ -21969,7 +22016,7 @@ impl Game {
                     break;
                 }
                 let x = &self.towers[o];
-                if o == t || self.hero_def(x.def).is_some() || x.paragon.is_some() || x.sub.is_some() || x.morph.is_some() {
+                if o == t || self.hero_def(x.def).is_some() || x.paragon.is_some() || x.sub.is_some() || (x.morph.is_some() && !again) {
                     continue;
                 }
                 if x.tiers.iter().any(|&n| n > m.max_tier) || x.invested as f32 > m.max_cost {
@@ -21986,6 +22033,9 @@ impl Game {
             for o in took {
                 // (Counted down from the next frame: recording alch_052, a Dart Monkey transformed at
                 // 120 is itself again at 1320.)
+                if self.towers[o].morph.is_some() {
+                    self.towers[o].weapons.clear();
+                }
                 self.towers[o].morph = Some((m.tier.clone(), m.display.clone(), m.lifespan * FPS + 1.0));
             }
         }
@@ -28617,7 +28667,14 @@ impl Game {
             }
             // (A pet is made in its handler's Process: its own start with the next frame; recording
             // beast_upgrades_r30, a pet upgraded in at rt 400 aims at rt 402.)
-            if self.towers[t].sub.as_ref().is_some_and(|s| s.pet && s.age < 2.0) {
+            // HYPOTHESIS P-CREATEDACTS: a TowerCreateTowerModel tower (the 0-5-0 Phoenix, age -1 when its
+            // parent is placed) is made in its parent's Process (TowerCreateTower.Process 58.2
+            // @0x1810e22c0: TowerManager.CreateTower) and, appended to the process list, acts that same
+            // frame, the frame it first moves (recordings types_t42/wizard_050_t42, more_mk/
+            // wizard_050_mkown: Phoenix 472 / 471 first listed at rt 2, already moved and firing at the
+            // round's first bloon). RRBTD6_NO_CREATEDACTS: from the frame after, as a leashed pet.
+            let first_age = if !env_flag!("RRBTD6_NO_CREATEDACTS") && self.towers[t].sub.as_ref().is_some_and(|s| s.spec.circle.is_some()) { 1.0 } else { 2.0 };
+            if self.towers[t].sub.as_ref().is_some_and(|s| s.pet && s.age < first_age) {
                 continue;
             }
             // SyncTargetPriorityWithSubTowers (@0xd9f090): the handler's target type is its pets'.
@@ -29366,6 +29423,11 @@ impl Game {
                     wi += attack.weapons.len();
                     continue;
                 }
+                // VERIFIED-DECOMP P-ONCEREMOVED: ActivateAttack.Activate (58.2 @0x1811293d0) runs a
+                // processOnActivate / isOneShot attack's weapons once, then RemoveProcess when
+                // lifespanFrames < 1: no later frame acts (recording types_t46/spike_050_t46: the 0-5-0's
+                // Spike Storm ability, auto-cast at 1023, throws only at the activation; the clone threw
+                // its four weapons again at 1024). RRBTD6_NO_ONCEREMOVED.
                 if only_temp.is_some() && rerun_attack.map_or(ai < tier.attacks.len() || !self.towers[t].temp[ai - tier.attacks.len()].now, |r| r != ai) {
                     wi += attack.weapons.len();
                     continue;
@@ -33841,10 +33903,20 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                     // next processed isn't proven.)
                     tw.pod_prev.remove(&gone.attack.model_name);
                     if tw.weapons.len() >= i0 + n {
+                        let rc = self.round_clock;
+                        let mut last_throws = Vec::new();
                         for (j, st) in tw.weapons.drain(i0..i0 + n).enumerate() {
+                            // (Comparison bookkeeping, no sim effect: the game's ended ActivateAttack
+                            // keeps its Attack listed, so a throw in its last frame is in the recording
+                            // (types_t46/alch_050_t46: Transformed Attack throws at 2520 and goes);
+                            // the harness reads `last` after the frame. RRBTD6_NO_LASTTHROWKEEP.)
+                            if st.last == rc && !env_flag!("RRBTD6_NO_LASTTHROWKEEP") {
+                                last_throws.push((st.slot, rc));
+                            }
                             tw.temp_missed.insert((gone.attack.model_name.clone(), j), st.missed);
                             tw.temp_anim.insert((gone.attack.model_name.clone(), j), st.anim);
                         }
+                        tw.takedown_throws.extend(last_throws);
                     }
                 } else {
                     i0 += n;

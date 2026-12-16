@@ -1547,6 +1547,16 @@ impl Instance {
         }
     }
 
+    /// The longest prewarmed system's cycle, run before the first draw.
+    fn prewarm(&mut self, rng: &mut Rng) {
+        let warm = self.def.systems.iter().filter(|s| s.sys.prewarm).map(|s| s.sys.duration).fold(0.0f32, f32::max);
+        let mut t = 0.0;
+        while t < warm.min(20.0) {
+            self.update(1.0 / 30.0, rng);
+            t += 1.0 / 30.0;
+        }
+    }
+
     /// Advances `dt` seconds; false once every system has finished.
     fn update(&mut self, dt: f32, rng: &mut Rng) -> bool {
         self.age += dt;
@@ -1976,6 +1986,12 @@ impl Particles {
         let Some(def) = def else { return false };
         let mut inst = Instance::new(def, Vec3::from_array(at), scale, &mut self.rng);
         inst.layout();
+        // Prewarmed systems start a full cycle in, as Unity does on Play (the Village Shuriken's
+        // trail has all 36 from its first frame). Only when all of the effect's are, so no other
+        // system's start is skipped (the map's ambient effects warm the rest below).
+        if !inst.def.systems.is_empty() && inst.def.systems.iter().all(|s| s.sys.prewarm) {
+            inst.prewarm(&mut self.rng);
+        }
         self.live.push(inst);
         true
     }
@@ -1995,11 +2011,8 @@ impl Particles {
             let rng = &mut self.rng;
             if let Some(inst) = self.live.last_mut() {
                 inst.ambient = true;
-                let warm = inst.def.systems.iter().filter(|s| s.sys.prewarm).map(|s| s.sys.duration).fold(0.0f32, f32::max);
-                let mut t = 0.0;
-                while t < warm.min(20.0) {
-                    inst.update(1.0 / 30.0, rng);
-                    t += 1.0 / 30.0;
+                if !inst.def.systems.iter().all(|s| s.sys.prewarm) {
+                    inst.prewarm(rng);
                 }
             }
         }

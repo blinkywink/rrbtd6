@@ -111,6 +111,16 @@ impl SpawnRoute {
     /// Splitter's is its Paths (the same code as get_Paths, @0x18055dee0); AlternateRoundSplitter
     /// (@0x180f63f50) and the multi-path one give that round's. INFERRED for the overrides: the path
     /// SpawnRout gives the round (not decompiled: the decompiler misses both).
+    /// Splitter.GetNumberOfUniqueRounds: 1, the path count for an AlternateRoundSplitter, the
+    /// round groups for an AlternateRoundMultiPathSplitter.
+    pub fn unique_rounds(&self) -> usize {
+        match self {
+            SpawnRoute::Alternate { active, .. } => active.len(),
+            SpawnRoute::Multi { groups } => groups.len(),
+            _ => 1,
+        }
+    }
+
     pub fn paths_for_round(&self, round: i32) -> Vec<usize> {
         match self {
             SpawnRoute::Alternate { .. } => self.route(0, round, &[]).into_iter().collect(),

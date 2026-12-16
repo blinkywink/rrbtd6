@@ -1764,7 +1764,11 @@ def main():
                                               # rt 393, a shell gone with its third explosion.)
                                               "destroy_at_count": bool(cf.get("destroyProjectile")),
                                               # (Its model name: CPOEPMutator's targetCPOEPId.)
-                                              "cpoep_name": str(cf.get("_name") or "")})
+                                              "cpoep_name": str(cf.get("_name") or ""),
+                                              # Its own assetId: an effect at each creation
+                                              # (Super Mines' ExplosionMedium). Display only.
+                                              "cpoep_fx": [[prefab_name(cf["assetId"]), 1.0]]
+                                              if cf.get("assetId") and prefab_name(cf["assetId"]) else []})
         # CreateTowerModel / CreateTypedTowerModel (Engineer sentries): a sub-tower where it lands.
         subs = []
         for ct in pb.get("CreateTowerModel", []):
@@ -3755,7 +3759,11 @@ def main():
                 xf = x["f"]
                 dmg = lambda k: ((deref(xf.get(k)) or {}).get("f") or {})
                 gf = [y for z in items(b["f"].get("behaviors")) if z and z["type"] == "AttackFilterModel" for y in items(z["f"].get("filters")) if y]
-                grapple = {"speed": xf.get("maxSpeed", 80.0), "exclude_tags": [y["f"]["tag"] for y in gf if y["type"] == "FilterOutTagModel"], "exclude_bloons": [y["f"]["bloonId"] for y in gf if y["type"] == "FilterOutBloonModel"], "camo_filter": any(y["type"] == "FilterInvisibleModel" and y["f"].get("isActive") for y in gf), "immune": dmg("initialDamageModel").get("immuneBloonProperties", 0), "snap": xf.get("snapDistance", 5.0), "y_offset": xf.get("initialYOffset", 30.0), "moab_scale": xf.get("moabSpeedScale", 1.0), "idle_min": xf.get("idleMinTimeFrames", 0), "idle_max": xf.get("idleMaxTimeFrames", 0), "dive_mult": xf.get("bloonTargetSpeedMultiplier", 1.0),
+                # noGrabEffect (PlayNoGrabEffect, UpdateMovement @0x180dc8130): a strike that
+                # leaves the bird holding nothing (Pouakai's PouakaiFx). Display only.
+                no_grab = prefab_name((dmg("noGrabEffectModel") or {}).get("assetId"))
+                grapple = {"no_grab_fx": [[no_grab, 1.0]] if no_grab else [],
+                           "speed": xf.get("maxSpeed", 80.0), "exclude_tags": [y["f"]["tag"] for y in gf if y["type"] == "FilterOutTagModel"], "exclude_bloons": [y["f"]["bloonId"] for y in gf if y["type"] == "FilterOutBloonModel"], "camo_filter": any(y["type"] == "FilterInvisibleModel" and y["f"].get("isActive") for y in gf), "immune": dmg("initialDamageModel").get("immuneBloonProperties", 0), "snap": xf.get("snapDistance", 5.0), "y_offset": xf.get("initialYOffset", 30.0), "moab_scale": xf.get("moabSpeedScale", 1.0), "idle_min": xf.get("idleMinTimeFrames", 0), "idle_max": xf.get("idleMaxTimeFrames", 0), "dive_mult": xf.get("bloonTargetSpeedMultiplier", 1.0),
                            "cooldown": xf.get("cooldown", 1.0), "rate": xf.get("grappleDamageRate", 1.0),
                            "initial": dmg("initialDamageModel").get("damage", 0.0),
                            "grapple": dmg("grapplingDamageModel").get("damage", 0.0),
@@ -3852,14 +3860,16 @@ def main():
         for b in items(tobj["f"]["behaviors"]):
             if b and b["type"] == "SubmergeModel" and deref(b["f"].get("submergeAttackModel")):
                 bf = b["f"]
-                # The effect each pulse shows: SubmergeEffectModel's (Bloontonium scanners) or
-                # SubmergeModel.attackDisplayPath (SubmergeEffect).
+                # The effect each pulse shows: SubmergeEffectModel's (Bloontonium scanners).
+                # SubmergeModel.attackDisplayPath (SubmergeEffect) is a display that stays on the
+                # Sub while it is under (display_fx below; vis_monkeysub_500: one, all along).
                 sub_fx = next((prefab_name(deref(x["f"].get("effectModel"))["f"].get("assetId"))
                                for x in items(tobj["f"]["behaviors"])
-                               if x and x["type"] == "SubmergeEffectModel" and deref(x["f"].get("effectModel"))), None)                     or prefab_name(bf.get("attackDisplayPath"))
+                               if x and x["type"] == "SubmergeEffectModel" and deref(x["f"].get("effectModel"))), None)
                 sub_attack = parse_attack(deref(bf["submergeAttackModel"]))
                 sub_attack["fire_fx"] = sub_fx
                 submerge = {"attack": sub_attack,
+                            "display_fx": prefab_name(bf.get("attackDisplayPath")),
                             "cooldown_scale": bf.get("abilityCooldownSpeedScale", 1.0),
                             "cooldown_scale_global": bf.get("abilityCooldownSpeedScaleGlobal", 1.0),
                             "hero_xp": bf.get("heroXpScale", 1.0), "depth": bf.get("submergeDepth", 0.0)}

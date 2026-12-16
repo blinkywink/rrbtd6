@@ -1297,6 +1297,10 @@
     the clone moves / leaks it first (rt 2464 DBGDMG: Explosion hits only 3055 and Purple 635). Look at
     how a bloon made in a tower's turn takes its first Bloon.Process leak check); l20 t22 rt 1721, t33 1939, t42 526, t46 1086:
     the Spirit's projectile 0.3-0.8 off (the Spirit movement family, heroes.md).
+  - T5 WIZARD / ALCH / SPIKE (2026-12-16): P-CREATEDACTS / P-MORPHAGAIN / P-LASTTHROWKEEP / P-RECASTSAME (sim-fixes-done.md), +48. Left:
+    spike_050 rt 1024 (the second Spike Storm volley picks different random spots from the passive one; the game lands both identically),
+    wizard_050_t60 (clone auto-casts Summon between frames at 1319; game casts in frame 1320 after the Wall of Fire throws),
+    heli_050 (the Marine's spawn spot from CreateTower.Exhausted @0x180fd4f30 unexplained).
   - Untriaged (first look only): heroes adora, benjamin, brickell, corvus, dand, etienne, jones, rosalia, silas,
     churchill (t20; claimed above); towers desperado_004/040, druid_040 (all 9 FIXED 2026-12-15: P-CANCELFILTERS / P-MULTIINSTANT / P-VINEOWNWEAPON / P-INSTANTGRIDMARGIN), druid_400, engineer_400_t20,
     mermonkey_003/004, mermonkey_040 (9/11 FIXED 2026-12-15, P-TEMPANIMKEEP / P-PODPREV), mortar_040, ninja_040_t17, sky_020_t17, village_040, ace_040 (FIXED 2026-12-15, P-GZPMSWITCH).

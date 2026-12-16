@@ -22,7 +22,9 @@ env = dict(os.environ, RRBTD6_FXDUMP=ours_f, RRBTD6_SPEED="1", RRBTD6_AUTOTEST=o
 # Place the one tower where the capture's scenario had it (the clone's y is the game's negated).
 sc = os.path.join(os.path.dirname(__file__), "scenarios", "visual", f"vis_{tower.lower()}_{tiers}.json")
 if os.path.exists(sc):
-    env["RRBTD6_PLACE_AT"] = ";".join(f"{t['x']},{-t['y']}" for t in json.load(open(sc))["towers"])
+    s = json.load(open(sc))
+    env["RRBTD6_PLACE_AT"] = ";".join(f"{t['x']},{-t['y']}" for t in s["towers"])
+    env["RRBTD6_MAP"] = s["map"].lower()  # (water towers: the capture's map)
 subprocess.run(["./BTD6.exe"], env=env, timeout=150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 # (An aircraft's recorded spot can be on the track: the clone places nothing, so again with its own.)
 if "UpgradeEffect" not in open(ours_f, errors="replace").read() and env.pop("RRBTD6_PLACE_AT", None):

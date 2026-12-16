@@ -2029,6 +2029,9 @@ pub struct Submerge {
     /// submergeDepth: how far the model sinks.
     #[serde(default)]
     pub depth: f32,
+    /// SubmergeModel.attackDisplayPath: the effect on the tower while it is under (display only).
+    #[serde(default)]
+    pub display_fx: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -2703,6 +2706,9 @@ pub struct Contact {
     /// The CreateProjectileOnExhaustPierceModel's name (a CPOEPMutator's targetCPOEPId).
     #[serde(default)]
     pub cpoep_name: String,
+    /// The CreateProjectileOnExhaustPierceModel's own effect, at each creation (display only).
+    #[serde(default)]
+    pub cpoep_fx: Vec<(String, f32)>,
     /// Runs after the hit's damage (a later collisionPass than the DamageModel, or after it in
     /// the same pass): made where the shot is when that destroyed the bloon.
     #[serde(default)]
@@ -3888,6 +3894,9 @@ pub struct DamageSpeed {
 #[derive(Deserialize, Clone)]
 pub struct Grapple {
     pub speed: f32,
+    /// GyrfalconPatternModel.noGrabEffect (display only).
+    #[serde(default)]
+    pub no_grab_fx: Vec<(String, f32)>,
     /// extraGrabAmount: added to `amount` (a merge sets it).
     #[serde(default)]
     pub extra: f32,

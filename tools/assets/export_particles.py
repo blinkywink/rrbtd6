@@ -945,6 +945,27 @@ def export_projectiles(after=None):
                 out[name] = eff
             else:
                 shutil.rmtree(os.path.join(OUT, eff), ignore_errors=True)
+    # Different prefabs under one name (the Village's Shuriken has a trail, the Ninja's none; Dart,
+    # Arrow): the others' effects as proj_<name>_<guid>, indexed by the display GUID.
+    others = {}
+    for f in sorted(glob.glob(os.path.join(ROOT, "..", "..", "local_extracted", "display_plans", "*.json"))):
+        for g, p in json.load(open(f))["projectiles"].items():
+            if p.get("prefab") in INDEX and p.get("name") and p["prefab"] != plan[p["name"]]:
+                others[g] = (p["name"], p["prefab"])
+    for guid, (name, prefab) in sorted(others.items(), key=lambda kv: INDEX[kv[1][1]]):
+        b = INDEX[prefab]
+        if b not in ENVS:
+            env = root = obj = None
+            ENVS.clear()
+            gc.collect()
+            ENVS[b] = load_bundle(bpath(b))
+        obj = find_prefab(ENVS[b], prefab)
+        eff = f"proj_{name}_{guid[:8]}"
+        if obj is not None and export_root(ENVS[b], obj.read(), eff, None, prefab, parts=False):
+            out[guid] = eff
+        else:
+            import shutil
+            shutil.rmtree(os.path.join(OUT, eff), ignore_errors=True)
     json.dump(out, open(os.path.join(OUT, "proj_index.json"), "w"), indent=1)
     print(len(out), "projectiles with particle effects")
 

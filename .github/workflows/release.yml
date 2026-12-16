@@ -410,7 +410,13 @@ jobs:
           EOF
           )"
           notes="$(printf '%s\n' "$notes" | sed 's/^          //')"
-          gh release create "v$version" dist/* -R "$GITHUB_REPOSITORY" --title "Version $version" --notes "$notes" --latest
+          # A re-run (GitHub had no macOS runner the first time, so only that job ran again) adds its
+          # files and the new version.json to the release the first attempt made.
+          if gh release view "v$version" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "v$version" dist/* -R "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "v$version" dist/* -R "$GITHUB_REPOSITORY" --title "Version $version" --notes "$notes" --latest
+          fi
 
       # Only the current version (and the current Python runtime) stay on the releases page.
       - name: Remove older releases

@@ -1454,6 +1454,15 @@ async fn game_main() {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     let mut proj_fx_live: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    // The arrows along the track between rounds (game/track_arrows.rs; display only).
+    let arrow_data: Option<game::track_arrows::ArrowData> = std::fs::read_to_string(root.join("game").join("track_arrows.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let arrow_tex = match &arrow_data {
+        Some(_) => tex(root.join("game").join("track_arrow.png")).await,
+        None => None,
+    };
+    let mut track_arrows = game::track_arrows::TrackArrows::default();
     /// Tags of projectile effects, apart from tower ids.
     const PROJ_FX_TAG: u64 = 1 << 62;
     const WHILE_FX_TAG: u64 = 1 << 61;
@@ -1962,7 +1971,8 @@ const VINE_END_FRAMES: i32 = 23;
             // (the round itself is round 1's few Reds).
             if bench_spawn.is_some(){game.round=0;}
         }
-        game.start_round();
+        // (RRBTD6_NOSTART: stay before the round, for the track arrows.)
+        if std::env::var_os("RRBTD6_NOSTART").is_none() { game.start_round(); }
         // RRBTD6_SANDBOX=<bloon>: the sandbox menu open, RRBTD6_SANDBOX_COUNT (10) of that bloon sent
         // RRBTD6_SANDBOX_SPACING (0.3) apart.
         if let Ok(b) = std::env::var("RRBTD6_SANDBOX") {
@@ -5390,6 +5400,10 @@ const VINE_END_FRAMES: i32 = 23;
                             want.push(name);
                         }
                     }
+                    // A submerged Sub's pulse rings (SubmergeModel.attackDisplayPath).
+                    if t.submerged {
+                        want.extend(game.tier_of(t).and_then(|tr| tr.submerge.as_ref()).and_then(|sm| sm.display_fx.clone()));
+                    }
                     // Avatar of Wrath's glow for how strong Wrath is now.
                     if let Some((lvl, v)) = game.towers.iter().position(|o| o.id == t.id).and_then(|i| game.wrath_level(i)) {
                         if let Some(Some(fx)) = lvl.checked_sub(1).and_then(|k| v.fx.get(k)) {
@@ -5519,7 +5533,8 @@ const VINE_END_FRAMES: i32 = 23;
                 for p in &game.projectiles {
                     // (A Turbo Charge / Perma Charge shot: its swapped display's trail.)
                     let disp = proj_look.get(&p.uid).and_then(|l| l.as_ref()).or(p.spec.display.as_ref());
-                    let Some(fx) = disp.and_then(|g| proj_index.get(g)).and_then(|n| proj_fx.get(n)) else { continue };
+                    // (By display GUID first: prefabs that share a name, the Village's Shuriken.)
+                    let Some(fx) = disp.and_then(|g| proj_fx.get(g).or_else(|| proj_index.get(g).and_then(|n| proj_fx.get(n)))) else { continue };
                     let tag = PROJ_FX_TAG | p.uid;
                     let at = [p.pos[0], 10.0, p.pos[1] - 10.0 * tilt];
                     seen.insert(p.uid);
@@ -5607,6 +5622,14 @@ const VINE_END_FRAMES: i32 = 23;
                 particles.draw(right, up, px_per_unit, vh);
             }
             {
+            if let (Some(data), Some(tex)) = (&arrow_data, &arrow_tex) {
+                track_arrows.update(&game, data, &map_key);
+                for a in track_arrows.shown(&game, data) {
+                    let (x, z) = (a.pos[0], a.pos[1] - 20.0 / tan60);
+                    let color = a.color.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+                    render3d::flat_sprite_tinted(tex, x, 20.0, z, data.size[0], data.size[1], [0.5, 0.5], a.dir, color);
+                }
+            }
             // (Drawn after the particles: the glaives sit over their own Glow trail.)
             // Glaive Lord's orbiting glaives where the simulation's Orbit put them (its eased speed,
             // Vector2.Rotate on the circle), each turned by its RotateModel: rotationFrames = angle x
@@ -6520,7 +6543,7 @@ const VINE_END_FRAMES: i32 = 23;
                         while game.upgrade(t, path) {}
                     }
                 }
-                game.start_round();
+                if std::env::var_os("RRBTD6_NOSTART").is_none() { game.start_round(); }
             }
             // SPIKE debug: RRBTD6_PRESENT_SHOTS=a,b,...: also save those frames (<path>.<frame>.png).
             // (Counted like RRBTD6_PRESENT_KEYS when that is set.)
