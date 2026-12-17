@@ -105,7 +105,8 @@ impl Session{
         let path=root.join("settings.json");
         let mut v:serde_json::Value=std::fs::read(&path).ok().and_then(|b|serde_json::from_slice(&b).ok()).filter(serde_json::Value::is_object).unwrap_or_else(||serde_json::json!({}));
         v["coop_code_hidden"]=serde_json::Value::Bool(hidden);
-        if let Ok(text)=serde_json::to_string_pretty(&v){let _=std::fs::write(path,text);}
+        // (In one step, as every other settings save: a write cut short keeps the old file.)
+        let _=crate::settings_recovery::write(&path,&v);
     }
     fn code_hidden_saved(&mut self,root:&Path)->bool{
         *self.code_hidden.get_or_insert_with(||std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v|v["coop_code_hidden"].as_bool()).unwrap_or(false))

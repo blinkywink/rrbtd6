@@ -48,9 +48,7 @@ pub fn startup(root: &Path) {
     if OLD_KEYS.iter().any(|k| !settings[*k].is_null()) {
         let mut v = settings.clone();
         if let Some(o) = v.as_object_mut() { for k in OLD_KEYS { o.remove(*k); } }
-        let path = crate::settings_path(root);
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, v.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &path); }
+        let _ = crate::settings_recovery::write(&crate::settings_path(root), &v);
     }
     let path = hang_path(root);
     let Ok(text) = std::fs::read_to_string(&path) else { return };
