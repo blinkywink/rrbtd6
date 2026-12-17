@@ -2,6 +2,16 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Pull request checks reuse caches from main (Claude, 2026-12-17)
+
+`pr-cache.yml` builds the launcher, co-op and game tests on main so pull requests start with warm Rust caches, and
+the apt and pip downloads are now cached. It only runs after a merge, so it couldn't be tried from its own pull request:
+
+- [ ] After this is merged, the `pr-cache` workflow runs once on main and all four jobs pass.
+- [ ] On the next new pull request, the `launcher-and-coop` and `game-mods` logs say "Cache restored" in the
+      rust-cache step (not "No cache found"), and the test build steps take well under a minute.
+- [ ] The next release's `tests` and `linux` jobs still pass (only caching changed there).
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file

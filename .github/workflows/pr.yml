@@ -59,6 +59,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: .github/workflows/pr.yml
       - name: Install storage test dependencies
         run: python -m pip install soundfile==0.13.1 numpy==2.5.4 zstandard==0.25.0
       - name: Tool tests
@@ -89,7 +91,7 @@ jobs:
 
   # The game crate's mod loader, mod browser and platform tests: the same filters the release workflow
   # runs after a merge, so a broken mod loader is seen on the pull request. This compiles the game for
-  # tests (cached between runs) but needs no game data. Linux only: it is the cheapest runner.
+  # tests (cached between runs, and warmed from main by pr-cache.yml) but needs no game data. Linux only: it is the cheapest runner.
   game-mods:
     needs: changes
     if: needs.changes.outputs.game == 'true'
@@ -99,8 +101,21 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
+      # (Keep these three steps the same in pr-cache.yml, which saves the caches from main.)
+      # The runner image's id: the cached packages are dropped when GitHub updates the image (weekly).
+      - id: image
+        run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      # The .deb files only, kept between runs: the Ubuntu mirror is sometimes slow (once 65 s for 16 MB).
+      - uses: actions/cache@v6
+        with:
+          path: ~/apt-archives
+          key: apt-${{ steps.image.outputs.id }}-x11-gl-alsa
       - name: Install Linux build dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+        run: |
+          mkdir -p ~/apt-archives/partial
+          sudo apt-get update
+          sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt-archives" pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+          sudo chown -R "$USER" ~/apt-archives
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
