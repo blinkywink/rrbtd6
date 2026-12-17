@@ -55,7 +55,9 @@ class ModsGalleryTests(unittest.TestCase):
             with zipfile.ZipFile(path) as z:
                 self.assertIn(mod["id"] + "/mod.json", z.namelist())
                 self.assertTrue(all(n.startswith(mod["id"] + "/") and ".." not in n for n in z.namelist()))
-                self.assertEqual(z.read(mod["id"] + "/mod.json"), (WEBSITE.parent / "mods" / mod["id"] / "mod.json").read_bytes())
+                # A Windows checkout may hold the file with CRLF line ends; the zip was built from LF.
+                here = (WEBSITE.parent / "mods" / mod["id"] / "mod.json").read_bytes().replace(b"\r\n", b"\n")
+                self.assertEqual(z.read(mod["id"] + "/mod.json").replace(b"\r\n", b"\n"), here)
         for mod in samples:
             self.assertNotIn(f'/files/{mod["id"]}.zip', page)
 
