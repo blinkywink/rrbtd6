@@ -19,7 +19,10 @@ pub struct Client{tx:channel::Sender<Command>,rx:Receiver<Event>,stop:Arc<Atomic
     /// The worker is done, its last event (why it stopped) already sent.
     finished:Arc<AtomicBool>,
     /// Closed without leaving the match (suspend).
-    quiet:bool}
+    quiet:bool,
+    /// Suspended: the command channel is kept open here until the worker has stopped. A closed
+    /// channel reads as leaving to the worker, which would tell the others this player left.
+    parked:Arc<std::sync::Mutex<Option<channel::Sender<Command>>>>}
 impl Client{
     pub fn host(options:Options,settings:Settings)->Self{Self::spawn(options,Role::Host(settings))}
     pub fn join(options:Options,invite:Invite)->Self{Self::spawn(options,Role::Join(invite))}
@@ -38,16 +41,17 @@ impl Client{
         let (tx,commands)=channel::channel(64);let (events,rx)=mpsc::sync_channel(256);
         let stop=Arc::new(AtomicBool::new(false));let shutdown=stop.clone();let failed=events.clone();
         let finished=Arc::new(AtomicBool::new(false));let done=Finished(finished.clone());let spawn_failed=finished.clone();
+        let parked=Arc::new(std::sync::Mutex::new(None));let held=parked.clone();
         if std::thread::Builder::new().name("private-coop".into()).spawn(move||{
             // (Set once the thread ends, even by a panic: after its last event.)
-            let _done=done;
+            let _done=done;let _held=held;
             let result=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
             match result{
                 Ok(runtime)=>{if let Err(error)=runtime.block_on(run(options,role,commands,&events,shutdown)){emit(&events,Event::Error(error));}},
                 Err(_)=>emit(&events,Event::Error("Could not start networking".into())),
             }
         }).is_err(){emit(&failed,Event::Error("Could not start the connection worker".into()));spawn_failed.store(true,Ordering::Release);}
-        Self{tx,rx,stop,finished,quiet:false}
+        Self{tx,rx,stop,finished,quiet:false,parked}
     }
     pub fn send(&self,command:Command)->Result<(),String>{self.tx.try_send(command).map_err(|_|"Connection is busy or closed".into())}
     /// The connection worker has stopped. Its last events (why: a refusal, a lost connection)
@@ -57,7 +61,11 @@ impl Client{
     pub fn suspend(mut self){self.quiet=true;}
     pub fn poll(&self)->impl Iterator<Item=Event>+'_ {self.rx.try_iter()}
 }
-impl Drop for Client{fn drop(&mut self){self.stop.store(true,Ordering::Relaxed);if !self.quiet{let _=self.tx.try_send(Command::Leave);}}}
+impl Drop for Client{fn drop(&mut self){
+    if self.quiet&&let Ok(mut parked)=self.parked.lock(){*parked=Some(self.tx.clone());}
+    self.stop.store(true,Ordering::Relaxed);
+    if !self.quiet{let _=self.tx.try_send(Command::Leave);}
+}}
 fn emit(events:&SyncSender<Event>,event:Event){let _=events.try_send(event);}
 /// Marks the worker finished when dropped (after its last event).
 struct Finished(Arc<AtomicBool>);
@@ -85,12 +93,19 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
         let files:Vec<&std::path::Path>=options.identity_files.iter().map(PathBuf::as_path).collect();
         options.identity=crate::identity::identity(&options.identity,&options.build,&files)?;
     }
+    #[cfg(not(test))]
     let mut builder=Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]);
+    // Tests: no relay or lookup service, only this computer (tests::LOCAL has every test client's address).
+    #[cfg(test)]
+    let mut builder=Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()]).relay_mode(iroh::RelayMode::Disabled).address_lookup(tests::LOCAL.clone());
     // Rejoining: the same network identity as before (Ticket::secret).
     if let Role::Rejoin(_,ticket)|Role::Check(_,ticket,_)=&role&&let Some(bytes)=decode_secret(&ticket.secret){builder=builder.secret_key(iroh::SecretKey::from_bytes(&bytes));}
     if options.force_relay{builder=builder.clear_ip_transports();}
     let endpoint=builder.bind().await.map_err(|_|"Could not open the peer connection".to_owned())?;
+    #[cfg(test)]
+    tests::LOCAL.add_endpoint_info(endpoint.addr());
     let work=async{
+        #[cfg(not(test))]
         tokio::time::timeout(Duration::from_secs(25),endpoint.online()).await.map_err(|_|"Relay service could not be reached. Check your internet connection.".to_owned())?;
         let mut next=match role{
             Role::Check(invite,ticket,tx)=>{
@@ -954,4 +969,229 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
             send!(Wire::Ping(start.elapsed().as_millis() as u64))
         },
     }}
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    pub(super) static LOCAL:std::sync::LazyLock<iroh::address_lookup::memory::MemoryLookup>=std::sync::LazyLock::new(Default::default);
+    fn options(name:&str)->Options{let mut o=Options::new(name,"");o.room_codes=false;o.build.app="0.002".into();o.build.btd6="58.0".into();o}
+    const MOD:&str=r#"{"api_version":1,"id":"local-test","name":"Local test","version":"1","content":[{"op":"set","path":"/modes/Medium/cash","value":1234}]}"#;
+
+    /// One player's game, as far as the connection knows it: it readies up, loads, sends an
+    /// input, hashes every frame in order and acknowledges it (as coop-probe does).
+    struct Seat{
+        client:Option<Client>,first_host:bool,rejoined:bool,hosting:bool,slot:u8,loaded:[u8;32],mods:bool,
+        frames:u64,digest:[u8;32],ticket:Option<Ticket>,room:Option<Room>,prepared:Option<MatchStart>,running:bool,
+        set:bool,ready:bool,started:bool,advance:Instant,
+        reconnecting:u32,reconnected:bool,away:Vec<Vec<u8>>,resumed:Option<u64>,took_over:bool,seen:Vec<(u8,u64)>,ended:Option<String>,
+    }
+    impl Seat{
+        fn new(client:Client,first_host:bool)->Self{
+            Self{client:Some(client),first_host,rejoined:false,hosting:first_host,slot:0,loaded:[7;32],mods:false,frames:0,digest:[7;32],ticket:None,room:None,prepared:None,running:false,
+                set:false,ready:false,started:false,advance:Instant::now(),reconnecting:0,reconnected:false,away:Vec::new(),resumed:None,took_over:false,seen:Vec::new(),ended:None}
+        }
+        fn host()->(Self,String){
+            let seat=Self::new(Client::host(options("Host"),Settings::default()),true);
+            let end=Instant::now()+Duration::from_secs(20);
+            loop{
+                for event in seat.client.as_ref().unwrap().poll().collect::<Vec<_>>(){
+                    if let Event::Hosting{invite}=&event{return (seat,invite.clone());}
+                    if let Event::Error(e)=&event{panic!("hosting: {e}");}
+                }
+                assert!(Instant::now()<end,"hosting timed out");std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        fn join(invite:&str,name:&str)->Self{Self::new(Client::join(options(name),Invite::parse(invite).unwrap()),false)}
+        fn rejoin(ticket:Ticket,name:&str)->Self{let mut seat=Self::new(Client::rejoin(options(name),ticket).unwrap(),false);seat.rejoined=true;seat}
+        fn send(&self,command:Command){if let Some(c)=&self.client{let _=c.send(command);}}
+        fn step(&mut self,players:usize){
+            let Some(client)=&self.client else{return};
+            for event in client.poll().collect::<Vec<_>>(){match event{
+                Event::Joined{slot}=>self.slot=slot,
+                Event::Room(room)=>{
+                    if self.first_host&&!self.started{
+                        if self.mods&&!self.set{self.send(Command::Mods(vec![ModPackage::new(MOD.into()).unwrap()]));}
+                        if room.players.len()==players&&!self.set{
+                            let mut settings=room.settings.clone();settings.map="MonkeyMeadow".into();settings.difficulty=2;
+                            self.send(Command::Settings(settings));self.set=true;
+                        }
+                        if self.set&&room.players.len()==players&&room.players.iter().filter(|p|p.slot!=0).all(|p|p.ready){
+                            if room.players.iter().any(|p|p.slot==0&&p.ready){self.send(Command::Start);self.started=true;}
+                            else if !self.ready{self.send(Command::Ready(true));self.ready=true;}
+                        }
+                    }else if !self.first_host&&!self.ready&&room.settings.map=="MonkeyMeadow"{self.send(Command::Ready(true));self.ready=true;}
+                    self.room=Some(room);
+                },
+                Event::Prepare(start)=>{self.send(Command::Loaded(self.loaded));self.prepared=Some(start);},
+                Event::Running=>{
+                    self.running=true;
+                    if !self.rejoined{self.send(Command::Input{sequence:1,action:if self.first_host{Action::Place{kind:"DartMonkey".into(),at:[12.0,20.0]}}else{Action::StartRound}});}
+                },
+                Event::Frame(frame)=>{
+                    assert_eq!(frame.number,self.frames+1,"player {} got its frames out of order",self.slot);
+                    self.seen.extend(frame.actions.iter().map(|i|(i.slot,i.sequence)));
+                    let mut hash=blake3::Hasher::new();hash.update(&self.digest);hash.update(&serde_json::to_vec(&frame).unwrap());
+                    self.digest= *hash.finalize().as_bytes();self.frames=frame.number;
+                    self.send(Command::Ack{frame:self.frames,digest:self.digest});
+                },
+                Event::Reconnecting(n)=>self.reconnecting=n,
+                Event::Reconnected=>self.reconnected=true,
+                Event::Away(slots)=>self.away.push(slots),
+                Event::Ticket(ticket)=>self.ticket=Some(ticket),
+                Event::Resumed{sequence}=>self.resumed=Some(sequence),
+                Event::Host(now)=>{self.hosting=now;self.took_over|=now;},
+                Event::Error(e)|Event::Disconnected(e)=>{self.ended.get_or_insert(e);},
+                _=>{},
+            }}
+            if self.hosting&&self.running&&self.advance.elapsed()>Duration::from_millis(25){self.send(Command::Advance);self.advance=Instant::now();}
+        }
+    }
+    /// Steps every seat until `done`, or fails after `seconds` with what the seats last saw.
+    fn play(seats:&mut [Seat],players:usize,seconds:u64,what:&str,mut done:impl FnMut(&[Seat])->bool){
+        let end=Instant::now()+Duration::from_secs(seconds);
+        loop{
+            for seat in seats.iter_mut(){seat.step(players);}
+            if done(seats){return;}
+            if Instant::now()>=end{
+                let state:Vec<String>=seats.iter().map(|s|format!("slot {} frames {} running {} hosting {} ended {:?}",s.slot,s.frames,s.running,s.hosting,s.ended)).collect();
+                panic!("{what}: timed out ({})",state.join("; "));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fn table(players:usize)->Vec<Seat>{
+        let (host,invite)=Seat::host();
+        let mut seats=vec![host];
+        for i in 1..players{seats.push(Seat::join(&invite,&format!("Guest {i}")));}
+        // Slots go in the order the host hears the joins: seats[n] is slot n from here on.
+        while seats.iter().skip(1).any(|s|s.slot==0){
+            for seat in seats.iter_mut().skip(1){for event in seat.client.as_ref().unwrap().poll().collect::<Vec<_>>(){match event{
+                Event::Joined{slot}=>seat.slot=slot,Event::Error(e)=>panic!("joining: {e}"),_=>{}}}}
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        seats.sort_by_key(|s|s.slot);
+        seats
+    }
+    fn rejected(mut seat:Seat)->String{
+        play(std::slice::from_mut(&mut seat),2,20,"being turned away",|s|s[0].ended.is_some());
+        seat.ended.unwrap()
+    }
+
+    #[test]
+    fn a_guest_is_turned_away_with_the_reason(){
+        let (host,invite)=Seat::host();
+        let mut other=options("Old");other.build.app="0.001".into();
+        let old=rejected(Seat::new(Client::join(other,Invite::parse(&invite).unwrap()),false));
+        assert!(old.contains("You're on RustTD6 0.001, the host is on RustTD6 0.002"),"{old}");
+        let mut code=invite.clone();let last=code.pop().unwrap();code.push(if last=='0'{'1'}else{'0'});
+        let wrong=rejected(Seat::join(&code,"Wrong"));
+        assert!(wrong.contains("room code or invite is wrong"),"{wrong}");
+        // The room is still open to a matching player afterwards.
+        let mut seats=[host,Seat::join(&invite,"Guest")];
+        play(&mut seats,2,20,"joining after the rejections",|s|s[0].room.as_ref().is_some_and(|r|r.players.len()==2)&&s[1].slot==1);
+    }
+
+    #[test]
+    fn a_match_gives_every_player_the_same_frames_and_the_hosts_mods(){
+        let mut seats=table(3);seats[0].mods=true;
+        play(&mut seats,3,40,"a three player match",|s|s.iter().all(|p|p.frames>=40));
+        for seat in &seats{
+            let start=seat.prepared.as_ref().expect("the match start");
+            assert_eq!(start.room.mods.len(),1);assert_eq!(start.room.mods[0].id,"local-test");
+            assert_eq!(start.room.settings.map,"MonkeyMeadow");
+            // Every player's first input is in the frames, once.
+            for slot in 0..3{assert_eq!(seat.seen.iter().filter(|i|**i==(slot,1)).count(),1,"player {} saw slot {slot}'s input",seat.slot);}
+            assert!(seat.ended.is_none(),"{:?}",seat.ended);
+        }
+        same_frames(&mut seats);
+    }
+
+    #[test]
+    fn different_starting_states_stop_the_match_before_it_runs(){
+        let mut seats=table(2);seats[1].loaded=[8;32];
+        play(&mut seats,2,30,"a desync at the start",|s|s.iter().all(|p|p.ended.is_some()));
+        assert!(seats[0].ended.as_ref().unwrap().contains("Initial simulation states differ"),"{:?}",seats[0].ended);
+        assert!(seats.iter().all(|s|!s.running&&s.frames==0));
+    }
+
+    #[test]
+    fn a_guest_whose_connection_drops_reconnects_and_misses_nothing(){
+        let mut seats=table(2);
+        play(&mut seats,2,40,"the first frames",|s|s.iter().all(|p|p.frames>=15));
+        seats[1].send(Command::DropConnection);
+        // An input made while the connection is down still arrives, once.
+        play(&mut seats,2,40,"noticing the drop",|s|s[1].reconnecting>0);
+        seats[1].send(Command::Input{sequence:2,action:Action::StartRound});
+        let at=seats[0].frames;
+        play(&mut seats,2,60,"reconnecting",|s|s[1].reconnected&&s.iter().all(|p|p.frames>=at+30));
+        assert_eq!(seats[1].seen.iter().filter(|i|**i==(1,2)).count(),1);
+        assert_eq!(seats[0].seen.iter().filter(|i|**i==(1,2)).count(),1);
+        // The host said the player was away, then back.
+        assert!(seats[0].away.iter().any(|a|a==&[1]),"{:?}",seats[0].away);
+        assert_eq!(seats[0].away.last(),Some(&Vec::new()));
+        assert!(seats.iter().all(|s|s.ended.is_none()));
+        same_frames(&mut seats);
+    }
+
+    #[test]
+    fn a_guest_whose_game_closed_rejoins_with_its_ticket(){
+        let mut seats=table(2);
+        play(&mut seats,2,40,"the first frames",|s|s.iter().all(|p|p.frames>=15&&p.seen.contains(&(1,1))));
+        let ticket=seats[1].ticket.clone().expect("a rejoin ticket");
+        assert_eq!(ticket.slot,1);
+        seats[1].client.take().unwrap().suspend();
+        // The match goes on for the host; the seat is still theirs to take back.
+        let at=seats[0].frames;
+        play(&mut seats[..1],2,60,"the host going on alone",|s|s[0].frames>=at+10);
+        let (check,free)=Client::check_rejoin(options("Guest 1"),ticket.clone()).unwrap();
+        let end=Instant::now()+Duration::from_secs(30);
+        while !check.is_closed(){assert!(Instant::now()<end,"the rejoin check timed out");seats[0].step(2);std::thread::sleep(Duration::from_millis(5));}
+        assert_eq!(free.try_recv(),Ok(true));
+        // Someone else with the ticket's key but another network identity doesn't get the seat.
+        let mut stolen=ticket.clone();stolen.secret=String::new();
+        let mut thief=[Seat::rejoin(stolen,"Thief")];
+        let end=Instant::now()+Duration::from_secs(60);
+        while thief[0].ended.is_none(){assert!(Instant::now()<end,"the stolen ticket was never refused");seats[0].step(2);thief[0].step(2);std::thread::sleep(Duration::from_millis(5));}
+        assert!(!thief[0].running);
+        seats[1]=Seat::rejoin(ticket,"Guest 1");
+        let at=seats[0].frames;
+        play(&mut seats,2,60,"rejoining",|s|s[1].running&&s[1].frames>=at+10&&s[0].frames>=at+10);
+        // It has every frame from the first, and the host knows its last input.
+        assert_eq!(seats[1].resumed,Some(1));
+        assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
+        same_frames(&mut seats);
+    }
+
+    #[test]
+    fn when_the_hosts_game_closes_a_guest_takes_over_and_the_host_can_rejoin(){
+        let mut seats=table(3);
+        play(&mut seats,3,40,"the first frames",|s|s.iter().all(|p|p.frames>=15));
+        let ticket=seats[0].ticket.clone().expect("the host's rejoin ticket");
+        assert_eq!(ticket.hosts.iter().filter(|h|!h.is_empty()).count(),3);
+        seats[0].client.take().unwrap().suspend();
+        let at=seats[1].frames.max(seats[2].frames);
+        play(&mut seats[1..],3,90,"the takeover",|s|s[0].took_over&&s[0].hosting&&s.iter().all(|p|p.frames>=at+10));
+        assert!(!seats[2].took_over,"only the lowest slot takes over");
+        seats[0]=Seat::rejoin(ticket,"Host");
+        let at=seats[1].frames;
+        play(&mut seats,3,90,"the old host rejoining",|s|s[0].running&&s.iter().all(|p|p.frames>=at+10));
+        assert!(!seats[0].hosting);
+        assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
+        same_frames(&mut seats);
+    }
+
+    /// Stops the frames and checks every seat hashed the same ones (the digests chain every frame
+    /// from the first, so equal digests at the same frame mean the same match so far).
+    fn same_frames(seats:&mut [Seat]){
+        for seat in seats.iter_mut(){seat.hosting=false;}
+        let players=seats.len();
+        let mut last=(0,Instant::now());
+        play(seats,players,30,"the frames settling",|s|{
+            let top=s.iter().map(|p|p.frames).max().unwrap();
+            if top!=last.0{last=(top,Instant::now());}
+            s.iter().all(|p|p.frames==top)&&last.1.elapsed()>Duration::from_millis(400)
+        });
+        for seat in seats.iter(){assert_eq!(seat.digest,seats[0].digest,"player {} has other frames",seat.slot);}
+    }
 }
