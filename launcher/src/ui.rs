@@ -253,7 +253,7 @@ mod win {
     /// The wordmark as BGRA for GDI, made once.
     fn title_bgra() -> &'static [u8] {
         static BGRA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-        BGRA.get_or_init(|| TITLE_RGBA.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect())
+        BGRA.get_or_init(|| TITLE_RGBA.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]).collect())
     }
     /// Draws the wordmark `h` pixels tall at (x, y).
     unsafe fn draw_title(dc: isize, x: i32, y: i32, h: i32) {
@@ -355,7 +355,7 @@ mod win {
             SetProcessDpiAwarenessContext(-4); // per-monitor v2
             let inst = GetModuleHandleW(std::ptr::null());
             let name = wide("RustTD6Setup");
-            let class = WndClass { size: std::mem::size_of::<WndClass>() as u32, style: 0x3, proc_: proc_, cls: 0, wnd: 0, instance: inst,
+            let class = WndClass { size: std::mem::size_of::<WndClass>() as u32, style: 0x3, proc_, cls: 0, wnd: 0, instance: inst,
                 icon: LoadIconW(inst, 1).max(LoadIconW(0, 32512)), cursor: LoadCursorW(0, 32512), brush: 0, menu: std::ptr::null(),
                 name: name.as_ptr(), small_icon: 0 };
             RegisterClassExW(&class);
@@ -413,7 +413,7 @@ mod win {
                     let mut s = state().0.lock().unwrap();
                     s.sweep = (s.sweep + 0.012) % 1.3;
                     s.ticks += 1;
-                    if s.ticks % 100 == 0 {
+                    if s.ticks.is_multiple_of(100) {
                         s.tip = (s.tip + 7) % TIPS.len();
                     }
                     if s.message.is_none() {
