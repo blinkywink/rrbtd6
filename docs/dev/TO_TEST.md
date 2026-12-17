@@ -2,6 +2,23 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Mods that fail are stopped, the game goes on (Claude, 2026-12-17)
+
+Tested in the cloud with an empty test map (no game data): 22 kinds of broken Rhai and Wasm mods (throwing, endless
+loops, recursion, huge strings, arrays, maps and state, malformed commands, a bug in the game's own code) are each
+stopped with a toast saying why while a second mod and the match go on, and two co-op games stay in step. Not seen in
+the game:
+
+- [ ] Put a Rhai mod with `fn on_tick(ctx) { loop {} }` next to a normal mod and start a match: a toast says
+      "Mod script ... stopped in on_tick: Ran too long ...", the other mod keeps working, nothing freezes.
+- [ ] A mod whose hook runs into a crash in the game's own code (none known): the toast says "The game failed while
+      running it ... please report this", no crash dialog appears, and `RustTD6-crash.log` gets the details.
+- [ ] Two heavy Rhai mods together (each using most of its budget every tick): neither stops the other now.
+- [ ] Co-op with a mod that fails a few rounds in, on two machines: both stop it at the same moment and stay in step.
+- Known gap, not fixed: a Rhai mod that copies large nested arrays or maps in a loop can still make each step take
+  seconds without being stopped (Rhai doesn't count copying as work, and a time limit would break co-op). Wasm mods
+  don't have this gap.
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file

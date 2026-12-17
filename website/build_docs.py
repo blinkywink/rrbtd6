@@ -1565,7 +1565,7 @@ lines show.</p>
 <h2 id="limits">Limits</h2>
 {table(["Limit", "Value"], [
     ["@rhai Operations per callback", "30,000"],
-    ["@rhai Operations per simulation tick (all scripts)", "100,000"],
+    ["@rhai Operations per simulation tick (each script)", "100,000"],
     ["@rhai Call depth", "16"],
     ["Commands per callback", "512"],
     ["Persistent <code>this</code> state", "64 KiB"],
@@ -3124,7 +3124,7 @@ page("limits", "Reference", "Limits & roadmap",
     ["Scripts per mod", "16"],
     ["A mod's own settings", "16"],
     ["Mod tags per bloon / spawns waiting in the queue", "32 / 100,000"],
-    ["@rhai Rhai operations per callback / per tick", "30,000 / 100,000"],
+    ["@rhai Rhai operations per callback / per script per tick", "30,000 / 100,000"],
     ["Commands per callback", "512"],
     ["@wasm <a href='/docs/wasm/#limits'>Wasm</a> module / memory", "1 MiB / 4 MiB"],
     ["@wasm Wasm fuel per call / per script per step", "1,000,000 / 20,000,000 (+2,000,000 reserve for ticks and timers)"],

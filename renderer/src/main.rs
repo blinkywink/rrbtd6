@@ -949,7 +949,8 @@ fn main() {
             }
         }
         default_hook(info);
-        platform::crash_dialog(&platform::panic_reason(info), saved.as_deref());
+        // (A mod's call that ran into a bug stops that mod and the game goes on: `mod_runtime::guarded`.)
+        if !mod_runtime::in_guarded_call() { platform::crash_dialog(&platform::panic_reason(info), saved.as_deref()); }
     }));
     // Windows: no empty window while the data loads; the startup screens (or the menus, without them) show it.
     if std::env::var_os("RRBTD6_FRONT").is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && !menu_background_mode() {

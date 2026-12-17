@@ -117,6 +117,16 @@ jobs:
             cargo test --locked -p btd6-game "$filter"
             echo "::endgroup::"
           done
+      # The Wasm runtime's limits (fuel, memory, command buffer), the presentation modules' and the
+      # command decoding's. (The example mods' load-cap check needs their built .wasm files, which
+      # aren't in the repository.)
+      - name: Mod runtime limit tests
+        run: |
+          for filter in mod_wasm:: mod_present:: mod_wire:: mod_commands::; do
+            echo "::group::$filter"
+            cargo test --locked -p btd6-game "$filter" -- --skip the_example_mods_are_far_under_the_load_caps
+            echo "::endgroup::"
+          done
 
   # The site still builds, and the generated docs pages are the ones committed.
   website:
