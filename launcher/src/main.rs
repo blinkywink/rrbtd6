@@ -23,7 +23,7 @@ mod uninstall;
 mod macos_link;
 
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -1000,6 +1000,41 @@ fn verify(remote: &serde_json::Value, name: &str, path: &Path) -> Result<()> {
 /// Downloads `url` to `to`, trying up to three times (flaky Wi-Fi, a GitHub hiccup). A retry
 /// carries on from the bytes the try before it saved instead of starting the file again. A 404
 /// isn't retried: the file isn't there.
+/// Several files downloaded as one step (an update's game, tools and launcher): the bytes of the
+/// files already finished and the bytes of all of them, so the bar runs once across the step
+/// instead of once per file. None: each download fills the bar by itself.
+static DOWNLOAD_GROUP: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+/// Ends the group when the step ends, however it ends.
+struct DownloadGroup;
+impl DownloadGroup {
+    /// `sizes`: each file's size as the release lists it. An unknown size means no group.
+    fn start(sizes: &[Option<u64>]) -> Self {
+        *DOWNLOAD_GROUP.lock().unwrap() = group_total(sizes).map(|t| (0, t));
+        DownloadGroup
+    }
+}
+/// The bytes of all the files, when every size is known.
+fn group_total(sizes: &[Option<u64>]) -> Option<u64> {
+    sizes.iter().copied().sum::<Option<u64>>().filter(|t| *t > 0)
+}
+impl Drop for DownloadGroup {
+    fn drop(&mut self) {
+        *DOWNLOAD_GROUP.lock().unwrap() = None;
+    }
+}
+
+/// What the bar shows while a file downloads, as (bytes done, bytes in all): across the group when
+/// there is one, else across this file when the server said its size, else nothing (the bar then
+/// keeps sweeping). `saved` is how much of this file is on disk.
+fn download_progress(group: Option<(u64, u64)>, saved: u64, file_total: Option<u64>) -> Option<(u64, u64)> {
+    match (group, file_total) {
+        (Some((finished, total)), _) if total > 0 => Some(((finished + saved).min(total), total)),
+        (_, Some(total)) if total > 0 => Some((saved.min(total), total)),
+        _ => None,
+    }
+}
+
 fn download(url: &str, to: &Path) -> Result<()> {
     download_with(agent(), url, to, Duration::from_secs(4))
 }
@@ -1016,7 +1051,13 @@ fn download_with(agent: &ureq::Agent, url: &str, to: &Path, pause: Duration) -> 
             say!("  retrying the download");
         }
         match download_part(agent, url, &part).and_then(|()| Ok(fs::rename(&part, to)?)) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                // This file's bytes are done: the next file of the group starts after them.
+                if let Some((finished, total)) = DOWNLOAD_GROUP.lock().unwrap().as_mut() {
+                    *finished = (*finished + fs::metadata(to).map(|m| m.len()).unwrap_or(0)).min(*total);
+                }
+                return Ok(());
+            }
             Err(e) if e.to_string().contains("404") => {
                 let _ = fs::remove_file(&part);
                 return Err(e);
@@ -1057,8 +1098,35 @@ fn download_part(agent: &ureq::Agent, url: &str, part: &Path) -> Result<()> {
     } else {
         fs::File::create(part)?
     };
-    let copied = io::copy(&mut response.into_reader(), &mut file)?;
+    // The whole file's size: what this answer carries plus what was already saved.
+    let file_total = expected.map(|n| n + if resumed { have } else { 0 });
+    let group = *DOWNLOAD_GROUP.lock().unwrap();
+    let (mut reader, mut buffer, mut copied, mut shown) = (response.into_reader(), vec![0u8; 64 << 10], 0u64, Instant::now());
+    let saved = if resumed { have } else { 0 };
+    if let Some((done, total)) = download_progress(group, saved, file_total) {
+        ui::download(done, total);
+    }
+    loop {
+        let n = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
+        file.write_all(&buffer[..n])?;
+        copied += n as u64;
+        // The bar follows the bytes saved, a few times a second.
+        if shown.elapsed() >= Duration::from_millis(100) {
+            shown = Instant::now();
+            if let Some((done, total)) = download_progress(group, saved + copied, file_total) {
+                ui::download(done, total);
+            }
+        }
+    }
     file.flush()?;
+    if let Some((done, total)) = download_progress(group, saved + copied, file_total) {
+        ui::download(done, total);
+    }
     if expected.is_some_and(|n| n != copied) {
         return Err(format!("the download stopped early ({copied} of {} bytes); network connection lost", expected.unwrap_or(0)).into());
     }
@@ -1075,6 +1143,7 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     let latest: serde_json::Value = get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))?.into_json()?;
     let assets = latest["assets"].as_array().ok_or("release has no assets")?;
     let asset = |name: &str| assets.iter().find(|a| a["name"] == name).and_then(|a| a["browser_download_url"].as_str());
+    let size = |name: &str| assets.iter().find(|a| a["name"] == name).and_then(|a| a["size"].as_u64());
     let remote: serde_json::Value = get(asset("version.json").ok_or("release has no version.json")?)?.into_json()?;
     let build = remote["build"].as_u64().ok_or("release version has no valid build number")?;
     let local: serde_json::Value = fs::read_to_string(dir.join("version.json")).ok()
@@ -1100,6 +1169,12 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     say!("Installing build {}...", remote["build"]);
     let payload = transaction::prepare(dir)?;
     let staging = transaction::staging(dir);
+    // One bar across the update's files, from the sizes the release lists.
+    let mut sizes = vec![size(ASSETS.0), size("rrbtd6-tools.zip")];
+    if asset(ASSETS.1).is_some() {
+        sizes.push(size(ASSETS.1));
+    }
+    let group = DownloadGroup::start(&sizes);
     download(asset(ASSETS.0).ok_or("this release has no game for this system")?, &payload.join(GAME))?;
     verify(&remote, ASSETS.0, &payload.join(GAME))?;
     make_executable(&payload.join(GAME));
@@ -1110,6 +1185,7 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
         verify(&remote, ASSETS.1, &payload.join(LAUNCHER))?;
         make_executable(&payload.join(LAUNCHER));
     }
+    drop(group);
     // Tools: replace the folder wholesale so removed scripts disappear too.
     let tools_new = staging.join("tools_new");
     zip::ZipArchive::new(fs::File::open(staging.join("tools.zip"))?)?.extract(&tools_new)?;
@@ -1664,6 +1740,25 @@ mod update_tests{
         assert_eq!(Problem::of(&error).heading,"Couldn't download RustTD6","{error}");
         assert!(!to.exists() && !dir.join("tools.part").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_bar_follows_the_bytes_of_one_file_or_of_the_whole_update(){
+        // One file whose size the server gave.
+        assert_eq!(download_progress(None,0,Some(200)),Some((0,200)));
+        assert_eq!(download_progress(None,50,Some(200)),Some((50,200)));
+        assert_eq!(download_progress(None,250,Some(200)),Some((200,200)),"never past the end");
+        // No size: nothing to show, the bar keeps sweeping.
+        assert_eq!(download_progress(None,50,None),None);
+        assert_eq!(download_progress(None,50,Some(0)),None);
+        // An update's three files: the second starts where the first ended.
+        assert_eq!(download_progress(Some((0,1000)),300,Some(600)),Some((300,1000)));
+        assert_eq!(download_progress(Some((600,1000)),100,None),Some((700,1000)));
+        assert_eq!(download_progress(Some((900,1000)),500,Some(500)),Some((1000,1000)));
+        // A group is only used when every size is known.
+        assert_eq!(group_total(&[Some(600),Some(300),Some(100)]),Some(1000));
+        assert_eq!(group_total(&[Some(600),None]),None);
+        assert_eq!(group_total(&[]),None);
     }
 
     #[test]
