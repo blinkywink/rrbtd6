@@ -246,12 +246,12 @@ fn run(dir: &Path, need: Need) -> Result<(), String> {
                 std::thread::sleep(GAP);
                 let maps = dir.parent().unwrap_or(dir).join(crate::custom_maps::FOLDER);
                 match crate::custom_maps::resolve_challenge(&mut body, &maps, &code) {
-                    Ok(()) => { let keep = serde_json::json!({"fetched": now(), "body": body}); let _ = std::fs::write(dir.join(format!("{code}.json")), keep.to_string()); }
+                    Ok(()) => { let keep = serde_json::json!({"fetched": now(), "body": body}); let _ = crate::save_file::write(&dir.join(format!("{code}.json")), keep.to_string().as_bytes()); }
                     Err(e) => {
                         // (Kept, so a map that can't be had isn't asked for again by every card.)
                         body["_custom_map_error"] = e.clone().into();
                         let keep = serde_json::json!({"fetched": now(), "body": body});
-                        let _ = std::fs::write(dir.join(format!("{code}.json")), keep.to_string());
+                        let _ = crate::save_file::write(&dir.join(format!("{code}.json")), keep.to_string().as_bytes());
                         return Err(e);
                     }
                 }
@@ -267,7 +267,7 @@ fn run(dir: &Path, need: Need) -> Result<(), String> {
             let keep = serde_json::json!({"fetched": now(), "body": {"name": b["name"], "creator": b["creator"], "plays": b["plays"], "wins": b["wins"], "losses": b["losses"], "upvotes": b["upvotes"]}});
             let md = kept_dir(dir, true);
             std::fs::create_dir_all(&md).map_err(|e| e.to_string())?;
-            std::fs::write(md.join(format!("{code}.json")), keep.to_string()).map_err(|e| e.to_string())
+            crate::save_file::write(&md.join(format!("{code}.json")), keep.to_string().as_bytes()).map_err(|e| e.to_string())
         }
         Need::MapPreview(code) => {
             // (NK serves the preview as a JPEG; kept as a PNG, the sprites' format.)
@@ -286,7 +286,7 @@ fn run(dir: &Path, need: Need) -> Result<(), String> {
             let b = &v["body"];
             let keep = serde_json::json!({"fetched": now(), "body": {"displayName": b["displayName"], "avatarURL": b["avatarURL"], "bannerURL": b["bannerURL"]}});
             std::fs::create_dir_all(dir.join("users")).map_err(|e| e.to_string())?;
-            std::fs::write(user_file(dir, &id), keep.to_string()).map_err(|e| e.to_string())
+            crate::save_file::write(&user_file(dir, &id), keep.to_string().as_bytes()).map_err(|e| e.to_string())
         }
         Need::Image(url) => {
             let name = image_name(&url).ok_or("odd image address")?;
@@ -294,7 +294,7 @@ fn run(dir: &Path, need: Need) -> Result<(), String> {
             let (w, h) = crate::modding::png_size(&bytes).ok_or("not a PNG")?;
             if w > IMAGE_SIDE || h > IMAGE_SIDE { return Err("image too large".into()); }
             std::fs::create_dir_all(dir.join("images")).map_err(|e| e.to_string())?;
-            std::fs::write(image_file(dir, &name), bytes).map_err(|e| e.to_string())
+            crate::save_file::write(&image_file(dir, &name), &bytes).map_err(|e| e.to_string())
         }
     }
 }

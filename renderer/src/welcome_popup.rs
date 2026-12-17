@@ -625,7 +625,8 @@ pub fn save_choices(root: &Path, choices: &[bool; CHOICES.len()]) {
         }
     }
     v[SEEN] = serde_json::Value::Bool(true);
-    let _ = std::fs::write(path, v.to_string());
+    // (In one step, as every other settings save: a write cut short keeps the old file.)
+    let _ = crate::settings_recovery::write(&path, &v);
 }
 
 /// A node's rect in its parent's (min corner + size, y up), as uitree lays out anchored nodes.
@@ -669,6 +670,19 @@ mod tests {
         std::fs::write(root.join("settings.json"), "{}").unwrap();
         save_choices(&root, &[false, false, false]);
         assert!(crate::read_settings(&root)["mods"].is_null());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn welcome_choices_are_saved_in_one_step() {
+        let root = crate::save_file::tests::folder("welcome");
+        std::fs::write(root.join("settings.json"), r#"{"hero":"Quincy"}"#).unwrap();
+        // A save cut short earlier left a half-written temporary file: it is replaced, not read.
+        std::fs::write(root.join("settings.json.tmp"), b"{\"her").unwrap();
+        save_choices(&root, &[true, false, false]);
+        let v = crate::read_settings(&root);
+        assert_eq!((v["hero"].as_str(), v[SEEN].as_bool()), (Some("Quincy"), Some(true)));
+        assert!(!root.join("settings.json.tmp").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

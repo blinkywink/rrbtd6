@@ -202,7 +202,7 @@ pub fn install_bytes(mods_dir: &Path, entry: &CatalogMod, bytes: &[u8]) -> Resul
     // (Marks it as the catalogue's, so mod_updates.rs checks it for newer versions; a mod the
     // player made or copied in has no marker and is never looked at.)
     let marker = serde_json::json!({"id": entry.id, "version": entry.version, "sha256": entry.sha256});
-    let _ = std::fs::write(target.join(MARKER), serde_json::to_vec(&marker).unwrap_or_default());
+    let _ = crate::save_file::write_json(&target.join(MARKER), &marker);
     Ok(entry.version.clone())
 }
 
@@ -235,10 +235,7 @@ pub fn cached_art(root: &Path, art: &Art) -> Result<PathBuf, String> {
     if w > crate::modding::GALLERY_SIDE || h > crate::modding::GALLERY_SIDE {
         return Err("The image is too large".into());
     }
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{}.tmp", art.sha256));
-    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    crate::save_file::write(&path, &bytes).map_err(|e| e.to_string())?;
     Ok(path)
 }
 

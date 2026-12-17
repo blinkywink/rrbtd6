@@ -109,12 +109,12 @@ impl ModsPopup {
             let folder = dir.join(&m.id);
             if !folder.exists() {
                 std::fs::create_dir_all(&folder).map_err(|e| format!("Cannot create mods/{}: {}", m.id, e.kind()))?;
-                let _ = std::fs::write(folder.join("mod.json"), &m.manifest);
+                let _ = crate::save_file::write(&folder.join("mod.json"), m.manifest.as_bytes());
                 let _ = std::fs::write(folder.join(ROOM_MARK), "Downloaded from a co-op room.\n");
             }
             let own = !folder.join(ROOM_MARK).is_file();
             if !own {
-                let _ = std::fs::write(folder.join("mod.json"), &m.manifest);
+                let _ = crate::save_file::write(&folder.join("mod.json"), m.manifest.as_bytes());
             }
             for f in &m.assets {
                 let path = folder.join(&f.path);
@@ -161,7 +161,7 @@ impl ModsPopup {
             let pictures = m.images.iter().filter(|f| rrbtd6_coop::mods::image_path_ok(&f.path));
             for f in art.chain(pictures).filter(|f| f.digest == digest) {
                 let path = folder.join(&f.path);
-                std::fs::create_dir_all(path.parent().unwrap_or(&folder)).and_then(|_| std::fs::write(&path, bytes)).map_err(|e| format!("Cannot save {}: {}", f.path, e.kind()))?;
+                crate::save_file::write(&path, bytes).map_err(|e| format!("Cannot save {}: {}", f.path, e.kind()))?;
             }
         }
         Ok(())

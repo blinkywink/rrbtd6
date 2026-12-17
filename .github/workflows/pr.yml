@@ -109,10 +109,11 @@ jobs:
       - name: Build the game's tests
         run: cargo test --locked -p btd6-game --no-run
       # (settings_recovery:: and custom_picture:: are not in the release workflow's list: the damaged
-      # settings file tests, and the picture chooser's, with the Linux portal's file:// URI tests.)
+      # settings file tests, and the picture chooser's, with the Linux portal's file:// URI tests. Nor
+      # are the save tests: save_file:: and the files it saves, with damaged copies of each.)
       - name: Mod, mod browser and platform tests
         run: |
-          for filter in mod_entities:: mod_runtime::tests modding:: frontend::mod_browser:: platform:: animation_storage:: settings_recovery:: custom_picture::; do
+          for filter in mod_entities:: mod_runtime::tests modding:: frontend::mod_browser:: platform:: animation_storage:: settings_recovery:: custom_picture:: save_file:: local_profile:: tower_xp:: mod_updates:: community_mods:: welcome_popup:: coop_session::; do
             echo "::group::$filter"
             cargo test --locked -p btd6-game "$filter"
             echo "::endgroup::"

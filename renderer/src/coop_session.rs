@@ -118,7 +118,8 @@ impl Session{
     pub fn load_code_hidden(&mut self,root:&Path){let _=self.code_hidden_saved(root);}
     /// The saved rejoin ticket of the last co-op match this player was in, if any.
     pub fn saved_ticket(root:&Path)->Option<Ticket>{
-        std::fs::read(root.join(TICKET_FILE)).ok().and_then(|b|serde_json::from_slice(&b).ok())
+        // (A damaged ticket is moved aside by load_json: no rejoin is offered, the game goes on.)
+        crate::save_file::load_json(&root.join(TICKET_FILE))
     }
     /// That match is over for this player (left on purpose, ended, or can't be rejoined).
     pub fn forget_ticket(root:&Path){let _=std::fs::remove_file(root.join(TICKET_FILE));}
@@ -292,7 +293,7 @@ impl Session{
                     self.running=true;self.status="Private co-op: individual wallets".into();
                     // From now this match can be rejoined after closing the game.
                     if let (Some(root),Some(ticket))=(&self.root,&self.ticket){
-                        if let Ok(text)=serde_json::to_vec(ticket){let _=std::fs::write(root.join(TICKET_FILE),text);}
+                        let _=crate::save_file::write_json(&root.join(TICKET_FILE),ticket);
                     }
                 },
                 Event::HostSlot(slot)=>{self.host_slot=slot;continue;},
@@ -302,7 +303,7 @@ impl Session{
                 },
                 Event::Ticket(t)=>{
                     // (Saved again while the match runs: another player may host it now.)
-                    if self.running{if let Some(root)=&self.root{if let Ok(text)=serde_json::to_vec(&t){let _=std::fs::write(root.join(TICKET_FILE),text);}}}
+                    if self.running{if let Some(root)=&self.root{let _=crate::save_file::write_json(&root.join(TICKET_FILE),&t);}}
                     self.ticket=Some(t);continue;
                 },
                 // The host left or crashed: this player hosts the match now (host takeover); or this
@@ -386,4 +387,25 @@ impl Session{
 /// The hash of a custom picture when `name` (the avatar or banner in use) is it, else none.
 fn own_picture(name:&str,digest:&str)->String{
     if !digest.is_empty()&&rrbtd6_coop::pictures::sprite_name(digest)==name{digest.to_owned()}else{String::new()}
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn the_rejoin_ticket_is_saved_in_one_step_and_a_damaged_one_offers_no_rejoin(){
+        use crate::save_file::tests::{folder,DAMAGE};
+        let root=folder("ticket");
+        let ticket=Ticket{invite:"invite".into(),slot:2,key:"key".into(),secret:String::new(),hosts:vec!["a".into(),"b".into()]};
+        crate::save_file::write_json(&root.join(TICKET_FILE),&ticket).unwrap();
+        assert_eq!(Session::saved_ticket(&root),Some(ticket));
+        for damage in DAMAGE{
+            std::fs::write(root.join(TICKET_FILE),damage).unwrap();
+            assert_eq!(Session::saved_ticket(&root),None);
+            assert_eq!(Session::saved_ticket(&root),None,"asked again: still nothing, no panic");
+        }
+        Session::forget_ticket(&root);
+        assert_eq!(Session::saved_ticket(&root),None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

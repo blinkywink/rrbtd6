@@ -2,6 +2,21 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Saves written in one step, damaged files kept aside (Claude, 2026-12-17)
+
+Tested in the cloud on Linux with made-up files; not run in the game, on Windows or on macOS:
+
+- [ ] Mods screen: drag two mods into a new order, restart: the order is kept; no `.mod_order.json.tmp` in `mods/`.
+- [ ] Close the game, put `garbage` in `mods/.mod_order.json`, start it: the Mods screen opens in its default order and
+      `mods/.mod_order.damaged.json` holds the garbage.
+- [ ] Same with `local_extracted/community_favourites.json` (content browser favourites): empty favourites, no crash,
+      `community_favourites.damaged.json` kept.
+- [ ] Same with `mods/.mod_updates.json`: the Mods screen still opens and checks for updates again.
+- [ ] Co-op: leave a match mid-game, close the game, put `garbage` in `local_extracted/coop-rejoin.json`, start it: no
+      Rejoin offer, no crash. A normal rejoin still works.
+- [ ] First start (welcome popup): pick choices, close, start again: the choices are kept and settings.json is intact.
+- [ ] Windows: all of the above work while an antivirus is scanning (the rename over the old file).
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file

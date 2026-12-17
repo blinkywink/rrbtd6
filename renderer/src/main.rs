@@ -63,6 +63,7 @@ mod mod_visual;
 mod mod_shaders;
 mod shader_guard;
 mod settings_recovery;
+mod save_file;
 mod mod_maps;
 mod custom_maps;
 mod custom_map_render;
