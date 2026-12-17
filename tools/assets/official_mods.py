@@ -4679,13 +4679,81 @@ class EditorCatalog:
                 found.append(sid)
         return found
 
-    def tower(self, t, upgrades):
+    def sub_towers(self, t, base=(), depth=0, chain=()):
+        """The tower view's sub-tower tab list: TowerCatalogService.GetSubTowers @0x180553730 ->
+        SubTowerGraph.DirectCopies @0x1806407d0 (VERIFIED-DECOMP): t.GetDescendants<TowerModel>()
+        keeping each distinct (HashSet.Add) one with isSubTower (TowerModel +0x108) that isn't t.
+        HYPOTHESIS: GetDescendants (no decompile address) walks every model reference below t, any
+        depth, and does not stop at a sub-tower. Entry: the tower's _name and icon sprite
+        (ComponentViewUi.DisplayIconFor, TowerViewModel.AddSubTowerItem @0x180734510).
+        Clicking a row opens the sub-tower itself (JumpTo -> ObjectViewModel.NestedIn): the entry
+        also carries that tower's own view data (tower(): fields, weapons, abilities, its own
+        subTowers) with every field's segments starting at the host tower's node ("base" + the
+        member/guid steps that reach it). HYPOTHESIS: the game saves a nested edit as segments
+        through the host (its NestedIn / change recording is not decompiled). An entry whose path
+        has a node without a guid is listed without that data."""
+        out, seen = [], {id(t)}
+        chain = chain + (id(t),)
+
+        def refs(v, depth=0):
+            """The model records a field value reaches (a $ref, a list or an array value)."""
+            if isinstance(v, dict) and "$ref" in v:
+                v = _resolve(self.model, v)
+            elif isinstance(v, int) and not isinstance(v, bool):
+                v = self.model.objs.get(v)
+            if isinstance(v, dict) and "f" in v:
+                yield v
+            elif isinstance(v, dict) and isinstance(v.get("items"), list) and depth < 2:
+                for x in v["items"]:
+                    yield from refs(x, depth + 1)
+            elif isinstance(v, list) and depth < 2:
+                for x in v:
+                    yield from refs(x, depth + 1)
+        def add(r, step):
+            if str(r.get("type", "")).rsplit(".", 1)[-1] == "TowerModel" and r["f"].get("isSubTower") is True:
+                e = {"name": r["f"].get("_name"), "icon": _sprite_name(r["f"].get("icon"))}
+                if step is not None and depth < 3 and id(r) not in chain:
+                    e.update(self.tower(r, {}, list(base) + step, depth + 1, chain))
+                out.append(e)
+        # Pass 1: the real references, each with its member/guid path (BFS: the shortest).
+        queue, visited = [(t, [])], []
+        while queue:
+            rec, path = queue.pop(0)
+            visited.append(rec)
+            for k, v in rec["f"].items():
+                if k == "childDependants" or isinstance(v, (str, float, bool)) or v is None:
+                    continue
+                for r in refs(v):
+                    if id(r) in seen:
+                        continue
+                    seen.add(id(r))
+                    g = self.guid(r)
+                    step = None if path is None or g is None else path + [(k, g)]
+                    queue.append((r, step))
+                    add(r, step)
+        # Pass 2: what only the importer's bookkeeping `childDependants` lists (a flat list of
+        # descendants, not a reference chain) reach: listed, with no addressable path.
+        queue = list(visited)
+        while queue:
+            rec = queue.pop(0)
+            for k, v in rec["f"].items():
+                if isinstance(v, (str, float, bool)) or v is None:
+                    continue
+                for r in refs(v):
+                    if id(r) in seen:
+                        continue
+                    seen.add(id(r))
+                    queue.append(r)
+                    add(r, None)
+        return sorted(out, key=lambda e: e["name"] or "")
+
+    def tower(self, t, upgrades, base=(), depth=0, chain=()):
         out = {"name": t["f"].get("_name"), "guid": self.guid(t), "tiers": list(self.eng._tiers(t) or [0, 0, 0]),
                "paragon": t["f"].get("isParagon") is True}
-        fields = self.fields(t, ED_TOWER, "Stats", []) + self.fields(t, ED_TOWER_FLAGS, "Properties", [])
+        fields = self.fields(t, ED_TOWER, "Stats", list(base)) + self.fields(t, ED_TOWER_FLAGS, "Properties", list(base))
         weapons, abilities = [], []
         for a in self.children(t, "behaviors"):
-            aseg = [("behaviors", self.guid(a))]
+            aseg = list(base) + [("behaviors", self.guid(a))]
             if self.guid(a) is None:
                 continue
             if self.eng._is(a, M + "Towers.Behaviors.Abilities.AbilityModel"):
@@ -4725,6 +4793,7 @@ class EditorCatalog:
                 entry["emission"] = em.get("type") if isinstance(em, dict) else None
                 weapons.append(entry)
         out["fields"], out["weapons"], out["abilities"] = fields, weapons, abilities
+        out["subTowers"] = self.sub_towers(t, base, depth, chain)
         up = upgrades.get(out["name"])
         if up is not None:
             out["upgrade"] = up["name"]

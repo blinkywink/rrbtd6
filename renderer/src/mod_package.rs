@@ -183,6 +183,49 @@ pub struct Ability {
     pub guid: String,
 }
 
+/// One sub-tower of a tier: its name, its own icon sprite (none: its host tower's) and, when the
+/// catalog could address it, its own tower view (what the row's JumpTo opens nested): fields,
+/// weapons, abilities and its own sub-towers. Every segment of those starts at the host tower's
+/// node, so an edit made nested is a change on the host tier (official_mods.py sub_towers).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SubTower {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub guid: Option<String>,
+    #[serde(default)]
+    pub fields: Vec<Field>,
+    #[serde(default)]
+    pub weapons: Vec<Weapon>,
+    #[serde(default)]
+    pub abilities: Vec<Ability>,
+    #[serde(default, rename = "subTowers")]
+    pub sub_towers: Vec<SubTower>,
+}
+impl SubTower {
+    /// Whether the catalog has this sub-tower's own view (it has a node to open).
+    pub fn openable(&self) -> bool {
+        self.guid.is_some()
+    }
+}
+
+/// The indices (through `sub_towers`, outermost first) of the first sub-tower below `subs` that
+/// `holds` accepts.
+pub fn find_nested(subs: &[SubTower], holds: &dyn Fn(&SubTower) -> bool) -> Option<Vec<usize>> {
+    for (i, s) in subs.iter().enumerate() {
+        if holds(s) {
+            return Some(vec![i]);
+        }
+        if let Some(mut rest) = find_nested(&s.sub_towers, holds) {
+            rest.insert(0, i);
+            return Some(rest);
+        }
+    }
+    None
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Tier {
     pub name: String,
@@ -196,9 +239,16 @@ pub struct Tier {
     pub weapons: Vec<Weapon>,
     #[serde(default)]
     pub abilities: Vec<Ability>,
+    /// The sub-tower tab's list (TowerCatalogService.GetSubTowers, official_mods.py sub_towers).
+    #[serde(default, rename = "subTowers")]
+    pub sub_towers: Vec<SubTower>,
     /// This tier's own upgrade (one path): its name.
     #[serde(default)]
     pub upgrade: Option<String>,
+    /// Set on the editor's view of a sub-tower opened nested (never in the catalog): its name and
+    /// icon. The tier's name / guid / tiers stay the host tier's, the entity the changes land on.
+    #[serde(skip)]
+    pub nested: Option<(String, Option<String>)>,
 }
 impl Tier {
     pub fn tiers3(&self) -> [i64; 3] {

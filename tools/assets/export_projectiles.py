@@ -85,7 +85,10 @@ def sprite_renderer(root):
             if found is None and o is not None and o.type.name == "SpriteRenderer":
                 sr = o.read_typetree()
                 if sr["m_Sprite"]["m_FileID"] == 0 and sr["m_Sprite"]["m_PathID"] in af.objects:
-                    found = sr, t["m_LocalScale"], af
+                    # (The prefab root's own scale is not used: Scene.PresentModels sets every
+                    # display node's localScale to the entity's own.)
+                    root_go = t["m_Father"]["m_PathID"] == 0
+                    found = sr, {"x": 1.0, "y": 1.0, "z": 1.0} if root_go else t["m_LocalScale"], af
         stack.extend(ch["m_PathID"] for ch in t["m_Children"])
     return found or (None, None, None)
 
@@ -126,7 +129,7 @@ def sprite_layers(root, out):
             continue
         lp, lq, ls = t["m_LocalPosition"], t["m_LocalRotation"], t["m_LocalScale"]
         if is_root:
-            frame = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (ls["x"], ls["y"], ls["z"]))
+            frame = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))  # (as sprite_renderer)
         else:
             (ppos, pq, psc) = parent
             off = qrot(pq, (lp["x"] * psc[0], lp["y"] * psc[1], lp["z"] * psc[2]))

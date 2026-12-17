@@ -46335,7 +46335,7 @@ mod beast_tests {
         g.towers[a].xp = 0.0;
         g.towers[a].ability_cd.clear();
         g.towers[d].invested = 550.0;
-        assert!(!g.ability_tower_on(a, "Blood Sacrifice", a));
+        assert!(g.blood_sac_banned(a, a)); // P-BLOODSACANY: only the UI refuses her; Activate would take her
         let dart_id = g.towers[d].id;
         assert!(g.ability_tower_on(a, "Blood Sacrifice", d));
         assert!(!g.towers.iter().any(|t| t.id == dart_id));

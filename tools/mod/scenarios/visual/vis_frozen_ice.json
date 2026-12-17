@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "cash": 10000000, "fast": false, "quit": true, "round": 12, "frames": 800, "shots": [210, 240, 270, 300, 330, 360, 390, 420, 450, 480, 510, 540, 570, 600, 630, 660, 690, 720, 750, 780], "towers": [{"id": "IceMonkey", "x": -112.815414, "y": -30.9}], "name": "vis_frozen_ice"}

@@ -212,6 +212,8 @@ pub struct ModEditor {
     /// ModEditorVisualStatesContainer and its ModEditorVisualStatesCard (the bloon view's states).
     t_states: Option<Node>,
     t_state: Option<Node>,
+    /// ModEditorSecondaryItem (one row of the sub-tower tab's list).
+    t_secondary: Option<Node>,
     /// ComponentRoundSetView, when the game's prefab is there.
     round_view: Option<Node>,
     /// The game's round sets (game.json `rounds` as "DefaultRoundSet", then `round_sets`), read
@@ -236,6 +238,9 @@ pub struct ModEditor {
     tiles: Vec<Tile>,
     // entity view
     sel: Option<Sel>,
+    /// The views a nested sub-tower was opened from (TowerViewModel.AddSubTowerItem's JumpTo ->
+    /// ObjectViewModel.NestedIn), each with its tab; the entity view's back button pops one.
+    nest: Vec<(Sel, usize)>,
     tab: usize,
     show_icon: bool,
     portrait: Option<String>,
@@ -294,6 +299,7 @@ impl ModEditor {
         let round_view = prefab("ComponentRoundSetView");
         let (t_children, t_child) = (prefab("ModEditorChildrenContainer"), prefab("ModEditorChildCard"));
         let (t_states, t_state) = (prefab("ModEditorVisualStatesContainer"), prefab("ModEditorVisualStatesCard"));
+        let t_secondary = prefab("ModEditorSecondaryItem");
         let t_header = prefab("ModEditorSectionHeader");
         let mut bloon_view = prefab("ComponentBloonView");
         let mut t_variant = None;
@@ -421,9 +427,9 @@ impl ModEditor {
         }
         Self {
             root: root.to_path_buf(), loc, node, open: false, view: View::Manifest, game_view, tower_view, bloon_view, t_variant, t_section, t_tile, t_filter, t_slider,
-            t_params, t_tags, t_tag, t_tabs, t_tab, t_header, t_upgrade, t_hero, t_item, t_row, t_link, links: false, t_children, t_child, t_states, t_state, round_view, round_sets: None, round_job: None, round_sel: None, catalog: None, catalog_job: None,
+            t_params, t_tags, t_tag, t_tabs, t_tab, t_header, t_upgrade, t_hero, t_item, t_row, t_link, links: false, t_children, t_child, t_states, t_state, t_secondary, round_view, round_sets: None, round_job: None, round_sel: None, catalog: None, catalog_job: None,
             families: HashMap::new(), upgrade_icons, icons_registered: false, draft: Draft::default(), saved: None, dirty: false,
-            rail: Rail::Monkeys, filter: 0, search: String::new(), tiles: Vec::new(), sel: None, tab: 0, show_icon: false, portrait: None, param: None, reach: Reach::CascadeAll,
+            rail: Rail::Monkeys, filter: 0, search: String::new(), tiles: Vec::new(), sel: None, nest: Vec::new(), tab: 0, show_icon: false, portrait: None, param: None, reach: Reach::CascadeAll,
             side: false, focus: None, name_popup: None, rename: None, scroll: [0.0; 4], status: String::new(), summary: None, imports_at_save: None, confirm_delete: false, confirm_leave: false, grid_cols: 7, rebuild: true, autotest: None,
         }
     }
@@ -443,6 +449,7 @@ impl ModEditor {
         self.open = true;
         self.view = View::Manifest;
         self.sel = None;
+        self.nest.clear();
         self.param = None;
         self.side = false;
         self.focus = None;
@@ -687,7 +694,10 @@ impl ModEditor {
             let round_title = self.round_sel.and_then(|(s, _)| self.round_sets.as_ref()?.get(s)).map(|(id, _)| crate::spaced(id));
             let title = match &self.sel {
                 _ if round_title.is_some() => round_title.unwrap_or_default(),
-                Some(Sel::Tower { family, .. }) => self.name_of(&family.id),
+                Some(Sel::Tower { family, tier }) => match family.tiers.get(*tier).and_then(|t| t.nested.as_ref()) {
+                    Some((name, _)) => crate::spaced(name),
+                    None => self.name_of(&family.id),
+                },
                 Some(Sel::Simple { entity, .. }) => self.name_of(&entity.id),
                 None => String::new(),
             };
@@ -879,15 +889,21 @@ impl ModEditor {
     fn bind_entity(&mut self, n: &mut Node) {
         let Some((target, fields)) = self.entity_fields() else { return };
         // The left panel: portrait, name, tier; a tower's tiers (base, paragon, paths / levels).
-        let (title, icon) = self.entity_face(target.kind, &target.base, &target.base);
+        let (mut title, mut icon) = self.entity_face(target.kind, &target.base, &target.base);
+        // A sub-tower opened nested shows itself (no portrait, tier badge or upgrade paths).
+        let nested = match &self.nest.is_empty() { false => match &self.sel { Some(Sel::Tower { family, tier }) => family.tiers.get(*tier).and_then(|t| t.nested.clone()), _ => None }, true => None };
+        if let Some((name, nicon)) = &nested {
+            title = crate::spaced(name);
+            icon = nicon.clone().or(icon);
+        }
         text_of(n, &format!("{LEFT}/GameAssetDisplay/ItemLabel"), &title);
         let image = format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage");
-        let face = self.portrait.as_deref().filter(|_| !self.show_icon).or(icon.as_deref()).unwrap_or(MOD_ICON);
+        let face = self.portrait.as_deref().filter(|_| !self.show_icon && nested.is_none()).or(icon.as_deref()).unwrap_or(MOD_ICON);
         n.set_sprite(&image, Some(face));
         n.set_active(&format!("{image}/Icon"), false);
-        n.set_active(&format!("{image}/SwitchVisualButton"), self.portrait.is_some());
+        n.set_active(&format!("{image}/SwitchVisualButton"), self.portrait.is_some() && nested.is_none());
         text_of(n, &format!("{image}/SwitchVisualButton/SwitchLabel"), if self.show_icon {"Portrait"} else {"Switch Icon"});
-        n.set_active(&format!("{image}/PathBGImage"), target.kind == Kind::Tower);
+        n.set_active(&format!("{image}/PathBGImage"), target.kind == Kind::Tower && nested.is_none());
         let [a,b,c] = target.tiers;
         let path_badge = match &self.sel {
             Some(Sel::Tower { family, tier }) if family.tiers[*tier].paragon => self.text("Paragon", "Paragon"),
@@ -910,6 +926,13 @@ impl ModEditor {
                 n.set_active(&format!("{LEFT}/HeroLevels"), hero);
                 n.set_active(&format!("{LEFT}/TowerUpgradeButtons"), !hero);
                 n.set_active(&format!("{LEFT}/PathSelection"), !hero);
+                if let Some((name, _)) = &nested {
+                    text_of(n, &format!("{LEFT}/GameAssetDisplay/UpgradeInfo/UpgradeName"), &crate::spaced(name));
+                    text_of(n, &format!("{LEFT}/GameAssetDisplay/UpgradeInfo/UpgradeDescription"), "");
+                    for p in ["HeroLevels", "TowerUpgradeButtons", "PathSelection"] {
+                        n.set_active(&format!("{LEFT}/{p}"), false);
+                    }
+                }
                 text_of(n, &format!("{LEFT}/TowerUpgradeButtons/UpgradesLabel"), &self.text("Upgrades", "Upgrades"));
                 text_of(n, &format!("{LEFT}/TowerUpgradeButtons/BaseTowerButton/Container/BaseTowerLbl"), &self.text("BaseTower", "Base"));
                 n.set_active(&format!("{LEFT}/TowerUpgradeButtons/BaseTowerButton/Container/BaseTowerSelected"), t.tiers3() == [0, 0, 0] && !t.paragon);
@@ -1041,17 +1064,25 @@ impl ModEditor {
             Some(Sel::Tower { family, tier }) => (family.tiers[*tier].weapons.clone(), family.tiers[*tier].abilities.clone()),
             _ => (Vec::new(), Vec::new()),
         };
-        let tabs = weapons.len() + abilities.len();
+        // The sub-tower tab (TowerViewModel.BuildTabsIfApplicable @0x180743840): a third tab, after
+        // the weapons' and abilities', when TowerCatalogService.GetSubTowers lists any.
+        let subs = match &sel {
+            Some(Sel::Tower { family, tier }) => family.tiers[*tier].sub_towers.clone(),
+            _ => Vec::new(),
+        };
+        let sub_tabs = usize::from(!subs.is_empty() && self.t_secondary.is_some());
+        let tabs = weapons.len() + abilities.len() + sub_tabs;
         if tabs > 0 {
             let tab = self.tab.min(tabs - 1);
+            let sub_tab = sub_tabs == 1 && tab == tabs - 1;
             if let Some(mut tg) = self.t_tabs.clone() {
                 tg.name = "Tabs".into();
                 let weapon_tab = tab < weapons.len();
-                let tab_nodes: Vec<Node> = [(0, weapons.len(), "Weapons"), (weapons.len(), abilities.len(), "Abilities")].into_iter().filter_map(|(i,count,label)| {
+                let tab_nodes: Vec<Node> = [(0, weapons.len(), "Weapons"), (weapons.len(), abilities.len(), "Abilities"), (weapons.len() + abilities.len(), sub_tabs, "SubTowers")].into_iter().filter_map(|(i,count,label)| {
                     if count == 0 { return None; }
                     let mut t = self.t_tab.clone()?;
                     t.name = format!("Tab{i}");
-                    t.set_text("Text", &self.text(label,label));
+                    t.set_text("Text", &self.text(label, if label == "SubTowers" { "Sub Towers" } else { label }));
                     t.set_active("BgSelected", (i..i+count).contains(&tab));
                     t.set_active("Pip", false);
                     Some(t)
@@ -1059,13 +1090,13 @@ impl ModEditor {
                 if let Some(t) = tg.find_mut("Tabs") {
                     t.children = tab_nodes;
                 }
-                let group = if tab < weapons.len() { format!("w{tab}") } else { format!("a{}", tab - weapons.len()) };
-                let tab_fields: Vec<&Field> = fields.iter().filter(|f| f.g == group).collect();
+                let group = if sub_tab { String::new() } else if tab < weapons.len() { format!("w{tab}") } else { format!("a{}", tab - weapons.len()) };
+                let tab_fields: Vec<&Field> = fields.iter().filter(|f| !sub_tab && f.g == group).collect();
                 let mut main = Vec::new();
                 // Group all selectable models under their own tab, keeping the catalog's
                 // absolute index for edits and resets even when weapons share a name.
-                let indices = if weapon_tab { 0..weapons.len() } else { weapons.len()..tabs };
-                if indices.len() > 1 && let Some(mut list) = self.t_tags.clone() {
+                let indices = if weapon_tab { 0..weapons.len() } else { weapons.len()..tabs - sub_tabs };
+                if !sub_tab && indices.len() > 1 && let Some(mut list) = self.t_tags.clone() {
                     list.name = "Choices".into();
                     list.set_active("SectionHeader", false);
                     for i in indices {
@@ -1083,9 +1114,36 @@ impl ModEditor {
                     }
                     main.push(list);
                 }
-                let title = if tab < weapons.len() { self.text("WeaponParameters", "Weapon Parameters") } else { self.text("AbilityParameters", "Ability Parameters") };
-                main.extend(self.header("TabHeader", &title, tab_fields.iter().any(|f| changed(f))));
-                if let Some(mut c) = self.t_params.clone() {
+                if sub_tab && let (Some(row), Some(mut list)) = (self.t_secondary.clone(), self.t_tags.clone()) {
+                    // One ModEditorSecondaryItem per sub-tower (TowerViewModel.AddSubTowerItem
+                    // @0x180734510: its name, DisplayIconFor's icon). Clicking one opens it nested
+                    // in the same editor (its JumpTo, <>c__DisplayClass229_0.<AddSubTowerItem>b__0
+                    // @0x180760160, ObjectViewModel.NestedIn); entity_click's enter_nested.
+                    let host_icon = match &sel { Some(Sel::Tower { family, .. }) => self.catalog.as_ref().and_then(|c| c.towers.iter().find(|t| t.id == family.id)).and_then(|t| t.icon.clone()), _ => None };
+                    list.name = "SubTowers".into();
+                    list.set_active("SectionHeader", false);
+                    list.children.clear();
+                    for (i, st) in subs.iter().enumerate() {
+                        let mut k = row.clone();
+                        k.name = format!("Sub{i}");
+                        k.set_text("ItemName", &crate::spaced(st.name.as_deref().unwrap_or("")));
+                        k.set_sprite("Icon", Some(st.icon.clone().or_else(|| host_icon.clone()).as_deref().unwrap_or(MOD_ICON)));
+                        if let Some(img) = k.find_mut("Icon").and_then(|x| x.img.as_mut()) {
+                            img.preserve = true;
+                            img.color = WHITE;
+                        }
+                        for b in ["Selected", "BG/UpdatedState", "BG/BehaviourOffState", "BG/DisabledState", "DisabledState", "RemoveButton", "Pip", "ResetBtn"] {
+                            k.set_active(b, false);
+                        }
+                        list.children.push(k);
+                    }
+                    main.push(list);
+                }
+                let title = if sub_tab { String::new() } else if tab < weapons.len() { self.text("WeaponParameters", "Weapon Parameters") } else { self.text("AbilityParameters", "Ability Parameters") };
+                if !sub_tab {
+                    main.extend(self.header("TabHeader", &title, tab_fields.iter().any(|f| changed(f))));
+                }
+                if let Some(mut c) = self.t_params.clone().filter(|_| !sub_tab) {
                     c.name = "TabParams".into();
                     c.children = tab_fields.iter().filter(|f| !f.is_bool()).enumerate().filter_map(|(i, f)| self.slider(f, self.field_change(&target, f), i)).collect();
                     main.push(c);
@@ -1543,14 +1601,72 @@ impl ModEditor {
 
     fn field_label(&self, c: &Change) -> String {
         let fam = if c.target.kind == Kind::Tower { self.families.get(&c.target.base) } else { None };
-        let field = fam.and_then(|f| f.tier_named(&c.target.name)).and_then(|t| t.fields.iter().find(|f| f.k == c.key))
+        let tier = fam.and_then(|f| f.tier_named(&c.target.name));
+        let nested = tier.and_then(|t| pkg::find_nested(&t.sub_towers, &|s| s.fields.iter().any(|f| f.k == c.key)).and_then(|p| Self::nested_at(&t.sub_towers, &p)))
+            .and_then(|s| s.fields.iter().find(|f| f.k == c.key));
+        let field = tier.and_then(|t| t.fields.iter().find(|f| f.k == c.key)).or(nested)
             .or_else(|| self.catalog.as_ref().and_then(|cat| cat.bloons.iter().chain(&cat.powers).chain(&cat.knowledge).flat_map(|e| &e.fields).find(|f| f.k == c.key)));
         field.map(|f| self.label(&f.l)).unwrap_or_else(|| crate::spaced(&c.field))
+    }
+
+    // ---- nested sub-towers -------------------------------------------------------------------------
+    /// The sub-tower `path` (indices through the sub-tower lists) below `subs`.
+    fn nested_at<'a>(subs: &'a [pkg::SubTower], path: &[usize]) -> Option<&'a pkg::SubTower> {
+        let (first, rest) = path.split_first()?;
+        let s = subs.get(*first)?;
+        if rest.is_empty() { Some(s) } else { Self::nested_at(&s.sub_towers, rest) }
+    }
+    /// The tower view of sub-tower `index` of the shown tower view: a one-tier family whose tier
+    /// keeps the host tier's name / guid / tiers (the entity every change lands on) and carries the
+    /// sub-tower's own fields, weapons, abilities and sub-towers (segments start at the host node).
+    fn nested_sel(host: &Sel, index: usize) -> Option<Sel> {
+        let Sel::Tower { family, tier } = host else { return None };
+        let t = family.tiers.get(*tier)?;
+        let s = t.sub_towers.get(index).filter(|s| s.openable())?;
+        let view = Tier {
+            name: t.name.clone(), guid: t.guid.clone(), tiers: t.tiers.clone(), paragon: t.paragon, fields: s.fields.clone(),
+            weapons: s.weapons.clone(), abilities: s.abilities.clone(), sub_towers: s.sub_towers.clone(), upgrade: None,
+            nested: Some((s.name.clone().unwrap_or_default(), s.icon.clone().or_else(|| t.nested.as_ref().and_then(|n| n.1.clone())))),
+        };
+        Some(Sel::Tower { family: Family { id: family.id.clone(), tiers: vec![view], upgrades: Vec::new() }, tier: 0 })
+    }
+    /// JumpTo: opens sub-tower `index` nested in this view, keeping the way back.
+    fn enter_nested(&mut self, index: usize) -> bool {
+        let Some(next) = self.sel.as_ref().and_then(|s| Self::nested_sel(s, index)) else { return false };
+        if let Some(cur) = self.sel.replace(next) {
+            self.nest.push((cur, self.tab));
+        }
+        self.tab = 0;
+        self.param = None;
+        self.scroll[1] = 0.0;
+        self.scroll[2] = 0.0;
+        self.rebuild = true;
+        true
+    }
+    /// The nested view's way back (the entity view's back button): to the view it was opened from.
+    fn leave_nested(&mut self) -> bool {
+        let Some((sel, tab)) = self.nest.pop() else { return false };
+        self.sel = Some(sel);
+        self.tab = tab;
+        self.param = None;
+        self.scroll[1] = 0.0;
+        self.scroll[2] = 0.0;
+        self.rebuild = true;
+        true
+    }
+    /// Opens the sub-tower(s) at `path` from the host tower view just opened.
+    fn enter_nested_path(&mut self, path: &[usize]) {
+        for i in path {
+            if !self.enter_nested(*i) {
+                break;
+            }
+        }
     }
 
     // ---- actions ----------------------------------------------------------------------------------
     fn open_entity(&mut self, tile: &Tile) {
         self.round_sel = None;
+        self.nest.clear();
         let sel = match tile.kind {
             Kind::Tower => self.family(&tile.id).map(|family| Sel::Tower { family, tier: 0 }),
             kind => {
@@ -1614,6 +1730,15 @@ impl ModEditor {
         if !self.open_edited_entity(change.target.kind, &change.target.base, &change.target.name) {
             return;
         }
+        // A change on a sub-tower's node: open that sub-tower nested.
+        if let Some(Sel::Tower { family, tier }) = &self.sel {
+            let t = &family.tiers[*tier];
+            if !t.fields.iter().any(|f| f.k == change.key) {
+                if let Some(path) = pkg::find_nested(&t.sub_towers, &|s| s.fields.iter().any(|f| f.k == change.key)) {
+                    self.enter_nested_path(&path);
+                }
+            }
+        }
         let Some((target, fields)) = self.entity_fields() else { return };
         let Some(field) = fields.into_iter().find(|f| {
             f.k == change.key && self.target_for(&target, f).name == change.target.name
@@ -1634,6 +1759,15 @@ impl ModEditor {
         let Some(seed) = self.draft.seeds.get(index).cloned() else { return };
         if !self.open_edited_entity(seed.target.kind, &seed.target.base, &seed.target.name) {
             return;
+        }
+        if let Some(Sel::Tower { family, tier }) = &self.sel {
+            let t = &family.tiers[*tier];
+            let has = |w: &pkg::Weapon| w.projectile.as_ref() == Some(&seed.segs) || w.seg == seed.segs;
+            if !t.weapons.iter().any(has) {
+                if let Some(path) = pkg::find_nested(&t.sub_towers, &|s| s.weapons.iter().any(has)) {
+                    self.enter_nested_path(&path);
+                }
+            }
         }
         if let Some(Sel::Tower { family, tier }) = &self.sel {
             let weapons = &family.tiers[*tier].weapons;
@@ -1657,6 +1791,11 @@ impl ModEditor {
     }
     fn reaches(&self, target: &Target, f: Option<&Field>) -> Vec<Reach> {
         let upgrade = f.is_some_and(|f| f.g == "Upgrade");
+        // A nested sub-tower's fields reach one tier of the host (its nodes differ per tier, so no
+        // cascade down the family). HYPOTHESIS: the game's own reach choices there are not read.
+        if !self.nest.is_empty() {
+            return vec![Reach::Direct, Reach::Isolate];
+        }
         match target.kind {
             Kind::Tower | Kind::Bloon if !upgrade => Reach::ALL.to_vec(),
             _ => vec![Reach::Direct, Reach::Isolate],
@@ -1751,7 +1890,7 @@ impl ModEditor {
             return;
         }
         let reach = if self.reach == Reach::Isolate { Reach::CascadeAll } else { self.reach };
-        let reach = if target.kind == Kind::Tower { reach } else { Reach::Direct };
+        let reach = if target.kind == Kind::Tower && self.nest.is_empty() { reach } else { Reach::Direct };
         self.draft.toggle_seed(&target, &segs, Self::slot_member(seed), seed, present, reach);
         self.confirm_leave = false;
         self.dirty = true;
@@ -2248,6 +2387,9 @@ impl ModEditor {
             return None;
         }
         if self.view == View::Entity && hit(&format!("{CRUMBS}/BackButton")) {
+            if self.leave_nested() {
+                return None;
+            }
             self.view = View::Browse;
             self.tiles = self.make_tiles();
             self.rebuild = true;
@@ -2359,6 +2501,7 @@ impl ModEditor {
                         if let Some(at) = self.round_sets.iter().flatten().position(|(id, _)| *id == tile.id) {
                             self.round_sel = Some((at, 0));
                             self.sel = None;
+                            self.nest.clear();
                             self.view = View::Entity;
                             self.scroll[1] = 0.0;
                             self.param = None;
@@ -2471,12 +2614,26 @@ impl ModEditor {
             Some(Sel::Tower { family, tier }) => (family.tiers[*tier].weapons.clone(), family.tiers[*tier].abilities.len()),
             _ => (Vec::new(), 0),
         };
-        let tabs = weapons.len() + abilities;
+        let sub_tabs = match &self.sel {
+            Some(Sel::Tower { family, tier }) => usize::from(!family.tiers[*tier].sub_towers.is_empty() && self.t_secondary.is_some()),
+            _ => 0,
+        };
+        let tabs = weapons.len() + abilities + sub_tabs;
         if let Some(i) = (0..tabs).find(|i| hit(&format!("{EDITS}/Tabs/Tabs/Tab{i}"))
             || hit(&format!("{EDITS}/Tabs/MainSectionContent/Choices/Choice{i}"))) {
             self.tab = i;
             self.rebuild = true;
             return;
+        }
+        // A sub-tower row (AddSubTowerItem's JumpTo): opens that sub-tower nested.
+        if sub_tabs == 1 && self.tab.min(tabs - 1) == tabs - 1 {
+            let count = match &self.sel { Some(Sel::Tower { family, tier }) => family.tiers[*tier].sub_towers.len(), _ => 0 };
+            if let Some(i) = (0..count).find(|i| hit(&format!("{EDITS}/Tabs/MainSectionContent/SubTowers/Sub{i}"))) {
+                if !self.enter_nested(i) {
+                    self.status = "This sub-tower can't be opened in the editor.".into();
+                }
+                return;
+            }
         }
         if tabs > 0 {
             let tab = self.tab.min(tabs - 1);
@@ -2644,6 +2801,45 @@ mod tests {
         assert_eq!(edit.target.name, name);
         assert_eq!(edit.text, "123");
         assert!(!editor.side);
+    }
+
+    /// A sub-tower row opens that sub-tower nested; its edit is a change on the host tier with
+    /// segments through the host (official_mods.py sub_towers), survives a package round trip, and
+    /// reopens the nested view; the back button leaves it.
+    #[test]
+    fn sub_tower_opens_nested_and_its_edit_round_trips() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let dir = pkg::catalog_dir(&root);
+        let Some(catalog) = Catalog::load(&dir) else { return };
+        let Some(family) = Family::load(&dir, "EngineerMonkey") else { return };
+        let Some(at) = family.tiers.iter().position(|t| t.sub_towers.iter().any(|s| s.openable() && !s.fields.is_empty())) else { return };
+        let host = family.tiers[at].clone();
+        let mut editor = ModEditor::load(&root, HashMap::new());
+        editor.catalog = Some(catalog);
+        editor.draft = Draft::new("Sub-tower test");
+        editor.sel = Some(Sel::Tower { family: family.clone(), tier: at });
+        let i = host.sub_towers.iter().position(|s| s.openable() && !s.fields.is_empty()).unwrap();
+        assert!(editor.enter_nested(i));
+        let (target, fields) = editor.entity_fields().unwrap();
+        // The entity changes land on stays the host tier.
+        assert_eq!((target.name.as_str(), target.guid.as_str()), (host.name.as_str(), host.guid.as_str()));
+        let field = fields.iter().find(|f| !f.is_bool() && f.t != "bits" && f.x.is_none() && !f.s.is_empty()).cloned().unwrap();
+        assert_eq!(editor.reaches(&target, Some(&field)), vec![Reach::Direct, Reach::Isolate]);
+        editor.draft.set_change(Change {
+            id: pkg::new_id(), target: target.clone(), key: field.k.clone(), field: field.p.clone(), node: field.n.clone(),
+            segs: field.s.clone(), op: Op::Mul, value: Amount::Num(2.0), reach: Reach::Direct,
+        });
+        let back = Draft::from_package(&editor.draft.package()).expect("the saved package reads back");
+        assert_eq!(back.changes.len(), 1);
+        assert_eq!((&back.changes[0].key, &back.changes[0].segs, &back.changes[0].target.name), (&field.k, &field.s, &host.name));
+        editor.draft = back;
+        assert!(editor.leave_nested());
+        assert!(editor.sel.as_ref().is_some_and(|s| matches!(s, Sel::Tower { family, tier } if family.tiers[*tier].nested.is_none())));
+        editor.open_change(0);
+        assert!(matches!(&editor.sel, Some(Sel::Tower { family, tier }) if family.tiers[*tier].nested.is_some()));
+        assert_eq!(editor.nest.len(), 1);
+        assert!(editor.param.is_some());
+        assert!(editor.leave_nested() && editor.nest.is_empty());
     }
 
     #[test]

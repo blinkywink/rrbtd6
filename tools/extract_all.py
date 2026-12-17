@@ -371,6 +371,13 @@ def drop_rotated_maps(c):
         (c.out / f"maps/{k}/map.json").unlink(missing_ok=True)
 
 
+def drop_scaled_root_sprites(c):
+    """Once, on installs from before extended_towers 11: export again the sprite projectiles whose
+    prefab root is scaled (their size now ignores it, as the game does)."""
+    for name in ("GreenGlueSplatter", "BOMBParagonClusterBomb2", "BOMBParagonClusterBomb3", "DarkDungeonsProjectileLvl1"):
+        (c.out / "models/projectiles" / name / ".export_complete").unlink(missing_ok=True)
+
+
 def drop_skinned_projectiles(c):
     """Once, on installs from before extended_towers 5: forget the projectile meshes with skinned
     parts (their .export_complete, which export_projectiles.py checks) so they are exported again:
@@ -936,7 +943,9 @@ MOD_EDITOR_PREFABS = ("ModPackageView", "ModPackageItemDisplay", "GameEditorEnti
                       "ModManagerUI", "SubscribedModItem", "ModListPopup",
                       # The round set view, the link type editor and the bloon children / visual states.
                       "ComponentRoundSetView", "LinkEditorPanel", "ModEditorChildrenContainer", "ModEditorChildCard",
-                      "ModEditorVisualStatesContainer", "ModEditorVisualStatesCard")
+                      "ModEditorVisualStatesContainer", "ModEditorVisualStatesCard",
+                      # The sub-tower tab's list (ModEditorSecondaryItem is one row).
+                      "ModEditorSecondaryItemsScroll", "ModEditorSecondaryItem")
 
 
 def menu_additions(c):
@@ -1241,8 +1250,8 @@ STEP_VERSIONS["mapset"] = 2
 # finish 10, tower_models 2 and the other model steps' raises: animated models as skin.bin.
 # finish 11: packs pending_models' animations.
 STEP_VERSIONS["finish"] = 23  # 12: packs the Trophy Store bloon skins (frontend 3); 13-17: and the decals, props, tower effects and projectile skins, pets, Power skins and emotes (frontend 5-14); 22: heroes' swapped-clip models (frontend 16); 23: the full-screen emotes' effects (frontend 17).
-for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 13)):
-    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs; 7: the Mod Manager's; 8: the Content Browser; 9: script SpriteReferences (the Content Browser's Create icons); 10: the Creator Hub; 11: the Content Browser's challenge card; 12: its map card; 13: the round set view, LinkEditorPanel, bloon children / visual state cards
+for _step, _version in (("tower_models", 2), ("extended_towers", 2), ("bloon_models", 2), ("home", 2), ("menu_additions", 14)):
+    STEP_VERSIONS[_step] = _version  # menu_additions 3: the rank up screens (LevelUpUI and its rewards'); 4: ChallengeEditor; 5: RewardsUI; 6: the Mod Editor's prefabs; 7: the Mod Manager's; 8: the Content Browser; 9: script SpriteReferences (the Content Browser's Create icons); 10: the Creator Hub; 11: the Content Browser's challenge card; 12: its map card; 13: the round set view, LinkEditorPanel, bloon children / visual state cards; 14: ModEditorSecondaryItem(sScroll)
 # extended_towers 3: Geraldo's shop item models.
 STEP_VERSIONS["extended_towers"] = 4  # 4: the Genie Bottle's genie (models/air).
 # extended_towers 5: projectile meshes with skinned parts again (drop_skinned_projectiles; its
@@ -1260,6 +1269,8 @@ STEP_VERSIONS["extended_towers"] = 8
 # roles (drop_geraldo_item_models: the ShootyTurret's placement clip).
 STEP_VERSIONS["extended_towers"] = 9
 STEP_VERSIONS["extended_towers"] = 10  # 10: the Bloonscrapper x-x-3+ Hoverscrapper (AirUnit `hover` display, models/air); installs made before it drew a grey cube.
+# extended_towers 11: sprite projectiles ignore a scaled prefab root (drop_scaled_root_sprites).
+STEP_VERSIONS["extended_towers"] = 11
 # home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
 STEP_VERSIONS["home"] = 3
 # ingame_ui 2: RightPanel's animators.
@@ -1519,6 +1530,8 @@ def main():
                 drop_rotated_maps(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
                 drop_skinned_projectiles(c)
+            if name == "extended_towers" and state["done"].get(name, 0) < 11:
+                drop_scaled_root_sprites(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 10) < 10:
                 drop_geraldo_item_models(c)
             if name == "particles" and not args.only and state["done"].get(name, 5) < 5:

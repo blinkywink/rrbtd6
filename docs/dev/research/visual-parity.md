@@ -12,10 +12,14 @@ UserData/SimRecorder/vis_*; compare with RRBTD6_AUTOTEST screenshots / RRBTD6_FX
   3-path scan never reached the area disc; the game draws nothing for them.
 
 ## Placeholders kept, with reason
-- Ice Monkey frost blast disc (game.rs emit_native, main.rs bursts): real effect not found in the data
-  (shot has no effect list); check vis_icemonkey_* captures.
-- Heli height 40 (P-HELIHEIGHT): needs vis_helipilot_* screenshots.
-- Frozen / glued bloon tints: only when no overlay prefab exists.
+- Ice Monkey frost blast disc: gone (bursts are never filled); the real Permafrost effect plays from the
+  eject effect (fx_audit IceMonkey 500/050/005 clean; vis_icemonkey_000 has Permafrost).
+- Heli height 40 (P-HELIHEIGHT): closed 2026-12-17 (vis_heli_pos: HM z 250; screenshot at rec frame 210 puts the
+  heli at its sim ground position, 504 px predicted vs ~480-490 seen). The tilt shift cancels the height, so any
+  height shows the same; only draw order depends on it.
+- Frozen / glued bloon tints: checked 2026-12-17 against vis_frozen_ice / vis_glued_glue (22 screenshots each): the
+  real frozen bloon has the ice cap overlay and the glued one the goo overlay; the clone draws the same overlays
+  (the tint is only a fallback when an overlay prefab is missing). Nothing to change.
 - Sentries grey copies: 2D debug view only; 3D draws their own displays (checked, Engineer 0-5-x).
 - Mortar marker size, others in main.rs: listed with their reasons in the code.
 
@@ -54,6 +58,10 @@ Pending the vis_* recordings; Bloonscrapper hover (x-x-3+) in progress (white st
   - (closed) WaterPop: a Trophy Store pop cosmetic the recording account has equipped
     (Assets/Bloons/Graphics/Effects/TrophyStorePops), shown by the clone when enabled there.
   - (fixed 2026-12-16) a projectile's trail no longer lingers after the projectile.
+- Common-tower audit (2026-12-16): Dart, Boomerang, Tack, Bomb, Ninja top/signature tiers match but
+  for WaterPop (cosmetic) and ability timing. Open: Tack 5-0-0 `InfernoRingLoop` is drawn by the clone
+  but absent from the real capture, although CreateEffectWhileAttacking.Process @1810f0990 spawns it
+  while the attack is attacking; needs a longer capture to settle. (UltraJuggernautCloud is fine.)
 - Ours-only (not in the real capture; mostly timing: abilities / placement variants): StrongerStimulant,
   BananaResearchFacilty, PlacementEffectLarge, Suction-400, MoabAssassin, ClusterExplosion, Embrittlement, IceShards.
 
@@ -64,9 +72,23 @@ Pending the vis_* recordings; Bloonscrapper hover (x-x-3+) in progress (white st
   (Spa Pits 400 / 20 arrows, Sunset Gulch's two hidden paths). Rules from TrackArrowManager /
   TrackArrow are in the module's header.
 - Size (game_data 49): sprite rect / ppu = 11.11 units; `Scene.PresentModels` overwrites the prefab
-  root's 0.6 with the entity scale. Likely also true of projectile sprites whose prefab root is
-  scaled (export_projectiles uses it): check against a capture.
+  root's 0.6 with the entity scale. Projectile sprites follow the same
+  rule (extended_towers 11; 3 of 814 were affected: the Bomb Paragon cluster bombs, glue splatter
+  layers). Mesh and particle prefabs with a scaled root are not audited.
 - Not handled: MapEvent `trackArrowsOnTrigger` (Erosion, Skulltweak, Spa Pits show them again on a
   map event).
 - Not checked against the real game: SimRecorder starts its round at once, so no capture shows the
   arrows. `RRBTD6_NOSTART=1` keeps the autotest before the round.
+
+## Captures 2026-12-17 (tools/mod/scenarios/visual/vis_{arrows_*,frozen_ice,glued_glue,tack500_long,temple_sac*,heli_pos})
+- SimRecorder got `pre_shots` (ms after the simulation appears; the round start waits for the last): screenshots
+  `<name>_pre_<ms>.png` before the round, for the track arrows.
+- Track arrows: real Tutorial / Spa Pits screenshots vs the clone: chevron size relative to the track and the
+  spacing match (size fix of game_data 49 confirmed). Nothing more to change.
+- Tack 5-0-0 over 1800 frames: real has no InfernoRingLoop / InfernoRingLoopExit at all (InfernoRing/Flame is the
+  tower's own display; meteors, HotSpotGlow, LaveBallExplosion match). The clone no longer spawns the loop
+  (main.rs); cause in the game unresolved (HasValidTarget @1810d80f0 false for the tack attack?).
+- Temple (Super 3-0-0 -> 4 at frame 900 with 7 towers around -> 5 at 1500; also round 30): real plays
+  ConsumeMonkeyEffect, SunTempleTransformationFx, TrueSunGodTransformationFx (the clone already plays all three,
+  game.rs place_fx). No TempleArcaneBlast / TempleStormBlast / MagicBlast systems appear in either capture
+  although the Temple fired projectiles, so those blasts are not shown by the game in these scenarios.

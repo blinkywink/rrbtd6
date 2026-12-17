@@ -280,6 +280,8 @@ public class Scenario
     public List<string> fx_filter { get; set; } = new();
     /// Screenshots (<name>_<frame>.png) at these recorded frames.
     public List<int> shots { get; set; } = new();
+    /// Screenshots (<name>_pre_<n>.png) while the map settles before the round starts, at these milliseconds after the simulation appeared.
+    public List<int> pre_shots { get; set; } = new();
     /// Screenshot resolution multiple (ScreenCapture superSize): close detail without a camera zoom.
     public int shot_scale { get; set; } = 1;
     /// At recorded frame paragon_investment_frame, every Paragon's investmentInfo.totalInvestment
@@ -576,6 +578,7 @@ public class Recorder : MelonMod
     internal static bool PropsCreated;
     internal static float PropsCreatedAt;
     static string dir;
+    static readonly HashSet<int> preShotsDone = new();
     static bool menu, pressed;
     // Scenario.custom_map: the game's download task while it runs.
     static Il2CppSystem.Threading.Tasks.Task<Il2CppAssets.Scripts.Models.ContentBrowser.IContentBrowserData> customTask;
@@ -1036,6 +1039,18 @@ public class Recorder : MelonMod
                     settleSim = InGame.instance.bridge.simulation.Pointer;
                     settleSince = Time.realtimeSinceStartup;
                     wait = 180;
+                }
+                // Before the round starts (track arrows): screenshots at pre_shots milliseconds after the
+                // simulation appeared, each once; the round start waits for the last.
+                {
+                    int preMs = (int)((Time.realtimeSinceStartup - settleSince) * 1000f);
+                    int last = 0;
+                    foreach (var ps in Sc.pre_shots)
+                    {
+                        last = Math.Max(last, ps);
+                        if (preMs >= ps && preShotsDone.Add(ps)) MelonCoroutines.Start(Shot(Path.Combine(dir, Sc.name + "_pre_" + ps + ".png")));
+                    }
+                    if (preMs < last + 300) { ++wait; return; }
                 }
                 if (++wait < 360) return;
                 // (Custom maps: 3 s of the same simulation, whatever the frame rate, and 1 s past

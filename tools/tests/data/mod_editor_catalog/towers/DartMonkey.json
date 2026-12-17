@@ -242,7 +242,8 @@
      "emission": "ArcEmissionModel"
     }
    ],
-   "abilities": []
+   "abilities": [],
+   "subTowers": []
   },
   {
    "name": "DartMonkey-100",
@@ -487,7 +488,8 @@
      "emission": "ArcEmissionModel"
     }
    ],
-   "abilities": []
+   "abilities": [],
+   "subTowers": []
   }
  ],
  "upgrades": []

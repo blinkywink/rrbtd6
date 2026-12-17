@@ -5318,6 +5318,13 @@ const VINE_END_FRAMES: i32 = 23;
                 for t in 0..game.towers.len() {
                     let tw = &game.towers[t];
                     let Some([fx, _]) = game.tier(t).and_then(|tr| tr.attacks.iter().find_map(|a| a.while_fx.as_ref())) else { continue };
+                    // The real Inferno Ring never shows its loop or exit effect: capture vis_tack500_long (1800 frames
+                    // of continuous attacking, 240 meteor frames) has no InfernoRingLoop / InfernoRingLoopExit systems,
+                    // although CreateEffectWhileAttacking.Process (@1810f0990) spawns the effect while the attack has a
+                    // target. HYPOTHESIS: the Tack attack's HasValidTarget (@1810d80f0) is false (no frameTarget).
+                    if fx == "InfernoRingLoop" {
+                        continue;
+                    }
                     if !tw.attacking_fx {
                         continue;
                     }

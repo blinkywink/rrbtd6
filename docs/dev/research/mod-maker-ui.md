@@ -16,7 +16,7 @@ ModManager asset) and the view classes in `research/dumps/update/methods-58.0.js
 | Mod page: ModPackageView, ModPackageItemDisplay, ModEditorContentPreview (ModContentPreviewView) | mod_editor.rs (draft), mod_browser.rs (published) | built; share (ModSharePanel), stats (ModStatsPopup), version history, accolades, duplicate, thumbnail edit hidden (NK account) |
 | Editor frame: GameEditorEntityView (EntityView), BreadcrumbBtn | mod_editor.rs | built; Play / Sandbox, rename (EditNameBtn), info (InfoBtn) hidden; breadcrumbs cut to one crumb (game: RebuildBreadcrumbs, one per pushed panel) |
 | Entity browser: ComponentGameView (GameModelComponentView, GameBrowserSection/TileView, GameRailButtonView) | mod_editor.rs | built for Monkeys / Bloons / Knowledge / Powers; Round sets / Quests / Advanced rails hidden; the add buttons (OfferAdds: new tower family, new round set) missing; bloon tiles list every variant (the game's grouping, GameBrowserViewModel.GroupsOf / GetBloonsTree, not yet read) |
-| Tower view: ComponentTowerView (TowerComponentView, ModEditorUpgrade, ModEditorHeroUpgrade, ModEditorTowerUpgradesPanelView) | mod_editor.rs | built; SideItems stay hidden (get_SideItems is null for towers); the sub-tower tab and rename missing |
+| Tower view: ComponentTowerView (TowerComponentView, ModEditorUpgrade, ModEditorHeroUpgrade, ModEditorTowerUpgradesPanelView) | mod_editor.rs | built; SideItems stay hidden (get_SideItems is null for towers); sub-tower tab built, rows open the sub-tower nested; rename missing |
 | Bloon view: ComponentBloonView (BloonComponentView) | mod_editor.rs | **built 2026-12-17** (was the tower view): name, variant label, icon, variant chips (RebuildVariantOptions / RebuildBossVariantOptions). Still missing: its fields cashForPop, isCamo / isGrow / isFortified, the four immunity flags (bloonProperties 1/2/4/8) that BloonViewModel.OnBind wires (catalog ED_BLOON has speed, health, leak, danger, radius, slow immunity, follow path only); children (ModEditorChildrenContainer / ModEditorChildCard, AddChild); visual states (ModEditorVisualStatesContainer / Card) |
 | Round set view: ComponentRoundSetView (RoundSetComponentView, RoundRow) | mod_editor.rs | read-only 2026-12-17 (gap 9): rounds rail and group list; timeline and edits missing |
 | Advanced editor: ComponentAdvancedView, GameEditorBehaviorBrowserView, BehaviorBrowserLineItemView, Variable* (Data, Display, Dropdown, Image, Object, ObjectList, SwitchableObject, Toggle, BehaviorListItem), ComplexListItemPrefab, VariableComplexList | none | gap (generic field tree; Logic rules) |
@@ -111,6 +111,51 @@ ModManager asset) and the view classes in `research/dumps/update/methods-58.0.js
    (@0x180743840) builds a SecondaryItemListGroup from TowerCatalogService.GetSubTowers, one
    AddSubTowerItem (@0x180734510) per sub-tower (name, DisplayIconFor icon, JumpTo). Left: that
    sub-tower tab.
+   **Sub-tower tab done 2026-12-17 (list only):** prefabs ModEditorSecondaryItemsScroll /
+   ModEditorSecondaryItem now in MOD_EDITOR_PREFABS (extract step menu_additions 14; one row: Icon,
+   ItemName; Selected / Pip / RemoveButton / ResetBtn / DisabledState hidden). Decompile (live build
+   addresses): BuildTabsIfApplicable @0x180743840 adds the tab (after weapons / abilities) when
+   TowerCatalogService.GetSubTowers @0x180553730 (-> SubTowerGraph.DirectCopies @0x1806407d0, no
+   cache hit: `tower.GetDescendants<TowerModel>()`, each distinct one with isSubTower (+0x108) that
+   isn't the tower) is non-empty; AddSubTowerItem @0x180734510 makes a row per entry: name (editor
+   localization of the tower), icon ComponentViewUi.DisplayIconFor @0x1806eeff0 (portrait, else icon;
+   a sub-tower with neither takes TowerCatalogService.ArtSourceFor @0x180550cc0, its `_subTowerHosts`
+   entry). official_mods.py `sub_towers` writes `subTowers` per tier (14 families, e.g. Engineer
+   Sentry*, Wizard DarkPhoenix*, Beast Handler pets); mod_editor.rs draws the "Sub Towers" tab.
+   HYPOTHESES: GetDescendants recursion depth; the tab's label key (unread, "Sub Towers"); a
+   sub-tower with no own icon shows its parent's (the _subTowerHosts fill not read); portrait ignored.
+   **Nested open done 2026-12-17:** clicking a row opens that sub-tower in the same editor. The
+   decompile shows only the click: JumpTo (<>c__DisplayClass229_0.<AddSubTowerItem>b__0 @0x180760160)
+   calls ObjectViewModel.NestedIn(host, sub-tower view model) then a navigation call; NestedIn, the
+   navigation and the change recording are NOT decompiled. official_mods.py `sub_towers` now exports,
+   per entry, the sub-tower's own tower view (tower(): fields, weapons, abilities, its own
+   `subTowers`, depth <= 3, no cycles) with every segment starting at the host tower's node (the
+   member/guid steps from the host to it, e.g. Engineer Sentry: behaviors / weapons / projectile /
+   behaviors / tower). Reference paths only: the importer's `childDependants` bookkeeping lists are
+   never a path (an entry only they reach is listed without data, none today: 423 of 423 have it).
+   mod_editor.rs: `nested_sel` builds a one-tier family whose tier keeps the HOST tier's name / guid /
+   tiers (so Target stays the host and the edit saves as a normal rule/patch on the host tier with
+   `segments` through the sub-tower, which PackageApplier walks generically and the importer already
+   reads), `nest` keeps the way back (the entity view's breadcrumb back button pops one level, then
+   leaves to the browser); the nested view shows the sub-tower's name / icon and hides portrait,
+   tier badge, upgrade paths and hero levels; opening a saved change or seed on a sub-tower node
+   (mod list / summary) reopens it nested. Reach choices nested: Direct / Isolate only.
+   VERIFIED-DECOMP (58.2 live build, 2026-12-17): a nested edit saves as segments through the host.
+   The sub-tower row's click (`<>c__DisplayClass229_0.<AddSubTowerItem>b__0` @0x180760160) opens
+   `ObjectViewModel.NestedIn` (@0x180789370): the new view keeps the host's EntityViewModel, parent =
+   the host view, PathFromScope = host path + sep + `ModelGraph.FindPath(hostInstance, subTower)`.
+   Navigation (`EditingContext.OnNavigationChanged` @0x1818e8600) calls
+   `PackageEditingSession.TrySetScopeByInstance` (@0x1805c95d0), which only moves the scope when
+   `FindEntityIn` (@0x1805ab160) finds the instance among the descriptor's entities (same reference,
+   else equal node guid, else equal key when the guid is empty); otherwise it returns false and the
+   scope stays the host tier. `RecordSet` (@0x1805ba0a0) -> `TryResolveTrailFor` (@0x1805c9270) ->
+   `TryBuildPathFromScope` (@0x1805c6270: `ModelGraph.FindPath(_currentScope entity, model)`) ->
+   `BuildSetSegments` (@0x1805a30c0) writes the op on the host's set with those steps. Inference left:
+   that a nested sub-tower node's guid never equals a top-level tower entity's guid (it is its own
+   node in the guid file), so FindEntityIn misses it. Still HYPOTHESES: the nested view's chrome (back affordance, hidden tier
+   UI, reach list); a cascade (Cascade All) is not offered because the sub-tower's nodes differ per
+   tier (the cascade slot match is by the host tier's own fields). Not checked against a real-game
+   mod (mods_btd6_community holds none with a sub-tower edit); localized sub-tower names unread.
 11. Icon Studio editor; Display picker; Advanced editor.
    **Scoped 2026-12-17, not built (each is more than a 45-minute job):** the Advanced editor's
    behaviour picker is reflection-driven: BehaviorBrowserViewModel.CollectAllTypes (@0x1806d1ea0),
