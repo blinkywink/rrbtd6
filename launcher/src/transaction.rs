@@ -286,6 +286,28 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_while_the_journal_is_written_leaves_the_old_build_runnable() {
+        // The journal is written to a side file and renamed: a cut before the rename leaves only the
+        // side file, and nothing has moved yet.
+        let temp = Temp::new();
+        let dir = &temp.0;
+        release(dir, "old", true);
+        let payload = prepare(dir).unwrap();
+        release(&payload, "new", true);
+        fs::create_dir_all(staging(dir).join("rollback")).unwrap();
+        fs::write(staging(dir).join("install.pending"), b"[{\"name\":\"too").unwrap();
+        assert!(!pending(dir));
+        recover(dir).unwrap();
+        check(dir, "old", true);
+        assert!(!staging(dir).exists());
+        // And the next update goes through as normal.
+        let payload = prepare(dir).unwrap();
+        release(&payload, "new", true);
+        install(dir).unwrap();
+        check(dir, "new", true);
+    }
+
+    #[test]
     fn interrupted_first_install_removes_only_new_components() {
         let temp = Temp::new();
         let dir = &temp.0;

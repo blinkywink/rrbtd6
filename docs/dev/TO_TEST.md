@@ -2,6 +2,19 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Launcher: damaged downloads and read-only folders (Claude, 2026-12-17)
+
+Tested in the cloud on Linux with a local test server and made-up files (CI runs the same tests on Windows and macOS);
+not run against a real release or on a real damaged network:
+
+- [ ] Update from the previous release on Windows, macOS and Linux: it installs as before (the tools zip is now read
+      through once before unpacking, and a file that fails its checksum is downloaded a second time).
+- [ ] macOS: copy RustTD6 onto a mounted read-only disk image and start it there: the setup window says
+      "RustTD6's folder can't be written to", not "Setup couldn't finish".
+- [ ] Windows: a write-protected USB stick, same check (the error is "os error 19").
+- [ ] Fill the install drive during an update (Linux: a small loop-mounted file system): "Not enough disk space", and the
+      old version still starts.
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file
