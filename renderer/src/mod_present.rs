@@ -243,6 +243,7 @@ impl Module {
     /// outside its memory, too large, or a start function past `START_FUEL`.
     pub fn new(wasm: &[u8], owner: &str) -> Result<Self, String> {
         if wasm.len() > MAX_BYTES { return Err("Presentation module is too large".into()); }
+        crate::mod_wasm::check_cost(wasm)?;
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
