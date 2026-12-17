@@ -25,6 +25,14 @@ The home page's about text uses it for a true semi-bold, because `fonts-src/Inte
 `python website/build_news.py` writes What's new from `news.json` (what is on the way, then each release, newest first);
 add a release there when one is published.
 
+`/mod-gallery/` (Mods) lists every mod there is, and none of it is written by hand: `python website/build_mods.py`
+reads `mods_catalog.json` (a copy of the online catalogue's `index.json`, from
+[rusttd6-mods](https://github.com/blinkywink/rusttd6-mods), the list the game's Mods screen installs from), then this
+repository's `mods/*/mod.json` and the `Mod(...)` line of each `tools/mod_examples/*/mod.py`. `--refresh` fetches the
+catalogue again first (`--catalog <index.json>` copies it from a checkout). The website workflow runs it with
+`--refresh` on every deploy, and once a day, so a mod added to the catalogue appears on the site without a change here.
+Cards are text only: the security policy loads no pictures from other sites, so icons and screenshots stay in the game.
+
 ## Progress section
 
 The home page's Progress (the "Still to match" list, the whole-game estimates, and every tower and hero behind "Show every tower and hero") comes from `progress.json`: one block per section (Towers, Heroes, Maps, Monkey Knowledge,

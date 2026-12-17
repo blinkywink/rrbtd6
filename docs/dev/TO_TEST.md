@@ -2,6 +2,16 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Website: Mods gallery (Claude, 2026-12-16)
+
+Built and link-checked in the cloud; the page was not opened in a browser:
+
+- [ ] `/mod-gallery/` looks like the other pages (header, footer, blue page): a card per mod, two across on a desktop and
+      one on a phone, in three groups (the game's catalogue, the repository, examples). Long descriptions don't break a card.
+- [ ] Home page: "See the mods" sits under "Read the Mod API docs" in Make it yours, and the footer has a Mods link.
+- [ ] A catalogue card's "Download zip" downloads the mod's zip; "Files" and "Source on GitHub" open the right folders.
+- [ ] After this merges, the website workflow's "Mods gallery from the catalogue" step passes, and its daily run deploys.
+
 ## Website: downloads, Progress and What's new pages (Claude, 2026-12-13)
 
 Built and link-checked in the cloud; no page was opened in a browser:
