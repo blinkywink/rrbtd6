@@ -135,6 +135,31 @@ pub fn check(wasm: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The most local variables a module's functions may declare between them. A local costs the
+/// loader time however few bytes declare it (`(local i64 x 30000)` is four bytes), so without a
+/// cap a 1 MiB module of such functions held the game's loading for over a minute. The largest
+/// example mod declares a few thousand.
+pub const MAX_LOCALS: u64 = 1_000_000;
+
+/// Refuses a module the loader would spend too long on, before it is compiled (`MAX_LOCALS`).
+/// For the sim module and the presentation module alike.
+pub fn check_cost(wasm: &[u8]) -> Result<(), String> {
+    use wasmparser::{Parser, Payload};
+    let e = |e: wasmparser::BinaryReaderError| e.to_string();
+    let mut locals = 0u64;
+    for payload in Parser::new(0).parse_all(wasm) {
+        if let Payload::CodeSectionEntry(body) = payload.map_err(e)? {
+            for group in body.get_locals_reader().map_err(e)? {
+                locals += u64::from(group.map_err(e)?.0);
+                if locals > MAX_LOCALS {
+                    return Err(format!("Its functions declare more than {MAX_LOCALS} local variables in all"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 const STATE: &str = "_rtd6.";
 /// The module with its memory and every global also exported (as `_rtd6.*`), so `hash_state` can
 /// read what the guest keeps. None if there is nothing to add or the bytes don't parse.
@@ -255,6 +280,7 @@ impl Script {
         if api < 2 { return Err("Wasm scripts need api_version 2".into()); }
         if wasm.len() > MAX_BYTES { return Err("Wasm script is too large".into()); }
         check(wasm)?;
+        check_cost(wasm)?;
         let mut config = Config::default();
         config.consume_fuel(true);
         // All at load: lazy translation would charge its fuel to whichever call came first.
@@ -897,6 +923,60 @@ mod tests {
         s.call("on_tick", &Fake, CALL_FUEL).0.unwrap();
         assert_eq!(s.instance.get_global(&s.store, "out").unwrap().get(&s.store).i32().unwrap() as u32, 0x7FC0_0000);
         assert_eq!(canonical(f64::from_bits(0xFFF8_0000_0000_0001)).to_bits(), 0x7FF8_0000_0000_0000);
+    }
+    /// A module of `functions` empty functions that each declare `locals` i64 locals.
+    fn locals_module(functions: u32, locals: u32) -> Vec<u8> {
+        fn leb(mut v: u32, out: &mut Vec<u8>) { loop { let b = (v & 0x7f) as u8; v >>= 7; if v == 0 { out.push(b); break } out.push(b | 0x80); } }
+        let mut w = b"\0asm\x01\0\0\0".to_vec();
+        w.extend([1, 4, 1, 0x60, 0, 0]);
+        let mut funcs = Vec::new();
+        leb(functions, &mut funcs);
+        funcs.extend(std::iter::repeat_n(0u8, functions as usize));
+        w.push(3); leb(funcs.len() as u32, &mut w); w.extend(&funcs);
+        let mut body = Vec::new();
+        leb(locals, &mut body);
+        let mut code = Vec::new();
+        leb(functions, &mut code);
+        for _ in 0..functions { code.push(body.len() as u8 + 3); code.push(1); code.extend(&body); code.extend([0x7e, 0x0b]); }
+        w.push(10); leb(code.len() as u32, &mut w); w.extend(&code);
+        w
+    }
+    #[test] fn a_module_that_would_stall_loading_is_refused_at_once() {
+        // Under 1 MiB, yet 3.75 billion locals: loading it took over a minute before the cap.
+        let bomb = locals_module(125_000, 30_000);
+        assert!(bomb.len() <= MAX_BYTES);
+        let started = std::time::Instant::now();
+        let e = Script::new(&bomb, 2).err().expect("refused");
+        assert!(e.contains("local variables"), "{e}");
+        assert!(crate::mod_present::Module::new(&bomb, "m").err().expect("refused").contains("local variables"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+        // At the cap it loads, and quickly.
+        let most = locals_module(100, 10_000);
+        assert!(check_cost(&most).is_ok());
+        let started = std::time::Instant::now();
+        Script::new(&most, 2).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(check_cost(&locals_module(101, 10_000)).is_err());
+    }
+    #[test] fn the_example_mods_are_far_under_the_load_caps() {
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/mod_examples");
+        let mut seen = 0;
+        for mod_dir in std::fs::read_dir(&examples).unwrap().flatten() {
+            let Ok(scripts) = std::fs::read_dir(mod_dir.path().join("assets/scripts")) else { continue };
+            for file in scripts.flatten().filter(|f| f.path().extension().is_some_and(|x| x == "wasm")) {
+                let wasm = std::fs::read(file.path()).unwrap();
+                let mut locals = 0u64;
+                for payload in wasmparser::Parser::new(0).parse_all(&wasm) {
+                    if let wasmparser::Payload::CodeSectionEntry(body) = payload.unwrap() {
+                        for group in body.get_locals_reader().unwrap() { locals += u64::from(group.unwrap().0); }
+                    }
+                }
+                assert!(locals * 20 < MAX_LOCALS, "{}: {locals} locals", file.path().display());
+                assert!(check_cost(&wasm).is_ok());
+                seen += 1;
+            }
+        }
+        assert!(seen >= 5, "found {seen} example modules");
     }
     #[test] fn wasm_modules_that_change_tables_are_refused() {
         for bad in [
