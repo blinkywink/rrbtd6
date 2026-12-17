@@ -31,8 +31,12 @@ pub fn crop_rect(w:u32,h:u32,tw:u32,th:u32)->(u32,u32,u32,u32){
 /// encodes a PNG of at most MAX_PICTURE bytes (fewer colours, then fewer pixels, until it fits).
 pub fn process(bytes:&[u8],kind:Kind)->Result<Vec<u8>,String>{
     if bytes.len() as u64>MAX_INPUT{return Err("That file is too big".into());}
-    let format=image::guess_format(bytes).map_err(|_|"Choose a PNG or JPEG picture")?;
-    if !matches!(format,image::ImageFormat::Png|image::ImageFormat::Jpeg){return Err("Choose a PNG or JPEG picture".into());}
+    // Linux also takes WebP (its file dialog offers it; the build has image's WebP decoder there).
+    #[cfg(target_os="linux")] const KINDS:&str="Choose a PNG, JPEG or WebP picture";
+    #[cfg(not(target_os="linux"))] const KINDS:&str="Choose a PNG or JPEG picture";
+    let format=image::guess_format(bytes).map_err(|_|KINDS)?;
+    let accepted=matches!(format,image::ImageFormat::Png|image::ImageFormat::Jpeg)||(cfg!(target_os="linux")&&format==image::ImageFormat::WebP);
+    if !accepted{return Err(KINDS.into());}
     let (w,h)=image::io::Reader::with_format(std::io::Cursor::new(bytes),format).into_dimensions().map_err(|_|"That picture can't be read")?;
     if w==0||h==0||w as u64*h as u64>MAX_PIXELS{return Err("That picture is too large".into());}
     let img=image::load_from_memory_with_format(bytes,format).map_err(|_|"That picture can't be read")?;
@@ -166,16 +170,151 @@ mod native{
         }
     }
 }
-/// Linux and others: zenity or kdialog when installed (no D-Bus library is in the build for the
-/// desktop portal's FileChooser).
+/// Linux: the desktop portal's own file chooser (org.freedesktop.portal.FileChooser.OpenFile over
+/// D-Bus: the GTK, KDE or other dialog the desktop has, with no helper program to start). All of
+/// it runs on the picker's worker thread, so the game keeps drawing while the dialog is open.
+#[cfg(target_os="linux")]
+mod portal{
+    use std::{collections::HashMap,future::poll_fn,path::PathBuf,pin::Pin,sync::atomic::{AtomicU32,Ordering},time::Duration};
+    use zbus::{export::futures_core::Stream,message::Type,MatchRule,MessageStream,OwnedObjectPath,OwnedVariant,Variant};
+    const SERVICE:&str="org.freedesktop.portal.Desktop";
+    /// A dialog's `file://` URI as a path: an empty or `localhost` host, and every `%XX` decoded
+    /// to its byte (a path is bytes on Linux, not always UTF-8). None for anything else.
+    pub fn uri_to_path(uri:&str)->Option<PathBuf>{
+        use std::os::unix::ffi::OsStringExt;
+        let rest=uri.get(..5).filter(|scheme|scheme.eq_ignore_ascii_case("file:")).map(|_|&uri[5..])?;
+        // file:///path and file://localhost/path (RFC 8089), and the short file:/path.
+        let path=match rest.strip_prefix("//"){
+            Some(after)=>{let slash=after.find('/')?;let host=&after[..slash];
+                if !(host.is_empty()||host.eq_ignore_ascii_case("localhost")){return None;}
+                &after[slash..]}
+            None=>rest,
+        };
+        if !path.starts_with('/'){return None;}
+        let (raw,mut bytes,mut i)=(path.as_bytes(),Vec::with_capacity(path.len()),0);
+        let hex=|b:u8|(b as char).to_digit(16).map(|d|d as u8);
+        while i<raw.len(){
+            if raw[i]==b'%'{bytes.push(hex(*raw.get(i+1)?)?<<4|hex(*raw.get(i+2)?)?);i+=3;}
+            else{bytes.push(raw[i]);i+=1;}
+        }
+        if bytes.contains(&0){return None;}
+        Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+    }
+    /// The request object's path the portal will use for this caller and token (portal 0.9+), so
+    /// the Response signal is subscribed to before the call and can't be missed.
+    fn request_path(unique_name:&str,token:&str)->String{
+        format!("/org/freedesktop/portal/desktop/request/{}/{token}",unique_name.trim_start_matches(':').replace('.',"_"))
+    }
+    async fn responses(bus:&zbus::Connection,path:&str)->zbus::Result<MessageStream>{
+        let rule=MatchRule::builder().msg_type(Type::Signal).sender(SERVICE).interface("org.freedesktop.portal.Request").member("Response").path(path).build()?;
+        MessageStream::for_match_rule(rule,bus,None).await
+    }
+    /// Ok(Some): the chosen file. Ok(None): the player closed the dialog. Err: no session bus or no
+    /// portal on this system, or the call failed (the caller then tries zenity and kdialog).
+    pub fn pick(title:&str,extensions:&[&str],mime_types:&[&str])->Result<Option<PathBuf>,String>{
+        zbus::block_on(open_file(title,extensions,mime_types)).map_err(|e|e.to_string())
+    }
+    async fn open_file(title:&str,extensions:&[&str],mime_types:&[&str])->zbus::Result<Option<PathBuf>>{
+        static NEXT:AtomicU32=AtomicU32::new(0);
+        // The timeout is for the calls (the bus starting a stuck portal service), not for the
+        // dialog: that is awaited below for as long as the player keeps it open.
+        let bus=zbus::connection::Builder::session().method_timeout(Duration::from_secs(30)).build().await?;
+        let unique=bus.unique_name().map(|n|n.to_string()).unwrap_or_default();
+        let token=format!("rusttd6_{}_{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed));
+        let expected=request_path(&unique,&token);
+        let mut stream=responses(&bus,&expected).await?;
+        // One filter, "Pictures": (0, glob) and (1, MIME type) entries; the MIME types also match
+        // files whose extension is in capitals.
+        let patterns:Vec<(u32,String)>=extensions.iter().map(|e|(0,format!("*.{e}"))).chain(mime_types.iter().map(|m|(1,m.to_string()))).collect();
+        let filter=("Pictures".to_owned(),patterns);
+        let mut options:HashMap<&str,Variant<'_>>=HashMap::new();
+        options.insert("handle_token",Variant::from(token.as_str()));
+        options.insert("multiple",Variant::from(false));
+        options.insert("directory",Variant::from(false));
+        options.insert("modal",Variant::from(true));
+        options.insert("filters",Variant::from(vec![filter.clone()]));
+        options.insert("current_filter",Variant::from(filter));
+        // No parent window handle (""): the dialog is a window of its own.
+        let reply=bus.call_method(Some(SERVICE),"/org/freedesktop/portal/desktop",Some("org.freedesktop.portal.FileChooser"),"OpenFile",&("",title,options)).await?;
+        let handle:OwnedObjectPath=reply.body().deserialize()?;
+        // Portals older than 0.9 make up the path themselves: listen on the one they returned.
+        if handle.as_str()!=expected{stream=responses(&bus,handle.as_str()).await?;}
+        let failed=|text:&str|zbus::Error::Failure(text.to_owned());
+        loop{
+            let message=poll_fn(|cx|Pin::new(&mut stream).poll_next(cx)).await.ok_or_else(||failed("the portal's connection closed"))??;
+            let (code,results):(u32,HashMap<String,OwnedVariant>)=message.body().deserialize()?;
+            return match code{
+                0=>{let Some(uris)=results.get("uris") else{return Ok(None)};
+                    let uris:Vec<String>=uris.try_clone()?.try_into()?;
+                    match uris.first(){None=>Ok(None),Some(uri)=>uri_to_path(uri).map(Some).ok_or_else(||failed("the portal returned something other than a local file"))}}
+                // 1: the player pressed Cancel. 2 ("ended in some other way"): the GTK portal's answer
+                // to Escape and to the window's close button. Neither is a reason to open zenity next.
+                _=>Ok(None),
+            };
+        }
+    }
+    #[cfg(test)]
+    mod tests{
+        use super::*;
+        use std::path::Path;
+        #[test] fn file_uris_become_paths(){
+            assert_eq!(uri_to_path("file:///home/me/Pictures/monkey.png").as_deref(),Some(Path::new("/home/me/Pictures/monkey.png")));
+            assert_eq!(uri_to_path("file://localhost/tmp/a.jpg").as_deref(),Some(Path::new("/tmp/a.jpg")));
+            assert_eq!(uri_to_path("FILE:///tmp/a.jpg").as_deref(),Some(Path::new("/tmp/a.jpg")));
+            assert_eq!(uri_to_path("file:/tmp/a.jpg").as_deref(),Some(Path::new("/tmp/a.jpg")));
+        }
+        #[test] fn spaces_and_percent_encoding_are_decoded(){
+            assert_eq!(uri_to_path("file:///home/me/My%20Pictures/dart%20monkey.png").as_deref(),Some(Path::new("/home/me/My Pictures/dart monkey.png")));
+            // A space left as it is (some dialogs don't encode it) stays a space.
+            assert_eq!(uri_to_path("file:///home/me/My Pictures/a.png").as_deref(),Some(Path::new("/home/me/My Pictures/a.png")));
+            // "%" itself, "#" and "?" in a file name, and both cases of hex digit.
+            assert_eq!(uri_to_path("file:///tmp/100%25%20%23%3f.png").as_deref(),Some(Path::new("/tmp/100% #?.png")));
+            // UTF-8 (é, 猿) arrives as its bytes.
+            assert_eq!(uri_to_path("file:///tmp/caf%C3%A9/%E7%8C%BF.webp").as_deref(),Some(Path::new("/tmp/café/猿.webp")));
+            // A plus is a plus (that is form encoding, not URIs), and "%2F" is a slash.
+            assert_eq!(uri_to_path("file:///tmp/a+b%2Fc.png").as_deref(),Some(Path::new("/tmp/a+b/c.png")));
+        }
+        #[test] fn bytes_that_are_not_utf8_are_kept(){
+            use std::os::unix::ffi::OsStrExt;
+            assert_eq!(uri_to_path("file:///tmp/%FF%fe.png").unwrap().as_os_str().as_bytes(),b"/tmp/\xff\xfe.png");
+        }
+        #[test] fn other_uris_are_refused(){
+            for uri in ["","/tmp/a.png","http://example.com/a.png","file://","file://otherhost/tmp/a.png","file:tmp/a.png",
+                "file:///tmp/a%2","file:///tmp/a%zz.png","file:///tmp/a%00.png","file:///tmp/%"]{
+                assert_eq!(uri_to_path(uri),None,"{uri:?}");
+            }
+        }
+        /// By hand, on a Linux desktop: `cargo test -p btd6-game portal_dialog_by_hand -- --ignored --nocapture`
+        /// opens the real dialog and prints what came back (the path, None for Cancel, or the error
+        /// that would send the game on to zenity).
+        #[test] #[ignore] fn portal_dialog_by_hand(){
+            println!("{:?}",pick("Choose a picture",&["png","jpg","jpeg","webp"],&["image/png","image/jpeg","image/webp"]));
+        }
+        #[test] fn the_request_path_follows_the_portal_rule(){
+            assert_eq!(request_path(":1.42","rusttd6_7_0"),"/org/freedesktop/portal/desktop/request/1_42/rusttd6_7_0");
+        }
+    }
+}
+/// Linux: the desktop portal first, then zenity, then kdialog (the two helper programs are slow to
+/// start and missing on many systems, but they are what worked before the portal was used).
+/// Other systems (the BSDs): zenity, then kdialog.
 #[cfg(not(any(windows,target_os="macos")))]
 mod native{
     use std::path::PathBuf;
+    const TITLE:&str="Choose a picture";
+    #[cfg(target_os="linux")] const EXTENSIONS:&[&str]=&["png","jpg","jpeg","webp"];
+    #[cfg(not(target_os="linux"))] const EXTENSIONS:&[&str]=&["png","jpg","jpeg"];
     pub fn pick()->Option<PathBuf>{
+        #[cfg(target_os="linux")]
+        match super::portal::pick(TITLE,EXTENSIONS,&["image/png","image/jpeg","image/webp"]){
+            Ok(picked)=>return picked,
+            Err(e)=>eprintln!("picture chooser: no desktop portal ({e}); trying zenity, then kdialog"),
+        }
+        let globs=EXTENSIONS.iter().map(|e|format!("*.{e}")).collect::<Vec<_>>().join(" ");
         let run=|cmd:&mut std::process::Command|cmd.output().ok().filter(|o|o.status.success())
             .map(|o|String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|p|!p.is_empty()).map(PathBuf::from);
-        run(std::process::Command::new("zenity").args(["--file-selection","--title","Choose a picture","--file-filter=Pictures | *.png *.jpg *.jpeg"]))
-            .or_else(||run(std::process::Command::new("kdialog").args(["--getopenfilename",".","*.png *.jpg *.jpeg|Pictures"])))
+        run(std::process::Command::new("zenity").args(["--file-selection","--title",TITLE,&format!("--file-filter=Pictures | {globs}")]))
+            .or_else(||run(std::process::Command::new("kdialog").args(["--getopenfilename",".",&format!("{globs}|Pictures")])))
     }
 }
 /// A picture being chosen: the dialog (and the resizing) run on a worker thread, so the game keeps drawing
@@ -247,6 +386,13 @@ mod tests{
         assert_eq!(decode(&process(&png_of(&flat),Kind::Avatar).unwrap()).dimensions(),(360,360));
         let mut jpeg=Vec::new();DynamicImage::ImageRgb8(flat).write_to(&mut std::io::Cursor::new(&mut jpeg),image::ImageFormat::Jpeg).unwrap();
         assert_eq!(decode(&process(&jpeg,Kind::Banner).unwrap()).dimensions(),(1536,192));
+    }
+    /// Linux only (the portal's filter offers .webp there): a 400x300 red lossless WebP (cwebp).
+    #[cfg(target_os="linux")]
+    #[test] fn webp_works_on_linux(){
+        let webp:&[u8]=b"\x52\x49\x46\x46\x26\x00\x00\x00\x57\x45\x42\x50\x56\x50\x38\x4c\x1a\x00\x00\x00\x2f\x8f\xc1\x4a\x00\x07\x10\xfd\x8f\xfe\x07\x04\x24\x49\xff\xff\x93\x11\xfd\xcf\xf8\xcf\x7f\xfe\x9f\x29";
+        let out=decode(&process(webp,Kind::Avatar).unwrap());
+        assert_eq!(out.dimensions(),(360,360));let p=out.get_pixel(180,180).0;assert!(p[0]>200&&p[1]<40&&p[2]<40,"{p:?}");
     }
     #[test] fn other_files_are_refused(){
         assert!(process(b"not a picture",Kind::Avatar).is_err());

@@ -45,3 +45,10 @@ mimalloc = { version = "0.1", default-features = false }
 # macOS: the picture chooser's NSOpenPanel (custom_picture.rs); the Objective-C binding miniquad already uses.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = { version = "0.2", package = "objc-rs" }
+
+# Linux: the picture chooser's desktop portal (org.freedesktop.portal.FileChooser over D-Bus,
+# custom_picture.rs). zbus is pure Rust: no libdbus or other system package at build time.
+# WebP decoding (image's own pure-Rust decoder) so the portal's filter can offer .webp files.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.7", default-features = false, features = ["default-rt"] }
+image = { version = "0.24", default-features = false, features = ["webp"] }

@@ -185,7 +185,7 @@ places the clone is meant to differ, by the owner's request.
   no longer shows the version (the game's doesn't; its page does, "v4, 58.0").
 - **Custom profile picture and banner** (2026-12-16, owner's request; BTD6 has only its own cosmetics):
   the profile's avatar and banner pickers have one extra **Custom** slot, first (top left); empty, it is
-  an outline of the slot with a plus (tools/assets/make_custom_slot.py). Clicking an empty one opens the system file dialog (PNG or JPEG; GetOpenFileNameW on Windows, NSOpenPanel on macOS, zenity or kdialog on Linux); the picture is centre-cropped and
+  an outline of the slot with a plus (tools/assets/make_custom_slot.py). Clicking an empty one opens the system file dialog (PNG or JPEG, on Linux also WebP; GetOpenFileNameW on Windows, NSOpenPanel on macOS; on Linux the desktop portal's FileChooser over D-Bus, then zenity, then kdialog when there is no portal); the picture is centre-cropped and
   resized to the game's own size (avatar 360x360, banner 1536x192) and saved as a PNG of at most
   64 KiB (custom_avatar.png / custom_banner.png in the data folder, and in picture_cache/ by hash;
   too big a PNG gets fewer colours, then fewer pixels, until it fits). It is selected and

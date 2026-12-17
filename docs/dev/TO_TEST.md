@@ -2,6 +2,22 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
+
+Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file
+chosen, Escape, no session bus, a bus with no portal); not seen on a real desktop, in the game, on KDE or in Flatpak:
+
+- [ ] Linux (GNOME and KDE): Profile > click the empty custom avatar or banner slot: the desktop's own file dialog opens at
+      once, titled "Choose a picture", with a "Pictures" filter (png, jpg, jpeg, webp). The game keeps drawing behind it.
+- [ ] Choose a picture from a folder with a space or an accent in its name: it becomes the avatar / banner.
+- [ ] Choose a .webp picture on Linux: it works like a PNG.
+- [ ] Cancel, Escape and the dialog's close button all just close it: no second (zenity) dialog opens after.
+- [ ] A Linux system without xdg-desktop-portal (or `DBUS_SESSION_BUS_ADDRESS=x ./rrbtd6-linux`): zenity opens as before,
+      or kdialog when zenity isn't installed.
+- [ ] Windows and macOS: the picture chooser is as before (their code wasn't changed; WebP is still refused there).
+- By hand without the game: `cargo test -p btd6-game portal_dialog_by_hand -- --ignored --nocapture` opens the dialog
+  and prints the chosen path.
+
 ## Damaged settings file recovery (Claude, 2026-12-17)
 
 Tested in the cloud on Linux with made-up files; not run in the game, on Windows or on macOS:
