@@ -1,0 +1,1 @@
+{"name": "btd6mod_xmc_dart_sniper", "btd6_mods": ["ZFVDXMC"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 1800, "quit": true, "round": 15, "seed": 699336078, "towers": [{"id": "mod_eafa7167ffff_DartMonkey", "x": -112.815414, "y": -30.9}, {"id": "mod_31adac7f16a5_SniperMonkey", "x": -96.815414, "y": -46.9}], "cash": 10000000}

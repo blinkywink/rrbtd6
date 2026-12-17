@@ -463,3 +463,43 @@ rewrite lists (untraced). Recording specs: `tools/mod/scenarios/btd6mod_*.json` 
 the share codes to have on in the game's Mod Manager, nothing else on). SimRecorder and the compare
 harness don't act on `btd6_mods` yet: enable the mod by hand, and the harness needs a header field
 and to apply `mods/btd6-<id>` before comparing.
+
+Modded recordings (2026-12-17, btd6mod_{gsc_village_dart,cbt_dart_strong,gxe_red_dart,bal_farm_alch}): all 4 MATCH.
+- GXE: RuntimeModService.GameLoad applies a run's packages in two PackageApply.Run phases, BeforeGameMods
+  @0x180606eb0 (phase 0) and AfterGameMods @0x180606c70 (phase 1); ModApplyPhases.PhaseOf @0x1805ed640/@0x1805ed560
+  puts only changes whose entity kind FeedsGameMods (ModifierResolver .cctor @0x1806591b0: Knowledge only) or
+  that change knowledge links, rooted at the GameModel, in phase 0. Bloon edits land after Hard's
+  GlobalSpeedModModel: official_mods.py post_mode_values writes a bloon's package-Set speed / maxHealth as
+  `postMode`, game.rs restores them after the mode (RRBTD6_NO_POSTMODE). Mul / Inc on top: HYPOTHESIS, untested.
+- BAL: RandomEmission.Emit @0x180c4a7a0 draws the speed multiplier only when the projectile has a TravelStrait
+  (GetBehavior<TravelStrait>, subclasses too); the mod's 200 ArriveAtTarget bananas take 5 draws each, not 6
+  (RRBTD6_NO_RANDSPEEDGATE). No vanilla Random+useSpeed emission lacks a TravelStrait.
+- Next recordings (2026-12-17): 20 scenarios `tools/mod/scenarios/btd6mod_*` for the other imported mods with a
+  sim effect (TLE ASB VUY VRS GSP AXG APG BGY VUA BOH BWL VPU SBP GBT XMC BGD SVM TLF GYY HGV; family copies
+  placed by `<rootId>_<base>`). Display-only imports not recorded: ACR BLM CRY GBU GTO HKF HTY VAF VVU. No
+  imported mod uses Inc / Mul on a bloon's speed or health, so the postMode Mul / Inc case stays untested.
+- Results of the 20 (2026-12-17). MATCH: TLE (its scenario now stops at frame 1420, before the first new
+  DynamiteBloon; its first-sight popup paused the game, "stuck" at 1427), ASB APG AXG BGD BGY BWL GBT GYY HGV SBP
+  SVM TLF VRS VUA XMC, and the 4 earlier. Fixes: ATTACK_MODEL had the wrong namespace (it's
+  ...Towers.Behaviors.Attack.AttackModel), so every range.fromTower Logic rule was skipped (ASB BGD BGY SBP SVM
+  VRS VUA XMC); data_key now hashes build_game_data.py too (a changed export didn't re-import).
+  Open:
+  - BOH: a RotateToTargetModel the mod adds beside the Dartling's RotateToPointer turns the tower in each throw
+    to the pointer Target (0, 0), from 10 above (rt 2: 71.99); exported as `ptr_throw_turn` (only when set),
+    game.rs P-PTRTHROWTURN (VERIFIED-DECOMP RotateToTarget.Process @0x18110d630, ApplyRotation @0x18110ce60;
+    no vanilla attack has both models: 170 RotateToPointer attacks, none with a RotateToTarget). Still DIFF (bloon frames 1736 -> 980): the rt-4 shot now leaves the
+    right facing but 0.6 off the game's (-98.07, -30.15), the spread or its draw; not traced.
+  - GSP: MATCH since P-ROUNDBOSS (game.rs spawn_emitted_held): the mod's round 40 BloonariusElite1 goes
+    out at spawnDist + 40 (Spawner.Process @0x1812b3e60 passes 40f, 0x1843f016c, for an isBoss (+0x91) round
+    bloon; Emit @0x1812b2220 adds it) and sits off track, unhittable, for its SpawnDeathAnim entrance
+    (OnSpawn @0x181362f30; OT to rt 330, first move 332) as a boss event's boss. Only with no boss event.
+  - VUY (r103): bloons identical; cash now 0.0005 off (was 3440). ChangeCeramicsAndChildren's additionalCash
+    is cash x 86 (the comment's VERIFIED formula), not 86: the mod's 0.5-cash Super Ceramics pay 43
+    (RRBTD6_NO_SUPERCASHSCALE). Vanilla Ceramics all have cash 1, and vanilla Bomb Blitz wipes match
+    (bomb/bomb_205, bad/bomb_005_bad). The 0.0005 left: DistributeCash.PostDegrade (58.2 @0x181328e30)
+    computes (income x degrade cash) x model cash + additionalCash, then x the cash modifier, in f32; the
+    clone's pay_hit sums layer cash first, then x income. Not changed.
+  - VPU: sim identical (bloons, cash); only sentry creation order in one frame differs. Recording rt 46: the
+    game makes the single sentry at (-68.65, -62.09) (id 2934) before the pair at (-116.43, -50.78) (2959,
+    2984); the clone (spawn_sub) makes the pair first. Counts agree up to there. Likely the order the
+    sentry-placing projectiles expire in; not traced further.

@@ -6029,6 +6029,9 @@ pub struct Game {
     pub emit_round: usize,
     /// A boss event game (None otherwise).
     pub boss_game: Option<BossGame>,
+    /// A boss a round emitted outside a boss event (a mod's round set: BTD6 mod GSP's BloonariusElite1
+    /// in round 40), in its SpawnDeathAnim entrance: (bloon id, round clock it spawned). P-ROUNDBOSS.
+    pub round_boss_entry: Vec<(u64, i64)>,
     round_scale: f32,
     pub bloons: Vec<Bloon>,
     pub towers: Vec<Tower>,
@@ -9390,6 +9393,17 @@ impl Game {
         for b in d.bloons.values_mut() {
             b.speed = b.speed * mode.speed_mult + mode.speed_add;
         }
+        // A BTD6 mod package's Bloon changes land after the mode's (RuntimeModService.GameLoad
+        // .AfterGameMods @0x180606c70, VERIFIED-DECOMP; official_mods.py post_mode_values): its
+        // Set values stay as set. RRBTD6_NO_POSTMODE.
+        if !env_flag!("RRBTD6_NO_POSTMODE") {
+            for b in d.bloons.values_mut() {
+                if let Some(p) = b.post_mode.clone() {
+                    if let Some(v) = p.speed { b.speed = v; }
+                    if let Some(v) = p.max_health { b.max_health = v; }
+                }
+            }
+        }
         // A Custom match's bloon modifiers, after the mode's (ApplyDCToGameModel).
         if let Some(c) = &challenge_rules {
             challenge::apply_bloons(&mut d.bloons, c);
@@ -9796,6 +9810,7 @@ impl Game {
             golden_rounds: Vec::new(),
             emit_round: 0,
             boss_game: None,
+            round_boss_entry: Vec::new(),
             geraldo_items: (d.geraldo).into(),
             power_projectiles: (d.power_projectiles).into(),
             map_projectiles: (d.map_projectiles).into(),
@@ -10236,8 +10251,11 @@ impl Game {
             if ceramic {
                 self.defs[k].max_health = self.base_defs[k].1 * 6;
                 self.defs[k].tags.push("Super".into());
-                // (Every Ceramic's DistributeCashModel is cash 1, additionalCash 0.)
-                self.extra_cash[k] = 86.0;
+                // (additionalCash = cash x 86 + additionalCash, as above: every shipped Ceramic's
+                // DistributeCashModel is cash 1, additionalCash 0, so 86; a mod's cash scales it:
+                // recording btd6mod_vuy_r103 rt 1313, the mod's 0.5-cash Super Ceramics pay 0.5 + 43
+                // each in Bomb Blitz's wipe (7414.67 in all). RRBTD6_NO_SUPERCASHSCALE: 86 always.)
+                self.extra_cash[k] = if env_flag!("RRBTD6_NO_SUPERCASHSCALE") { 86.0 } else { self.defs[k].cash as f64 * 86.0 };
                 let after = self.defs[k].leak_damage + self.child_kinds[k].iter().map(|&c| self.rbe[c]).sum::<f32>();
                 self.defs[k].leak_damage += before - after;
             }
@@ -10828,8 +10846,26 @@ impl Game {
 
     /// `spawn_emitted` held at model `hold`'s entrance (P-SYPHONHOLD).
     fn spawn_emitted_held(&mut self, kind: usize, path: u8, hold: usize) -> u64 {
-        let d0 = self.held_at_spawn(hold, path, 0.0);
+        // VERIFIED-DECOMP P-ROUNDBOSS: Spawner.Process (58.2 @0x1812b3e60) emits an isBoss (+0x91)
+        // BloonModel with distance 40f (0x1843f016c), and Spawner.Emit (@0x1812b2220) then places it
+        // at spawnDist + 40, not held at spawnDist - 1.25 x radius (recording btd6mod_gsp_wizard rt
+        // 150: BloonariusElite1 of the mod's round 40 at 223.6 on Tutorial). Its SpawnDeathAnim.OnSpawn
+        // (@0x181362f30) takes it off track for the entrance (OT to rt 330, first move 332, first
+        // damage 333), as a boss event's boss (`boss_round_start`, `boss_step`). A boss event's own
+        // spawns go through BossBloonManager, not here. RRBTD6_NO_ROUNDBOSS.
+        let round_boss = self.defs[kind].is_boss && self.boss_game.is_none() && !env_flag!("RRBTD6_NO_ROUNDBOSS");
+        let d0 = if round_boss {
+            self.track_ends.get(path as usize).and_then(|e| e.0).unwrap_or(0.0) + 40.0
+        } else {
+            self.held_at_spawn(hold, path, 0.0)
+        };
         let id = self.spawn_on_unheld(kind, d0, path);
+        if round_boss {
+            if let Some(b) = self.bloons.last_mut() {
+                b.boss_off = true;
+            }
+            self.round_boss_entry.push((id, self.round_clock));
+        }
         let base = self.base_z(kind);
         if let Some(b) = self.bloons.last_mut() {
             b.fresh = true;
@@ -24964,7 +25000,9 @@ impl Game {
         if self.in_proj_collide {
             self.bloons[i].created_out = None;
         }
-        if self.boss_anim(self.bloons[i].id).is_some_and(|t| t <= 180) || self.boss_flying(self.bloons[i].id) || self.boss_invulnerable(self.bloons[i].id) {
+        if self.boss_anim(self.bloons[i].id).is_some_and(|t| t <= 180) || self.boss_flying(self.bloons[i].id) || self.boss_invulnerable(self.bloons[i].id)
+            || self.round_boss_entry.iter().any(|e| e.0 == self.bloons[i].id && self.round_clock - e.1 <= 180)
+        {
             return 0;
         }
         if self.boss_armour_damage(i, dmg) {
@@ -31430,9 +31468,18 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 }
                             }
                         }
-                    } else if st.anim >= 0 && aim_id == 0 && !ambient && attack.rotate && !turning && weapon.aim_offset.is_none() && extra_rot == 0.0 {
+                    } else if st.anim >= 0 && aim_id == 0 && !ambient && attack.rotate && (!turning || (attack.ptr_throw_turn && !env_flag!("RRBTD6_NO_PTRTHROWTURN"))) && weapon.aim_offset.is_none() && extra_rot == 0.0 {
                         // (A point Target too: recording alch_052 rt 1321, the acid-pool throw at a
                         // track point turns the Alchemist as it starts, not at the release.)
+                        // (VERIFIED-DECOMP P-PTRTHROWTURN, RotateToTarget.Process (58.2 @0x18110d630: with
+                        // onlyRotateDuringThrow, ApplyRotation while a weapon of its list is in its throw) and
+                        // ApplyRotation (@0x18110ce60: the attack's Target position (+0x60 -> +0xb0) from the
+                        // tower raised to simulation space, rotateTower: Tower.Rotation = that + additionalRotation): a RotateToTarget (rotateTower, onlyRotateDuringThrow)
+                        // a mod added beside the Dartling's RotateToPointer turns the tower in each throw to
+                        // the attack's Target, RotateToPointer.lastPointerPos (0, 0) with no cursor
+                        // (TargetPointer.GetTarget, P-PTRZERO), from 10 above: recording btd6mod_boh_dartling
+                        // rt 2, the tower at 71.99 = atan2(112.815, 30.9 + 10 / tan 60) before its first shot,
+                        // which RotateToPointer alone holds at 0. RRBTD6_NO_PTRTHROWTURN.)
                         let aim_from = [pos[0], aim_origin_y(pos[1], stand_z, DISPLAY_TOWER_HEIGHT)];
                         tw.game_rot = Some(RAD2DEG * crt_atan2(aimed[0] - aim_from[0], -(aimed[1] - aim_from[1])));
                         tw.turret_rel = tw.game_rot.unwrap() - tw.base_rot;
@@ -34254,7 +34301,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
     #[allow(clippy::type_complexity)]
     fn move_bloon(&mut self, i: usize, zones: &[([f32; 2], f32, crate::data::Zone)], shoves: &[([f32; 2], crate::data::MoabShove)], leak_voice: &mut bool) -> bool {
         // (A boss in its death animation: offTrackCount, no move; P-BOSSDEATH.)
-        if self.boss_anim(self.bloons[i].id).is_some_and(|t| t <= 181) || self.boss_flying(self.bloons[i].id) || self.boss_dying(self.bloons[i].id) {
+        if self.boss_anim(self.bloons[i].id).is_some_and(|t| t <= 181) || self.boss_flying(self.bloons[i].id) || self.boss_dying(self.bloons[i].id)
+            || self.round_boss_entry.iter().any(|e| e.0 == self.bloons[i].id && self.round_clock - e.1 <= 181)
+        {
             self.bloons[i].processed = true;
             return false;
         }
@@ -40166,7 +40215,12 @@ impl Game {
                     }
                     let d5 = self.synced_double();
                     rnd_rot = Some((d5 as f32 * em.angle + base) - em.angle * 0.5);
-                    if em.use_speed {
+                    // (The speed draw only for a projectile with a TravelStrait behaviour, subclasses
+                    // TravelCurvy / TravelStraitSlowdown too: Emit's GetBehavior<TravelStrait>, VERIFIED-DECOMP
+                    // @0x180c4a7a0; recording btd6mod_bal_farm_alch rt 2: 200 ArriveAtTarget bananas, 5
+                    // draws each. RRBTD6_NO_RANDSPEEDGATE.)
+                    let has_strait = spec.travel_strait || spec.curvy || spec.slowdown.is_some();
+                    if em.use_speed && (has_strait || env_flag!("RRBTD6_NO_RANDSPEEDGATE")) {
                         let span = em.speed_max - em.speed_min;
                         rnd_speed = Some(if span != 0.0 { em.speed_min + (self.synced_double() * span as f64) as f32 } else { em.speed_min });
                     }
@@ -40763,6 +40817,17 @@ impl Game {
         self.sim_elapsed += 1;
         self.lives_at_step = self.lives;
         self.boss_step();
+        // P-ROUNDBOSS: a round-emitted boss's entrance ends as a boss event's (`boss_step`).
+        if !self.round_boss_entry.is_empty() {
+            let rc = self.round_clock;
+            let done: Vec<u64> = self.round_boss_entry.iter().filter(|e| rc - e.1 > 180).map(|e| e.0).collect();
+            self.round_boss_entry.retain(|e| rc - e.1 <= 180);
+            for id in done {
+                if let Some(j) = bloon_idx(&self.bloons, &self.bidx, id) {
+                    self.bloons[j].boss_off = false;
+                }
+            }
+        }
         self.in_step = true;
         // (Powers queued since the last step: they act now, inside it; recordings pending/powers.)
         for (id, b, at, slot) in std::mem::take(&mut self.queued_powers) {

@@ -1,0 +1,1 @@
+{"name": "btd6mod_bwl_farm", "btd6_mods": ["ZFVDBWL"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 3600, "quit": true, "round": 10, "seed": 699336078, "towers": [{"id": "BananaFarm-030", "x": -112.815414, "y": -30.9}, {"id": "DartMonkey", "x": -96.815414, "y": -46.9}], "cash": 10000000}

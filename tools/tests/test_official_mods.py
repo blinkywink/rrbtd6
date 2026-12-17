@@ -2078,7 +2078,7 @@ LOOK_TYPES = [
                {"name": "display", "type": NK + "PrefabReference"}, {"name": "portrait", "type": NK + "SpriteReference"},
                {"name": "towerName", "type": "string"}, {"name": "range", "type": "float"},
                {"name": "isGlobalRange", "type": "bool"}]},
-    {"name": MD + "Towers.AttackModel", "extends": MD + "Model",
+    {"name": MD + "Towers.Behaviors.Attack.AttackModel", "extends": MD + "Model",
      "props": [{"name": "weapons", "type": MD + "Model[]"}, {"name": "range", "type": "float"}]},
     {"name": MD + "Towers.Weapons.WeaponModel", "extends": MD + "Model",
      "props": [{"name": "projectile", "type": MD + "Towers.Projectiles.ProjectileModel"}]},

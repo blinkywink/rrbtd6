@@ -27,6 +27,10 @@ const SIDE_LIST: &str = "GameEditorEntityView/BG/SidePanelRoot/ModEditorSidePane
 const PARAM: &str = "GameEditorEntityView/BG/ParameterEditRoot/ParameterEditorPanel";
 const PV: &str = "GameEditorEntityView/BG/ParameterEditRoot/ParameterEditorPanel/Panel/Editor/ParameterEditor";
 const PT: &str = "GameEditorEntityView/BG/ParameterEditRoot/ParameterEditorPanel/Panel/Editor/ParameterEditorToggle";
+/// The Linked changes panel (ParameterModListPanel): every change that lands on the open field.
+const LP: &str = "GameEditorEntityView/BG/OverlayRoot/ParameterModListPanel";
+const LLIST: &str = "GameEditorEntityView/BG/OverlayRoot/ParameterModListPanel/Panel/ScrollRect/Viewport/ListContent";
+const LSEL: &str = "GameEditorEntityView/BG/OverlayRoot/ParameterModListPanel/Panel/SelectedParameterTemplate";
 const RAIL: &str = "GameEditorEntityView/BG/ComponentView/ComponentGameView/Panel/Layout/RailScroll/Mask/Layout";
 const GSCROLL: &str = "GameEditorEntityView/BG/ComponentView/ComponentGameView/Panel/Layout/Content/ScrollRect";
 const GLIST: &str = "GameEditorEntityView/BG/ComponentView/ComponentGameView/Panel/Layout/Content/ScrollRect/Viewport/ContentLayout";
@@ -44,11 +48,13 @@ const BLEFT: &str = "GameEditorEntityView/BG/ComponentView/Entity/ModEditor/Cont
 const TRAIT_VARIANTS: [(bool, bool, bool); 8] = [(false, false, false), (true, false, false), (false, true, false), (false, false, true),
     (true, true, false), (true, false, true), (false, true, true), (true, true, true)];
 const STATUS: &str = "Status";
+/// ComponentRoundSetView's container (as the entity view).
+const RV: &str = "GameEditorEntityView/BG/ComponentView/Entity/Container";
 /// A mod or entity without its own icon: the Mods page's (mod_browser.rs).
 const MOD_ICON: &str = "MainMenuUiAtlas/EditChallengeIcon";
 
 /// The entity browser's rail: node, title, kind.
-const RAILS: [(&str, &str, Rail); 4] = [("RailMonkeyBtn", "Monkeys", Rail::Monkeys), ("RailBloonBtn", "Bloons", Rail::Bloons),
+const RAILS: [(&str, &str, Rail); 5] = [("RailRoundBtn", "Rounds", Rail::Rounds), ("RailMonkeyBtn", "Monkeys", Rail::Monkeys), ("RailBloonBtn", "Bloons", Rail::Bloons),
     ("RailKnowledgeBtn", "Monkey Knowledge", Rail::Knowledge), ("RailPowerBtn", "Powers", Rail::Powers)];
 /// Tower sets (TowerSet flags) and Monkey Knowledge categories, as the browser's filters.
 const TOWER_SETS: [(&str, i64); 5] = [("Primary", 1), ("Military", 2), ("Magic", 4), ("Support", 8), ("Heroes", 16)];
@@ -70,7 +76,7 @@ const EMISSION_TYPES: [(&str, &str); 6] = [("SingleEmissionModel", "emission.sin
     ("RandomEmissionModel", "emission.random")];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Rail { Monkeys, Bloons, Knowledge, Powers }
+enum Rail { Monkeys, Bloons, Knowledge, Powers, Rounds }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum View { Manifest, Browse, Entity }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,6 +95,34 @@ pub enum Closed {
 enum Sel {
     Tower { family: Family, tier: usize },
     Simple { kind: Kind, entity: Entity },
+}
+
+/// A round's bloon group (game.json rounds).
+#[derive(Clone, Debug, serde::Deserialize)]
+struct RoundGroup {
+    bloon: String,
+    #[serde(default)]
+    count: i64,
+    #[serde(default)]
+    start: f64,
+    #[serde(default)]
+    duration: f64,
+}
+
+/// The round sets of `root`'s game.json, the default rounds first.
+fn load_round_sets(root: &Path) -> Vec<(String, Vec<Vec<RoundGroup>>)> {
+    #[derive(serde::Deserialize)]
+    struct Only {
+        #[serde(default)]
+        rounds: Vec<Vec<RoundGroup>>,
+        #[serde(default)]
+        round_sets: std::collections::BTreeMap<String, Vec<Vec<RoundGroup>>>,
+    }
+    let Ok(text) = std::fs::read_to_string(root.join("game/game.json")) else { return Vec::new() };
+    let Ok(o) = serde_json::from_str::<Only>(&text) else { return Vec::new() };
+    let mut out = vec![("DefaultRoundSet".to_owned(), o.rounds)];
+    out.extend(o.round_sets);
+    out
 }
 
 /// A tile in the browser.
@@ -168,6 +202,24 @@ pub struct ModEditor {
     t_hero: Option<Node>,
     t_item: Option<Node>,
     t_row: Option<Node>,
+    /// ParameterModListPanel's LinkedModTemplate row.
+    t_link: Option<Node>,
+    /// The Linked changes panel is open over the value editor.
+    links: bool,
+    /// ModEditorChildrenContainer and its ModEditorChildCard (the bloon view's children).
+    t_children: Option<Node>,
+    t_child: Option<Node>,
+    /// ModEditorVisualStatesContainer and its ModEditorVisualStatesCard (the bloon view's states).
+    t_states: Option<Node>,
+    t_state: Option<Node>,
+    /// ComponentRoundSetView, when the game's prefab is there.
+    round_view: Option<Node>,
+    /// The game's round sets (game.json `rounds` as "DefaultRoundSet", then `round_sets`), read
+    /// in the background the first time the Rounds rail is opened.
+    round_sets: Option<Vec<(String, Vec<Vec<RoundGroup>>)>>,
+    round_job: Option<std::thread::JoinHandle<Vec<(String, Vec<Vec<RoundGroup>>)>>>,
+    /// The round set open in the round view, and its selected round.
+    round_sel: Option<(usize, usize)>,
     // data
     catalog: Option<Catalog>,
     catalog_job: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
@@ -238,6 +290,10 @@ impl ModEditor {
         let (mut t_section, mut t_tile, mut t_filter, mut t_slider, mut t_params, mut t_tags, mut t_tag, mut t_tabs, mut t_tab) =
             (None, None, None, None, None, None, None, None, None);
         let (mut t_upgrade, mut t_hero, mut t_item, mut t_row) = (None, None, None, None);
+        let mut t_link = None;
+        let round_view = prefab("ComponentRoundSetView");
+        let (t_children, t_child) = (prefab("ModEditorChildrenContainer"), prefab("ModEditorChildCard"));
+        let (t_states, t_state) = (prefab("ModEditorVisualStatesContainer"), prefab("ModEditorVisualStatesCard"));
         let t_header = prefab("ModEditorSectionHeader");
         let mut bloon_view = prefab("ComponentBloonView");
         let mut t_variant = None;
@@ -274,6 +330,7 @@ impl ModEditor {
             fr.set_active("BG/SidePanelRoot/ModEditorSidePanel", false);
             fr.set_active("BG/ParameterEditRoot/ParameterEditorPanel", false);
             fr.set_active("BG/OverlayRoot/ParameterModListPanel", false);
+            t_link = take_child(&mut fr, "BG/OverlayRoot/ParameterModListPanel/Panel/ScrollRect/Viewport/ListContent", "LinkedModTemplate");
             fr.set_active("BG/PopupViewRoot", false);
             fr.set_active("BG/OverlayDismissBackdrop", false);
             t_row = fr.find_mut("BG/SidePanelRoot/ModEditorSidePanel/ScrollRect/Viewport/ModListContent").and_then(|c| std::mem::take(&mut c.children).into_iter().next());
@@ -297,7 +354,7 @@ impl ModEditor {
             node = Some(root_node);
         }
         if let Some(g) = game_view.as_mut() {
-            for p in ["RailRoundBtn", "RailQuestBtn", "RailAdvancedBtn"] {
+            for p in ["RailQuestBtn", "RailAdvancedBtn"] {
                 g.set_active(&format!("Panel/Layout/RailScroll/Mask/Layout/{p}"), false);
             }
             g.set_active("Panel/LoadingWheel", false);
@@ -364,7 +421,7 @@ impl ModEditor {
         }
         Self {
             root: root.to_path_buf(), loc, node, open: false, view: View::Manifest, game_view, tower_view, bloon_view, t_variant, t_section, t_tile, t_filter, t_slider,
-            t_params, t_tags, t_tag, t_tabs, t_tab, t_header, t_upgrade, t_hero, t_item, t_row, catalog: None, catalog_job: None,
+            t_params, t_tags, t_tag, t_tabs, t_tab, t_header, t_upgrade, t_hero, t_item, t_row, t_link, links: false, t_children, t_child, t_states, t_state, round_view, round_sets: None, round_job: None, round_sel: None, catalog: None, catalog_job: None,
             families: HashMap::new(), upgrade_icons, icons_registered: false, draft: Draft::default(), saved: None, dirty: false,
             rail: Rail::Monkeys, filter: 0, search: String::new(), tiles: Vec::new(), sel: None, tab: 0, show_icon: false, portrait: None, param: None, reach: Reach::CascadeAll,
             side: false, focus: None, name_popup: None, rename: None, scroll: [0.0; 4], status: String::new(), summary: None, imports_at_save: None, confirm_delete: false, confirm_leave: false, grid_cols: 7, rebuild: true, autotest: None,
@@ -452,7 +509,7 @@ impl ModEditor {
             Rail::Monkeys => out.extend(TOWER_SETS.iter().map(|(n, _)| n.to_string())),
             Rail::Bloons => out.extend(BLOON_SECTIONS.map(String::from)),
             Rail::Knowledge => out.extend(KNOWLEDGE_SETS.map(String::from)),
-            Rail::Powers => {}
+            Rail::Powers | Rail::Rounds => {}
         }
         out
     }
@@ -480,6 +537,8 @@ impl ModEditor {
                 Tile { kind: Kind::Knowledge, id: k.id.clone(), name: self.name_of(&k.id), icon: k.icon.clone(), section: section.into(), modded: modded(Kind::Knowledge, &k.id) }
             }).collect(),
             Rail::Powers => c.powers.iter().map(|p| Tile { kind: Kind::Power, id: p.id.clone(), name: self.name_of(&p.id), icon: p.icon.clone(), section: "Powers".into(), modded: modded(Kind::Power, &p.id) }).collect(),
+            // (One tile per round set, read-only: the default rounds, then the shipped sets.)
+            Rail::Rounds => self.round_sets.iter().flatten().map(|(id, _)| Tile { kind: Kind::Knowledge, id: id.clone(), name: crate::spaced(id), icon: None, section: "Rounds".into(), modded: false }).collect(),
         };
         out.retain(|t| (filter == "All" || t.section == filter) && (q.is_empty() || t.name.to_lowercase().contains(&q) || t.id.to_lowercase().contains(&q)));
         out
@@ -501,6 +560,7 @@ impl ModEditor {
                     c.children.clear();
                     let view = match self.view {
                         View::Browse => self.game_view.clone(),
+                        _ if self.round_sel.is_some() => self.round_view.clone().map(|mut v| { v.name = "Entity".into(); v }),
                         _ if self.bloon_selected() => self.bloon_view.clone().map(|mut v| { v.name = "Entity".into(); v }),
                         _ => self.tower_view.clone().map(|mut v| { v.name = "Entity".into(); v }),
                     };
@@ -508,11 +568,13 @@ impl ModEditor {
                 }
                 match self.view {
                     View::Browse => self.bind_browser(&mut n),
+                    View::Entity if self.round_sel.is_some() => self.bind_round(&mut n),
                     View::Entity => self.bind_entity(&mut n),
                     View::Manifest => {}
                 }
             }
             self.bind_param(&mut n);
+            self.bind_links(&mut n);
             self.bind_side(&mut n);
         }
         self.rebuild = false;
@@ -622,7 +684,9 @@ impl ModEditor {
         text_of(n, &format!("{TOP}/ModListBtn/ModListLabel"), &self.text("ModList", "Mod List"));
         n.set_active(CRUMBS, self.view == View::Entity);
         if self.view == View::Entity {
+            let round_title = self.round_sel.and_then(|(s, _)| self.round_sets.as_ref()?.get(s)).map(|(id, _)| crate::spaced(id));
             let title = match &self.sel {
+                _ if round_title.is_some() => round_title.unwrap_or_default(),
                 Some(Sel::Tower { family, .. }) => self.name_of(&family.id),
                 Some(Sel::Simple { entity, .. }) => self.name_of(&entity.id),
                 None => String::new(),
@@ -641,8 +705,8 @@ impl ModEditor {
         let edited = self.draft.edited();
         for (node, title, rail) in RAILS {
             let p = format!("{RAIL}/{node}");
-            let kind = match rail { Rail::Monkeys => Kind::Tower, Rail::Bloons => Kind::Bloon, Rail::Knowledge => Kind::Knowledge, Rail::Powers => Kind::Power };
-            let count = edited.iter().filter(|(k, ..)| *k == kind).count();
+            let kind = match rail { Rail::Monkeys => Some(Kind::Tower), Rail::Bloons => Some(Kind::Bloon), Rail::Knowledge => Some(Kind::Knowledge), Rail::Powers => Some(Kind::Power), Rail::Rounds => None };
+            let count = edited.iter().filter(|(k, ..)| Some(*k) == kind).count();
             text_of(n, &format!("{p}/Content/TextCol/Title"), title);
             text_of(n, &format!("{p}/Content/TextCol/Row/Modded/ModdedAmountTxt"), &count.to_string());
             n.set_active(&format!("{p}/Content/TextCol/Row/Modded"), count > 0);
@@ -1060,6 +1124,70 @@ impl ModEditor {
                 kids.push(tg);
             }
         }
+        // The bloon view's children (ModEditorChildrenContainer / ModEditorChildCard): one card per
+        // child bloon with how many, read-only (AddChild, the +/- amount, delete and undo hidden).
+        if let Some(Sel::Simple { kind: Kind::Bloon, entity }) = &sel {
+            if let (false, Some(mut box_), Some(card)) = (entity.children.is_empty(), self.t_children.clone(), self.t_child.clone()) {
+                box_.name = "Children".into();
+                box_.set_text("SectionHeader/SectionTitle", &self.text("Children", "Children"));
+                box_.set_active("SectionHeader/ResetBtn", false);
+                box_.set_active("AddChildButton", false);
+                let mut groups: Vec<(String, usize)> = Vec::new();
+                for c in &entity.children {
+                    match groups.iter_mut().find(|(id, _)| id == c) {
+                        Some(g) => g.1 += 1,
+                        None => groups.push((c.clone(), 1)),
+                    }
+                }
+                let icon_of = |id: &str| self.catalog.as_ref().and_then(|c| c.bloons.iter().find(|b| b.id == id)).and_then(|b| b.icon.clone());
+                for (i, (id, count)) in groups.iter().enumerate() {
+                    let mut k = card.clone();
+                    k.name = format!("C{i}");
+                    k.set_text("ChildLabel", &self.name_of(id));
+                    k.set_sprite("ChildIcon", Some(icon_of(id).as_deref().unwrap_or(MOD_ICON)));
+                    if let Some(img) = k.find_mut("ChildIcon").and_then(|x| x.img.as_mut()) {
+                        img.preserve = true;
+                        img.color = WHITE;
+                    }
+                    for b in ["DeleteButton", "UndoButton", "EditAmountLayout/RemoveButton", "EditAmountLayout/AddBtn"] {
+                        k.set_active(b, false);
+                    }
+                    k.set_text("EditAmountLayout/AmountText", &count.to_string());
+                    box_.children.push(k);
+                }
+                kids.push(box_);
+            }
+            // Visual states (ModEditorVisualStatesContainer / Card): ComponentFieldGroupBuilder.
+            // SpawnVisualStatesGroup (@0x1806e5760), a card per damageDisplayStates entry
+            // (BloonViewModel.ExtractVisualStates @0x1806d6f10); BindVisualStateCard (@0x1806e3570)
+            // shows healthPercent in AmountText as "{0:F0}%" of x100. Read-only: AddStateButton,
+            // SwitchVisualButton, +/-, delete and undo hidden (no state edits in the draft yet).
+            if let (false, Some(mut box_), Some(card)) = (entity.states.is_empty(), self.t_states.clone(), self.t_state.clone()) {
+                box_.name = "VisualStates".into();
+                box_.set_text("SectionHeader/SectionTitle", &self.text("VisualStates", "Visual States"));
+                box_.set_active("SectionHeader/ResetBtn", false);
+                box_.set_active("AddStateButton", false);
+                for (i, s) in entity.states.iter().enumerate() {
+                    let mut k = card.clone();
+                    k.name = format!("S{i}");
+                    let icon = s.sprite.clone().or_else(|| entity.icon.clone());
+                    k.set_sprite("VisualState/StateIcon", Some(icon.as_deref().unwrap_or(MOD_ICON)));
+                    if let Some(img) = k.find_mut("VisualState/StateIcon").and_then(|x| x.img.as_mut()) {
+                        img.preserve = true;
+                        img.color = WHITE;
+                    }
+                    for b in ["VisualState/StatesContainer/UpdatedState", "VisualState/StatesContainer/BehaviourOffState",
+                              "VisualState/SwitchVisualButton", "VisualState/DeleteButton", "VisualState/UndoButton",
+                              "HealthParameter/Container/UpdatedState", "HealthParameter/Container/BehaviourOffState",
+                              "HealthParameter/RemoveButton", "HealthParameter/AddBtn"] {
+                        k.set_active(b, false);
+                    }
+                    k.set_text("HealthParameter/AmountText", &format!("{:.0}%", s.health as f32 * 100.0));
+                    box_.children.push(k);
+                }
+                kids.push(box_);
+            }
+        }
         if kids.is_empty() {
             let mut msg = text_node("Nothing", 60.0);
             msg.le_pref = vec2(2000.0, 200.0);
@@ -1121,9 +1249,11 @@ impl ModEditor {
             return;
         }
         text_of(n, &format!("{PV}/ParameterInfo/ParameterHeader/ParameterLabel"), &label);
-        for x in ["LinkBtn", "Options", "InfoBtn"] {
+        for x in ["Options", "InfoBtn"] {
             n.set_active(&format!("{PV}/ParameterInfo/ParameterHeader/FieldLink/{x}"), false);
         }
+        // (LinkBtn opens the Linked changes panel, ParameterModListPanel.)
+        n.set_active(&format!("{PV}/ParameterInfo/ParameterHeader/FieldLink/LinkBtn"), true);
         n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkedState"), false);
         n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/UpdatedState"), false);
         n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn"), true);
@@ -1139,6 +1269,199 @@ impl ModEditor {
         text_of(n, &format!("{PV}/Bottom/ValueModifiedGroup/ValueModifiedLabel"), &self.text("ModChange", "Change:"));
         let result = p.text.trim().parse::<f64>().ok().map(|v| Self::value_text(&p.field, p.op.apply(p.field.number(), v))).unwrap_or_else(|| "?".into());
         text_of(n, &format!("{PV}/Bottom/ValueModifiedGroup/ValueModifiedTxt"), &result);
+    }
+
+    /// The changes that land on field `f` of `target` (indices into the draft's changes): its own,
+    /// and a Cascade All change on the same slot of a lower tier of the family (ModifierRule
+    /// AllDescendants: `minTiers`) or of another variant of the bloon's base. A slot is matched
+    /// across tiers by its group, label and member (each tier's nodes have their own guids).
+    fn linked(&self, target: &Target, f: &Field) -> Vec<usize> {
+        let slot = |c: &Change| -> Option<(String, String, String)> {
+            let fam = self.families.get(&c.target.base)?;
+            let x = fam.tier_named(&c.target.name)?.fields.iter().find(|x| x.k == c.key)?;
+            Some((x.g.clone(), x.l.clone(), x.p.clone()))
+        };
+        let want = (f.g.clone(), f.l.clone(), f.p.clone());
+        self.draft.changes.iter().enumerate().filter(|(_, c)| {
+            if c.target.kind != target.kind || c.target.base != target.base {
+                return false;
+            }
+            if c.target.name == target.name {
+                return c.key == f.k;
+            }
+            if c.reach != Reach::CascadeAll {
+                return false;
+            }
+            match target.kind {
+                Kind::Tower => (0..3).all(|i| c.target.tiers[i] <= target.tiers[i]) && slot(c) == Some(want.clone()),
+                _ => c.field == f.p && self.field_label(c) == self.label(&f.l),
+            }
+        }).map(|(i, _)| i).collect()
+    }
+    /// ComponentViewUi.TierPath (VERIFIED-DECOMP @0x1806f17d0): the tiers joined by "-", a
+    /// Paragon "5-5-5", nothing for other entities.
+    fn tier_path(t: &Target) -> String {
+        if t.kind != Kind::Tower {
+            return String::new();
+        }
+        if t.name.ends_with("-Paragon") {
+            return "5-5-5".into();
+        }
+        t.tiers.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("-")
+    }
+    /// ModLayerEntryExtensions.OpText (VERIFIED-DECOMP @0x1807a7870): "= v", "x v", "+ v" / "- v".
+    fn op_text(f: &Field, c: &Change) -> String {
+        match (&c.value, c.op) {
+            (Amount::Bool(b), _) => format!("= {}", if *b { "On" } else { "Off" }),
+            (Amount::Num(v), Op::Set) => format!("= {}", Self::value_text(f, *v)),
+            (Amount::Num(v), Op::Mul) => format!("x {}", Self::value_text(f, *v)),
+            (Amount::Num(v), Op::Add) => format!("{} {}", if *v < 0.0 { "-" } else { "+" }, Self::value_text(f, v.abs())),
+        }
+    }
+    /// ParameterModListPanelView.ShowField / RefreshSummary / BindRow (@0x180730160, @0x18072fdb0,
+    /// @0x18072f370) and LinkedModRowView.Bind (@0x18072d520): the field on top, then one row per
+    /// change on it (label, ValueX of its op text, amount, tier path, link type).
+    fn bind_links(&mut self, n: &mut Node) {
+        let open = self.links && self.param.is_some();
+        n.set_active(LP, open);
+        if !open {
+            return;
+        }
+        let p = self.param.clone().unwrap();
+        let f = &p.field;
+        let label = self.label(&f.l);
+        let list = self.linked(&p.target, f);
+        text_of(n, &format!("{LSEL}/Container/ParameterLabel"), &label);
+        text_of(n, &format!("{LSEL}/Container/InsertIcon/PathTxt"), &Self::tier_path(&p.target));
+        n.set_active(&format!("{LSEL}/Container/InsertIcon/InstaIcon"), false);
+        let now = p.text.trim().parse::<f64>().ok().map(|v| Self::value_text(f, p.op.apply(f.number(), v))).unwrap_or_else(|| p.text.clone());
+        text_of(n, &format!("{LSEL}/Container/ParameterAmount/ParameterAmountTxt"), &now);
+        text_of(n, &format!("{LSEL}/Container/Buttons/OriginalValueGroup/OriginalValue/OriginalValueTxt"), &Self::value_text(f, f.number()));
+        text_of(n, &format!("{LSEL}/Container/ModUpdatedState/UpdatedTag/TagLabel"), &self.reach_name(p.reach));
+        n.set_sprite(&format!("{LSEL}/Container/ModUpdatedState/UpdatedTag/LinkTypeIcon"), Some(p.reach.icon()));
+        n.set_active(&format!("{LSEL}/ButtonContainer"), false);
+        let preview = if list.is_empty() {
+            self.text("NoModsOnThisParameter", "No mods on this parameter.")
+        } else {
+            self.text("XModSOnThisParameter", "{0} mod(s) on this parameter.").replace("{0}", &list.len().to_string())
+        };
+        let value_x = self.text("ValueX", "value {0}");
+        let rows: Vec<Node> = list.iter().enumerate().filter_map(|(i, &ci)| {
+            let c = &self.draft.changes[ci];
+            let mut r = self.t_link.clone()?;
+            r.name = format!("L{i}");
+            r.set_text("Container/ParameterLabel", &self.field_label(c));
+            r.set_text("Container/ModificationsTxt", &value_x.replace("{0}", &Self::op_text(f, c)));
+            r.set_text("Container/ParameterAmount/ParameterAmountTxt", &match &c.value { Amount::Num(v) => Self::value_text(f, *v), Amount::Bool(b) => b.to_string() });
+            r.set_text("Container/InsertIcon/PathTxt", &Self::tier_path(&c.target));
+            r.set_active("Container/InsertIcon/InstaIcon", false);
+            r.set_text("Container/ModLinkedState/LinkedTag/TagLabel", &self.reach_name(c.reach));
+            r.set_sprite("Container/ModLinkedState/LinkedTag/LinkTypeIcon", Some(c.reach.icon()));
+            r.set_active("Container/Buttons/OriginalValueGroup/OriginalValue", false);
+            r.set_active("ButtonContainer", false);
+            Some(r)
+        }).collect();
+        if let Some(c) = n.find_mut(LLIST) {
+            c.children.truncate(1);
+            c.children.extend(rows);
+        }
+        text_of(n, &format!("{LLIST}/ChangesPreview/PreviewTxt"), &preview);
+    }
+    /// A click while the Linked changes panel is open: a row's reset takes that change back, a
+    /// row opens its entity (JumpToSource), Cancel / Confirm / outside close the panel.
+    fn links_click(&mut self, n: &Node, at: Vec2) {
+        let hit = |p: &str| n.rect(p).is_some_and(|r| r.contains(at));
+        let Some(p) = self.param.clone() else { self.links = false; return };
+        let list = self.linked(&p.target, &p.field);
+        for (i, &ci) in list.iter().enumerate() {
+            let row = format!("{LLIST}/L{i}");
+            if hit(&format!("{row}/Container/Buttons/OriginalValueGroup/ResetBtn")) {
+                let c = self.draft.changes[ci].clone();
+                self.draft.remove_change(&c.target.name, &c.key);
+                if c.target.name == p.target.name {
+                    self.param = None;
+                    self.links = false;
+                }
+                self.confirm_leave = false;
+                self.dirty = true;
+                self.rebuild = true;
+                return;
+            }
+            if hit(&row) {
+                let c = &self.draft.changes[ci];
+                if c.target.name != p.target.name {
+                    self.links = false;
+                    self.param = None;
+                    self.open_change(ci);
+                }
+                return;
+            }
+        }
+        if !hit(&format!("{LP}/Panel")) || hit(&format!("{LP}/Panel/Buttons/CancelButton")) || hit(&format!("{LP}/Panel/Buttons/ConfirmButton")) {
+            self.links = false;
+        }
+    }
+
+    /// ComponentRoundSetView, read-only (RoundSetComponentView.BindHeader / BindRail / BindDetail):
+    /// the set's name and round count, the rail of rounds, the selected round's groups (bloon, count,
+    /// start to end) and its length. Not yet: RBE / income tiles, the lane timeline, the inspector
+    /// and every edit (add / duplicate / delete rounds, groups).
+    fn bind_round(&mut self, n: &mut Node) {
+        let Some((si, ri)) = self.round_sel else { return };
+        let Some((id, rounds)) = self.round_sets.as_ref().and_then(|v| v.get(si)).cloned() else { return };
+        let ri = ri.min(rounds.len().saturating_sub(1));
+        text_of(n, &format!("{RV}/HeaderRow/TitleBlock/NameRow/NameLabel"), &crate::spaced(&id));
+        n.set_active(&format!("{RV}/HeaderRow/TitleBlock/NameRow/RenameBtn"), false);
+        text_of(n, &format!("{RV}/HeaderRow/TitleBlock/ModNameLabel"), "");
+        text_of(n, &format!("{RV}/HeaderRow/TitleBlock/SubLineLabel"), &format!("{} rounds", rounds.len()));
+        n.set_active(&format!("{RV}/HeaderRow/Stats"), false);
+        text_of(n, &format!("{RV}/Body/Rail/Layout/RailHeader/RoundCountPill/RoundCountLabel"), &rounds.len().to_string());
+        n.set_active(&format!("{RV}/Body/Rail/Layout/RailFooter"), false);
+        let gold = Color::from_rgba(255, 220, 90, 255);
+        let rows: Vec<Node> = (0..rounds.len()).map(|i| {
+            let mut t = text_node(&format!("R{i}"), 44.0);
+            place(&mut t, vec2(0.0, 1.0), vec2(0.0, 1.0), vec2(30.0, -(i as f32) * 64.0 - 8.0), vec2(500.0, 60.0));
+            t.set_text("", &format!("Round {}", i + 1));
+            if i == ri {
+                t.set_text_color("", gold);
+            }
+            t
+        }).collect();
+        if let Some(c) = n.find_mut(&format!("{RV}/Body/Rail/Layout/RoundsScroll/Viewport/Content")) {
+            c.layout = None;
+            c.rt.size.y = rounds.len() as f32 * 64.0 + 16.0;
+            c.children = rows;
+        }
+        let groups = rounds.get(ri).cloned().unwrap_or_default();
+        text_of(n, &format!("{RV}/Body/Detail/Layout/DetailHeader/RoundTitleLabel"), &format!("Round {}", ri + 1));
+        let end = groups.iter().map(|g| g.start + g.duration).fold(0.0, f64::max);
+        text_of(n, &format!("{RV}/Body/Detail/Layout/DetailHeader/DurationPill/DurationLabel"), &format!("{:.1}s", end));
+        n.set_active(&format!("{RV}/Body/Detail/Layout/DetailHeader/RbePill"), false);
+        n.set_active(&format!("{RV}/Body/Detail/Layout/Timeline/AddGroup"), false);
+        n.set_active(&format!("{RV}/Body/Detail/Layout/InspectorRoot"), false);
+        n.set_active(&format!("{RV}/Body/Detail/Layout/EmptyState"), groups.is_empty());
+        let lanes: Vec<Node> = groups.iter().enumerate().map(|(i, g)| {
+            let mut t = text_node(&format!("G{i}"), 40.0);
+            place(&mut t, vec2(0.0, 1.0), vec2(0.0, 1.0), vec2(30.0, -(i as f32) * 58.0 - 8.0), vec2(1600.0, 56.0));
+            t.set_text("", &format!("{} x{}   {:.2}s - {:.2}s", crate::spaced(&g.bloon), g.count, g.start, g.start + g.duration));
+            t
+        }).collect();
+        if let Some(v) = n.find_mut(&format!("{RV}/Body/Detail/Layout/Timeline/LanesScroll/Viewport")) {
+            let mut lanes_node = Node::from_json(&serde_json::json!({"name": "Lanes", "active": true}));
+            place(&mut lanes_node, vec2(0.0, 1.0), vec2(0.0, 1.0), Vec2::ZERO, vec2(1700.0, groups.len() as f32 * 58.0 + 16.0));
+            lanes_node.children = lanes;
+            v.children.retain(|c| c.name != "Lanes");
+            v.children.push(lanes_node);
+        }
+    }
+    fn round_click(&mut self, n: &Node, at: Vec2) {
+        let Some((si, _)) = self.round_sel else { return };
+        let count = self.round_sets.as_ref().and_then(|v| v.get(si)).map_or(0, |(_, r)| r.len());
+        if let Some(i) = (0..count).find(|i| n.rect(&format!("{RV}/Body/Rail/Layout/RoundsScroll/Viewport/Content/R{i}")).is_some_and(|r| r.contains(at))) {
+            self.round_sel = Some((si, i));
+            self.scroll[2] = 0.0;
+            self.rebuild = true;
+        }
     }
 
     fn bind_side(&mut self, n: &mut Node) {
@@ -1227,6 +1550,7 @@ impl ModEditor {
 
     // ---- actions ----------------------------------------------------------------------------------
     fn open_entity(&mut self, tile: &Tile) {
+        self.round_sel = None;
         let sel = match tile.kind {
             Kind::Tower => self.family(&tile.id).map(|family| Sel::Tower { family, tier: 0 }),
             kind => {
@@ -1582,6 +1906,13 @@ impl ModEditor {
         if !self.open {
             return None;
         }
+        if self.round_job.as_ref().is_some_and(|j| j.is_finished()) {
+            let sets = self.round_job.take().and_then(|j| j.join().ok()).unwrap_or_default();
+            self.status = if sets.is_empty() { "No round sets found (run setup).".into() } else { String::new() };
+            self.round_sets = Some(sets);
+            self.tiles = self.make_tiles();
+            self.rebuild = true;
+        }
         if let Some(job) = &self.catalog_job {
             let s = job.load(std::sync::atomic::Ordering::SeqCst);
             if s != 0 || self.catalog.is_none() {
@@ -1645,6 +1976,10 @@ impl ModEditor {
         let overlay = self.side || self.param.is_some();
         match self.view {
             View::Browse => Self::scroll_area(&mut node, &format!("{GSCROLL}/Viewport"), GLIST, &mut self.scroll[0], k, !overlay),
+            View::Entity if self.round_sel.is_some() => {
+                Self::scroll_area(&mut node, &format!("{RV}/Body/Rail/Layout/RoundsScroll/Viewport"), &format!("{RV}/Body/Rail/Layout/RoundsScroll/Viewport/Content"), &mut self.scroll[1], k, !overlay);
+                Self::scroll_area(&mut node, &format!("{RV}/Body/Detail/Layout/Timeline/LanesScroll/Viewport"), &format!("{RV}/Body/Detail/Layout/Timeline/LanesScroll/Viewport/Lanes"), &mut self.scroll[2], k, !overlay);
+            }
             View::Entity => {
                 Self::scroll_area(&mut node, &format!("{TV}/ScrollRect/Mask"), EDITS, &mut self.scroll[1], k, !overlay);
                 Self::scroll_area(&mut node, &format!("{TV}/ModDisplay/Mask"), LEFT, &mut self.scroll[2], k, !overlay);
@@ -1746,6 +2081,8 @@ impl ModEditor {
     fn escape(&mut self) -> Option<Closed> {
         if self.focus.is_some() {
             self.focus = None;
+        } else if self.links {
+            self.links = false;
         } else if self.param.is_some() {
             self.param = None;
         } else if self.side {
@@ -1862,6 +2199,11 @@ impl ModEditor {
             self.rebuild = true;
             return None;
         }
+        if self.links && self.param.is_some() {
+            self.links_click(n, at);
+            return None;
+        }
+        self.links = false;
         // Parameter editor renders above SidePanelRoot: clicks inside edit/cycle; outside dismisses.
         if self.param.is_some() {
             if self.param_click(n, at, was_focus) {
@@ -1913,6 +2255,7 @@ impl ModEditor {
         }
         match self.view {
             View::Browse => self.browse_click(n, at),
+            View::Entity if self.round_sel.is_some() => self.round_click(n, at),
             View::Entity => self.entity_click(n, at),
             View::Manifest => {}
         }
@@ -1951,6 +2294,12 @@ impl ModEditor {
             self.focus = Some(Focus::Value);
             return true;
         }
+        if hit(&format!("{PV}/ParameterInfo/ParameterHeader/FieldLink/LinkBtn")) {
+            self.param = Some(p);
+            self.commit_param();
+            self.links = true;
+            return true;
+        }
         if hit(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn")) {
             p.reach = next_reach(p.reach);
         } else if hit(&format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn")) {
@@ -1980,6 +2329,11 @@ impl ModEditor {
         for (node, _, rail) in RAILS {
             if hit(&format!("{RAIL}/{node}")) {
                 self.rail = rail;
+                if rail == Rail::Rounds && self.round_sets.is_none() && self.round_job.is_none() {
+                    let root = self.root.clone();
+                    self.round_job = Some(std::thread::spawn(move || load_round_sets(&root)));
+                    self.status = "Reading the round sets...".into();
+                }
                 self.filter = 0;
                 self.filter_changed();
                 return;
@@ -2001,6 +2355,18 @@ impl ModEditor {
             for s in 0..sections {
                 if let Some(i) = (0..self.tiles.len()).find(|i| hit(&format!("{GLIST}/S{s}/ComponentGrid/T{i}"))) {
                     let tile = self.tiles[i].clone();
+                    if self.rail == Rail::Rounds {
+                        if let Some(at) = self.round_sets.iter().flatten().position(|(id, _)| *id == tile.id) {
+                            self.round_sel = Some((at, 0));
+                            self.sel = None;
+                            self.view = View::Entity;
+                            self.scroll[1] = 0.0;
+                            self.param = None;
+                            self.rebuild = true;
+                        }
+                        return;
+                    }
+                    self.round_sel = None;
                     self.open_entity(&tile);
                     return;
                 }
@@ -2308,6 +2674,47 @@ mod tests {
     }
 
     #[test]
+    fn round_view_lists_every_round_and_the_selected_rounds_groups() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let mut editor = ModEditor::load(&root, HashMap::new());
+        if editor.round_view.is_none() {
+            return;
+        }
+        let sets = load_round_sets(&root);
+        let (_, rounds) = sets.first().cloned().expect("game.json round sets");
+        assert!(rounds.len() >= 100);
+        editor.round_sets = Some(sets);
+        editor.round_sel = Some((0, 0));
+        editor.view = View::Entity;
+        editor.rebuild = true;
+        editor.bind();
+        let n = editor.node.as_ref().unwrap();
+        assert_eq!(n.find(&format!("{RV}/Body/Rail/Layout/RoundsScroll/Viewport/Content")).unwrap().children.len(), rounds.len());
+        assert_eq!(n.find(&format!("{RV}/Body/Detail/Layout/Timeline/LanesScroll/Viewport/Lanes")).unwrap().children.len(), rounds[0].len());
+    }
+
+    #[test]
+    fn linked_changes_take_a_lower_tiers_cascade_and_ops_read_as_the_game() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let mut editor = ModEditor::load(&root, HashMap::new());
+        let Some(fam) = editor.family("DartMonkey") else { return };
+        let (low, high) = (fam.tier_named("DartMonkey").unwrap().clone(), fam.tier_named("DartMonkey-200").unwrap().clone());
+        let fl = low.fields.iter().find(|f| f.l == "ProjectilePierce").unwrap().clone();
+        let fh = high.fields.iter().find(|f| f.l == "ProjectilePierce" && f.g == fl.g).unwrap().clone();
+        let t = |name: &str, tiers: [i64; 3]| Target { kind: Kind::Tower, name: name.into(), base: "DartMonkey".into(), guid: String::new(), tiers };
+        let ch = |target: Target, f: &Field, reach: Reach, op: Op, v: f64| Change { id: pkg::new_id(), target, key: f.k.clone(), field: f.p.clone(), node: f.n.clone(), segs: Vec::new(), op, value: Amount::Num(v), reach };
+        editor.draft.set_change(ch(t("DartMonkey", [0, 0, 0]), &fl, Reach::CascadeAll, Op::Add, 2.0));
+        editor.draft.set_change(ch(t("DartMonkey-200", [2, 0, 0]), &fh, Reach::Direct, Op::Set, 5.0));
+        assert_eq!(editor.linked(&t("DartMonkey-200", [2, 0, 0]), &fh), vec![0, 1]);
+        editor.draft.changes[0].reach = Reach::Direct;
+        assert_eq!(editor.linked(&t("DartMonkey-200", [2, 0, 0]), &fh), vec![1]);
+        assert_eq!(ModEditor::op_text(&fh, &editor.draft.changes[1]), "= 5");
+        editor.draft.changes[0].value = Amount::Num(-1.5);
+        assert_eq!(ModEditor::op_text(&fl, &editor.draft.changes[0]), "- 1.5");
+        assert_eq!(ModEditor::tier_path(&t("DartMonkey-200", [2, 0, 0])), "2-0-0");
+    }
+
+    #[test]
     fn rename_popup_keeps_the_name_on_blank_or_cancel() {
         let mut e = ModEditor::load(Path::new("no-such-extraction"), HashMap::new());
         e.draft.name = "A very long mod name of thirty chars".into();
@@ -2337,6 +2744,48 @@ mod tests {
         let g = bloon_groups(&list);
         let got: Vec<(&str, &str, usize)> = g.iter().map(|(s, _, m)| (s.as_str(), m[0].id.as_str(), m.len())).collect();
         assert_eq!(got, [("Bloons", "Red", 1), ("MOABs", "Moab", 1), ("Bosses", "Bloonarius1", 2), ("Special", "DiamondBloon", 2), ("Special", "Golden", 1)]);
+    }
+
+    #[test]
+    fn bloon_view_shows_one_child_card_per_child_bloon_with_its_count() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let mut e = ModEditor::load(&root, HashMap::new());
+        if e.t_children.is_none() || e.bloon_view.is_none() {
+            return;
+        }
+        let b = |id: &str, kids: &[&str]| serde_json::json!({"id": id, "baseId": id, "fields": [], "children": kids});
+        e.catalog = serde_json::from_value(serde_json::json!({"bloons": [b("Moab", &["Ceramic", "Ceramic", "Ceramic", "Ceramic"]), b("Ceramic", &[])]})).ok();
+        let moab = e.catalog.as_ref().unwrap().bloons[0].clone();
+        e.sel = Some(Sel::Simple { kind: Kind::Bloon, entity: moab });
+        e.view = View::Entity;
+        e.rebuild = true;
+        e.bind();
+        let n = e.node.as_ref().unwrap();
+        let card = n.find(&format!("{EDITS}/Children/C0")).expect("a child card");
+        assert_eq!(card.find("EditAmountLayout/AmountText").and_then(|t| t.txt.as_ref()).map(|t| t.text.as_str()), Some("4"));
+        assert!(n.find(&format!("{EDITS}/Children/C1")).is_none());
+    }
+
+    #[test]
+    fn bloon_view_shows_a_visual_state_card_per_damage_state_with_its_health() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        let mut e = ModEditor::load(&root, HashMap::new());
+        if e.t_states.is_none() || e.bloon_view.is_none() {
+            return;
+        }
+        let st = |d: &str, h: f64| serde_json::json!({"display": d, "health": h, "sprite": format!("Bloons/{d}")});
+        e.catalog = serde_json::from_value(serde_json::json!({"bloons": [{"id": "Ceramic", "baseId": "Ceramic", "fields": [],
+            "states": [st("CeramicDamage1", 0.800000011920929), st("CeramicDamage2", 0.6000000238418579)]}]})).ok();
+        let c = e.catalog.as_ref().unwrap().bloons[0].clone();
+        e.sel = Some(Sel::Simple { kind: Kind::Bloon, entity: c });
+        e.view = View::Entity;
+        e.rebuild = true;
+        e.bind();
+        let n = e.node.as_ref().unwrap();
+        let text = |p: &str| n.find(&format!("{EDITS}/VisualStates/{p}")).and_then(|t| t.txt.as_ref()).map(|t| t.text.clone());
+        assert_eq!(text("S0/HealthParameter/AmountText").as_deref(), Some("80%"));
+        assert_eq!(text("S1/HealthParameter/AmountText").as_deref(), Some("60%"));
+        assert!(n.find(&format!("{EDITS}/VisualStates/S2")).is_none());
     }
 
     #[test]

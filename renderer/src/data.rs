@@ -222,6 +222,14 @@ pub struct HealthMod {
     pub mult: f32,
 }
 
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct PostMode {
+    #[serde(default)]
+    pub speed: Option<f32>,
+    #[serde(default, rename = "maxHealth")]
+    pub max_health: Option<i32>,
+}
+
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BloonDef {
@@ -246,6 +254,10 @@ pub struct BloonDef {
     /// BloonModel.danger (Strong targeting).
     #[serde(default)]
     pub danger: f32,
+    /// A BTD6 mod package's Set speed / maxHealth, applied after the game mode's own changes
+    /// (official_mods.py post_mode_values).
+    #[serde(default, rename = "postMode")]
+    pub post_mode: Option<PostMode>,
     pub speed: f32,
     pub max_health: i32,
     pub radius: f32,
@@ -1450,6 +1462,10 @@ pub struct Attack {
     /// RotateToPointerModel.rotateOnlyOnEmit: the turn steps once as each throw starts.
     #[serde(default)]
     pub turn_on_emit: bool,
+    /// A RotateToTargetModel (rotateTower) beside the RotateToPointerModel: the throw turns the
+    /// tower to the pointer's Target (only a mod adds one).
+    #[serde(default)]
+    pub ptr_throw_turn: bool,
     /// RotateToPointerModel.rotateTower (default true).
     #[serde(default = "yes")]
     pub turn_tower: bool,

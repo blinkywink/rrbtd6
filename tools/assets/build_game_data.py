@@ -2657,6 +2657,11 @@ def main():
                     "turn_eject_z": next((x["f"].get("weaponEjectZ", 0.0) for x in items(af["behaviors"]) if x and x["type"] == "RotateToPointerModel"), 0.0),
                     # RotateToPointerModel.rotateOnlyOnEmit (Mortar): one turn step as a throw starts.
                     "turn_on_emit": any(x and x["type"] == "RotateToPointerModel" and x["f"].get("rotateOnlyOnEmit") for x in items(af["behaviors"])),
+                    # A RotateToTargetModel (rotateTower) beside the RotateToPointerModel (only a mod adds
+                    # one: BTD6 mod BOH's Dartling): its throw turns the tower to the pointer Target.
+                    # (Only when set: the shipped game data never has the key.)
+                    **({"ptr_throw_turn": True} if any(x and x["type"] == "RotateToPointerModel" for x in items(af["behaviors"]))
+                       and any(x and x["type"] == "RotateToTargetModel" and x["f"].get("rotateTower") for x in items(af["behaviors"])) else {}),
                     # TranceBloon (Mermonkey totems): the attack's FilterOutTag also keeps its
                     # projectile off those bloons (recording combo4_beast_mermonkey rt 619: a 2-0-4
                     # totem's trance passes a Zomg, pierce unspent, and takes the DDT).

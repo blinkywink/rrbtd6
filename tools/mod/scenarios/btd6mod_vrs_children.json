@@ -1,0 +1,1 @@
+{"name": "btd6mod_vrs_children", "btd6_mods": ["ZFVDVRS"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 3600, "quit": true, "round": 28, "seed": 699336078, "towers": [{"id": "DartMonkey", "x": -112.815414, "y": -30.9}, {"id": "BombShooter-200", "x": -96.815414, "y": -46.9}], "cash": 10000000}

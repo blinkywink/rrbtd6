@@ -103,6 +103,24 @@ pub struct Entity {
     /// layerNumber); none when the browser leaves it out (SimpleViewTrees.BuildBloons).
     #[serde(default)]
     pub browse: Option<(String, String, bool, i64)>,
+    /// Bloons: SpawnChildrenModel.children (ids, in order).
+    #[serde(default)]
+    pub children: Vec<String>,
+    /// Bloons: damageDisplayStates (DamageStateModel), in order.
+    #[serde(default)]
+    pub states: Vec<VisualState>,
+}
+
+/// A bloon's DamageStateModel: its display (prefab name), healthPercent, and the 2D sprite when
+/// one exists (Bloons/CeramicDamage1).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct VisualState {
+    #[serde(default)]
+    pub display: String,
+    #[serde(default)]
+    pub health: f64,
+    #[serde(default)]
+    pub sprite: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

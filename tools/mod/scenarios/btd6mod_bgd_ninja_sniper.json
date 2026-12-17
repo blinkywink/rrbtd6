@@ -1,0 +1,1 @@
+{"name": "btd6mod_bgd_ninja_sniper", "btd6_mods": ["ZFVDBGD"], "map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "frames": 1800, "quit": true, "round": 15, "seed": 699336078, "towers": [{"id": "mod_ad65357b0b69_NinjaMonkey", "x": -112.815414, "y": -30.9}, {"id": "mod_35b6f37a6d5b_SniperMonkey", "x": -96.815414, "y": -46.9}], "cash": 10000000}

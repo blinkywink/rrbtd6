@@ -55,6 +55,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 
 # PatchOpKind (Assets.Scripts.Unity.GameEditor.Modding), serialized by name (TolerantEnumConverter).
+# (id(field dict), key) of the numbers a package Set (a later op starts from that Set): their final
+# value doesn't depend on what the field held before (see post_mode_values).
+CONSTANT_WRITES = set()
+
 OP_KINDS = {"Unknown": -1, "Set": 0, "Add": 1, "Remove": 2, "Inc": 3, "Mul": 4, "Transform": 5, "Retype": 6, "Logic": 7}
 EXACT_OPS = {"Set", "Inc", "Mul"}
 # Patch ops that change nothing in 58.0: TryLocateOp refuses Retype / Logic ("a rule operation,
@@ -906,6 +910,7 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         value = op["value"]
         if kind == "Set":
             new = value
+            CONSTANT_WRITES.add((id(f), key))
         elif kind == "Inc":
             new = float(old) + float(value)
         else:
@@ -919,6 +924,28 @@ def _apply_ops(pkg, model, model_fields, undo, setters, protected, chains, info,
         except (ValueError, Unsupported) as e:
             failed.append(f"{where}: {e}")
     return failed
+
+
+def post_mode_values(model, modded):
+    """A bloon's speed / maxHealth a package Set, for after the game mode's own changes.
+    VERIFIED-DECOMP: RuntimeModService.GameLoad applies a run's packages in two phases,
+    BeforeGameMods @0x180606eb0 (PackageApply.Run phase 0) and AfterGameMods @0x180606c70 (phase 1);
+    ModApplyPhases.PhaseOf @0x1805ed640 / @0x1805ed560 puts a change in phase 0 only when its
+    entity kind FeedsGameMods (ModifierResolver's kinds, .cctor @0x1806591b0: only Knowledge) or
+    it changes knowledge links, and its root is the GameModel. So a Bloon change lands after the
+    difficulty's GlobalSpeedModModel (Hard x1.25) and BloonHealthModel: a Set value is final
+    (recording btd6mod_gxe_red_dart: Red Set to speed 1 moves 1/60 a frame on Hard). A Mul / Inc
+    on top of the shipped value isn't marked (HYPOTHESIS: a Mul commutes with the mode's x;
+    an Inc after the mode's x is left as before). RRBTD6_NO_POSTMODE (game.rs) skips it."""
+    bloons = modded.get("bloons") or {}
+    for rec in model.objs.values():
+        if rec.get("type") != "BloonModel":
+            continue
+        f = rec["f"]
+        out = {k: f[k] for k in ("speed", "maxHealth") if (id(f), k) in CONSTANT_WRITES and k in f}
+        b = bloons.get(f.get("id"))
+        if out and isinstance(b, dict):
+            b["postMode"] = out
 
 
 # ---- modifier rules ------------------------------------------------------------------------------
@@ -3741,6 +3768,8 @@ class RuleEngine:
                     j += 1
                 v = fold(v, ordered[i:j])
                 i = j
+            if any(o[0] == "Set" for o in ordered):
+                CONSTANT_WRITES.add((id(f), key))
             rule = ordered[-1][3]  # the deciding rule's clamps
             decl, typ = self.info.get(e.get("type"), {}).get(field, (None, None))
             v = clamp(v, rule.get("clampMin"), rule.get("clampMax"), POLICY.get((decl, field)))
@@ -3834,7 +3863,10 @@ def apply_rules(pkg, engine, protected, undo=None, off=frozenset()):
 # when it is a JSON integer or float (LogicContext.HasNumber / Number: Value<float>); else nothing.
 LOGIC_IDS = {"range.fromTower"}
 TOWER_MODEL = "Assets.Scripts.Models.Towers.TowerModel"
-ATTACK_MODEL = "Assets.Scripts.Models.Towers.AttackModel"
+# (The AttackModel's full name: Assets.Scripts.Models.Towers.Behaviors.Attack; the short-namespace
+# one matched nothing, so every range.fromTower rule was skipped as "not an attack": recording
+# btd6mod_asb_black_speed, a global copy of the Dart Monkey keeping its 32 range.)
+ATTACK_MODEL = "Assets.Scripts.Models.Towers.Behaviors.Attack.AttackModel"
 GLOBAL_RANGE = 9999999.0
 
 
@@ -4485,11 +4517,36 @@ def _sprite_name(v):
     return m.group(1) if m else (None if re.fullmatch(r"[0-9a-f]{32}", v) else v)
 
 
+def prefab_names(root):
+    """Display GUID -> prefab name (without .prefab), as build_game_data.py's prefab_name: the keyed
+    GUIDs (catalog_guids.json), the shifted catalog entries (P-CATSHIFT there), then
+    catalog_prefabs.json; "" when unknown."""
+    def load(name):
+        try:
+            with open(os.path.join(root, name), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError, TypeError):
+            return {}
+    prefabs, keyed = load("catalog_prefabs.json"), load("catalog_guids.json")
+    plist = list(prefabs.items())
+    shifted = {g: n2 for (g, _), (g2, n2) in zip(plist, plist[1:]) if g not in keyed and g2 in keyed and keyed[g2] != n2}
+
+    def name(guid):
+        n = keyed.get(guid or "") or shifted.get(guid or "") or prefabs.get(guid or "") or ""
+        return n[:-len(".prefab")] if n.endswith(".prefab") else ""
+    return name
+
+
 class EditorCatalog:
     """What the Mod Editor lists and edits, from the decoded model."""
 
-    def __init__(self, engine):
+    def __init__(self, engine, root=None):
         self.eng, self.model = engine, engine.model
+        self.prefab_name = prefab_names(root)
+        try:
+            self.bloon_sprites = {os.path.splitext(f)[0] for f in os.listdir(os.path.join(root, "sprites", "Bloons"))}
+        except (OSError, TypeError):
+            self.bloon_sprites = set()
 
     def guid(self, rec):
         return self.model.guid_of.get(rec["i"]) if rec else None
@@ -4725,8 +4782,29 @@ class EditorCatalog:
         browse = self.bloon_browse(self.eng.entities(kinds["Bloon"]))
         for b in self.eng.entities(kinds["Bloon"]):
             f = b["f"]
+            # (The bloon view's ModEditorChildrenContainer: SpawnChildrenModel.children, ids in order.)
+            kids = next((_resolve(self.model, d["f"].get("children")) for d in self.children(b, "behaviors")
+                         if self.eng._is(d, M + "Bloons.Behaviors.SpawnChildrenModel")), None)
+            kids = kids.get("items") or [] if isinstance(kids, dict) else kids if isinstance(kids, list) else []
+            # (The bloon view's ModEditorVisualStatesContainer: BloonViewModel.ExtractVisualStates
+            # (@0x1806d6f10) -> BuildVisualStateData (@0x1806d6900), a card per damageDisplayStates
+            # entry, its displayPath and healthPercent.)
+            states = []
+            for d in self.children(b, "damageDisplayStates"):
+                dp = d["f"].get("displayPath")
+                if isinstance(dp, dict) and "$ref" in dp:
+                    dp = (_resolve(self.model, dp) or {}).get("f", {})
+                guid = dp.get("guidRef") if isinstance(dp, dict) else dp
+                name = self.prefab_name(guid if isinstance(guid, str) else "")
+                # (The 2D states' sprite: Bloons/CeramicDamage1 for CeramicDamageState1; the 3D
+                # MOAB-class states have none, the card shows the bloon's icon.)
+                sprite = name.replace("State", "")
+                states.append({"display": name, "health": d["f"].get("healthPercent"),
+                               "sprite": "Bloons/" + sprite if sprite in self.bloon_sprites else None})
             index["bloons"].append({
                 "browse": browse.get(id(b)),
+                "children": [k for k in kids if isinstance(k, str)],
+                "states": states,
                 "id": f.get("id") or f.get("_name"), "baseId": f.get("baseId"), "guid": self.guid(b),
                 "icon": _sprite_name(f.get("icon")),
                 "groups": [g for g, k in (("Moab", "isMoab"), ("Boss", "isBoss"), ("Camo", "isCamo"),
@@ -4767,7 +4845,7 @@ def write_catalog(root, out=None, importer=None):
     model = imp.model()
     eng = RuleEngine(model, imp.chains, imp.field_info, imp.setters, imp.getters, imp.stored)
     eng.enums = imp.enums or set()  # (as apply_packages gives it: enum fields classify as enums)
-    index, files = EditorCatalog(eng).build()
+    index, files = EditorCatalog(eng, root).build()
     index["key"] = key
     write_catalog_files(out, index, files)
     return out
@@ -5116,13 +5194,15 @@ def open_decoded(path, mode="rt"):
 
 
 def data_key(root):
-    """Changes when the decoded model, the guid table or this importer changes."""
+    """Changes when the decoded model, the guid table, this importer or the game data export it
+    compiles with (build_game_data.py) changes."""
     h = hashlib.sha256()
     for p in ("decoded/named/objects.jsonl", "decoded/values.json", "game_model/sim_guids.bytes"):
         st = os.stat(decoded_path(os.path.join(root, p)) if p.startswith("decoded/") else os.path.join(root, p))
         h.update(f"{p}:{st.st_size}:{int(st.st_mtime)};".encode())
-    with open(os.path.abspath(__file__), "rb") as f:
-        h.update(f.read())
+    for script in (os.path.abspath(__file__), os.path.join(HERE, "build_game_data.py")):
+        with open(script, "rb") as f:
+            h.update(f.read())
     return h.hexdigest()[:24]
 
 
@@ -5368,6 +5448,7 @@ class Importer:
         for rid, src in round_clones:  # a set cloned from a shipped one: its own records to apply the ops to
             self.round_set_records(model, src)
             made[rid] = clone_round_set(model, rid, src)
+        CONSTANT_WRITES.clear()
         try:
             failed = apply_packages(pkgs, model, self.fields, undo, self.setters, self.chains, self.field_info,
                                     self.stored, self.getters, self.flags, self.enums)
@@ -5378,6 +5459,7 @@ class Importer:
                 return None, [f"changes {', '.join(unread)}, which RustTD6's game data doesn't read yet "
                               "(the game would change and RustTD6 wouldn't)"]
             modded = self.compile(model)
+            post_mode_values(model, modded)
             clones = dict(model.family_bases)
             try:
                 for n in round_names:

@@ -16,13 +16,13 @@ ModManager asset) and the view classes in `research/dumps/update/methods-58.0.js
 | Mod page: ModPackageView, ModPackageItemDisplay, ModEditorContentPreview (ModContentPreviewView) | mod_editor.rs (draft), mod_browser.rs (published) | built; share (ModSharePanel), stats (ModStatsPopup), version history, accolades, duplicate, thumbnail edit hidden (NK account) |
 | Editor frame: GameEditorEntityView (EntityView), BreadcrumbBtn | mod_editor.rs | built; Play / Sandbox, rename (EditNameBtn), info (InfoBtn) hidden; breadcrumbs cut to one crumb (game: RebuildBreadcrumbs, one per pushed panel) |
 | Entity browser: ComponentGameView (GameModelComponentView, GameBrowserSection/TileView, GameRailButtonView) | mod_editor.rs | built for Monkeys / Bloons / Knowledge / Powers; Round sets / Quests / Advanced rails hidden; the add buttons (OfferAdds: new tower family, new round set) missing; bloon tiles list every variant (the game's grouping, GameBrowserViewModel.GroupsOf / GetBloonsTree, not yet read) |
-| Tower view: ComponentTowerView (TowerComponentView, ModEditorUpgrade, ModEditorHeroUpgrade, ModEditorTowerUpgradesPanelView) | mod_editor.rs | built; SideItems (sub-towers / support), rename, visual-state cards missing |
+| Tower view: ComponentTowerView (TowerComponentView, ModEditorUpgrade, ModEditorHeroUpgrade, ModEditorTowerUpgradesPanelView) | mod_editor.rs | built; SideItems stay hidden (get_SideItems is null for towers); the sub-tower tab and rename missing |
 | Bloon view: ComponentBloonView (BloonComponentView) | mod_editor.rs | **built 2026-12-17** (was the tower view): name, variant label, icon, variant chips (RebuildVariantOptions / RebuildBossVariantOptions). Still missing: its fields cashForPop, isCamo / isGrow / isFortified, the four immunity flags (bloonProperties 1/2/4/8) that BloonViewModel.OnBind wires (catalog ED_BLOON has speed, health, leak, danger, radius, slow immunity, follow path only); children (ModEditorChildrenContainer / ModEditorChildCard, AddChild); visual states (ModEditorVisualStatesContainer / Card) |
-| Round set view: ComponentRoundSetView (RoundSetComponentView, RoundRow) | none | gap (prefab not dumped; the importer reads round-set mods) |
+| Round set view: ComponentRoundSetView (RoundSetComponentView, RoundRow) | mod_editor.rs | read-only 2026-12-17 (gap 9): rounds rail and group list; timeline and edits missing |
 | Advanced editor: ComponentAdvancedView, GameEditorBehaviorBrowserView, BehaviorBrowserLineItemView, Variable* (Data, Display, Dropdown, Image, Object, ObjectList, SwitchableObject, Toggle, BehaviorListItem), ComplexListItemPrefab, VariableComplexList | none | gap (generic field tree; Logic rules) |
 | Powers / Knowledge views (PowerViewModel / KnowledgeViewModel on which prefab: CreationHubService.ShowEntityView -> ViewFactory, not read) | tower view layout | gap, prefab choice unverified |
 | Value editor: ParameterEditorPanel (ParameterEditorPanelView, ValueFieldEditorView, ToggleFieldEditorView, ModEditorStepperView, ModEditorTypeFieldView) | mod_editor.rs | built: OG value, typed value, Set / Add / Mul, Cascade All / Direct / Isolate, result, reset, toggles. Missing: cascade filter strip (CascadeFilterStrip / CascadeFilterView = `exclude` filters), clamps, priority, stepper, type field |
-| Linked changes: ParameterModListPanel (ParameterModListPanelView), LinkEditorPanel, LinkedModTemplate (LinkedModRowView), ModEditorLinkedField | none | gap |
+| Linked changes: ParameterModListPanel (ParameterModListPanelView), LinkEditorPanel, LinkedModTemplate (LinkedModRowView), ModEditorLinkedField | mod_editor.rs | built read-only 2026-12-17 (gap 8); link editing / exclude missing |
 | Side panel: ModEditorSidePanel (ModEditorSidePanelView, ModLayerRow, ModLayerButton) | mod_editor.rs | built (changes + import result); layers missing |
 | Display picker (DisplayPicker), CosmeticMarkerIcon / Tag | none | gap (needs display swaps in the importer) |
 | Icon Studio: IconStudio.prefab (IconStudioView, StickerShelf, ColorBoardView, IconLayerRowView, TextEditPanelView, StickerStylePanelView) | mod_icon.rs renders ModIconModel; no editor | gap |
@@ -77,6 +77,49 @@ ModManager asset) and the view classes in `research/dumps/update/methods-58.0.js
    clamps can't be set in 58.2's editor. **Done:** our op button no longer offers Mul. Left: the
    panel itself (reach + op toggles, cascade filter strip writing `exclude`).
 8. Linked changes panel (ParameterModListPanel / LinkEditorPanel).
+   **Done 2026-12-17 (read-only):** the value editor's LinkBtn opens ParameterModListPanel (from
+   GameEditorEntityView): the field on top (label, now, OG, tier path, link type), "{0} mod(s) on this
+   parameter." / "No mods on this parameter." (BuildPreview), one LinkedModTemplate row per change
+   landing on it (its own, plus a Cascade All change on a lower tier of the family / another variant of
+   the bloon base): FieldLabel, ValueX of OpText ("= v", "x v", "+ v" / "- v", @0x1807a7870),
+   amount, TierPath ("2-0-0", Paragon "5-5-5", @0x1806f17d0). Row click opens its entity
+   (JumpToSource), row reset takes it back. Left: EditLinkTypeBtn (LinkEditorPanel), Exclude /
+   Include (SetExcluded, the `exclude` filters), BuildFormula's preview formula.
 9. Round set view (ComponentRoundSetView: dump it in extract_all MOD_EDITOR_PREFABS first).
+   **Done 2026-12-17 (read-only):** extract_all MOD_EDITOR_PREFABS now has ComponentRoundSetView,
+   LinkEditorPanel, ModEditorChildrenContainer / ChildCard, ModEditorVisualStatesContainer / Card
+   (menu_additions 13). The Rounds rail lists the default rounds and every shipped round set
+   (game.json, read in the background); a tile opens ComponentRoundSetView: name, round count,
+   the rail of rounds, the selected round's groups (bloon xcount, start - end) and its length. Left:
+   RBE / income tiles, the lane timeline (BindLane / PlaceCap), the inspector, every round edit,
+   a mod's own round sets.
 10. Bloon children and visual states; tower SideItems.
+   **Children done 2026-12-17 (read-only):** the catalog's bloons carry SpawnChildrenModel.children;
+   the bloon view ends with ModEditorChildrenContainer, one ModEditorChildCard per child bloon (icon,
+   name, how many in EditAmountLayout/AmountText); AddChild, +/-, delete and undo hidden (no child
+   edits in the draft yet).
+   **Visual states done 2026-12-17 (read-only):** BloonViewModel.ExtractVisualStates (@0x1806d6f10)
+   -> BuildVisualStateData (@0x1806d6900) makes a card per `damageDisplayStates` entry (its
+   `displayPath`, `healthPercent`); BindVisualStateCard (@0x1806e3570) writes AmountText as
+   `{0:F0}%` of healthPercent x 100. The catalog's bloons carry `states` (display prefab, health,
+   the 2D sprite Bloons/<display minus "State"> when one exists; 3D MOAB states show the bloon's
+   icon, the game's StateIcon source not read). AddStateButton, SwitchVisualButton, +/-, delete,
+   undo hidden.
+   **Tower SideItems: nothing to build.** TowerViewModel's IEntityHeaderViewModel.get_SideItems is
+   the shared `return 0` stub (@0x180533230), so BindSideItems (@0x18071a130) hides the tower
+   view's SideItems root. Sub-towers are instead a tab: TowerViewModel.BuildTabsIfApplicable
+   (@0x180743840) builds a SecondaryItemListGroup from TowerCatalogService.GetSubTowers, one
+   AddSubTowerItem (@0x180734510) per sub-tower (name, DisplayIconFor icon, JumpTo). Left: that
+   sub-tower tab.
 11. Icon Studio editor; Display picker; Advanced editor.
+   **Scoped 2026-12-17, not built (each is more than a 45-minute job):** the Advanced editor's
+   behaviour picker is reflection-driven: BehaviorBrowserViewModel.CollectAllTypes (@0x1806d1ea0),
+   GetDerivedTypes (@0x1806d22a0), InferFromFields (@0x1806d2330), ResolveType (@0x1806d28b0) list
+   every Model subtype assignable to the slot, and the field tree uses the Variable* prefabs per
+   field type. It needs (a) the Advanced prefabs in MOD_EDITOR_PREFABS (ComponentAdvancedView,
+   GameEditorBehaviorBrowserView, BehaviorBrowserLineItemView, the Variable* set, ComplexListItemPrefab,
+   VariableComplexList; not extracted yet), (b) a catalog of model types / fields / subtype lists
+   (the importer's field_info and chains hold most of it) and (c) a per-entity node tree in the
+   catalog. Icon Studio (IconStudio.prefab is extracted; decompiles under IconStudioWorkspace /
+   IconStudioSession) needs the sticker shelf, layer list, colour board and text panels over
+   mod_icon.rs's ModIconModel, plus writing the edited icon back into the draft.
