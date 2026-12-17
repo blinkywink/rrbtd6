@@ -20,7 +20,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load(folder, name):
     path = Path(folder) / name
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"version_diff: can't read {path}: {error}") from None
+
+
+def data_folder(folder):
+    """The folder if it holds game data; otherwise stop, so a mistyped path can't read as "everything removed"."""
+    if not (Path(folder) / "game.json").is_file():
+        what = "has no game.json" if Path(folder).is_dir() else "is not a folder"
+        raise SystemExit(f"version_diff: {folder} {what}; give a folder that holds game.json (see --help)")
+    return folder
+
+
+def snapshot(name, root=ROOT):
+    """Copy the extracted game data to research/snapshots/NAME; stops rather than save an empty "before"."""
+    if not name or Path(name).name != name or name in (".", ".."):
+        raise SystemExit(f"version_diff: a snapshot name is one plain folder name such as 57.4, not {name!r}")
+    files = sorted((root / "local_extracted/game").glob("*.json"))
+    if not any(f.name == "game.json" for f in files):
+        raise SystemExit(f"version_diff: nothing to snapshot: no game.json in {root / 'local_extracted/game'}; run setup first")
+    dest = root / "research/snapshots" / name
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        shutil.copy(f, dest / f.name)
+    if (root / "local_extracted/game_version.json").exists():
+        shutil.copy(root / "local_extracted/game_version.json", dest / "game_version.json")
+    return dest
 
 
 def digest(value):
@@ -61,17 +90,19 @@ def section(title, old, new):
         print(f"\n{title}: no new or removed ({len(keys(new))})")
 
 
-def main():
-    if sys.argv[1:2] == ["--snapshot"]:
-        dest = ROOT / "research/snapshots" / sys.argv[2]
-        dest.mkdir(parents=True, exist_ok=True)
-        for f in (ROOT / "local_extracted/game").glob("*.json"):
-            shutil.copy(f, dest / f.name)
-        if (ROOT / "local_extracted/game_version.json").exists():
-            shutil.copy(ROOT / "local_extracted/game_version.json", dest / "game_version.json")
-        print("snapshot:", dest)
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
         return
-    old, new = sys.argv[1:3]
+    if args[:1] == ["--snapshot"]:
+        if len(args) != 2:
+            raise SystemExit("usage: python tools/version_diff.py --snapshot NAME")
+        print("snapshot:", snapshot(args[1]))
+        return
+    if len(args) != 2 or args[0].startswith("--"):
+        raise SystemExit("usage: python tools/version_diff.py OLD NEW   or   --snapshot NAME   (--help for more)")
+    old, new = data_folder(args[0]), data_folder(args[1])
     ov, nv = load(old, "game_version.json") or {}, load(new, "game_version.json") or load(Path(new).parent, "game_version.json") or {}
     print("BTD6", ov.get("display", "?"), "->", nv.get("display", "?"))
     og, ng = load(old, "game.json") or {}, load(new, "game.json") or {}
