@@ -155,6 +155,13 @@ fn attach_console() {
 static LINK: OnceLock<Option<String>> = OnceLock::new();
 
 fn main() {
+    // `--version`: prints the release and exits before any window or install step (the AppImage's
+    // smoke test in tools/package_appimage.sh).
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        attach_console();
+        println!("RustTD6 launcher {}", APP_VERSION.trim());
+        return;
+    }
     #[cfg(target_os = "macos")]
     let _ = LINK.set(
         if std::env::current_exe().ok().as_deref().and_then(app_bundle_root).is_some()

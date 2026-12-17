@@ -927,6 +927,12 @@ async fn loading_task<F:std::future::Future>(future:F,front:&mut frontend::Front
 }
 
 fn main() {
+    // `--version`: prints the release and exits before any window opens or data loads (the AppImage's
+    // smoke test in tools/package_appimage.sh).
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("RustTD6 {}", env!("RRBTD6_VERSION"));
+        return;
+    }
     // `--bench <scenario>`: the performance suite's run (bench.rs), through the autotest path.
     bench::init_env();
     platform::compat_test_env();

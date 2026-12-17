@@ -26,6 +26,7 @@ jobs:
       game: ${{ steps.files.outputs.game }}
       website: ${{ steps.files.outputs.website }}
       workflows: ${{ steps.files.outputs.workflows }}
+      appimage: ${{ steps.files.outputs.appimage }}
     steps:
       - id: files
         env:
@@ -41,6 +42,7 @@ jobs:
             echo "game=$(touched '^(renderer/|engine/|vendor/|mods/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
             echo "website=$(touched '^(website/|mods/|\.github/workflows/pr\.yml$)')"
             echo "workflows=$(touched '^\.github/workflows/')"
+            echo "appimage=$(touched '^(tools/package_appimage\.sh$|launcher/src/main\.rs$|renderer/src/main\.rs$|renderer/build\.rs$|\.github/workflows/(pr|release)\.yml$)')"
           } >> "$GITHUB_OUTPUT"
 
   # Every tools/tests/test_*.py, as tools/check.sh runs them locally.
@@ -117,6 +119,29 @@ jobs:
             cargo test --locked -p btd6-game "$filter"
             echo "::endgroup::"
           done
+
+  # The release's Linux AppImage packing and its --version smoke test (tools/package_appimage.sh), with
+  # quicker debug builds of the two programs, on the release's Ubuntu.
+  appimage:
+    needs: changes
+    if: needs.changes.outputs.appimage == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux build dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pr-appimage
+          env-vars: "CARGO_PROFILE_DEV_DEBUG"
+      - name: Build the game and launcher
+        run: cargo build --locked -p btd6-game -p rrbtd6-launcher
+      - name: Pack and start the AppImage
+        run: sh tools/package_appimage.sh target/debug/rrbtd6-launcher target/debug/btd6-game "$RUNNER_TEMP/RustTD6-x86_64.AppImage"
 
   # The site still builds, and the generated docs pages are the ones committed.
   website:

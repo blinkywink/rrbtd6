@@ -371,6 +371,9 @@ jobs:
           cp target/release/rrbtd6-launcher pack/RustTD6
           chmod +x pack/RustTD6
           tar -czf dist/RustTD6-linux.tar.gz -C pack RustTD6
+      # The launcher and game in one AppImage, next to the files above, checked to start (--version).
+      - name: AppImage
+        run: sh tools/package_appimage.sh target/release/rrbtd6-launcher target/release/btd6-game dist/RustTD6-x86_64.AppImage
       - uses: actions/upload-artifact@v7
         with:
           name: linux

@@ -2,6 +2,18 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Linux AppImage (Claude, 2026-12-17)
+
+Releases now include `RustTD6-x86_64.AppImage` (the launcher and game in one file) next to the Linux tarball. CI
+packs it and checks that both programs inside start with `--version`; nothing in it has been run on a desktop. The
+release notes don't list it yet, so add it there once it works:
+
+- [ ] On a Linux desktop (ideally an older one like Ubuntu 22.04 and a newer one), `chmod +x RustTD6-x86_64.AppImage`
+      and run it: the setup window opens and installs RustTD6 as the tarball's `RustTD6` does.
+- [ ] Run it again after setup: it starts the installed game, and an update still installs.
+- [ ] `./RustTD6-x86_64.AppImage --game` starts the bundled game program directly.
+- [ ] On a system without libfuse2, it either runs or prints how to run it (`--appimage-extract-and-run`).
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file
