@@ -3414,6 +3414,7 @@ def render(i, p):
 {INIT_JS}
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <header class="bar"><div class="bar-inner">
   <a class="logo" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="23" alt="RustTD6"></a>
   <nav class="bar-links" aria-label="Site">
@@ -3430,7 +3431,7 @@ def render(i, p):
 </div></header>
 <div class="layout">
   <nav class="side" aria-label="Documentation"><div class="side-top">{SEARCH}{OPTS}</div>{nav}</nav>
-  <main class="content"{page_attrs(p["slug"])}>
+  <main class="content" id="main" tabindex="-1"{page_attrs(p["slug"])}>
     {SEARCH.replace('class="doc-search"', 'class="doc-search doc-search-top"')}
     {OPTS.replace('class="doc-opts"', 'class="doc-opts doc-opts-top"')}
     <p class="crumb">{p["group"]}</p>

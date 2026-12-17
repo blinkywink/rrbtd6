@@ -60,6 +60,11 @@ body { margin: 0; }
 a { color: var(--ink); font-weight: 600; text-decoration-color: rgba(255, 255, 255, .45); text-underline-offset: 3px; }
 a:hover { text-decoration-color: var(--ink); }
 a:focus-visible, summary:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
+/* First stop for the Tab key: jumps past the header and the sidebar's links to the page itself. */
+.skip { position: absolute; left: 12px; top: -60px; z-index: 50; padding: 10px 16px; border-radius: 10px; background: var(--paper); color: var(--blue-text); text-decoration: none; }
+.skip:focus { top: 12px; }
+main { scroll-margin-top: 64px; }
+main:focus { outline: none; }
 code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .86em; padding: 2px 6px; border-radius: 6px; background: var(--deep); color: var(--ink); overflow-wrap: anywhere; }
 strong { color: var(--ink); }
 
