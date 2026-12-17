@@ -395,7 +395,7 @@ class CacheCleanupTests(unittest.TestCase):
                 # (The files setup looks for before it starts: see extract_all.game_problem.)
                 for name in ["GameAssembly.dll", "BloonsTD6_Data/il2cpp_data/Metadata/global-metadata.dat",
                              "BloonsTD6_Data/StreamingAssets/aa/catalog.bin",
-                             "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/fixture.bundle"]:
+                             "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/Full/fixture.bundle"]:
                     (game / name).parent.mkdir(parents=True, exist_ok=True)
                     (game / name).write_bytes(b"fixture")
                 steps = [successful, failure] if fail else [successful]
