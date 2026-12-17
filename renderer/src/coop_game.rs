@@ -171,7 +171,7 @@ impl Replica{
                 generous:self.gifted[i]-self.received[i],paragon_degree,boss_damage:stats.boss_damage as f64};
             crate::coop_end::CoopEndPlayer{slot:p.slot,name:p.name.clone(),level:p.profile.level,medal:p.profile.medal,medals:p.profile.medals,
                 hero_icon:(!p.profile.hero.is_empty()).then(||hero_icon(p.slot,&p.profile.hero)).flatten(),
-                banner:Some(p.profile.banner.clone()).filter(|b|!b.is_empty()),session,towers,away:away.contains(&p.slot),confirmed:self.freeplay_confirmed[i]}
+                banner:Some(crate::custom_picture::shown(&p.profile.banner,p.slot==me,crate::custom_picture::Kind::Banner).to_owned()).filter(|b|!b.is_empty()),session,towers,away:away.contains(&p.slot),confirmed:self.freeplay_confirmed[i]}
         }).collect();
         crate::coop_end::CoopEndView{me,players,reward}
     }
@@ -420,7 +420,7 @@ impl Replica{
     pub fn step(&mut self,g:&mut Game)->bool{
         if !self.active(){return false;}
         g.coop_restore_cash();
-        g.step();if self.auto_start&&g.round>0&&!g.block_auto{g.start_round();}
+        g.step();if self.auto_start&&g.round>g.start_round&&!g.block_auto{g.start_round();}
         // (A queued Power's tower: its player, from the wallet's owners.)
         if let Some(w)=&g.coop_wallets{for t in &g.towers{if t.sub.is_none()&&!self.owners.contains_key(&t.id){if let Some(s)=w.owners.get(&t.id){self.owners.insert(t.id,*s);}}}}
         self.remaining-=1;

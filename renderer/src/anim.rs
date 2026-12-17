@@ -899,8 +899,9 @@ impl AnimModel {
     pub fn draw_shadow(&self, pos: [f32; 3], yaw: f32) {
         let Some(s) = &self.shadow else { return };
         let (sn, co) = yaw.sin_cos();
-        let (x, z) = (s.pos[0] * co + s.pos[1] * sn, -s.pos[0] * sn + s.pos[1] * co);
-        crate::render3d::flat_sprite(&s.tex, pos[0] + x, pos[1] + 0.3, pos[2] + z, s.size, s.size, [0.5, 0.5], [1.0, 0.0]);
+        let k = display_scale();
+        let (x, z) = ((s.pos[0] * co + s.pos[1] * sn) * k, (-s.pos[0] * sn + s.pos[1] * co) * k);
+        crate::render3d::flat_sprite(&s.tex, pos[0] + x, pos[1] + 0.3, pos[2] + z, s.size * k, s.size * k, [0.5, 0.5], [1.0, 0.0]);
     }
 
     /// The throw clip: "Attack", "CrossbowAttack", "JuggernautAttack", ...
@@ -1136,6 +1137,7 @@ impl AnimModel {
         let mut meshes = Vec::with_capacity(self.parts.len());
         let mut outlines = Vec::new();
         let body_color = TINT.with(|t| t.get());
+        let ds = DISPLAY_SCALE.with(|t| t.get());
         for (pi, part) in self.parts.iter().enumerate().filter(|(_, p)|blink||!p.blink_only){
             let (mut vertices,mut outline_vertices)=if reuse{
                 (take_pose_vertices(part.vcount),if part.outline>0.0{take_pose_vertices(part.vcount)}else{Vec::new()})
@@ -1182,7 +1184,7 @@ impl AnimModel {
                 let (vp, vn) = (tilted(vp, scale), tilted(vn, 1.0));
                 let (px, pz) = rot(vp[0], vp[2]);
                 let (nx, nz) = rot(vn[0], vn[2]);
-                let p = gl(px + pos[0], vp[1] + pos[1], pz + pos[2]);
+                let p = gl(px * ds + pos[0], vp[1] * ds + pos[1], pz * ds + pos[2]);
                 let n = gl(nx, vn[1], nz).normalize_or_zero();
                 vertices.push(Vertex { position: p, uv: part.uv[k], color: body_color, normal: n.extend(0.0) });
                 if part.outline > 0.0 {
@@ -1222,6 +1224,17 @@ impl AnimModel {
 thread_local! {
     /// The colour the bodies posed now are multiplied by (a mod's tint; white otherwise).
     static TINT: std::cell::Cell<[u8; 4]> = const { std::cell::Cell::new([255; 4]) };
+}
+thread_local! {
+    /// The uniform scale the models posed now get about their position (the Extras' size modes:
+    /// Tower.SetGlobalScale / Bloon.globalBloonScale, display only; 1 otherwise).
+    static DISPLAY_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+pub fn set_display_scale(s: f32) {
+    DISPLAY_SCALE.with(|t| t.set(s));
+}
+pub fn display_scale() -> f32 {
+    DISPLAY_SCALE.with(|t| t.get())
 }
 pub fn set_tint(rgb: Option<[u8; 3]>) {
     TINT.with(|t| t.set(rgb.map_or([255; 4], |c| [c[0], c[1], c[2], 255])));

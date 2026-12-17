@@ -97,6 +97,10 @@ pub enum Screen {
     Advanced,
     /// HotkeysUI: rebind tower and gameplay keys.
     Hotkeys,
+    /// ExtraSettingsUI (Settings > Extras): Double Cash, Fast Track and the size modes.
+    Extras,
+    /// LanguageSelectUI (Settings > Language): lang.rs.
+    Language,
 }
 
 pub enum FrontAction {
@@ -119,6 +123,8 @@ pub enum FrontAction {
     Volume([f32; 3]),
     /// Cursor size slider: the cursor's scale (0.5 ..= 1.5).
     CursorScale(f32),
+    /// Settings > Language picked another language (its NinjaKiwi.Localization.Language value).
+    Language(i64),
     /// The Advanced page changed a setting.
     Advanced(crate::advanced::Advanced),
     /// A hotkey was rebound (or defaults restored).
@@ -193,29 +199,112 @@ fn scroll_limit(tree: &Node, viewport: &str, content: &str, scale: f32) -> f32 {
     ((content.unclipped_screen.h - view.h) / scale).max(0.0)
 }
 
-const ADV_SECTIONS: [&str;3] = ["Default","Graphics","UI"];
+/// Where the list box ends and the rows' view starts, of the panel's width.
+const ADV_SPLIT: f32 = 0.20;
+/// The panel is as wide as Hotkeys' (3815 of the 3840-unit canvas).
+const ADV_PANEL_W: f32 = 3815.0;
+/// The section list's flat rows (no BTD6 vertical tab list is extracted, so: the inset panel as
+/// background, white text dimmed like an Extras switch off, thin grey lines between, the selected row white).
+const ADV_ROW_H: f32 = 150.0;
+/// The sections, each with its options (by title) in order. The game's own rows (Accessibility)
+/// are the first section's; titles not listed here go to it too.
+const ADV_LAYOUT: [(&str,&[&str]);7] = [
+    ("Accessibility",&[]),
+    ("Display",&["Fullscreen","Window Size","VSync","FPS Limit","Limit FPS In Background","Mute in Background","Pause When Unfocused","Show FPS"]),
+    ("Graphics",&["Render Scale","Sharpening","Anti-aliasing"]),
+    ("Visuals",&["Bloon Size","Boss Size","Monkey Size"]),
+    ("Interface",&["Show Performance Stats","Show Hotkeys On Shop","Scroll Maps with Mouse Wheel","Hide Double Cash Button","Hide Fast Track Button","Show Other Players' Custom Pictures"]),
+    ("Main Menu",&["Skip Startup Screen","Hide Mailbox Button","Hide Boss Button"]),
+    ("Mods",&["Show Mods Button","Auto-update Mods"]),
+];
 /// The open dropdown row's list, the last of the Advanced rows' content.
 const ADV_LIST: &str = "DropdownList";
+const ADV_PAD: f32 = 30.0;
+const ADV_ROW_GAP: f32 = 22.0;
 
-fn advanced_row_section(name:&str)->usize{
-    match name.strip_prefix("Ours").and_then(|v|v.parse::<usize>().ok()){
-        // (FPS Limit .. Anti-aliasing, Fullscreen, Window Size, Limit FPS In Background.)
-        Some(1..=5 | 10 | 13 | 14)=>1,
-        Some(_)=>2,
-        None=>0,
+fn row_title(row:&crate::advanced::Row)->&'static str{
+    use crate::advanced::Row;
+    match row{Row::Toggle(t,..)|Row::Slider(t,..)|Row::Dropdown(t,..)=>t}
+}
+
+/// (section, place within it) of a content row: "Ours<i>" is rows[i], the rest are the game's.
+fn advanced_row_section(name:&str,rows:&[crate::advanced::Row])->(usize,usize){
+    let title=name.strip_prefix("Ours").and_then(|v|v.parse::<usize>().ok()).and_then(|i|rows.get(i)).map(row_title);
+    title.and_then(|t|ADV_LAYOUT.iter().enumerate().find_map(|(s,(_,list))|list.iter().position(|x|*x==t).map(|k|(s,k)))).unwrap_or((0,0))
+}
+
+/// The left pane's box, a child of the panel beside the rows' Scroll.
+const ADV_BOX: &str = "Canvas/AccessibilitySettings/Panel/SectionBox";
+
+/// Two panes: the section list on the left (flat rows, the selected one's text white, the rest dimmed), the
+/// selected section's rows on the right, one full-width row each, placed here (not by the layout
+/// group), the content as tall as they are.
+fn advanced_sections(tree:&mut Node,selected:usize,rows:&[crate::advanced::Row]){
+    if let Some(content)=tree.find_mut(ACC_CONTENT){
+        let mut y=ADV_ROW_GAP;
+        for row in &mut content.children{
+            if row.name==ADV_LIST{continue;}
+            row.active=advanced_row_section(&row.name,rows).0==selected;
+            if !row.active{continue;}
+            row.ignore_layout=true;
+            row.rt.amin=vec2(0.0,1.0);row.rt.amax=vec2(0.0,1.0);row.rt.pivot=vec2(0.0,1.0);
+            row.rt.size.x=ADV_ROW_W;row.rt.pos=vec2(ADV_PAD,-y);
+            y+=row.rt.size.y+ADV_ROW_GAP;
+        }
+        // (The layout group's bottom padding.)
+        content.rt.size.y=y+170.0-ADV_ROW_GAP;
+    }
+    // The selected row's text is white, the others dimmed like an Extras switch off (a little
+    // lighter under the mouse).
+    let mouse=vec2(mouse_position().0,mouse_position().1);
+    for i in 0..ADV_LAYOUT.len(){
+        let row=format!("{ADV_BOX}/Section{i}");
+        let hover=tree.rect(&row).is_some_and(|r|r.contains(mouse))&&!crate::uitree::input_blocked();
+        tree.set_text_color(&format!("{row}/Label"),if i==selected{WHITE}else if hover{Color::from_rgba(228,188,140,255)}else{Color::from_rgba(205,152,97,255)});
     }
 }
 
-fn advanced_sections(tree:&mut Node,expanded:[bool;3]){
-    if let Some(content)=tree.find_mut(ACC_CONTENT){
-        for row in &mut content.children{
-            if let Some(i)=row.name.strip_prefix("Section").and_then(|v|v.parse::<usize>().ok()){
-                row.set_active("ToggleButton/OpenIcon",!expanded[i]);
-                row.set_active("ToggleButton/CloseIcon",expanded[i]);
-            }else{
-                row.active=expanded[advanced_row_section(&row.name)];
-            }
+/// Lays the panes out in the panel (BTD6's MainBgPanel, widened to Hotkeys' width): the list box over
+/// its left fifth, the rows' view (BrownInsertPanel) over the rest, the same inset on both. The list's
+/// buttons are the panel's OK button, recoloured per section.
+fn advanced_panes(m:&mut Node){
+    // Stretched anchors: offset = (left - right) / 2, size delta = -(left + right).
+    let pane=|n:&mut Node,from:f32,left:f32,right:f32|{
+        n.rt.amin.x=from;n.rt.amax.x=if from==0.0{ADV_SPLIT}else{1.0};
+        n.rt.pos.x=(left-right)*0.5;n.rt.size.x=-(left+right);n.rt.pivot.x=0.5;
+    };
+    let Some(mut list)=m.find(ACC_VIEW).cloned() else{return};
+    let Some(button)=m.find(&format!("{ACC}/Panel/OkBtn")).cloned() else{return};
+    // (The right inset keeps room for the scrollbar.)
+    if let Some(v)=m.find_mut(ACC_VIEW){pane(v,ADV_SPLIT,20.0,74.0);}
+    pane(&mut list,0.0,40.0,20.0);
+    list.name="SectionBox".into();list.children.clear();list.clip=true;
+    for (i,(name,_)) in ADV_LAYOUT.iter().enumerate(){
+        let mut b=button.clone();
+        b.name=format!("Section{i}");
+        b.button=false;
+        if let Some(img)=b.img.as_mut(){img.sprite=Some("SmallSquareWhite".into());img.atlas=None;img.kind=0;img.color=Color::from_rgba(255,255,255,0);}
+        b.rt.amin=vec2(0.0,1.0);b.rt.amax=vec2(1.0,1.0);b.rt.pivot=vec2(0.5,1.0);
+        b.rt.pos=vec2(0.0,-20.0-i as f32*ADV_ROW_H);b.rt.size=vec2(-40.0,ADV_ROW_H);
+        b.set_text("Label",&crate::lang::ours(name));
+        if let Some(l)=b.find_mut("Label"){
+            l.rt.pos=vec2(30.0,0.0);l.rt.size=vec2(-90.0,0.0);
+            if let Some(t)=l.txt.as_mut(){t.h=1;}
         }
+        // A thin line under the row, and the selected row's accent edge.
+        let bar=|name:&str,amin:Vec2,amax:Vec2,pivot:Vec2,size:Vec2,color:Color|{
+            let mut n=b.clone();n.name=name.into();n.children.clear();n.txt=None;n.button=false;n.click=None;
+            n.rt.amin=amin;n.rt.amax=amax;n.rt.pivot=pivot;n.rt.pos=Vec2::ZERO;n.rt.size=size;
+            if let Some(img)=n.img.as_mut(){img.color=color;}
+            n
+        };
+        let line=bar("Line",vec2(0.0,0.0),vec2(1.0,0.0),vec2(0.5,0.0),vec2(-30.0,3.0),Color::from_rgba(255,255,255,45));
+        b.children.push(line);
+        list.children.push(b);
+    }
+    if let Some(panel)=m.find_mut(&format!("{ACC}/Panel")){
+        panel.rt.size.x=ADV_PANEL_W;
+        panel.children.insert(1.min(panel.children.len()),list);
     }
 }
 
@@ -237,7 +326,7 @@ fn advanced_dropdown_list(tree:&mut Node,rows:&[crate::advanced::Row],open:Optio
     group.rt.size.y=h*options.len() as f32;
     group.children=options.iter().enumerate().map(|(j,label)|{
         let mut row=item.clone();row.name=format!("Option{j}");row.active=true;
-        row.rt.pos.y=-(j as f32)*h;row.set_text("Item Label",label);
+        row.rt.pos.y=-(j as f32)*h;row.set_text("Item Label",&crate::lang::ours(label));
         row.set_active("Item Selected",j==k);row
     }).collect();
     list.rt.size=vec2(dw,h*options.len() as f32);
@@ -247,6 +336,55 @@ fn advanced_dropdown_list(tree:&mut Node,rows:&[crate::advanced::Row],open:Optio
     let top=if view.is_none_or(|v|ds.bottom()+lh<=v.bottom()){ds.bottom()}else{ds.y-lh};
     list.rt.pos=vec2((ds.x-cs.x)/u,-(top-cs.y)/u);
     list.active=true;
+}
+
+const EXTRAS_VIEW: &str = "Canvas/ExtraSettingsScreen/Panel/Viewport";
+const EXTRAS_CONTENT: &str = "Canvas/ExtraSettingsScreen/Panel/Viewport/Content";
+
+/// ExtraSettingsScreen.Open / Toggle* (VERIFIED-DECOMP @0x180cefec0, @0x180cf0540...): each
+/// ExtraSettingsPanel shown while its mode is unlocked (all are here; Double Cash and Fast Track
+/// unless Advanced hides them), its switch showing ProfileModel's ...Active flag, a click
+/// flipping it. The Toggle controller's ToggleOn / ToggleOff ends (the label dims when off).
+/// Returns whether a setting changed.
+fn extras_update(m: &mut Node, adv: &mut crate::advanced::Advanced, scroll: &mut f32, s: f32) -> bool {
+    let mut changed = false;
+    for (name, hidden, on) in [("DoubleCashPanel", adv.hide_double_cash, adv.double_cash_enabled),
+        ("FastTrackPanel", adv.hide_fast_track, adv.fast_track_enabled)] {
+        let p = format!("{EXTRAS_CONTENT}/{name}");
+        m.set_active(&p, !hidden);
+        let clicked = !hidden && m.clicked(&format!("{p}/Anim/HitBox"));
+        if clicked {
+            if name == "DoubleCashPanel" { adv.double_cash_enabled = !on } else { adv.fast_track_enabled = !on }
+            changed = true;
+        }
+        extras_toggle(m, &format!("{p}/Anim"), on ^ clicked);
+    }
+    let on = adv.extras();
+    for (k, name) in ["BigBloonsPanel", "SmallBloonsPanel", "BigMonkeysPanel", "SmallMonkeysPanel", "SmallBossesPanel"].iter().enumerate() {
+        let anim = format!("{EXTRAS_CONTENT}/{name}/Anim");
+        let clicked = m.clicked(&format!("{anim}/HitBox"));
+        if clicked {
+            adv.toggle_extra(k);
+            changed = true;
+        }
+        extras_toggle(m, &anim, on[k] ^ clicked);
+    }
+    // ScrollRect: the wheel moves the panels (sensitivity as Advanced's).
+    let limit = scroll_limit(m, EXTRAS_VIEW, EXTRAS_CONTENT, s);
+    *scroll = (*scroll - crate::hud::wheel_notches() * 150.0).clamp(0.0, limit);
+    if let Some(cn) = m.find_mut(EXTRAS_CONTENT) {
+        cn.rt.pos.y = *scroll;
+    }
+    changed
+}
+
+fn extras_toggle(tree: &mut Node, path: &str, on: bool) {
+    advanced_toggle(tree, path, on);
+    if !on {
+        if let Some(label) = tree.find_mut(&format!("{path}/TxtOn")).and_then(|n| n.txt.as_mut()) {
+            label.color = Color::from_rgba(205, 152, 97, 255);
+        }
+    }
 }
 
 fn advanced_toggle(tree:&mut Node,path:&str,on:bool){
@@ -268,13 +406,13 @@ fn advanced_toggle(tree:&mut Node,path:&str,on:bool){
 /// Advanced rows' common layout (not the original's; DEVIATIONS.md): the title left-aligned at
 /// ADV_LEFT on a 220-unit line at the row's top, its description under it (its text at the
 /// same x), and the control (switch, slider and value, dropdown) right-aligned ADV_RIGHT from
-/// the row's right edge. Rows are 2400 wide, as the prefab's toggle labels assume.
+/// the row's right edge. Rows are ADV_ROW_W wide (the prefab's are 2400, for the full-width list).
 const ADV_LEFT:f32=50.0;
 const ADV_RIGHT:f32=75.0;
-const ADV_ROW_W:f32=2400.0;
+const ADV_ROW_W:f32=2898.0;
 const ADV_LINE:f32=220.0;
 /// The slider's and its value's widths, and the gaps between title, slider and value.
-const ADV_SLIDER_W:f32=900.0;
+const ADV_SLIDER_W:f32=1000.0;
 const ADV_VALUE_W:f32=220.0;
 const ADV_GAP:f32=40.0;
 /// The Window Size dropdown's width.
@@ -282,7 +420,10 @@ const ADV_DROPDOWN_W:f32=760.0;
 
 fn advanced_uniform_rows(content:&mut Node){
     for row in &mut content.children{
-        if row.name.starts_with("Section")||row.name==ADV_LIST||row.name.ends_with("Title"){continue;}
+        if row.name==ADV_LIST{continue;}
+        row.rt.size.x=ADV_ROW_W;row.le_min.x=ADV_ROW_W;
+        if row.le_pref.x>0.0{row.le_pref.x=ADV_ROW_W;}
+        if row.name.ends_with("Title"){continue;}
         // Sliders: the title on the line's left, the slider and its value at the right.
         let slider=row.children.iter().position(|c|c.find("Slider").is_some()&&c.find("Title").is_some());
         if let Some(i)=slider{
@@ -422,6 +563,7 @@ pub struct FrontEnd {
     page: usize,
     map: usize,
     map_wheel: f32,
+    map_wheel_t: f64,
     coop_setup:bool,
     /// Rejoin Co-op was asked for and hasn't got back in (or failed) yet.
     pub rejoining:bool,
@@ -438,10 +580,16 @@ pub struct FrontEnd {
     advanced: Option<Node>,
     pub adv: crate::advanced::Advanced,
     adv_scroll: f32,
-    adv_expanded: [bool; 3],
+    /// Advanced Options' selected section (kept while the game runs).
+    adv_section: usize,
     /// The dropdown row (of `adv.rows()`) whose list is open.
     adv_dropdown: Option<usize>,
     hotkeys: Option<Node>,
+    /// LanguageSelectUI with its buttons (language_screen).
+    language: Option<Node>,
+    /// ExtraSettingsUI and its rows' scroll.
+    extras: Option<Node>,
+    extras_scroll: f32,
     hotkeys_runtime: serde_json::Value,
     hotkey_msg: Option<f64>,
     pub binds: crate::keybinds::Keybinds,
@@ -455,6 +603,31 @@ pub struct FrontEnd {
 }
 
 /// Scene dumps wrap the Canvas, whose RectTransform the Canvas component sizes to the screen.
+/// LanguageSelectScreen's grid of buttons.
+const LANG_BUTTONS: &str = "Canvas/LanguageSelectScreen/LanguageButtons";
+
+/// LanguageSelectScreen.Open: a buttonPrefab per languageAsset entry, in its order, in the
+/// container; LanguageSelectButton.Init: TextImage the language's name sprite, the active one's
+/// button selectedSprite (GreenBtnLong) with its SelectedImage, the others deselectedSprite.
+fn language_screen(m: &mut Node, button: &Path) {
+    let Some(template) = Node::load(button) else { return };
+    let active = crate::lang::active().id;
+    let buttons: Vec<Node> = crate::lang::LANGUAGES.iter().map(|l| {
+        let mut b = template.clone();
+        b.name = l.name.to_string();
+        b.active = true;
+        b.set_sprite("TextImage", Some(l.sprite));
+        b.set_active("SelectedImage", l.id == active);
+        if let Some(img) = b.img.as_mut() {
+            img.sprite = Some(if l.id == active { "GreenBtnLong" } else { "BlueBtnLong" }.into());
+        }
+        b
+    }).collect();
+    if let Some(c) = m.find_mut(LANG_BUTTONS) {
+        c.children = buttons;
+    }
+}
+
 fn scene(path: &Path) -> Option<Node> {
     let mut node=scene_node(Node::load(path)?);
     if let (Some(root),Some(page))=(path.parent().and_then(|p|p.parent()).and_then(|p|p.parent()),path.file_stem().and_then(|s|s.to_str())){
@@ -497,8 +670,10 @@ fn bind_lobby_players(m:&mut Node,net:&coop_session::Session,hero_data:&serde_js
         m.set_active(&format!("{path}/Difficulty"),true);
         m.set_sprite(&format!("{path}/Difficulty"),Some(MEDALS[(pr.medal as usize).min(5)]));
         m.set_text(&format!("{path}/Difficulty/BestRound"),&pr.medals.to_string());
-        m.set_active(&format!("{path}/CustomBanner"),!pr.banner.is_empty());
-        m.set_sprite(&format!("{path}/CustomBanner/Image"),Some(pr.banner.as_str()).filter(|b|!b.is_empty()));
+        // (Another player's custom picture shows the default banner with Advanced > Show Other Players' Custom Pictures off.)
+        let banner=crate::custom_picture::shown(&pr.banner,net.slot==Some(player.slot),crate::custom_picture::Kind::Banner);
+        m.set_active(&format!("{path}/CustomBanner"),!banner.is_empty());
+        m.set_sprite(&format!("{path}/CustomBanner/Image"),Some(banner).filter(|b|!b.is_empty()));
         m.set_active(&format!("{path}/InfoButton"),true);
         // (CoopLobbyScreen.PlayerInfoClicked: the player's profile, PlayerStatsUI.)
         if !modal&&m.clicked(&format!("{path}/InfoButton")){popup=Some(player.slot);}
@@ -833,6 +1008,7 @@ impl FrontEnd {
             page: 0,
             map: 0,
             map_wheel: 0.0,
+            map_wheel_t: 0.0,
             coop_setup:std::env::var_os("RRBTD6_COOP_SETUP").is_some(),rejoining:false,
             net:Default::default(),
             difficulty: 1,
@@ -845,9 +1021,12 @@ impl FrontEnd {
             advanced: None,
             adv: crate::advanced::Advanced::default(),
             adv_scroll: 0.0,
-            adv_expanded: [false; 3],
+            adv_section: 0,
             adv_dropdown: None,
             hotkeys: None,
+            language: None,
+            extras: None,
+            extras_scroll: 0.0,
             hotkeys_runtime: std::fs::read_to_string(root.join("ui/runtime/HotkeysUI.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             hotkey_msg: None,
@@ -968,7 +1147,7 @@ impl FrontEnd {
                 if let Some(m) = self.settings.as_mut() {
                     // Account / platform parts.
                     for n in ["Panel/Buttons/LogoutButton", "Panel/Buttons/BackupButton/BackingDataInfo",
-                        "Panel/Buttons/LanguageButton", "Panel/Buttons/Notifications", "Panel/Buttons/ExtraSettingsButton",
+                        "Panel/Buttons/Notifications",
                         "ButtonsBottomRight", "UpdateButton", "FrontierGroup", "ScreenSizePanel"] {
                         m.set_active(&format!("{SETTINGS}/{n}"), false);
                     }
@@ -992,11 +1171,9 @@ impl FrontEnd {
                 }
             }
             Screen::Advanced if self.advanced.is_none() => {
-                // Preserve the original rows and their paths; section headers use the native
-                // Hotkeys collapsible control, sized to this popup's content width.
+                // Preserve the original rows and their paths; the sections are a left list
+                // (advanced_panes), each showing only its own rows.
                 self.advanced = scene(&d.join("AccessibilitySettingsUI.json"));
-                let header=scene(&d.join("HotkeysUI.json"))
-                    .and_then(|m|m.find(&format!("{HK_CONTENT}/CollapsiblePanel")).cloned());
                 // Dropdown rows use the co-op lobby's TMP dropdown (CoopLobbyUI DiffDropdown).
                 let mut dropdown=scene(&d.join("CoopLobbyUI.json"))
                     .and_then(|m|m.find("Canvas/CoopLobbyScreen/BgPanel/StandardMatchUI/DiffDropdown").cloned());
@@ -1011,9 +1188,9 @@ impl FrontEnd {
                     if let Some(c) = m.find_mut(ACC_CONTENT) {
                         // ContentSizeFitter owns the height; do not also stretch it by the
                         // viewport height, which leaves a false scrollbar when collapsed.
-                        c.rt.amin.y=1.0;c.rt.amax.y=1.0;
+                        c.rt.amin.y=1.0;c.rt.amax.y=1.0;c.fit=[0,0];
                         let tpl = |n: &str| c.children.iter().find(|r| r.name == n).cloned();
-                        if let (Some(title), Some(toggle), Some(slider)) = (tpl("AdvancedTitle"), tpl("CashSpent"), tpl("EffectsScale")) {
+                        if let (Some(toggle), Some(slider)) = (tpl("CashSpent"), tpl("EffectsScale")) {
                         let mut extra = Vec::new();
                         for (i, row) in rows.iter().enumerate() {
                             // (advanced_uniform_rows lays every row out alike.)
@@ -1042,26 +1219,12 @@ impl FrontEnd {
                             r.name = format!("Ours{i}");
                             extra.push(r);
                         }
-                        extra.sort_by_key(|row| match row.name.as_str(){"Ours10"=>0,"Ours0"=>1,"Ours11"=>2,_=>3});
+                        extra.sort_by_key(|row|advanced_row_section(&row.name,&rows));
                         let mut original=std::mem::take(&mut c.children);
                         // No Memory Optimization row (DEVIATIONS.md).
                         original.retain(|r|r.name!="ReleaseMemory");
-                        for (section,name) in ADV_SECTIONS.iter().enumerate(){
-                            let mut head=header.clone().unwrap_or_else(||title.clone());
-                            head.name=format!("Section{section}");
-                            head.le_min=vec2(1800.0,160.0);head.le_pref=vec2(2400.0,160.0);
-                            head.le_flex=vec2(1.0,-1.0);head.rt.size=vec2(2400.0,160.0);
-                            head.set_text("Header",name);head.set_text("Title2",name);
-                            // The whole bar toggles, including its label.
-                            head.set_active("ToggleButton/Hit",false);
-                            if let Some(label)=head.find_mut("Header"){
-                                label.rt.amin=vec2(0.0,0.5);label.rt.amax=vec2(1.0,0.5);
-                                label.rt.pos=vec2(80.0,0.0);label.rt.size=vec2(-220.0,150.0);
-                            }
-                            c.children.push(head);
-                            if section==0{c.children.extend(original.iter().cloned());}
-                            else{c.children.extend(extra.iter().filter(|r|advanced_row_section(&r.name)==section).cloned());}
-                        }
+                        c.children.extend(original);
+                        c.children.extend(extra);
                         if let Some(mut list)=list.clone(){
                             // Placed under its dropdown each frame, out of the rows' layout.
                             list.name=ADV_LIST.into();list.ignore_layout=true;list.active=false;
@@ -1069,10 +1232,22 @@ impl FrontEnd {
                             c.children.push(list);
                         }
                         advanced_uniform_rows(c);
-                        advanced_sections(m,[false;3]);
                         }
                     }
+                    advanced_panes(m);
+                    advanced_sections(m,0,&self.adv.rows());
                 }
+            }
+            Screen::Extras if self.extras.is_none() => {
+                // (ExtraSettingsUI's Viewport has no mask component: the Double Cash icon, 450 tall
+                // on a 300 panel, overhangs the panel's top edge and must not be clipped there.)
+                self.extras = scene(&d.join("ExtraSettingsUI.json"));
+            }
+            Screen::Language if self.language.is_none() => {
+                self.language = scene(&d.join("LanguageSelectUI.json")).map(|mut m| {
+                    language_screen(&mut m, &d.join("LanguageSelectButton.json"));
+                    m
+                });
             }
             Screen::Hotkeys if self.hotkeys.is_none() => {
                 self.hotkeys = scene(&d.join("HotkeysUI.json"));
@@ -1210,14 +1385,13 @@ impl FrontEnd {
         self.motion_screen=Some(self.screen);self.motion_began=None;self.motion_pending=true;
         if self.screen==Screen::Maps && !map_entrance{self.motion_pending=false;self.motion_snap=true;}
         if self.screen==Screen::Maps{self.map_group_key=None;self.map_group_began=None;}
+        if self.screen==Screen::Extras{self.extras_scroll=0.0;}
         if self.screen==Screen::Advanced {
-            self.adv_expanded=[false;3];self.adv_scroll=0.0;self.drag=None;self.adv_dropdown=None;
+            self.adv_scroll=0.0;self.drag=None;self.adv_dropdown=None;
             // Screenshot previews never change the saved settings.
             if std::env::var_os("RRBTD6_AUTOTEST").is_some(){
                 if let Ok(groups)=std::env::var("RRBTD6_ADVANCED_SECTIONS"){
-                    for (i,name) in ADV_SECTIONS.iter().enumerate(){
-                        self.adv_expanded[i]=groups.split(',').any(|v|v.eq_ignore_ascii_case(name));
-                    }
+                    if let Some(i)=ADV_LAYOUT.iter().position(|(name,_)|groups.split(',').any(|v|v.eq_ignore_ascii_case(name))){self.adv_section=i;}
                 }
                 // RRBTD6_ADVANCED_DROPDOWN=<row> opens that dropdown row's list.
                 self.adv_dropdown=std::env::var("RRBTD6_ADVANCED_DROPDOWN").ok().and_then(|v|v.parse().ok());
@@ -1233,6 +1407,8 @@ impl FrontEnd {
             Screen::Settings=>("SettingsUI","SettingsAnimation","Open"),
             Screen::Advanced=>("AccessibilitySettingsUI","PopupWithBgAnim","PopupWithBgOpen"),
             Screen::Hotkeys=>("HotkeysUI","HotKeysAnimation","Open"),
+            Screen::Extras=>("ExtraSettingsUI","ExtraSettingsAnimation","ExtraSettingsOpen"),
+            Screen::Language=>("LanguageSelectUI","LanguageSelectAnimation","Open"),
             Screen::Monkeys=>("MonkeySelectUI","MonkeySelectAnimation","Open"),
             _=>{self.motion_pending=false;return;}
         };
@@ -2046,14 +2222,18 @@ impl Hud {
                             next = Some(if fe.coop_setup{Screen::Menu(MenuPage::CoopLobby)}else{Screen::Difficulty});
                         }
                     }
-                    let wheel = crate::hud::wheel_notches();
-                    if wheel == 0.0 {
-                        fe.map_wheel = 0.0;
-                    } else {
+                    // Not in BTD6: Advanced > Scroll Maps with Mouse Wheel (off: the wheel does nothing).
+                    // A page per MAP_WHEEL_NOTCHES notches, the count dropping back after a pause.
+                    const MAP_WHEEL_NOTCHES: f32 = 2.0;
+                    let wheel = if fe.adv.map_wheel { crate::hud::wheel_notches() } else { 0.0 };
+                    let now = get_time();
+                    if wheel != 0.0 {
+                        if now - fe.map_wheel_t > 0.6 { fe.map_wheel = 0.0; }
+                        fe.map_wheel_t = now;
                         fe.map_wheel += wheel;
                     }
-                    let wheel_right = fe.map_wheel <= -0.8;
-                    let wheel_left = fe.map_wheel >= 0.8;
+                    let wheel_right = fe.map_wheel <= -MAP_WHEEL_NOTCHES;
+                    let wheel_left = fe.map_wheel >= MAP_WHEEL_NOTCHES;
                     if wheel_right || wheel_left {
                         fe.map_wheel = 0.0;
                     }
@@ -2183,6 +2363,14 @@ impl Hud {
                 if m_click(fe.settings.as_ref(), &format!("{SETTINGS}/Panel/Buttons/HotkeysButton/Button")) {
                     next = Some(Screen::Hotkeys);
                 }
+                // SettingsScreen.langBtn: LanguageSelectUI.
+                if m_click(fe.settings.as_ref(), &format!("{SETTINGS}/Panel/Buttons/LanguageButton/Button")) {
+                    next = Some(Screen::Language);
+                }
+                // SettingsScreen's Extras button: ExtraSettingsUI (everything is unlocked here).
+                if m_click(fe.settings.as_ref(), &format!("{SETTINGS}/Panel/Buttons/ExtraSettingsButton/Button")) {
+                    next = Some(Screen::Extras);
+                }
                 if m_click(fe.settings.as_ref(), &format!("{SETTINGS}/Panel/Buttons/BackupButton/Button")) {
                     self.account_ui.open(&fe.root);
                 }
@@ -2286,6 +2474,37 @@ impl Hud {
                     next = Some(Screen::Settings);
                 }
             }
+            Screen::Language => {
+                // LanguageSelectButton.SwitchLanguage: another language is saved and applied.
+                if let Some(m) = fe.language.as_mut() {
+                    let active = crate::lang::active().id;
+                    if let Some(l) = crate::lang::LANGUAGES.iter().find(|l| m.clicked(&format!("{LANG_BUTTONS}/{}", l.name))) {
+                        if l.id != active {
+                            out = Some(FrontAction::Language(l.id));
+                        }
+                    }
+                    // The selected button follows the active language (LanguageSelectButton.SetSelected).
+                    let chosen = if let Some(FrontAction::Language(id)) = out { id } else { active };
+                    for l in crate::lang::LANGUAGES.iter() {
+                        let b = format!("{LANG_BUTTONS}/{}", l.name);
+                        m.set_active(&format!("{b}/SelectedImage"), l.id == chosen);
+                        m.set_sprite(&b, Some(if l.id == chosen { "GreenBtnLong" } else { "BlueBtnLong" }));
+                    }
+                }
+                if back {
+                    next = Some(Screen::Settings);
+                }
+            }
+            Screen::Extras => {
+                if let Some(m) = fe.extras.as_mut() {
+                    if extras_update(m, &mut fe.adv, &mut fe.extras_scroll, s) {
+                        out = Some(FrontAction::Advanced(fe.adv.clone()));
+                    }
+                }
+                if back {
+                    next = Some(Screen::Settings);
+                }
+            }
             Screen::Advanced => {
                 // Back with a dropdown's list open only closes the list.
                 let mut back = back;
@@ -2316,13 +2535,14 @@ impl Hud {
                         }
                     }
                     let mut sections_changed=list_click;
-                    for i in 0..ADV_SECTIONS.len(){
-                        if !list_click && m.clicked(&format!("{c}/Section{i}")){
-                            fe.adv_expanded[i]=!fe.adv_expanded[i];
+                    for i in 0..ADV_LAYOUT.len(){
+                        if !list_click && m.clicked(&format!("{ADV_BOX}/Section{i}")){
+                            if i!=fe.adv_section{fe.adv_scroll=0.0;}
+                            fe.adv_section=i;
                             fe.drag=None;sections_changed=true;fe.adv_dropdown=None;
                         }
                     }
-                    advanced_sections(m,fe.adv_expanded);
+                    advanced_sections(m,fe.adv_section,&fe.adv.rows());
                     // Skip row input on the layout-changing click: its old bounds belong to
                     // the previous arrangement, and must not receive the same click.
                     // The original's options.
@@ -2372,32 +2592,32 @@ impl Hud {
                         match row {
                             crate::advanced::Row::Toggle(label, on, desc) => {
                                 let anim = format!("{r}/ToggleGroup/Anim");
-                                m.set_text(&format!("{anim}/TxtOn"), label);
-                                m.set_text(&format!("{r}/Description/Text"), desc);
+                                m.set_text(&format!("{anim}/TxtOn"), &crate::lang::ours(label));
+                                m.set_text(&format!("{r}/Description/Text"), &crate::lang::ours(desc));
                                 let clicked=!sections_changed && m.clicked(&format!("{anim}/HitBox"));
                                 if clicked {fe.adv.toggle(i);changed=true;}
                                 advanced_toggle(m,&anim,*on ^ clicked);
                             }
                             // Stepped sliders snap to their stops.
                             crate::advanced::Row::Slider(label, t, value, _, desc) => {
-                                m.set_text(&format!("{r}/FxSlider/Title"), label);
-                                m.set_text(&format!("{r}/FxDescription/Text"), desc);
+                                m.set_text(&format!("{r}/FxSlider/Title"), &crate::lang::ours(label));
+                                m.set_text(&format!("{r}/FxDescription/Text"), &crate::lang::ours(desc));
                                 let sl = format!("{r}/FxSlider/Slider");
                                 if let Some(nt) = (!sections_changed).then(||drag_slider(m, &sl, 10 + i, &mut fe.drag)).flatten() {
                                     fe.adv.slide(i, nt);
                                     changed = true;
                                 }
                                 crate::menus::set_slider(m, &sl, *t);
-                                m.set_text(&format!("{r}/FxSlider/PercentText"), value);
+                                m.set_text(&format!("{r}/FxSlider/PercentText"), &crate::lang::ours(value));
                             }
                             // The dropdown shows its option; a click opens its list.
                             crate::advanced::Row::Dropdown(label, k, options, desc) => {
                                 let anim = format!("{r}/ToggleGroup/Anim");
-                                m.set_text(&format!("{anim}/TxtOn"), label);
+                                m.set_text(&format!("{anim}/TxtOn"), &crate::lang::ours(label));
                                 m.set_text_color(&format!("{anim}/TxtOn"), WHITE);
-                                m.set_text(&format!("{r}/Description/Text"), desc);
+                                m.set_text(&format!("{r}/Description/Text"), &crate::lang::ours(desc));
                                 let dd = format!("{r}/ToggleGroup/Dropdown");
-                                m.set_text(&format!("{dd}/Text"), options.get(*k).map_or("", |s| s.as_str()));
+                                m.set_text(&format!("{dd}/Text"), &options.get(*k).map_or(String::new(), |s| crate::lang::ours(s)));
                                 if !sections_changed && m.clicked(&dd) {
                                     fe.adv_dropdown = Some(i);
                                 }
@@ -2422,7 +2642,7 @@ impl Hud {
                         h.rt.amin = vec2(0.0, top - size);
                         h.rt.amax = vec2(1.0, top);
                     }
-                    advanced_dropdown_list(m, &fe.adv.rows(), fe.adv_dropdown.filter(|i| fe.adv_expanded[advanced_row_section(&format!("Ours{i}"))]));
+                    advanced_dropdown_list(m, &fe.adv.rows(), fe.adv_dropdown.filter(|i| advanced_row_section(&format!("Ours{i}"),&fe.adv.rows()).0==fe.adv_section));
                     if !sections_changed && m.clicked(&format!("{ACC}/Panel/OkBtn")) {
                         fe.back_requested = true;
                     }
@@ -2535,6 +2755,8 @@ impl Hud {
             Screen::Settings => fe.settings.as_mut(),
             Screen::Advanced => fe.advanced.as_mut(),
             Screen::Hotkeys => fe.hotkeys.as_mut(),
+            Screen::Extras => fe.extras.as_mut(),
+            Screen::Language => fe.language.as_mut(),
         };
         if let Some(n) = node {
             account_preview::bind(&fe.root,n);

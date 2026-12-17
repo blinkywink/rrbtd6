@@ -425,3 +425,41 @@ tiers, the mod's own display `extras` on levels 10 / 20, 4 `towers/` fields); al
 Rust: `imported_official_mods_compile_and_their_towers_play` + `..._fire_at_bloons` (RRBTD6_REAL_MODS=<abs dir>) pass with it:
 the copy is in `heroes`, places and fires. Still open: no portrait / hero-select card for the copy (F4 / profile hero only), the
 mod's art (portrait, displays) isn't shipped, the family displayName isn't used.
+
+## 2026-12-17 import accuracy audit: writes RustTD6 never reads
+
+The import diffs build_game_data.py's output, so a mod write to a field build_game_data.py never reads
+left no diff and the mod still imported "exact". `tools/assets/mod_read_audit.py <local_extracted>
+<package>...` runs each package's import with build_game_data.py in-process and every written node's
+fields tracked (a TrackDict over the written objects; "read" is an upper bound on use, "never read"
+proves dropped). Over the 41 real mods against the 58.2 data (40 imported before):
+
+- **Gameplay fields never read anywhere** (name absent from build_game_data.py): AbilityModel
+  additionalCharges (also offered by our editor's ability tab), TowerModel ignoreStun, MonkeyBoostModel
+  rateScale, DartTimeModel bloonSpeed / towerAttackSpeed, ThriveModel cashScale, FreezeModel
+  percentChanceToFreeze / enablePercentChanceToFreeze, and Knowledge mod models (UpgradeCostModModel,
+  StartingShieldModModel, EmissionArcCountModModel, SimTowerDiscountModModel,
+  ProjectileRangePercentageModModel, SlowModifierModModel: baked at extraction by apply_mk.py).
+  **Fixed:** `UNREAD_FIELDS` / `unread_writes` in official_mods.py refuse such a mod with the fields
+  named, and the editor catalog marks those fields ("x"). Newly refused: GBM, HGE, UEV, HGD
+  (ignoreStun), SKD (FreezeModel), XGT, AMT. Real set now **33 of 41** import.
+- **Read for some nodes, not these** (open, each needs a check of what the game does with it):
+  TowerModel cost / radius / ignoreBlockers on upgraded tiers (14 / 9 / 5 mods; the game may also
+  only use the base tier's cost; radius = footprint after an upgrade is a real candidate);
+  FilterInvisibleModel isActive and BurstWeaponBehaviorModel interval on nodes a rule added (`_MOD_`
+  guids); WeaponModel rate on some Hypersonic Towers weapons (VPU); RectangleFootprintModel widths
+  (SVM); GenerateArmourActionModel (VUY); ArcEmissionModel on an emission a later op replaced (AXG,
+  likely harmless).
+- **Visual only** (not refused): ProjectileModel display / scale, TowerModel display / displayScale,
+  DamageOverTimeModel displayPath: 16 mods' look changes don't show.
+- Round content (BloonGroupModel / RoundModel / RoundSetModel) shows as unread because the importer
+  compiles round sets itself (round_set_content), not through build_game_data.py: not a finding.
+- Lists rewritten in values.json are not traced.
+
+**Believed exact** (every write read, no visual-only drops): ACR (chipper over 000 scrapper), APG
+(swag's fighter plane), BAL (A LOT more money), CBT (Weak Targeting), GBU (boss moab skins), GSC
+(Bigger Beacons), GTO (Dart monkey is duck), GXE (Comically difficult red bloon); APG, BAL and GXE
+rewrite lists (untraced). Recording specs: `tools/mod/scenarios/btd6mod_*.json` (field `btd6_mods`:
+the share codes to have on in the game's Mod Manager, nothing else on). SimRecorder and the compare
+harness don't act on `btd6_mods` yet: enable the mod by hand, and the harness needs a header field
+and to apply `mods/btd6-<id>` before comparing.

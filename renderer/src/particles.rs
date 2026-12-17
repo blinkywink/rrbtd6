@@ -1163,6 +1163,8 @@ struct Instance {
     age: f32,
     /// A map's ambient effect: plays until the map changes.
     ambient: bool,
+    /// An ambient effect under a GameObject tagged AmbientMapFxToggle (`spawn_ambient`).
+    ambient_toggle: bool,
     /// Set for effects owned by something (a tower's own flames): kept until `kill`.
     tag: Option<u64>,
     /// Drawn in the back pass (`draw_back`, before the bloons), not the main one.
@@ -1192,6 +1194,38 @@ struct Instance {
     nudge: Vec<(usize, f32)>,
     /// Where the effect was at the last update (rate over distance).
     prev_at: Option<Vec3>,
+    /// Its display's DisplayCategory (Effect 32 unless set: Simulation.SpawnEffect is always
+    /// given 0x20), for the Effects Scale setting (`display_scale`).
+    cat: u16,
+    /// A Fullscreen.Scene display (`spawn_fullscreen`).
+    fullscreen: bool,
+}
+
+/// DisplayCategory values (ushort enum, OFFICIAL_MODS.md): the ones the clone tells apart.
+pub const CAT_NONE: u16 = 0;
+pub const CAT_DEFAULT: u16 = 1;
+pub const CAT_TOWER: u16 = 4;
+pub const CAT_PROJECTILE: u16 = 16;
+pub const CAT_EFFECT: u16 = 32;
+pub const CAT_PET: u16 = 256;
+
+/// The scale the game gives a display of category `cat` with the Effects Scale slider at
+/// `effects` (0..=1). VERIFIED-DECOMP (58.2, docs/dev/research/accessibility-settings.md):
+/// EffectScaleControl.OnSliderChanged @0x18083ab20 sets the slider's value on Effect (0x20) and
+/// Projectile (0x10); AccessibilitySettings.SetScaleForCategory @0x181421a10 stores 0 and clears
+/// the category's categoryFilter bit below 0.005, drops the entry (1.0) from 0.995; and
+/// GetScaleForCategory @0x181421950 gives 0 for a filtered-out category, else the stored scale
+/// (1.0 without one). Scene.PresentModels @0x181879930 multiplies the display node's scale by it,
+/// and makes it 0 for a Fullscreen display (or one tagged BinaryEffectScale) when it is below 1.
+/// RRBTD6_NO_EFFECT_SCALE: always 1.
+pub fn display_scale(effects: f32, cat: u16, fullscreen: bool) -> f32 {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_EFFECT_SCALE").is_some()) {
+        return 1.0;
+    }
+    let stored = if effects < 0.005 { 0.0 } else if effects >= 0.995 { 1.0 } else { effects };
+    let k = if cat & (CAT_PROJECTILE | CAT_EFFECT) != 0 { stored } else { 1.0 };
+    if fullscreen && k < 1.0 { 0.0 } else { k }
 }
 
 struct Rng(u32);
@@ -1302,7 +1336,7 @@ impl Instance {
             .collect();
         let clip_t = vec![0.0; def.clips.len()];
         let clip_state = def.clips.iter().map(|(_, c)| if c.states.is_empty() { 0 } else { c.entry }).collect();
-        Self { def, at, scale, states, age: 0.0, ambient: false, tag: None, back: false, stopped: false, anim_state, disabled: Vec::new(), clip_t, clip_state, text: None, rot: Quat::IDENTITY, overrides: Vec::new(), life: None, nudge: Vec::new(), prev_at: None }
+        Self { def, at, scale, states, age: 0.0, ambient: false, ambient_toggle: false, tag: None, back: false, stopped: false, anim_state, disabled: Vec::new(), clip_t, clip_state, text: None, rot: Quat::IDENTITY, overrides: Vec::new(), life: None, nudge: Vec::new(), prev_at: None, cat: CAT_EFFECT, fullscreen: false }
     }
 
     /// The nodes' local transforms and sprite colours now (prefab space): the export's, with the
@@ -1962,11 +1996,15 @@ pub struct Particles {
     dump: Option<std::io::BufWriter<std::fs::File>>,
     /// The effects' own clock (the dt they've been updated by), the dump's frame time.
     clock: f64,
+    /// Settings > Accessibility > Effects Scale (0..=1), applied by `display_scale` when drawn.
+    pub effects_scale: f32,
+    /// Settings > Accessibility > Ambient Map Effects (`spawn_ambient`).
+    pub ambient_fx: bool,
 }
 
 impl Particles {
     pub fn new(root: &Path) -> Self {
-        Self { root: root.join("effects"), defs: HashMap::new(), live: Vec::new(), mats: HashMap::new(), rng: Rng(0x9E37_79B9), verts: Vec::new(), idx: Vec::new(), mesh_mat: None, back_pass: false,
+        Self { root: root.join("effects"), defs: HashMap::new(), live: Vec::new(), mats: HashMap::new(), rng: Rng(0x9E37_79B9), verts: Vec::new(), idx: Vec::new(), mesh_mat: None, back_pass: false, effects_scale: 1.0, ambient_fx: true,
             dump: std::env::var("RRBTD6_FXDUMP").ok().and_then(|p| std::fs::File::create(p).ok()).map(std::io::BufWriter::new), clock: 0.0 }
     }
 
@@ -1998,12 +2036,34 @@ impl Particles {
 
     /// The map's ambient effects (effects/map_<key>.json from export_particles.py scene:<key>),
     /// replacing the previous map's. Prewarmed systems start a full cycle in, as Unity does.
+    /// With Ambient Map Effects off, those under a GameObject tagged AmbientMapFxToggle ("toggle")
+    /// are left out. VERIFIED-DECOMP (58.2): InGame's match setup @0x180dc9ae8 and the setting's
+    /// AmbientMapEffects.AmbientMapEffectsToggled @0x1808a9c30 call MapLoader.ToggleAllAmbientFx
+    /// @0x181811c70 with AccessibilitySettings.ambientMapEffectsEnabled (+0x38), which
+    /// SetActive(false)s every GameObject with that tag (SetActive(true) brings them back, their
+    /// systems starting again). RRBTD6_NO_AMBIENT_TOGGLE: all play.
     pub fn spawn_ambient(&mut self, map_key: &str) {
         self.live.retain(|i| !i.ambient);
+        self.add_ambient(map_key, false);
+    }
+
+    /// Ambient Map Effects changed in a game: the tagged ambient effects go, or start again.
+    pub fn toggle_ambient(&mut self, map_key: &str) {
+        self.live.retain(|i| !(i.ambient && i.ambient_toggle));
+        self.add_ambient(map_key, true);
+    }
+
+    /// `spawn_ambient`'s effects (`only_toggled`: just the tagged ones).
+    fn add_ambient(&mut self, map_key: &str, only_toggled: bool) {
+        let hide = !self.ambient_fx && std::env::var_os("RRBTD6_NO_AMBIENT_TOGGLE").is_none();
         let Ok(s) = std::fs::read_to_string(self.root.join(format!("map_{map_key}.json"))) else { return };
         let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&s) else { return };
         for e in list {
             let (Some(name), Some(p)) = (e["effect"].as_str(), e["pos"].as_array()) else { continue };
+            let toggled = e["toggle"] == true;
+            if (hide && toggled) || (only_toggled && !toggled) {
+                continue;
+            }
             let at = [0, 1, 2].map(|i| p.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32);
             if !self.spawn(name, at, 1.0) {
                 continue;
@@ -2011,6 +2071,9 @@ impl Particles {
             let rng = &mut self.rng;
             if let Some(inst) = self.live.last_mut() {
                 inst.ambient = true;
+                inst.ambient_toggle = toggled;
+                // (Scene objects of the map, not displays: no DisplayCategory, never scaled.)
+                inst.cat = CAT_NONE;
                 if !inst.def.systems.iter().all(|s| s.sys.prewarm) {
                     inst.prewarm(rng);
                 }
@@ -2066,6 +2129,14 @@ impl Particles {
         }
     }
 
+    /// Sets the DisplayCategory of the effect tagged `tag` (a tower's or pet's own particle
+    /// systems are part of its display: Tower / Pet, which Effects Scale leaves alone).
+    pub fn set_category(&mut self, tag: u64, cat: u16) {
+        for i in self.live.iter_mut().filter(|i| i.tag == Some(tag)) {
+            i.cat = cat;
+        }
+    }
+
     /// Plays `name` as the game shows an effect's display (UnityDisplayNode): the display sets its
     /// root's rotation, replacing the prefab root's own. A sprite display (its root has an
     /// enabled SpriteRenderer, or `sprite` forces it: Scene.PresentText) faces the camera,
@@ -2098,6 +2169,7 @@ impl Particles {
         }
         if let Some(i) = self.live.last_mut() {
             i.life = Some(lifespan);
+            i.fullscreen = true;
         }
         true
     }
@@ -2126,6 +2198,10 @@ impl Particles {
     pub fn texts(&self) -> Vec<WorldText> {
         let mut out = Vec::new();
         for inst in self.live.iter().filter(|i| !i.def.texts.is_empty()) {
+            // Scene.PresentText @0x18187a220: a text display below scale 1 is not shown.
+            if display_scale(self.effects_scale, inst.cat, inst.fullscreen) < 1.0 {
+                continue;
+            }
             let def = &inst.def;
             let (local, _) = inst.pose();
             let mut world: Vec<(Vec3, Quat, Vec3, bool)> = Vec::with_capacity(local.len());
@@ -2191,7 +2267,12 @@ impl Particles {
             return;
         }
         let back_pass = self.back_pass;
+        let effects = self.effects_scale;
         for inst in self.live.iter().filter(|i| i.back == back_pass) {
+            let iscale = inst.scale * display_scale(effects, inst.cat, inst.fullscreen);
+            if iscale <= 0.0 {
+                continue;
+            }
             // Renderers in sorting order (Renderer.sortingOrder), hierarchy order within one:
             // 0 particle system, 1 sprite, 2 mesh.
             let def = &inst.def;
@@ -2218,7 +2299,7 @@ impl Particles {
                     let Some((world, colors)) = &posed else { continue };
                     let place = |node: usize, q: Vec3| -> Vec3 {
                         let (wp, wr, ws, _) = world[node];
-                        let u = inst.at + (wp + wr * (ws * q)) * inst.scale;
+                        let u = inst.at + (wp + wr * (ws * q)) * iscale;
                         gl(u.x, u.y, u.z)
                     };
                     if kind == 1 {
@@ -2321,7 +2402,7 @@ impl Particles {
                         continue;
                     }
                     let u = p.age / p.life;
-                    let mut size = p.size * inst.scale;
+                    let mut size = p.size * iscale;
                     if let Some(sm) = &sys.size {
                         let sx = sm.x.at(u, p.r[1]);
                         let sy = if sm.separate { sm.y.as_ref().map_or(sx, |c| c.at(u, p.r[1])) } else { sx };
@@ -2366,7 +2447,7 @@ impl Particles {
                         size *= f;
                     }
                     let local_pos = cl.map_or(p.pos, |(c, _)| c.transform_point3(p.pos));
-                    let centre = if sd.sys.space == 1 { p.origin } else { inst.at } + local_pos * inst.scale;
+                    let centre = if sd.sys.space == 1 { p.origin } else { inst.at } + local_pos * iscale;
                     let cg = gl(centre.x, centre.y, centre.z);
                     let (s, co) = (-p.rot).sin_cos();
                     // Quad axes (GL space) by render mode.
@@ -2492,7 +2573,7 @@ impl Particles {
                         let u = p.age / p.life;
                         let place = |q: Vec3| -> Vec3 {
                             let lp = cl.map_or(q, |(c, _)| c.transform_point3(q));
-                            let w = if sd.sys.space == 1 { p.origin } else { inst.at } + lp * inst.scale;
+                            let w = if sd.sys.space == 1 { p.origin } else { inst.at } + lp * iscale;
                             gl(w.x, w.y, w.z)
                         };
                         let mut chain: Vec<Vec3> = pts.iter().map(|(q, _)| place(*q)).collect();
@@ -2500,7 +2581,7 @@ impl Particles {
                         if chain.len() < 2 {
                             continue;
                         }
-                        let base_w = if tr.size_width { p.size.x * inst.scale } else { inst.scale };
+                        let base_w = if tr.size_width { p.size.x * iscale } else { iscale };
                         let life_c = tr.color_life.as_ref().map_or([1.0; 4], |c| c.at(u, p.r[4]));
                         let pc = if tr.inherit_color { p.color } else { [1.0; 4] };
                         let n = chain.len();

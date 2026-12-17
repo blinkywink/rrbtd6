@@ -117,7 +117,10 @@ Known, low priority: the scarf on Ace 0-3-1 / 1-3-0, Ezili's totem and the Infer
 - [ ] Drag & Drop: let go on the track (red): the tower stays where it was dropped. Press on it (within ~10 units) and it follows the cursor again; press anywhere else and dragging nudges it at a third of the mouse's speed. Releasing tries again.
 - [ ] While a tower is in hand, a red X slides in left of the shop (left of the bottom bar on 4:3); clicking it cancels. Letting go over the HUD cancels too.
 - [ ] Lock & Drop: letting go never places; the tower stays put and a green tick slides in below the X. The tick places it (on a valid spot). Note what the real game does when the tick is clicked on a red (invalid) spot: the clone follows the code and drops the tower (the release lands off the world).
-- [ ] Not done yet: Accessibility "Tower Placement Snapping" (snap back to the last valid spot, its ghost and sound) is not implemented, so placement behaves as with it off.
+- [ ] Accessibility "Tower Placement Snapping" on: drag a tower from a free spot onto the track (red): a copy of it stays at the last free spot; let go and it jumps back there with a snap sound (not placed); click again to place. More than 40 units from that spot the copy goes. Off: no copy, no jump.
+- [ ] Accessibility Effects Scale: at 0 no projectiles, pops or attack effects show; at 50% they are half size, full-screen effects and "Crit!" texts are hidden; towers, bloons and buffs keep their size.
+- [ ] Accessibility Ambient Map Effects off: Logs' rain, dust, leaves and fog stop (water and other map animation stay); on again they start.
+- [ ] Accessibility Range Circle: High Contrast (white valid, black invalid), Colour Blind (cyan / orange), both (stronger cyan / orange).
 
 ## Difficulties (Claude, session 5)
 

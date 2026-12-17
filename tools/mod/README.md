@@ -25,6 +25,15 @@ every frame, so the clone can be checked against it.
   sprite and TextMeshPro text whose hierarchy path contains one of `fx_filter`. `"shots": [frames]`
   saves screenshots `<name>_<frame>.png`. record.sh copies both. `NO_INSTALL=1 sh
   tools/mod/build.sh` builds without touching the game's Mods folder (while the game runs).
+- BTD6 Mod Maker mods: `"btd6_mods": ["<CODE>"]` (one content code, case as published) downloads
+  the mod as the game does (PlayerContentManager.DownloadContentData, ContentType Mod) and puts its
+  package in InGameData.modPackage before UI.LoadGame, so the game plays exactly that mod
+  (RuntimeModService.ResolveRunMods -> Whole), not the Mod Manager's enabled list. The Mod Manager
+  must be switched on in the game (an owner setting; the mod never changes it); boss and custom
+  map games refuse it. The header gets ` btd6_mods=<CODE>`. The clone's replay compiles the game
+  data with the RustTD6 import of that code: `python -I tools/assets/official_mods.py import
+  local_extracted --source <dir>/<CODE>.json` (the download as the Community tab saves it), found
+  in `<repo>/mods` (`RRBTD6_BTD6_MODS` overrides) by its `.btd6_official.json` source.
 
 Each run starts a new game on the scenario's map, which replaces a saved game on that map.
 

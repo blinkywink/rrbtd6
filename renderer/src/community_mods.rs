@@ -331,6 +331,23 @@ fn imported_from(mod_dir: &Path, code: &str) -> bool {
         .is_some_and(|m| is_source(m["source"].as_str().unwrap_or_default(), code))
 }
 
+/// The RustTD6 import of a BTD6 mod a SimRecorder recording played with (header
+/// `btd6_mods=<CODE>`, scenario "btd6_mods"): the folder under `mods` whose .btd6_official.json
+/// source is a `<CODE>.json` (from any folder, so the replay's import can read the download with
+/// `--source`), and its mod.json. Content ids are case-sensitive (see the module notes).
+pub fn imported_manifest(mods: &Path, code: &str) -> Result<crate::modding::Manifest, String> {
+    let want = format!("{code}.json");
+    for e in std::fs::read_dir(mods).map_err(|e| format!("{}: {e}", mods.display()))?.flatten() {
+        let Some(m) = std::fs::read(e.path().join(".btd6_official.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { continue };
+        if Path::new(m["source"].as_str().unwrap_or_default()).file_name().is_some_and(|n| n.to_string_lossy() == want) {
+            let path = e.path().join("mod.json");
+            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            return crate::modding::Manifest::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()));
+        }
+    }
+    Err(format!("no mod in {} was imported from {want} (python -I tools/assets/official_mods.py import local_extracted --source <dir>/{want}; a refused mod can't be replayed)", mods.display()))
+}
+
 /// Where a downloaded mod stands with the import.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Import {
@@ -880,6 +897,22 @@ mod tests {
         {"id":"bad-id!","name":"Bad"},
         {"id":"EMPTYNM","name":"  "},
         {"id":"CTRLNAM","name":"Bell\u0007"}]}"#;
+
+    #[test]
+    fn a_recordings_btd6_mod_is_found_by_its_import_source() {
+        let mods = std::env::temp_dir().join(format!("rrbtd6_btd6mods_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&mods);
+        for (dir, source) in [("btd6-a", "/x/mods_btd6_community/ZFVDGSC.json"), ("btd6-b", "/y/ZFVDBAL.json")] {
+            std::fs::create_dir_all(mods.join(dir)).unwrap();
+            std::fs::write(mods.join(dir).join(".btd6_official.json"), serde_json::json!({"source": source}).to_string()).unwrap();
+            std::fs::write(mods.join(dir).join("mod.json"), serde_json::json!({"api_version": 1, "id": dir, "name": dir, "version": "1"}).to_string()).unwrap();
+        }
+        assert_eq!(imported_manifest(&mods, "ZFVDBAL").unwrap().id, "btd6-b");
+        assert_eq!(imported_manifest(&mods, "ZFVDGSC").unwrap().id, "btd6-a");
+        assert!(imported_manifest(&mods, "zfvdgsc").is_err());
+        assert!(imported_manifest(&mods, "ZFVDGXE").unwrap_err().contains("ZFVDGXE.json"));
+        let _ = std::fs::remove_dir_all(&mods);
+    }
 
     #[test]
     fn the_listing_parses_checks_and_sorts() {

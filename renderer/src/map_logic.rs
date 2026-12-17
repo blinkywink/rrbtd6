@@ -442,7 +442,7 @@ impl LogicState {
             dormant: map.paths.iter().filter(|p| !p.active && p.points.len() > 1).cloned().collect(),
             path_order: map.paths.iter().map(|p| p.id).collect(),
             splitter_ids,
-            spawner: map.spawner.clone(),
+            spawner: map.spawner_for(reversed).cloned(),
             reversed,
             hide_parts: Vec::new(),
             music: None,
@@ -2096,7 +2096,7 @@ impl Game {
         if self.spawn_tracks.is_empty() {
             self.spawn_tracks.push(0);
         }
-        self.spawn_route = self.logic.spawner.as_ref().filter(|_| !self.logic.reversed).and_then(|s| {
+        self.spawn_route = self.logic.spawner.as_ref().and_then(|s| {
             crate::map_routes::SpawnRoute::new(s, |id| if off.contains(&id) { None } else { self.logic.paths.iter().position(|t| t.id == id) })
         });
     }

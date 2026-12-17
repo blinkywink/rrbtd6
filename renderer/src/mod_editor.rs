@@ -30,9 +30,19 @@ const PT: &str = "GameEditorEntityView/BG/ParameterEditRoot/ParameterEditorPanel
 const RAIL: &str = "GameEditorEntityView/BG/ComponentView/ComponentGameView/Panel/Layout/RailScroll/Mask/Layout";
 const GSCROLL: &str = "GameEditorEntityView/BG/ComponentView/ComponentGameView/Panel/Layout/Content/ScrollRect";
 const GLIST: &str = "GameEditorEntityView/BG/ComponentView/ComponentGameView/Panel/Layout/Content/ScrollRect/Viewport/ContentLayout";
-const TV: &str = "GameEditorEntityView/BG/ComponentView/ComponentTowerView/ModEditor/Container";
-const LEFT: &str = "GameEditorEntityView/BG/ComponentView/ComponentTowerView/ModEditor/Container/ModDisplay/Mask/GameAssetContent";
-const EDITS: &str = "GameEditorEntityView/BG/ComponentView/ComponentTowerView/ModEditor/Container/ScrollRect/Mask/EditsContainer";
+// The entity view in ComponentView is named "Entity" whichever prefab it is (ComponentTowerView,
+// or ComponentBloonView for a bloon): both keep the edits column at the same place.
+const TV: &str = "GameEditorEntityView/BG/ComponentView/Entity/ModEditor/Container";
+const LEFT: &str = "GameEditorEntityView/BG/ComponentView/Entity/ModEditor/Container/ModDisplay/Mask/GameAssetContent";
+const EDITS: &str = "GameEditorEntityView/BG/ComponentView/Entity/ModEditor/Container/ScrollRect/Mask/EditsContainer";
+/// ComponentBloonView's left side (BloonComponentView: name, variant label, icon, variants).
+const BLEFT: &str = "GameEditorEntityView/BG/ComponentView/Entity/ModEditor/Container/ModDisplay/ModDisplay";
+/// BloonViewModel..cctor's trait combinations (regrow, fortified, camo) in its order; an option
+/// is offered when BaseType + "Regrow"? + "Fortified"? + "Camo"? is a bloon of the game model
+/// (RebuildVariantOptions @0x1806d8a50, VERIFIED-DECOMP; the last two entries of the 8 are
+/// past the part of the .cctor read, taken as the remaining combinations).
+const TRAIT_VARIANTS: [(bool, bool, bool); 8] = [(false, false, false), (true, false, false), (false, true, false), (false, false, true),
+    (true, true, false), (true, false, true), (false, true, true), (true, true, true)];
 const STATUS: &str = "Status";
 /// A mod or entity without its own icon: the Mods page's (mod_browser.rs).
 const MOD_ICON: &str = "MainMenuUiAtlas/EditChallengeIcon";
@@ -64,7 +74,7 @@ enum Rail { Monkeys, Bloons, Knowledge, Powers }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum View { Manifest, Browse, Entity }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Focus { Name, Description, Search, Value }
+enum Focus { Name, Description, Search, Value, Rename }
 
 /// What closing the editor did.
 pub enum Closed {
@@ -85,6 +95,49 @@ enum Sel {
 #[derive(Clone)]
 struct Tile { kind: Kind, id: String, name: String, icon: Option<String>, section: String, modded: bool }
 
+/// The bloon browser's sections, in SimpleViewTrees.BuildBloons' order.
+const BLOON_SECTIONS: [&str; 4] = ["Bloons", "MOABs", "Bosses", "Special"];
+
+/// The bloon browser's tiles: (section, group key, members with the tile's bloon first).
+/// VERIFIED-DECOMP: SimpleViewTrees.BuildGroupNodes @0x1807ced10 makes one tile per group whose
+/// bloon is the member named as the key (ignoring case), else the first of SortStandardMembers
+/// @0x1807d00e0 (dontShowInSandboxOnRelease, layerNumber, id ignoring case).
+/// HYPOTHESIS: groups in a section in that same order of their first member, then by key (GroupBy's
+/// OrderBy lambdas were only partly read).
+fn bloon_groups(bloons: &[pkg::Entity]) -> Vec<(String, String, Vec<&pkg::Entity>)> {
+    let sort = |b: &pkg::Entity| { let (_, _, hide, layer) = b.browse.clone().unwrap_or_default(); (hide, layer, b.id.to_lowercase()) };
+    let mut groups: Vec<(String, String, Vec<&pkg::Entity>)> = Vec::new();
+    for b in bloons {
+        let Some((section, key, ..)) = &b.browse else { continue };
+        match groups.iter_mut().find(|g| &g.0 == section && &g.1 == key) {
+            Some(g) => g.2.push(b),
+            None => groups.push((section.clone(), key.clone(), vec![b])),
+        }
+    }
+    for g in &mut groups {
+        g.2.sort_by_key(|b| sort(b));
+        if let Some(i) = g.2.iter().position(|b| b.id.eq_ignore_ascii_case(&g.1)) {
+            let named = g.2.remove(i);
+            g.2.insert(0, named);
+        }
+    }
+    groups.sort_by_cached_key(|g| {
+        let first = g.2.iter().map(|b| sort(b)).min().unwrap_or_default();
+        (BLOON_SECTIONS.iter().position(|s| *s == g.0).unwrap_or(9), first.0, first.1, g.1.to_lowercase())
+    });
+    groups
+}
+
+/// The Properties tags: true / false fields, and one per bit of a flags field.
+fn prop_tags(fields: &[Field]) -> Vec<(&Field, Option<(i64, String)>)> {
+    fields.iter().filter(|f| (f.is_bool() || f.is_bits()) && !f.g.starts_with('w') && !f.g.starts_with('a'))
+        .flat_map(|f| if f.is_bits() { f.m.iter().map(|(b, k)| (f, Some((*b, k.clone())))).collect::<Vec<_>>() } else { vec![(f, None)] })
+        .collect()
+}
+
+/// A bloon view's variant chip.
+struct Variant { id: String, label: String, icon: Option<String>, selected: bool, elite_toggle: bool }
+
 /// The value editor open on one field.
 #[derive(Clone)]
 struct ParamEdit { field: Field, target: Target, op: Op, reach: Reach, text: String }
@@ -98,6 +151,9 @@ pub struct ModEditor {
     // templates cut out of the prefabs
     game_view: Option<Node>,
     tower_view: Option<Node>,
+    /// ComponentBloonView (a bloon's entity view) and its variant chip (ModEditorSelectableIconButton).
+    bloon_view: Option<Node>,
+    t_variant: Option<Node>,
     t_section: Option<Node>,
     t_tile: Option<Node>,
     t_filter: Option<Node>,
@@ -135,6 +191,10 @@ pub struct ModEditor {
     reach: Reach,
     side: bool,
     focus: Option<Focus>,
+    /// The frame's rename: SetNamePopup (EntityViewModel.HandleEditNameClicked) and its text, and
+    /// when it opened.
+    name_popup: Option<Node>,
+    rename: Option<(String, f64)>,
     scroll: [f32; 4],
     status: String,
     summary: Option<pkg::Summary>,
@@ -179,6 +239,18 @@ impl ModEditor {
             (None, None, None, None, None, None, None, None, None);
         let (mut t_upgrade, mut t_hero, mut t_item, mut t_row) = (None, None, None, None);
         let t_header = prefab("ModEditorSectionHeader");
+        let mut bloon_view = prefab("ComponentBloonView");
+        let mut t_variant = None;
+        if let Some(b) = bloon_view.as_mut() {
+            let edits = "ModEditor/Container/ScrollRect/Mask/EditsContainer";
+            if let Some(crate::uitree::Layout::Line { pad, .. }) = b.find_mut(edits).and_then(|n| n.layout.as_mut()) {
+                pad[2] += 90.0;
+            }
+            if let Some(e) = b.find_mut(edits) {
+                e.children.clear();
+            }
+            t_variant = take_child(b, "ModEditor/Container/ModDisplay/ModDisplay/Toggles", "ModEditorSelectableIconButton");
+        }
         if let (Some(mut mp), Some(mut fr)) = (prefab("ModPackageView"), prefab("GameEditorEntityView")) {
             // The mod's page: a draft's (no sharing, versions, accolades or online parts).
             for p in ["Background/TopInfo/ReportButton", "Content/AccoladeDisplayButtons", "Content/VersionHistoryBtn", "Content/SubmissionStates",
@@ -193,7 +265,7 @@ impl ModEditor {
             mp.set_active("BrowserBackdrop", true);
             t_item = mp.find_mut("Panel/Content/ModContent/ModContentPreview/ContentLayout").and_then(|c| std::mem::take(&mut c.children).into_iter().next());
             // The frame: Home, Mod List, the title, Reset, Save (no Play / Sandbox here).
-            for p in ["PlayButton", "SandboxButton", "LoadingButton", "ExtraButtons", "TitleBanner/EditNameBtn", "TitleBanner/InfoBtn", "ModListBtn/WarningPip"] {
+            for p in ["PlayButton", "SandboxButton", "LoadingButton", "ExtraButtons", "TitleBanner/InfoBtn", "ModListBtn/WarningPip"] {
                 fr.set_active(&format!("BG/TopInfo/{p}"), false);
             }
             if let Some(c) = fr.find_mut("BG/ComponentView") {
@@ -291,11 +363,11 @@ impl ModEditor {
             }
         }
         Self {
-            root: root.to_path_buf(), loc, node, open: false, view: View::Manifest, game_view, tower_view, t_section, t_tile, t_filter, t_slider,
+            root: root.to_path_buf(), loc, node, open: false, view: View::Manifest, game_view, tower_view, bloon_view, t_variant, t_section, t_tile, t_filter, t_slider,
             t_params, t_tags, t_tag, t_tabs, t_tab, t_header, t_upgrade, t_hero, t_item, t_row, catalog: None, catalog_job: None,
             families: HashMap::new(), upgrade_icons, icons_registered: false, draft: Draft::default(), saved: None, dirty: false,
             rail: Rail::Monkeys, filter: 0, search: String::new(), tiles: Vec::new(), sel: None, tab: 0, show_icon: false, portrait: None, param: None, reach: Reach::CascadeAll,
-            side: false, focus: None, scroll: [0.0; 4], status: String::new(), summary: None, imports_at_save: None, confirm_delete: false, confirm_leave: false, grid_cols: 7, rebuild: true, autotest: None,
+            side: false, focus: None, name_popup: None, rename: None, scroll: [0.0; 4], status: String::new(), summary: None, imports_at_save: None, confirm_delete: false, confirm_leave: false, grid_cols: 7, rebuild: true, autotest: None,
         }
     }
 
@@ -323,6 +395,7 @@ impl ModEditor {
         self.portrait = None;
         self.confirm_delete = false;
         self.confirm_leave = false;
+        self.rename = None;
         self.status.clear();
         self.summary = self.saved.as_ref().and_then(|p| pkg::summary(&crate::modding::directory(&self.root), p));
         self.imports_at_save = None;
@@ -377,7 +450,7 @@ impl ModEditor {
         let mut out = vec!["All".to_owned()];
         match self.rail {
             Rail::Monkeys => out.extend(TOWER_SETS.iter().map(|(n, _)| n.to_string())),
-            Rail::Bloons => out.extend(["Bloons", "MOABs", "Bosses"].map(String::from)),
+            Rail::Bloons => out.extend(BLOON_SECTIONS.map(String::from)),
             Rail::Knowledge => out.extend(KNOWLEDGE_SETS.map(String::from)),
             Rail::Powers => {}
         }
@@ -394,10 +467,13 @@ impl ModEditor {
                 let (section, _) = TOWER_SETS.iter().find(|(_, s)| Some(*s) == t.set)?;
                 Some(Tile { kind: Kind::Tower, id: t.id.clone(), name: self.name_of(&t.id), icon: t.icon.clone().or_else(|| Some(format!("{}Icon", t.id))), section: section.to_string(), modded: modded(Kind::Tower, &t.id) })
             }).collect(),
-            Rail::Bloons => c.bloons.iter().map(|b| {
-                let section = if b.groups.iter().any(|g| g == "Boss") { "Bosses" } else if b.groups.iter().any(|g| g == "Moab") { "MOABs" } else { "Bloons" };
-                let base = b.base_id.clone().unwrap_or_else(|| b.id.clone());
-                Tile { kind: Kind::Bloon, id: b.id.clone(), name: self.name_of(&b.id), icon: b.icon.clone(), section: section.into(), modded: modded(Kind::Bloon, &base) || modded(Kind::Bloon, &b.id) }
+            Rail::Bloons => bloon_groups(&c.bloons).into_iter().map(|(section, key, members)| {
+                let rep = members[0];
+                // A group of one is a leaf named by its bloon; more: a branch named by its key
+                // (SimpleViewTrees.BuildGroupNodes @0x1807ced10).
+                let name = if members.len() == 1 { self.name_of(&rep.id) } else { self.name_of(&key) };
+                let is_modded = members.iter().any(|b| modded(Kind::Bloon, b.base_id.as_deref().unwrap_or(&b.id)) || modded(Kind::Bloon, &b.id));
+                Tile { kind: Kind::Bloon, id: rep.id.clone(), name, icon: rep.icon.clone(), section, modded: is_modded }
             }).collect(),
             Rail::Knowledge => c.knowledge.iter().map(|k| {
                 let section = KNOWLEDGE_SETS.get(k.category.unwrap_or(0) as usize).copied().unwrap_or("Primary");
@@ -423,7 +499,11 @@ impl ModEditor {
             if self.rebuild {
                 if let Some(c) = n.find_mut(COMP) {
                     c.children.clear();
-                    let view = if self.view == View::Browse { self.game_view.clone() } else { self.tower_view.clone() };
+                    let view = match self.view {
+                        View::Browse => self.game_view.clone(),
+                        _ if self.bloon_selected() => self.bloon_view.clone().map(|mut v| { v.name = "Entity".into(); v }),
+                        _ => self.tower_view.clone().map(|mut v| { v.name = "Entity".into(); v }),
+                    };
                     c.children.extend(view);
                 }
                 match self.view {
@@ -480,6 +560,47 @@ impl ModEditor {
     }
 
     /// An edited entity's title and icon.
+    /// The entity view shows a bloon (ComponentBloonView).
+    fn bloon_selected(&self) -> bool {
+        self.bloon_view.is_some() && matches!(&self.sel, Some(Sel::Simple { kind: Kind::Bloon, .. }))
+    }
+
+    /// BloonViewModel.RebuildVariantOptions (VERIFIED-DECOMP @0x1806d8a50 / RebuildBossVariantOptions
+    /// @0x1806d7ff0): a boss offers its Elite switch then tiers 1..5 of the same kind (BossVariants.Id
+    /// = base + "Elite"? + tier; label the tier number); any other bloon BaseType + its trait
+    /// combinations (TRAIT_VARIANTS), labelled by TraitLabel (the localized "Regrow", "Fortified",
+    /// "Camo" it has, HYPOTHESIS: joined by a space; none: "Standard", the prefab's TypeLabel text). Selected = this bloon.
+    fn bloon_variants(&self, entity: &Entity) -> Vec<Variant> {
+        let Some(c) = self.catalog.as_ref() else { return Vec::new() };
+        let base = entity.base_id.clone().unwrap_or_else(|| entity.id.clone());
+        let find = |id: &str| c.bloons.iter().find(|b| b.id == id);
+        if entity.groups.iter().any(|g| g == "Boss") {
+            let rest = entity.id.strip_prefix(base.as_str()).unwrap_or("");
+            let elite = rest.starts_with("Elite");
+            let tier: u32 = rest.trim_start_matches("Elite").parse().unwrap_or(1);
+            let mut out = Vec::new();
+            let other = format!("{base}{}{tier}", if elite { "" } else { "Elite" });
+            if let Some(b) = find(&other) {
+                out.push(Variant { id: b.id.clone(), label: self.text("Elite", "Elite"), icon: b.icon.clone(), selected: elite, elite_toggle: true });
+            }
+            for t in 1..=5u32 {
+                let id = format!("{base}{}{t}", if elite { "Elite" } else { "" });
+                if let Some(b) = find(&id) {
+                    out.push(Variant { id: b.id.clone(), label: t.to_string(), icon: b.icon.clone(), selected: t == tier, elite_toggle: false });
+                }
+            }
+            return out;
+        }
+        TRAIT_VARIANTS.iter().filter_map(|&(regrow, fortified, camo)| {
+            let id = format!("{base}{}{}{}", if regrow { "Regrow" } else { "" }, if fortified { "Fortified" } else { "" }, if camo { "Camo" } else { "" });
+            let b = find(&id)?;
+            let parts: Vec<String> = [(regrow, "Regrow"), (fortified, "Fortified"), (camo, "Camo")].iter()
+                .filter(|(on, _)| *on).map(|(_, k)| self.text(k, k)).collect();
+            let label = if parts.is_empty() { self.text("Standard", "Standard") } else { parts.join(" ") };
+            Some(Variant { id: b.id.clone(), label, icon: b.icon.clone(), selected: b.id == entity.id, elite_toggle: false })
+        }).collect()
+    }
+
     fn entity_face(&self, kind: Kind, base: &str, name: &str) -> (String, Option<String>) {
         let c = self.catalog.as_ref();
         match kind {
@@ -780,6 +901,36 @@ impl ModEditor {
                     }
                 }
             }
+            Some(Sel::Simple { kind: Kind::Bloon, entity }) if self.bloon_view.is_some() => {
+                // BloonViewModel.OnBind: ItemLabel = the entity's name, Icon = the bloon's icon;
+                // TypeLabel = VariantLabel (TraitLabel / BossVariants.Label); the variant chips.
+                text_of(n, &format!("{BLEFT}/ItemLabel"), &self.name_of(&entity.id));
+                let variants = self.bloon_variants(entity);
+                let label = variants.iter().find(|v| v.selected && !v.elite_toggle).map(|v| v.label.clone()).unwrap_or_default();
+                text_of(n, &format!("{BLEFT}/TypeLabel"), &label);
+                let face = icon.as_deref().unwrap_or(MOD_ICON);
+                n.set_sprite(&format!("{BLEFT}/Icon"), Some(face));
+                if let Some(img) = n.find_mut(&format!("{BLEFT}/Icon")).and_then(|x| x.img.as_mut()) {
+                    img.preserve = true;
+                    img.color = WHITE;
+                }
+                let chips: Vec<Node> = variants.iter().enumerate().filter_map(|(i, v)| {
+                    let mut c = self.t_variant.clone()?;
+                    c.name = format!("V{i}");
+                    c.active = true;
+                    c.set_sprite("Image", Some(v.icon.as_deref().unwrap_or(face)));
+                    if let Some(img) = c.find_mut("Image").and_then(|x| x.img.as_mut()) {
+                        img.preserve = true;
+                        img.color = WHITE;
+                    }
+                    c.set_active("Selected", v.selected);
+                    Some(c)
+                }).collect();
+                if let Some(t) = n.find_mut(&format!("{BLEFT}/Toggles")) {
+                    t.children.retain(|c| !c.name.starts_with('V'));
+                    t.children.extend(chips);
+                }
+            }
             Some(Sel::Simple { kind, entity }) => {
                 text_of(n, &format!("{LEFT}/GameAssetDisplay/UpgradeInfo/UpgradeName"), &self.name_of(&entity.id));
                 text_of(n, &format!("{LEFT}/GameAssetDisplay/UpgradeInfo/UpgradeDescription"), kind.name());
@@ -792,7 +943,7 @@ impl ModEditor {
         // The right side: Stats, Properties, then the weapon / ability tabs.
         let mut kids: Vec<Node> = Vec::new();
         let stats: Vec<&Field> = fields.iter().filter(|f| (f.g == "Stats" || f.g == "Upgrade") && !f.is_bool()).collect();
-        let props: Vec<&Field> = fields.iter().filter(|f| f.is_bool() && !f.g.starts_with('w') && !f.g.starts_with('a')).collect();
+        let props = prop_tags(&fields);
         let changed = |f: &Field| self.field_change(&target, f).is_some();
         if !stats.is_empty() {
             kids.extend(self.header("StatsHeader", &self.text("Stats", "Stats"), stats.iter().any(|f| changed(f))));
@@ -807,11 +958,17 @@ impl ModEditor {
                 c.name = "Properties".into();
                 c.set_text("SectionHeader/SectionTitle", &self.text("Properties", "Properties"));
                 c.set_active("SectionHeader", true);
-                c.set_active("SectionHeader/ResetBtn", props.iter().any(|f| changed(f)));
-                for (i, f) in props.iter().enumerate() {
+                c.set_active("SectionHeader/ResetBtn", props.iter().any(|(f, _)| changed(f)));
+                for (i, (f, bit)) in props.iter().enumerate() {
                     let ch = self.field_change(&target, f);
-                    let on = match ch.map(|c| &c.value) { Some(Amount::Bool(b)) => *b, _ => f.v.as_bool() == Some(true) };
-                    c.children.extend(self.tag(format!("G{i}"), &self.label(&f.l), on, ch.map(|c| c.reach), f.x.is_some()));
+                    let (on, label) = match bit {
+                        Some((b, key)) => {
+                            let v = match ch.map(|c| &c.value) { Some(Amount::Num(n)) => *n as i64, _ => f.v.as_i64().unwrap_or(0) };
+                            (v & b != 0, self.label(key))
+                        }
+                        None => (match ch.map(|c| &c.value) { Some(Amount::Bool(b)) => *b, _ => f.v.as_bool() == Some(true) }, self.label(&f.l)),
+                    };
+                    c.children.extend(self.tag(format!("G{i}"), &label, on, ch.map(|c| c.reach), f.x.is_some()));
                 }
                 kids.push(c);
             }
@@ -1233,6 +1390,22 @@ impl ModEditor {
         self.dirty = true;
         self.rebuild = true;
     }
+    /// One switch of a flags field (BloonViewModel's immunity toggles): Set the field's whole new
+    /// value, as the game's flag binding writes it (one change per field, so the switches combine).
+    fn toggle_bit(&mut self, f: &Field, bit: i64) {
+        let Some((target, _)) = self.entity_fields() else { return };
+        if let Some(why) = &f.x {
+            self.status = format!("Can't change {}: {why}", self.label(&f.l));
+            return;
+        }
+        let t = self.target_for(&target, f);
+        let cur = match self.draft.change_for(&t.name, &f.k).map(|c| c.value.clone()) { Some(Amount::Num(n)) => n as i64, _ => f.v.as_i64().unwrap_or(0) };
+        let reaches = self.reaches(&t, Some(f));
+        let reach = self.draft.change_for(&t.name, &f.k).map(|c| c.reach).unwrap_or(if reaches.contains(&self.reach) { self.reach } else { reaches[0] });
+        self.param = Some(ParamEdit { field: f.clone(), target: t, op: Op::Set, reach, text: (cur ^ bit).to_string() });
+        self.commit_param();
+        self.param = None;
+    }
     fn toggle_bool(&mut self, f: &Field) {
         let Some((target, _)) = self.entity_fields() else { return };
         if let Some(why) = &f.x {
@@ -1344,6 +1517,8 @@ impl ModEditor {
             Focus::Description => (&mut self.draft.description, 500, false),
             Focus::Search => (&mut self.search, 30, false),
             Focus::Value => match self.param.as_mut() { Some(p) => (&mut p.text, 16, true), None => return },
+            // (SetNamePopup's InputField: m_CharacterLimit 20.)
+            Focus::Rename => match self.rename.as_mut() { Some(r) => (&mut r.0, 20, false), None => return },
         };
         let before = text.clone();
         for c in typed.chars() {
@@ -1367,6 +1542,11 @@ impl ModEditor {
         }
         if changed && focus == Focus::Search {
             self.filter_changed();
+        }
+        if enter && focus == Focus::Rename {
+            // Enter also confirms (DEVIATIONS.md: as the Named Monkey popup).
+            self.finish_rename(true);
+            return;
         }
         if enter {
             if focus == Focus::Value {
@@ -1476,6 +1656,10 @@ impl ModEditor {
         }
         crate::uitree::block_input(false);
         draw_tree(&mut node, full, ctx);
+        if let Some(closed) = self.draw_rename(full, ctx) {
+            self.node = Some(node);
+            return closed;
+        }
         if self.view == View::Browse {
             if let Some(w) = node.find(GLIST).map(|c| c.unclipped_screen.w / k.max(1e-3)).filter(|w| *w > 100.0) {
                 let cols = (((w - 20.0 + 33.0) / 433.0).floor() as usize).max(1);
@@ -1493,6 +1677,70 @@ impl ModEditor {
         }
         crate::uitree::block_input(self.open);
         closed
+    }
+
+    /// The frame's EditNameBtn: EntityViewModel.HandleEditNameClicked (VERIFIED-DECOMP @0x18074f760)
+    /// opens PopupScreen.ShowSetNamePopup with GetText("Name") / GetText("SetName"), the mod's name
+    /// as the default and, on OK, the rename (OnChangeNameClicked b__0 -> RenameActive; RenameTo
+    /// @0x18076f090 ignores a blank name).
+    fn open_rename(&mut self) {
+        if self.name_popup.is_none() {
+            self.name_popup = Node::load(&self.root.join("ui/prefabs/SetNamePopup.json"));
+        }
+        self.start_rename(get_time());
+    }
+    fn start_rename(&mut self, now: f64) {
+        let name: String = self.draft.name.chars().take(20).collect();
+        self.rename = Some((name, now));
+        self.focus = Some(Focus::Rename);
+    }
+    fn finish_rename(&mut self, ok: bool) {
+        if let Some((name, _)) = self.rename.take() {
+            if ok && !name.trim().is_empty() && name != self.draft.name {
+                self.draft.name = name;
+                self.confirm_leave = false;
+                self.dirty = true;
+                self.rebuild = true;
+            }
+        }
+        self.focus = None;
+    }
+    /// The open SetNamePopup over the editor (modal). Some(result) when this frame's input was its.
+    fn draw_rename(&mut self, full: R, ctx: &mut Ctx) -> Option<Option<Closed>> {
+        const P: &str = "AnimatedObject";
+        let (text, opened) = self.rename.clone()?;
+        let k = ((get_time() - opened) / 0.25).clamp(0.0, 1.0) as f32;
+        let (title, body, ok, cancel) = (self.text("Name", "Name"), self.text("SetName", "Set Name"), self.text("OK", "OK"), self.text("Cancel", "Cancel"));
+        let caret = if self.focus == Some(Focus::Rename) && (get_time() * 2.0) as i64 % 2 == 0 { "|" } else { "" };
+        let n = self.name_popup.as_mut()?;
+        n.set_text(&format!("{P}/Banner/Title"), &title);
+        n.set_text(&format!("{P}/Description"), &body);
+        n.set_text(&format!("{P}/Confirm/Text"), &ok);
+        n.set_text(&format!("{P}/Cancel/Text"), &cancel);
+        n.set_text(&format!("{P}/InputField/Text Area/Text"), &format!("{text}{caret}"));
+        // Popup.TransitionAnim.Scale (as the Named Monkey popup).
+        let back = 1.70158;
+        let e = 1.0 + (back + 1.0) * (k - 1.0).powi(3) + back * (k - 1.0).powi(2);
+        if let Some(a) = n.find_mut(P) {
+            a.rt.scale = vec2(e, e);
+        }
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.5 * k));
+        draw_tree(n, full, ctx);
+        if k >= 1.0 && is_mouse_button_pressed(MouseButton::Left) {
+            let at = vec2(mouse_position().0, mouse_position().1);
+            let hit = |p: &str| n.rect(&format!("{P}/{p}")).is_some_and(|r| r.contains(at));
+            if hit("Confirm") {
+                self.finish_rename(true);
+            } else if hit("Cancel") {
+                self.finish_rename(false);
+            } else if hit("InputField") {
+                self.focus = Some(Focus::Rename);
+            }
+        } else if is_key_pressed(KeyCode::Escape) {
+            self.finish_rename(false);
+        }
+        crate::uitree::block_input(true);
+        Some(None)
     }
 
     fn escape(&mut self) -> Option<Closed> {
@@ -1573,6 +1821,11 @@ impl ModEditor {
             self.param = None;
             self.view = View::Manifest;
             self.rebuild = true;
+            return None;
+        }
+        if hit(&format!("{TOP}/TitleBanner/EditNameBtn")) {
+            self.param = None;
+            self.open_rename();
             return None;
         }
         if hit(&format!("{TOP}/ModListBtn")) {
@@ -1701,7 +1954,10 @@ impl ModEditor {
         if hit(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn")) {
             p.reach = next_reach(p.reach);
         } else if hit(&format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn")) {
-            p.op = Op::ALL[(Op::ALL.iter().position(|o| *o == p.op).unwrap_or(0) + 1) % 3];
+            // Set <-> Add only: the game's Link Type Editor keeps its Mul toggle unavailable
+            // (VERIFIED-DECOMP LinkEditorPanelView.ShowAvailability @0x18072cc70:
+            // SetAvailable(mulToggle, false)); a loaded package's Mul change stays as it is.
+            p.op = if p.op == Op::Set { Op::Add } else { Op::Set };
             // (Add starts from nothing, Multiply from one; Set from the value.)
             p.text = match p.op { Op::Set => Self::value_text(&p.field, p.field.number()), Op::Add => "0".into(), Op::Mul => "1".into() };
         } else if hit(&format!("{PV}/Bottom/OriginalValueGroup/ResetBtn")) {
@@ -1757,6 +2013,19 @@ impl ModEditor {
         let in_mask = |p: &str| n.rect(p).filter(|r| r.w > 0.0 && r.h > 0.0).is_none_or(|r| r.contains(at));
         let Some((target, fields)) = self.entity_fields() else { return };
         let in_left = in_mask(&format!("{TV}/ModDisplay/Mask"));
+        // A bloon's variant chips open that variant (BindVariantItem's click: NavigateTo).
+        if let Some(Sel::Simple { kind: Kind::Bloon, entity }) = self.sel.clone() {
+            if self.bloon_selected() {
+                let variants = self.bloon_variants(&entity);
+                if let Some(v) = (0..variants.len()).find(|i| hit(&format!("{BLEFT}/Toggles/V{i}"))).map(|i| &variants[i]) {
+                    if v.id != entity.id {
+                        let tile = Tile { kind: Kind::Bloon, id: v.id.clone(), name: String::new(), icon: None, section: String::new(), modded: false };
+                        self.open_entity(&tile);
+                    }
+                    return;
+                }
+            }
+        }
         if in_left && hit(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage/SwitchVisualButton")) {
             self.show_icon = !self.show_icon;
             self.rebuild = true;
@@ -1814,17 +2083,17 @@ impl ModEditor {
             self.rebuild = true;
             return;
         }
-        let props: Vec<Field> = fields.iter().filter(|f| f.is_bool() && !f.g.starts_with('w') && !f.g.starts_with('a')).cloned().collect();
-        for (i, f) in props.iter().enumerate() {
+        let props: Vec<(Field, Option<(i64, String)>)> = prop_tags(&fields).into_iter().map(|(f, b)| (f.clone(), b)).collect();
+        for (i, (f, bit)) in props.iter().enumerate() {
             if hit(&format!("{EDITS}/Properties/G{i}/EditParameterBtn")) {
                 return self.open_param(f);
             }
             if hit(&format!("{EDITS}/Properties/G{i}")) {
-                return self.toggle_bool(f);
+                return match bit { Some((b, _)) => self.toggle_bit(f, *b), None => self.toggle_bool(f) };
             }
         }
         if hit(&format!("{EDITS}/Properties/SectionHeader/ResetBtn")) {
-            for f in &props {
+            for (f, _) in &props {
                 self.draft.remove_change(&target.name, &f.k);
             }
             self.confirm_leave = false;
@@ -2036,6 +2305,59 @@ mod tests {
             assert_eq!(editor.tab, expected);
             editor.node = Some(tree);
         }
+    }
+
+    #[test]
+    fn rename_popup_keeps_the_name_on_blank_or_cancel() {
+        let mut e = ModEditor::load(Path::new("no-such-extraction"), HashMap::new());
+        e.draft.name = "A very long mod name of thirty chars".into();
+        e.start_rename(0.0);
+        assert_eq!(e.rename.as_ref().unwrap().0.chars().count(), 20);
+        e.rename.as_mut().unwrap().0 = "   ".into();
+        e.finish_rename(true);
+        assert_eq!(e.draft.name, "A very long mod name of thirty chars");
+        e.start_rename(0.0);
+        e.rename.as_mut().unwrap().0 = "Short".into();
+        e.finish_rename(false);
+        assert_eq!(e.draft.name, "A very long mod name of thirty chars");
+        e.start_rename(0.0);
+        e.rename.as_mut().unwrap().0 = "Short".into();
+        e.finish_rename(true);
+        assert!(e.draft.name == "Short" && e.dirty && e.rename.is_none() && e.focus.is_none());
+    }
+
+    #[test]
+    fn bloon_browser_shows_one_tile_per_group() {
+        let b = |id: &str, browse: Option<(&str, &str, bool, i64)>| serde_json::from_value::<pkg::Entity>(serde_json::json!({
+            "id": id, "browse": browse.map(|(s, k, h, l)| serde_json::json!([s, k, h, l]))})).unwrap();
+        let list = vec![b("Bloonarius2", Some(("Bosses", "Bloonarius", false, 1))), b("Bloonarius1", Some(("Bosses", "Bloonarius", false, 1))),
+            b("Red", Some(("Bloons", "Red", false, 1))), b("RedCamo", None), b("Golden", Some(("Special", "Golden", true, 1))),
+            b("DiamondbackDiamondBloon1", Some(("Special", "DiamondBloon", true, 1))), b("DiamondBloon", Some(("Special", "DiamondBloon", true, 1))),
+            b("Moab", Some(("MOABs", "Moab", false, 1)))];
+        let g = bloon_groups(&list);
+        let got: Vec<(&str, &str, usize)> = g.iter().map(|(s, _, m)| (s.as_str(), m[0].id.as_str(), m.len())).collect();
+        assert_eq!(got, [("Bloons", "Red", 1), ("MOABs", "Moab", 1), ("Bosses", "Bloonarius1", 2), ("Special", "DiamondBloon", 2), ("Special", "Golden", 1)]);
+    }
+
+    #[test]
+    fn bloon_variants_follow_rebuild_variant_options() {
+        let mut e = ModEditor::load(Path::new("no-such-extraction"), HashMap::new());
+        let b = |id: &str, base: &str, groups: &[&str]| serde_json::json!({"id": id, "baseId": base, "groups": groups, "fields": []});
+        e.catalog = serde_json::from_value(serde_json::json!({"bloons": [
+            b("Red", "Red", &[]), b("RedRegrowCamo", "Red", &["Camo", "Regrow"]), b("RedCamo", "Red", &["Camo"]),
+            b("Bloonarius1", "Bloonarius", &["Moab", "Boss"]), b("Bloonarius2", "Bloonarius", &["Moab", "Boss"]),
+            b("BloonariusElite2", "Bloonarius", &["Moab", "Boss"])]})).ok();
+        let find = |id: &str| e.catalog.as_ref().unwrap().bloons.iter().find(|x| x.id == id).cloned().unwrap();
+        // The .cctor's order (base, regrow, fortified, camo, ..., regrow+camo), the ones that exist.
+        let v = e.bloon_variants(&find("RedCamo"));
+        assert_eq!(v.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["Red", "RedCamo", "RedRegrowCamo"]);
+        assert_eq!(v.iter().map(|x| x.selected).collect::<Vec<_>>(), [false, true, false]);
+        assert_eq!(v[0].label, "Standard");
+        assert_eq!(v[2].label, "Regrow Camo");
+        // A boss: the Elite switch (to the same tier), then tiers 1..5 of its own kind.
+        let v = e.bloon_variants(&find("Bloonarius2"));
+        assert_eq!(v.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["BloonariusElite2", "Bloonarius1", "Bloonarius2"]);
+        assert!(v[0].elite_toggle && !v[0].selected && v[2].selected);
     }
 
     #[test]

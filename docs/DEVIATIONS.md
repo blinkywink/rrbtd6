@@ -35,6 +35,17 @@ places the clone is meant to differ, by the owner's request.
   25 ms, sim share in blue, lines at 60 and 30 FPS). Numbers refresh 4 times a second; hidden
   under full-screen menus.
 
+- **Scroll Maps with Mouse Wheel** (Advanced > UI, off by default, 2026-12-16, owner's request): on
+  the map select screen the wheel turns the pages, one page per 2 notches. BTD6 ignores the wheel
+  there; with the setting off, so do we.
+- **Advanced Options icon** (2026-12-16, owner's request): the Settings screen's Advanced Options
+  button (and the pause menu's, the same sprite) shows RustTD6's logo (white gear, balloon cut out)
+  instead of the accessibility figure, baked in the game's button-icon style
+  (assets/brand/advanced-icon.png, tools/assets/make_advanced_icon.py).
+- **Mute in Background** and **Pause When Unfocused** (Advanced > Display, both off by default, 2026-12-16,
+  owner's request): the first silences the game while its window is unfocused or minimized (the saved
+  volumes are not touched); the second opens the pause menu when the window loses focus or is
+  minimized in a single-player match (never in co-op, never under a test or recording harness).
 - **Show Hotkeys On Shop** (Advanced > UI, off by default, 2026-12-09, owner's request): in game, each
   tower's shop button shows its bound key (Settings > Hotkeys; the hero uses the Heroes key) in its
   top-right corner, in the cost text's style. BTD6 58.2 has no such setting (SettingsScreen,
@@ -43,9 +54,10 @@ places the clone is meant to differ, by the owner's request.
 
 ## 3. Advanced settings
 
-- Advanced settings has three collapsible sections, closed whenever the screen opens:
-  **Default** (original settings), **Graphics** (client rendering options), and **UI**
-  (FPS display, performance stats, menu visibility and startup options).
+- Advanced settings is two panes (2026-12-16, owner's request), the panel as wide as Hotkeys': a
+  list of sections on the left (selected one green; the choice is kept while the game runs), the
+  selected section's options on the right, one full-width row each. Sections: **Accessibility** (the game's
+  own options), **Display**, **Graphics**, **Visuals**, **Interface**, **Main Menu**, **Mods**.
 - The menu UI should be a bit nicer than a plain list (section headers, consistent spacing).
 - The screen's title reads **Advanced Options** (the original says "Accessibility and Advanced Options").
 - Every row, the original's included, is laid out alike (2026-12-01): the title left-aligned at
@@ -114,8 +126,11 @@ places the clone is meant to differ, by the owner's request.
   made there. It saves BTD6's own package format into `<install>/mods_btd6_created`, which
   the BTD6 mod import reads, so a mod lists, switches on and goes to co-op as any other. Phase 1
   differs from the game's editor: towers, bloons, Powers and Monkey Knowledge only (no round sets,
-  quests or Advanced editor); bloons, Powers and Knowledge use the tower view's layout (portrait
-  and parameters) rather than their own views; Weapons and Abilities have selectable lists
+  quests or Advanced editor); Powers and Knowledge use the tower view's layout (portrait
+  and parameters) rather than their own views; bloons use 58.0's bloon view (ComponentBloonView:
+  name, variant label, icon, variant chips) without its cash-per-pop, camo / regrow / fortified
+  and immunity fields, children and visual states, and the browser lists each variant as its own
+  tile (docs/dev/research/mod-maker-ui.md); Weapons and Abilities have selectable lists
   but no sub-tower or support tabs; the value editor has
   Set / Add / Mul and Cascade All / Direct / Isolate but no linked-changes inspector, cascade
   filter, clamps or priority; Effects offer the ready-made seeds of each weapon's projectile,
@@ -168,6 +183,21 @@ places the clone is meant to differ, by the owner's request.
   start and when the Mod Manager opens (at most once a minute), and their row's Update installs the
   new zip directly (size and SHA-256 checked) instead of opening a page. The Content Browser card
   no longer shows the version (the game's doesn't; its page does, "v4, 58.0").
+- **Custom profile picture and banner** (2026-12-16, owner's request; BTD6 has only its own cosmetics):
+  the profile's avatar and banner pickers have one extra **Custom** slot, first (top left); empty, it is
+  an outline of the slot with a plus (tools/assets/make_custom_slot.py). Clicking an empty one opens the system file dialog (PNG or JPEG; GetOpenFileNameW on Windows, NSOpenPanel on macOS, zenity or kdialog on Linux); the picture is centre-cropped and
+  resized to the game's own size (avatar 360x360, banner 1536x192) and saved as a PNG of at most
+  64 KiB (custom_avatar.png / custom_banner.png in the data folder, and in picture_cache/ by hash;
+  too big a PNG gets fewer colours, then fewer pixels, until it fits). It is selected and
+  confirmed like any avatar; click the selected slot again to replace it (a new picture replaces the old one).
+  In co-op the room entry lists the pictures' hashes (optional `avatar_pic` / `banner_pic`, left
+  out when none, so older clients read the entry as before); the others fetch them by hash
+  (Wire::AssetRequest / AssetChunk: a guest's from the host, the host's copy of a guest's from that
+  guest), over 64 KiB or not matching the hash is refused, and keep them in picture_cache/ (64 at
+  most). They show where the game shows that player's banner (lobby, victory screen) and avatar
+  (their profile). **Show Other Players' Custom Pictures** (Advanced > Interface, on by default):
+  off shows the default avatar and banner for others; yours always shows. Code: custom_picture.rs,
+  coop/src/pictures.rs.
 - **Auto-update Mods** (Advanced, on by default, 2026-12-16, owner's decision; the game has no such
   setting): 5 seconds after the game opens, and when the Mod Manager opens (at most once a
   minute), a background job updates catalogue mods to index.json's version (size and SHA-256
@@ -713,6 +743,8 @@ claimed from the single final capture (concurrent asset work affects timings).
   owner's names.
 - No profanity filter (the game rejects some names with "Please choose a more appropriate Monkey
   name"); Enter also confirms the popup.
+- The Mod Editor's rename popup (the frame's pencil, the game's SetNamePopup) also confirms on
+  Enter, and has no profanity filter (the game checks PlayerContentManager.CanWriteCustomNames).
 - The stats recorded so far are times placed, bloons popped (co-op pops in co-op), cash
   generated, times upgraded, games won and highest round; the per-bloon-type pops, abilities
   used, times sacrificed and boss damage stay 0 until the towers count them.
@@ -892,3 +924,21 @@ claimed from the single final capture (concurrent asset work affects timings).
   leaves carrier attack angles as a TODO. There is no Elite Sniper target supplier
   to remove. Scrap Mode now selects holding (0) or collection (1). See
   `docs/dev/TO_TEST.md` for the scope of the model comparison and in-game checks.
+
+## Size sliders (2026-12-16)
+
+- Settings > Extras holds the game's own size switches as BTD6 shows them (Big Bloons x2, Small
+  Bloons x0.5, Big Monkeys x2, Small Monkeys x0.5, Small Bosses x0.4), all unlocked.
+- Ours: Advanced Options > Graphics has three sliders (0.25x to 3.00x, default 1x), one for each
+  scale the game keeps apart: **Bloon Size** (`GameModel.globalBloonScale`: every bloon but
+  bosses, MOAB-class included), **Boss Size** (`globalBossBloonScale`: `isBoss` or Miniboss-tagged
+  bloons) and **Monkey Size** (`globalTowerScale`: towers and heroes, also the one being placed).
+  Switching an Extras toggle puts its slider at the game's value for the toggles that are on.
+- Display only: nothing in the simulation reads them. They are saved per player (settings.json
+  "advanced") and never sent in co-op; in BTD6 each player's own profile sets them too.
+  Docs: docs/dev/research/size-modes.md.
+
+## Language (2026-12-16)
+
+- Our own texts (Advanced options, mod version lines) are machine translations, English where a
+  language has none. Docs: docs/dev/research/languages.md.

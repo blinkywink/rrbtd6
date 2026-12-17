@@ -2818,6 +2818,8 @@ pub struct Tower {
     pub place_due: Option<(i64, Box<Proj>)>,
     /// Monkey Fan Club: the boost and frames left.
     pub fan: Option<(crate::data::FanClub, f32)>,
+    /// The round clock of the fan countdown's last count (P-FANROUNDTIME).
+    pub fan_counted: i64,
     /// Total Transformation: the tier and model it's turned into, and frames left.
     pub morph: Option<(std::sync::Arc<Tier>, Option<String>, f32)>,
     /// ActivateAbilityAfterInterval.lastActivatedAt (round time; Initialise sets it far back).
@@ -9196,6 +9198,20 @@ impl Game {
                     complete_map_path(t);
                     std::mem::swap(&mut t.entry, &mut t.exit);
                     std::mem::swap(&mut t.entry_splitter, &mut t.exit_splitter);
+                    // VERIFIED-DECOMP P-REVSPAWNPOINT: ReverseModel.Mutate (@0x18112d0c0) swaps each
+                    // PathModel's spawnPoint and leakPoint, so Path.CalcPointInfo (@0x1812b2060)
+                    // sets the reversed path's spawnDist to the running length at the forward
+                    // LeakPoint (and InitEntryExits @0x1812b3af0 skips its on-map scan), while the
+                    // leakDist comes from the scan (no forward SpawnPoint is exported). Recordings
+                    // more_combo0/cmb0353 (Midnight Mansion: a Zebra at 2.38, not 0), cmb2228 (Dark
+                    // Castle: every bloon frame matches). RRBTD6_NO_REVSPAWNPOINT: the forward leak
+                    // point as the leak.
+                    if let Some(la) = t.leak_at.filter(|&la| la < n && !env_flag!("RRBTD6_NO_REVSPAWNPOINT")) {
+                        t.leak_at = None;
+                        let (_, leak) = Game::path_ends(t);
+                        let spawn = if t.entry.is_empty() { t.dists.get(n - 1 - la).copied() } else { None };
+                        (t.spawn, t.leak) = (Some(spawn.unwrap_or(-1.0)), Some(leak.unwrap_or(-1.0)));
+                    }
                     continue;
                 }
                 // (STAND-IN: the forward quick table's heights don't fit the reversed path.)
@@ -9268,9 +9284,9 @@ impl Game {
         if spawn_tracks.is_empty() {
             spawn_tracks.push(0);
         }
-        // Reverse mode uses the spawner's reverse splitter, which isn't exported.
+        // Reverse mode spawns through the spawner's reverse splitter (P-REVSPLITTER).
         let reversed = d.modes.get(&d.mode).is_some_and(|m| m.reverse);
-        let spawn_route = d.map.spawner.as_ref().filter(|_| !reversed).and_then(|s| {
+        let spawn_route = d.map.spawner_for(reversed).and_then(|s| {
             crate::map_routes::SpawnRoute::new(s, |id| tracks.iter().position(|t| t.id == id))
         });
         let logic = map_logic::LogicState::new(&d.map, tracks.clone(), splitter_ids.clone(), reversed);
@@ -14067,6 +14083,7 @@ impl Game {
             place_loc: [0.0; 2],
             place_due: None,
             fan: None,
+            fan_counted: i64::MIN,
             morph: None,
             auto_t: -1.0e9,
             focus: false,
@@ -18336,6 +18353,7 @@ impl Game {
             place_loc: [0.0; 2],
             place_due: None,
             fan: None,
+            fan_counted: i64::MIN,
             morph: None,
             auto_t: -1.0e9,
             focus: false,
@@ -24654,7 +24672,15 @@ impl Game {
                 }
                 self.apply_area_buffs(t, &mut b);
                 b.damage_add += self.towers[t].necro_dmg;
-                if let Some((fc, _)) = &self.towers[t].fan {
+                // HYPOTHESIS P-FANEND: MonkeyFanClub.Activate (@0x180e3d400) adds the fans' mutator
+                // with lifespanFrames; Mutable.RemoveExpiredMutators takes it off before the tower's
+                // attacks in the frame its countdown reaches 0, so the frame whose countdown (after
+                // this frame's buffs) ends it is already unboosted: recording more_combo1/cmb0518
+                // (Fan Club used in frame 991, the Dart's rate 2 through 1890 and 29 from 1891;
+                // the clone threw again at 1891; with P-FANROUNDTIME, types_t42/dart_040_t42, used at rt 990 too,
+                // its last boosted throw at 1890). RRBTD6_NO_FANEND.
+                let fan_end = if env_flag!("RRBTD6_NO_FANEND") { 0.0 } else { 1.0 };
+                if let Some((fc, _)) = self.towers[t].fan.as_ref().filter(|(_, f)| *f > fan_end) {
                     b.rate_mult *= fc.rate;
                     b.pierce_add += fc.pierce;
                     b.damage_add += fc.damage;
@@ -28897,7 +28923,14 @@ impl Game {
                         tw.look = None;
                     }
                 }
-                if let Some((fc, f)) = &mut tw.fan {
+                // HYPOTHESIS P-FANROUNDTIME (as P-TURBOROUNDTIME): the fans' timed mutator counts on
+                // roundTime, a frame the round clock holds isn't counted: recording types_t42/dart_040_t42
+                // (Fan Club at rt 990, the clock held at rt 1492, the boost on through 1890 and off at 1891
+                // as in more_combo1/cmb0518, which has no held frame). RRBTD6_NO_FANROUNDTIME.
+                let fan_rc = self.round_clock;
+                let fan_count = tw.fan_counted != fan_rc || env_flag!("RRBTD6_NO_FANROUNDTIME");
+                if let Some((fc, f)) = tw.fan.as_mut().filter(|_| fan_count) {
+                    tw.fan_counted = fan_rc;
                     *f -= 1.0;
                     if *f <= 0.0 {
                         // (The fan club's end effect as it turns back, display only.)
@@ -33273,7 +33306,17 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                                 // dartling_400 rt 4 and 16, 1.0 then 17.4848, the previous shot's target).
                                 let rot = self.towers[t].game_rot.unwrap_or(0.0);
                                 let gd = game_dir(rot);
-                                let tgt = (target[0] - from[0]).dhypot(target[1] - from[1]);
+                                // P-LINEMAGF32 (verified by the recording's exact f32 values): targetMagnitude
+                                // is Vector2.magnitude, the f32 sqrt of the f32 sum of squares, not a hypot:
+                                // recording more_combo3/cmb1507
+                                // rt 52, the 4-0-0's ProjectileAtEnd at (11.520002, -3.4568005) = start +
+                                // dir x 33.98249 (hypot: 33.982487, 11.520006). RRBTD6_NO_LINEMAGF32.
+                                let tgt = if env_flag!("RRBTD6_NO_LINEMAGF32") {
+                                    (target[0] - from[0]).dhypot(target[1] - from[1])
+                                } else {
+                                    let (dx, dy) = (target[0] - from[0], target[1] - from[1]);
+                                    (dx * dx + dy * dy).sqrt()
+                                };
                                 // (Without useTargetAsEndPoint Emit sets no target length and draws the
                                 // constant 400 @0x183e5005c: Ray of Doom; recording dartling_500, its first
                                 // hit on the MOAB at rt 52.)
@@ -33859,6 +33902,17 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 self.vagrant_zone_process(t, &tier.attacks, &extra, &buff, None);
             } else if let Some(last) = (tier.attacks.len() + extra.len()).checked_sub(1) {
                 self.vagrant_zone_process(t, &tier.attacks, &extra, &buff, Some(last));
+            }
+            // HYPOTHESIS P-HOVERTURN: a hover no attack after its AirUnitModel moved (none listed
+            // after it, or that one paused / skipped) moves in its tower's turn, before bloons newer
+            // than a later tower's attack move: its AirUnit entity is made with the tower (older
+            // than the bloons). Recording more_combo1/cmb0809 rt 9 (0-0-3, only the AirUnit
+            // attack): the held Green's first suction step aims at the centre from the hover's
+            // rt 9 spot ((-116.59, 9.80, 260): step (1.5415, 1.3338)), not rt 8's (the clone's
+            // (1.5267, 1.3264), its move made early for the Mermonkey's newer sub-tower attack).
+            // RRBTD6_NO_HOVERTURN: after all the towers.
+            if only_temp.is_none() && tier.hover.is_some() && !env_flag!("RRBTD6_NO_HOVERTURN") && self.towers[t].hover.as_ref().is_none_or(|h| h.moved != self.sim_elapsed) {
+                self.hover_process(t);
             }
             if only_temp.is_some() {
                 continue;
@@ -35426,7 +35480,13 @@ impl Game {
             // (recording sniper_032 rt 1866: Bouncing Bullet jumps to the Blue and pops it).
             if pr.spec.instant {
                 pr.target = tid;
-                pr.inst_off = [0.0; 2];
+                // HYPOTHESIS P-BOUNCEKEEPOFF: the shot keeps its offset from its Target (Target.set_bloon
+                // changes only the bloon): recording more_combo6/cmb3115 rt 191-193, the 0-3-0's bullet
+                // 12.3 ahead of BFB 465, then 12.3 ahead of BFB 474 after the bounce (the clone's on it).
+                // RRBTD6_NO_BOUNCEKEEPOFF.
+                if env_flag!("RRBTD6_NO_BOUNCEKEEPOFF") {
+                    pr.inst_off = [0.0; 2];
+                }
                 // Instant.SetTarget (VERIFIED-DISASM @0x180cc21c0): lastBloonPosition = the new
                 // Target's position (recording sniper_250 rt 1190: a bounce onto a Ceramic popped
                 // that frame goes to where it was).
@@ -43944,6 +44004,18 @@ mod tests {
             None => concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json"),
         };
         let text = std::fs::read_to_string(p).unwrap_or_else(|_| panic!("{p}: python -I tools/rec/mk_subset.py build {knowledge_masks}"));
+        // BTD6 Mod Maker mods the recording played with (SimRecorder scenario "btd6_mods": header
+        // `btd6_mods=<CODE>`; the game plays that one package through InGameData.modPackage): the game
+        // data compiled with each code's RustTD6 import, <repo>/mods (RRBTD6_BTD6_MODS overrides) folder
+        // imported from <CODE>.json (community_mods::imported_manifest).
+        let text = match meta.get("btd6_mods").filter(|c| !c.is_empty()) {
+            Some(codes) => {
+                let dir = std::env::var_os("RRBTD6_BTD6_MODS").map(std::path::PathBuf::from).unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../mods").into());
+                let ms: Vec<crate::modding::Manifest> = codes.split(',').map(|c| crate::community_mods::imported_manifest(&dir, c.trim()).unwrap_or_else(|e| panic!("btd6_mods {c}: {e}"))).collect();
+                crate::modding::content::compile(&text, &ms.iter().collect::<Vec<_>>()).unwrap_or_else(|e| panic!("btd6_mods {codes}: {e}"))
+            }
+            None => text,
+        };
         let (diff, mode) = (meta.get("difficulty").cloned().unwrap_or("Medium".into()), meta.get("mode").cloned().unwrap_or("Standard".into()));
         // A mode on a difficulty the game's menus don't pair it with (SimRecorder's md_* scenarios: Hard
         // Reverse, Hard Apopalypse, Hard Deflation): the game builds it from the difficulty's model and the
@@ -44042,6 +44114,8 @@ mod tests {
         } else {
             Vec::new()
         };
+        // (The W-line rotations given to towers below, by tower id: P-STARTWROTAFTER.)
+        let start_rots: std::cell::RefCell<Vec<(u64, f32)>> = std::cell::RefCell::new(Vec::new());
         let place_tower = |g: &mut Game, ti: usize| {
             let (id, x, y) = &towers[ti];
             // (And its rotation, Tower.Rotation, the W line's: the catch-up turned it with the gear;
@@ -44079,6 +44153,7 @@ mod tests {
                 g.towers[t].invested = 0.0;
                 if let Some(r) = start_rot.filter(|r| *r != 0.0 && !env_flag!("RRBTD6_NO_STARTWROT")) {
                     g.towers[t].game_rot = Some(r);
+                    start_rots.borrow_mut().push((g.towers[t].id, r));
                 }
             }
             let t = g.towers.iter().rposition(|t| t.sub.is_none()).unwrap();
@@ -44443,6 +44518,17 @@ mod tests {
                 }
                 g.step();
                 guard += 1;
+            }
+            // P-STARTWROTAFTER (harness): the first W line's rotation is the tower's after the game's
+            // first frame, which has turned it already, so the clone takes it after its own first
+            // frame rather than turning it once more (more_combo2/cmb1205 on Geared: the Dartling at
+            // -89.582275 at rt 1, the clone's -89.1602, then the same steps a frame). RRBTD6_NO_STARTWROTAFTER.
+            if fi == 0 && !env_flag!("RRBTD6_NO_STARTWROTAFTER") {
+                for (id, r) in start_rots.borrow().iter() {
+                    if let Some(tw) = g.towers.iter_mut().find(|tw| tw.id == *id) {
+                        tw.game_rot = Some(*r);
+                    }
+                }
             }
             // RRBTD6_REC_CASH: the clone's cash each recorded frame (DBGAIM so --one keeps it), to
             // set against the F lines' cash.

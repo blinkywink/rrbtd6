@@ -215,7 +215,11 @@ impl Instancer {
             let entry = self.posed.entry(name.clone()).or_insert_with(|| Posed { key: (u32::MAX, u32::MAX), body: Vec::new(), outlines: Vec::new(), body_vbs: Vec::new(), outline_vbs: Vec::new() });
             if entry.key != key {
                 let idle = m.idle_clip();
+                // (Only unscaled bloons are instanced: posed at size 1 whatever the bloon drawn now has.)
+                let size = crate::anim::display_scale();
+                crate::anim::set_display_scale(1.0);
                 let (body, outlines) = m.meshes(idle, time, [0.0; 3], 0.0, outline_scale, false, None);
+                crate::anim::set_display_scale(size);
                 for (k, mesh) in body.iter().enumerate() {
                     stream(&mut entry.body_vbs, k, mq::BufferType::VertexBuffer, &mesh.vertices);
                 }

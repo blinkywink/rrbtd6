@@ -18,6 +18,7 @@ root, and the modules the renderer simulates (src/particles.rs), in compact form
 Modules not simulated (noise, trails, collision, sub-emitters, lights...) are listed under
 "unsupported" so stand-ins are visible. Proprietary data: local use only.
 """
+import functools
 import gc
 import glob
 import json
@@ -746,6 +747,17 @@ def find_prefab(env, prefab):
     return None
 
 
+@functools.lru_cache(maxsize=None)
+def tag_id(name):
+    """A custom tag's GameObject.m_Tag (20000 + its index in globalgamemanagers' TagManager)."""
+    gg = UnityPy.load(os.path.join(GAME, "BloonsTD6_Data", "globalgamemanagers"))
+    for o in gg.objects:
+        if o.type.name == "TagManager":
+            tags = o.read_typetree().get("tags", [])
+            return 20000 + tags.index(name) if name in tags else None
+    return None
+
+
 def export_scene(key):
     """Ambient effects of map <key>: each particle object without a particle-system ancestor."""
     bundle = glob.glob(os.path.join(AA, f"map_{key}_scenes_all_*.bundle"))[0]
@@ -787,6 +799,19 @@ def export_scene(key):
     def has_ps(go):
         return any(c.object_reader.type.name == "ParticleSystem" for c in comps(go))
 
+    toggle_tag = tag_id("AmbientMapFxToggle")
+
+    def toggled(tr):
+        """MapLoader.ToggleAllAmbientFx (@0x181811c70, 58.2) turns off, with Ambient Map Effects
+        off, every GameObject tagged AmbientMapFxToggle: this one or an ancestor has the tag."""
+        t = tr
+        while t is not None:
+            if toggle_tag is not None and t.m_GameObject.read().m_Tag == toggle_tag:
+                return True
+            f = t.m_Father
+            t = f.read() if f and f.path_id else None
+        return False
+
     n = 0
     for o in gos:
         go = o.read()
@@ -813,7 +838,7 @@ def export_scene(key):
         name = f"map_{key}_{n}"
         n += 1
         export_root(env, go, name, {"pos": [0, 0, 0], "rot": r, "scale": s}, parts=False)
-        placed.append({"effect": name, "object": go.m_Name, "pos": p})
+        placed.append({"effect": name, "object": go.m_Name, "pos": p, "toggle": toggled(tr)})
     json.dump(placed, open(os.path.join(OUT, f"map_{key}.json"), "w"), indent=1)
     print(key, "->", len(placed), "ambient effects")
 

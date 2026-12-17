@@ -1273,3 +1273,34 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
   more_combo cmb0720_dartling_village / cmb1985_dart_village / cmb3422_village_dartling (HD by ability_auto at rt 891,
   the other tower's x2 rate gone at 2091) match. +5 newly match (also cmb1116, gaps_stack/supermonkey_homeland), none
   newly differ over the 76 sets. RRBTD6_NO_CTAEND.
+- P-REVSPAWNPOINT (VERIFIED-DECOMP ReverseModel.Mutate @0x18112d0c0 swaps each PathModel's spawnPoint / leakPoint;
+  Path.CalcPointInfo @0x1812b2060 sets spawnDist / leakDist to the running length at the point equal to them, so
+  InitEntryExits @0x1812b3af0 skips its on-map scan): a reversed path's spawnDist is the running length at the
+  forward LeakPoint (export_map.py "leak_at"), and its leakDist comes from the scan (the forward one no longer applies).
+  Midnight Mansion, Dark Dungeons and Dark Castle in Reverse: more_combo0/cmb0353 (a Zebra at 2.38, not 0) now first
+  differs at rt 12, cmb2228 has every bloon frame matching. RRBTD6_NO_REVSPAWNPOINT.
+- P-FANEND (HYPOTHESIS, as P-CTAEND: MonkeyFanClub.Activate @0x180e3d400 adds the fans' mutator with lifespanFrames,
+  removed before the tower's attacks in the frame its countdown reaches 0): the Fan Club's boost is gone in the frame
+  whose countdown ends it. more_combo1/cmb0518_dart_heli_sauda: used in frame 991, the Dart's rate 2 through 1890 and
+  29 from 1891; the clone's buffs (made before the countdown) still had it at 1891 and threw again. RRBTD6_NO_FANEND.
+- P-FANROUNDTIME (HYPOTHESIS, as P-TURBOROUNDTIME): the fans' countdown counts on roundTime; a frame the round clock
+  holds isn't counted. types_t42/dart_040_t42 (Fan Club at rt 990 like cmb0518, the clock held at rt 1492, the last
+  boosted throw at 1890): with P-FANEND alone the clone ended it a frame early there. RRBTD6_NO_FANROUNDTIME.
+- P-STARTWROTAFTER (harness): a tower on Geared's gear gets its first W line's rotation after the clone's first frame,
+  not before it: that W line is the rotation after the game's first frame, which has already turned it (cmb1205: the
+  Dartling at -89.582275 at rt 1, the clone turned it on to -89.1602). cmb0602 / cmb1954 match; none newly differ
+  over the 71 Geared recordings. RRBTD6_NO_STARTWROTAFTER.
+- P-BOUNCEKEEPOFF (HYPOTHESIS): an instant shot's bounce (RetargetOnContact.Retarget -> Instant.SetTarget) keeps its
+  offset from its Target; only the bloon changes. cmb3115 rt 191-193: the 0-3-0's bullet sits 12.3 ahead of BFB 465,
+  and after the bounce 12.3 ahead of BFB 474 (the clone put it on 474). +8 over the 283 x-3-x+ Sniper recordings
+  (cmb0664 / 1492 / 1795 / 2283 / 2442 / 3115, sniper_030_t93 / 040_t93), none newly differ. RRBTD6_NO_BOUNCEKEEPOFF.
+- P-LINEMAGF32 (from the recording's exact values): LineProjectileEmission's targetMagnitude is Vector2.magnitude,
+  the f32 sqrt of the f32 sum of squares, not a hypot in f64. more_combo3/cmb1507_ace_dartling rt 52: the 4-0-0's
+  ProjectileAtEnd at (11.520002, -3.4568005) = start + dir x 33.98249 (the hypot gave 33.982487 and 11.520006).
+  RRBTD6_NO_LINEMAGF32.
+- P-REVSPLITTER (2026-12-16, VERIFIED-DECOMP ReverseModel.Mutate @0x18112d0c0 swaps the spawner's forward / reverse
+  splitters; RRBTD6_NO_REVSPLITTER): Reverse mode spawns through PathSpawner.reverseSplitter in its own paths order
+  (plain Splitters too: the base SpawnRout, map_routes Plain). Balance's lists PathLHEnd before PathRHEnd, the side the
+  game's first reversed Green takes. Exported as map.json "reverse_spawner" (export_map_mechanics.py write_spawner,
+  map_mechanics 22, game_data 47; tools/rec/patch_reverse_spawner.py adds it to extracted maps from mechanics.json).
+  Over the 426 Reverse recordings: 254 -> 277 match, none newly differ.

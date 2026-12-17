@@ -246,6 +246,13 @@ public class Scenario
     /// gameType 0, subGameType 7), UI.LoadGame. The header gets " custom_map=<CODE>"; the map dump
     /// goes to CustomMap_<CODE>.map.
     public string custom_map { get; set; } = "";
+    /// BTD6 Mod Maker mods to play with, by content code (share code; one version of a mod): the
+    /// game's own download, PlayerContentManager.DownloadContentData(code, Mod, false), and its
+    /// package put in InGameData.modPackage (+0xe8) before UI.LoadGame. RuntimeModService
+    /// .ResolveRunMods (@0x18061b6f0) then plays exactly that package (`Whole`), not the Mod
+    /// Manager's enabled list, when the Mod Manager is on and the game type allows mods (no boss
+    /// games: RunsNoMods). One mod only (modPackage holds one). The header gets " btd6_mods=<CODE>".
+    public List<string> btd6_mods { get; set; } = new();
     public bool boss_elite { get; set; } = false;
     /// After this many recorded frames every ability is activated (Ability.Activate(true): cooldown
     /// ignored); -1 never.
@@ -572,6 +579,10 @@ public class Recorder : MelonMod
     static bool menu, pressed;
     // Scenario.custom_map: the game's download task while it runs.
     static Il2CppSystem.Threading.Tasks.Task<Il2CppAssets.Scripts.Models.ContentBrowser.IContentBrowserData> customTask;
+    static Il2CppSystem.Threading.Tasks.Task<Il2CppAssets.Scripts.Models.ContentBrowser.IContentBrowserData> modTask;
+    static int modWait;
+    /// The scenario's btd6_mods package (ModLoadGamePatch puts it in InGameData.modPackage).
+    internal static Il2CppAssets.Scripts.Unity.GameEditor.Modding.ModPackageModel ModPackage;
     static int shots;
     /// Batch mode (record.sh RECORD_BATCH): no scenario.json, but UserData/SimRecorder/batch/*.json,
     /// played in name order in one launch. Each file is deleted once its recording is done; the next
@@ -650,6 +661,9 @@ public class Recorder : MelonMod
         FreeplayPending = false;
         stuckFrame = -1;
         customTask = null;
+        modTask = null;
+        modWait = 0;
+        ModPackage = null;
         SpecIds.Clear();
         checkPlaced = false;
         PropsCreated = false;
@@ -832,6 +846,40 @@ public class Recorder : MelonMod
                         if (items[k] != null && string.Equals(items[k].id, Sc.map, StringComparison.OrdinalIgnoreCase)) { Sc.map = items[k].id; break; }
                 }
                 catch (Exception e) { LoggerInstance.Msg("map id lookup: " + e.Message); }
+                if (Sc.btd6_mods != null && Sc.btd6_mods.Count > 0 && ModPackage == null)
+                {
+                    if (Sc.btd6_mods.Count > 1) { Done("error: btd6_mods: one mod per recording (InGameData.modPackage holds one package)"); return; }
+                    if (!string.IsNullOrEmpty(Sc.boss) || !string.IsNullOrEmpty(Sc.custom_map)) { Done("error: btd6_mods: not with boss or custom_map"); return; }
+                    var code = Sc.btd6_mods[0].Trim();
+                    if (modTask == null)
+                    {
+                        try
+                        {
+                            var ctT = typeof(Il2CppNinjaKiwi.GUTS.Models.ContentBrowser.ContentType);
+                            var ct = (Il2CppNinjaKiwi.GUTS.Models.ContentBrowser.ContentType)Enum.Parse(ctT, "Mod", true);
+                            LoggerInstance.Msg($"btd6 mod {code}: downloading (ContentType {ct})");
+                            modTask = Il2CppAssets.Scripts.Unity.UI_New.ChallengeEditor.PlayerContentManager.DownloadContentData(code, ct, false);
+                            modWait = 0;
+                        }
+                        catch (Exception e) { Done("error: btd6 mod download: " + e.Message); return; }
+                    }
+                    if (!modTask.IsCompleted)
+                    {
+                        if (++modWait % 600 == 0) LoggerInstance.Msg($"btd6 mod {code}: still downloading");
+                        if (modWait > 60 * 90) Done("error: btd6 mod download timed out");
+                        return;
+                    }
+                    if (modTask.IsFaulted || modTask.IsCanceled) { Done("error: btd6 mod download failed: " + (modTask.Exception?.ToString() ?? "canceled").Split('\n')[0]); return; }
+                    try
+                    {
+                        var data = modTask.Result;
+                        ModPackage = data?.TryCast<Il2CppAssets.Scripts.Models.ContentBrowser.ModContentModel>()?.modPackage
+                            ?? data?.TryCast<Il2CppAssets.Scripts.Unity.GameEditor.Modding.ModPackageModel>();
+                        if (ModPackage == null) { Done($"error: btd6 mod {code}: no package ({(data == null ? "null" : data.Cast<Il2CppSystem.Object>().GetIl2CppType().Name)})"); return; }
+                        LoggerInstance.Msg($"btd6 mod {code}: package ({data.Cast<Il2CppSystem.Object>().GetIl2CppType().Name})");
+                    }
+                    catch (Exception e) { Done("error: btd6 mod package: " + e); return; }
+                }
                 if (!string.IsNullOrEmpty(Sc.custom_map))
                 {
                     try
@@ -1158,7 +1206,8 @@ public class Recorder : MelonMod
                     catch (Exception e) { LoggerInstance.Msg("mkplaced failed: " + e); }
                 }
                 Out = new StreamWriter(Path.Combine(dir, Sc.name + ".rec"), false, new UTF8Encoding(false));
-                Out.WriteLine($"# SimRecorder {Sc.name} map={Sc.map} difficulty={Sc.difficulty} round={Sc.round} mode={Sc.mode}" + (string.IsNullOrEmpty(Sc.custom_map) ? "" : $" custom_map={Sc.custom_map}"));
+                Out.WriteLine($"# SimRecorder {Sc.name} map={Sc.map} difficulty={Sc.difficulty} round={Sc.round} mode={Sc.mode}" + (string.IsNullOrEmpty(Sc.custom_map) ? "" : $" custom_map={Sc.custom_map}")
+                    + (Sc.btd6_mods == null || Sc.btd6_mods.Count == 0 ? "" : " btd6_mods=" + string.Join(",", Sc.btd6_mods.Select(c => c.Trim()))));
                 // GameModel.randomSeed seeds Simulation.syncedRandom / unsyncedRandom
                 // (Simulation.Initialise: two BufferedRandom(seed)).
                 Out.WriteLine($"# seed {sim.model.randomSeed}");
@@ -2202,6 +2251,37 @@ static class LineNodesCapturePatch
             }
         }
         catch (Exception e) { Lines.Add("node error " + e.Message); }
+    }
+}
+
+/// Scenario btd6_mods: UI.LoadGame starts the game from InGameData.Editable, so its modPackage
+/// (+0xe8) is the downloaded package then (RuntimeModService.ResolveRunMods plays it). A package of
+/// ours left there from an earlier batch scenario is taken out again.
+[HarmonyPatch]
+static class ModLoadGamePatch
+{
+    static IEnumerable<System.Reflection.MethodBase> TargetMethods() =>
+        typeof(UI).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.DeclaredOnly).Where(m => m.Name == "LoadGame");
+    static Il2CppAssets.Scripts.Unity.GameEditor.Modding.ModPackageModel last;
+    static void Prefix()
+    {
+        try
+        {
+            var d = InGameData.Editable;
+            if (d == null) return;
+            if (Recorder.ModPackage != null)
+            {
+                d.modPackage = Recorder.ModPackage;
+                last = Recorder.ModPackage;
+                MelonLogger.Msg("SimRecorder: LoadGame with the btd6_mods package");
+            }
+            else if (last != null && d.modPackage != null && d.modPackage.Pointer == last.Pointer)
+            {
+                d.modPackage = null;
+                last = null;
+            }
+        }
+        catch (Exception e) { MelonLogger.Msg("SimRecorder: modPackage: " + e.Message); }
     }
 }
 

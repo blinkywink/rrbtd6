@@ -69,7 +69,36 @@ pub struct Advanced {
     pub shop_hotkeys: bool,
     /// Download newer versions of installed mods in the background (ours; DEVIATIONS.md 7, mod_updates.rs).
     pub auto_update_mods: bool,
+    // The game's Extras (ExtraSettingsUI; ProfileModel bigBloonsActive ... smallBossesActive,
+    // saved per player like the game's profile). Display only: docs/dev/research/size-modes.md.
+    pub big_bloons: bool,
+    pub small_bloons: bool,
+    pub big_towers: bool,
+    pub small_towers: bool,
+    pub small_bosses: bool,
+    /// Ours (DEVIATIONS.md): the display scales the Extras set (GameModel.globalBloonScale,
+    /// globalBossBloonScale, globalTowerScale), freely set from SIZE_MIN to SIZE_MAX.
+    pub bloon_scale: f32,
+    pub boss_scale: f32,
+    pub tower_scale: f32,
+    /// Map select: the mouse wheel turns the pages (not in BTD6; docs/DEVIATIONS.md).
+    pub map_wheel: bool,
+    /// Silence the game while its window is unfocused or minimized (saved volumes untouched).
+    pub mute_background: bool,
+    /// Single player: open the pause menu when the window loses focus or is minimized.
+    pub pause_unfocused: bool,
+    /// Co-op: show the other players' custom profile pictures (ours; DEVIATIONS.md). Off: the default art.
+    pub other_pictures: bool,
 }
+
+/// UI.LoadGameEnumerator (VERIFIED-DECOMP @0x180841fd0, Constants big/small...Scale): Big x2.0,
+/// Small x0.5 (both on: x1.0), Small Bosses x0.4.
+pub const BIG_SCALE: f32 = 2.0;
+pub const SMALL_SCALE: f32 = 0.5;
+pub const SMALL_BOSSES_SCALE: f32 = 0.4;
+/// Our size sliders' range.
+pub const SIZE_MIN: f32 = 0.25;
+pub const SIZE_MAX: f32 = 3.0;
 
 impl Default for Advanced {
     fn default() -> Self {
@@ -85,7 +114,9 @@ impl Default for Advanced {
             show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
             show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
-            fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false, auto_update_mods: true }
+            fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false, auto_update_mods: true,
+            big_bloons: false, small_bloons: false, big_towers: false, small_towers: false, small_bosses: false,
+            bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true }
     }
 }
 
@@ -102,6 +133,19 @@ fn stop_t(i: usize, n: usize) -> f32 {
     i as f32 / (n - 1).max(1) as f32
 }
 
+fn size_t(v: f32) -> f32 {
+    ((v - SIZE_MIN) / (SIZE_MAX - SIZE_MIN)).clamp(0.0, 1.0)
+}
+
+/// A size slider's value at `t`, in 0.05 steps (1.0, 0.5, 2.0 and 0.4 all on a step).
+fn size_of(t: f32) -> f32 {
+    ((SIZE_MIN + t.clamp(0.0, 1.0) * (SIZE_MAX - SIZE_MIN)) * 20.0).round() / 20.0
+}
+
+fn size_label(v: f32) -> String {
+    format!("{v:.2}x")
+}
+
 fn stop_of(t: f32, n: usize) -> usize {
     (t.clamp(0.0, 1.0) * (n - 1) as f32).round() as usize
 }
@@ -113,6 +157,9 @@ impl Advanced {
         a.effects_scale = a.effects_scale.clamp(0.0, 1.0);
         a.stereo = a.stereo.clamp(0.0, 1.0);
         a.range_circle = a.range_circle.min(3);
+        for v in [&mut a.bloon_scale, &mut a.boss_scale, &mut a.tower_scale] {
+            *v = if v.is_finite() { v.clamp(SIZE_MIN, SIZE_MAX) } else { 1.0 };
+        }
         // Migrate the old three-way setting, respecting an explicitly saved toggle.
         if settings["advanced"]["fullscreen"].is_null() {
             a.fullscreen = matches!(settings["advanced"]["window_mode"].as_u64(), Some(1 | 2));
@@ -126,9 +173,15 @@ impl Advanced {
         a
     }
 
+    /// Whether losing focus pauses the match: never in co-op, nor under a test or recording harness.
+    pub fn pauses_unfocused(&self, coop: bool, harness: bool) -> bool {
+        self.pause_unfocused && !coop && !harness
+    }
+
     pub fn disable_hidden_features(&mut self){
         if self.hide_double_cash{self.double_cash_enabled=false;}
         if self.hide_fast_track{self.fast_track_enabled=false;}
+        crate::custom_picture::set_show_others(self.other_pictures);
     }
 
     /// The main menu event kinds turned off.
@@ -178,6 +231,16 @@ impl Advanced {
                 "In game, shows each tower's hotkey on its shop button. Change the keys in Settings > Hotkeys."),
             Row::Toggle("Auto-update Mods", self.auto_update_mods,
                 "Downloads newer versions of mods you added (Content Browser and RustTD6 catalogue mods) in the background. Never during a match or co-op. Mods you made are not touched."),
+            Row::Slider("Bloon Size", size_t(self.bloon_scale), size_label(self.bloon_scale), 0,
+                "How big bloons and MOAB-class bloons look. Display only. Big Bloons and Small Bloons in Settings > Extras set it."),
+            Row::Slider("Boss Size", size_t(self.boss_scale), size_label(self.boss_scale), 0,
+                "How big boss bloons look. Display only. Small Bosses in Settings > Extras sets it."),
+            Row::Slider("Monkey Size", size_t(self.tower_scale), size_label(self.tower_scale), 0,
+                "How big monkeys and heroes look. Display only. Big Monkeys and Small Monkeys in Settings > Extras set it."),
+            Row::Toggle("Scroll Maps with Mouse Wheel",self.map_wheel,"On the map select screen, the mouse wheel turns the pages. Off, the wheel does nothing there, as in BTD6."),
+            Row::Toggle("Mute in Background",self.mute_background,"Silences the game while its window is unfocused or minimized. Your volume settings are not changed."),
+            Row::Toggle("Pause When Unfocused",self.pause_unfocused,"In a single-player match, opens the pause menu when the window loses focus or is minimized. Not in co-op."),
+            Row::Toggle("Show Other Players' Custom Pictures",self.other_pictures,"In co-op, shows the custom profile pictures and banners other players chose. Off, you see the default art instead. Yours is always shown to you."),
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
@@ -201,6 +264,10 @@ impl Advanced {
             15 => self.perf_overlay = !self.perf_overlay,
             16 => self.shop_hotkeys = !self.shop_hotkeys,
             17 => self.auto_update_mods = !self.auto_update_mods,
+            21 => self.map_wheel = !self.map_wheel,
+            22 => self.mute_background = !self.mute_background,
+            23 => self.pause_unfocused = !self.pause_unfocused,
+            24 => self.other_pictures = !self.other_pictures,
             _ => {}
         }
         self.disable_hidden_features();
@@ -213,8 +280,35 @@ impl Advanced {
             // 5% steps.
             3 => self.render_scale = ((SCALE_MIN + t.clamp(0.0, 1.0) * (1.0 - SCALE_MIN)) * 20.0).round() / 20.0,
             5 => self.msaa = MSAA[stop_of(t, MSAA.len())],
+            18 => self.bloon_scale = size_of(t),
+            19 => self.boss_scale = size_of(t),
+            20 => self.tower_scale = size_of(t),
             _ => {}
         }
+    }
+
+    /// An Extras toggle switched (0 Big Bloons, 1 Small Bloons, 2 Big Monkeys, 3 Small Monkeys,
+    /// 4 Small Bosses): sets it and puts that size slider at the game's value for the toggles.
+    pub fn toggle_extra(&mut self, k: usize) {
+        match k {
+            0 => self.big_bloons = !self.big_bloons,
+            1 => self.small_bloons = !self.small_bloons,
+            2 => self.big_towers = !self.big_towers,
+            3 => self.small_towers = !self.small_towers,
+            4 => self.small_bosses = !self.small_bosses,
+            _ => return,
+        }
+        let pair = |big: bool, small: bool| (if small { SMALL_SCALE } else { 1.0 }) * (if big { BIG_SCALE } else { 1.0 });
+        match k {
+            0 | 1 => self.bloon_scale = pair(self.big_bloons, self.small_bloons),
+            2 | 3 => self.tower_scale = pair(self.big_towers, self.small_towers),
+            _ => self.boss_scale = if self.small_bosses { SMALL_BOSSES_SCALE } else { 1.0 },
+        }
+    }
+
+    /// The Extras toggles' states, in toggle_extra's order.
+    pub fn extras(&self) -> [bool; 5] {
+        [self.big_bloons, self.small_bloons, self.big_towers, self.small_towers, self.small_bosses]
     }
 
     /// Dropdown row `i`: option `k` picked.
@@ -295,8 +389,39 @@ mod hidden_features_tests{
         let mut settings=Advanced::default();assert!(settings.auto_update_mods);
         assert!(Advanced::load(&serde_json::json!({"advanced":{}})).auto_update_mods);
         settings.toggle(17 - ROW_OFFSET);assert!(!settings.auto_update_mods);
+        assert!(!settings.map_wheel);settings.toggle(21 - ROW_OFFSET);assert!(settings.map_wheel);
+        assert!(!settings.mute_background&&!settings.pause_unfocused);
+        settings.toggle(22 - ROW_OFFSET);settings.toggle(23 - ROW_OFFSET);
+        assert!(settings.mute_background&&settings.pause_unfocused);
+        // Others' custom pictures: on by default, saved when off.
+        assert!(Advanced::default().other_pictures&&Advanced::load(&serde_json::json!({"advanced":{}})).other_pictures);
+        settings.toggle(24 - ROW_OFFSET);assert!(!settings.other_pictures);
+        assert!(matches!(settings.rows().get(24 - ROW_OFFSET),Some(Row::Toggle("Show Other Players' Custom Pictures",false,_))));
+        assert!(!Advanced::load(&serde_json::json!({"advanced":settings})).other_pictures);
+        settings.toggle(24 - ROW_OFFSET);assert!(settings.other_pictures);
+        assert!(settings.pauses_unfocused(false,false)&&!settings.pauses_unfocused(true,false)&&!settings.pauses_unfocused(false,true));
+        assert!(!Advanced::default().pauses_unfocused(false,false));
         assert!(!Advanced::load(&serde_json::json!({"advanced":settings})).auto_update_mods);
-        assert!(matches!(settings.rows().last(),Some(Row::Toggle("Auto-update Mods",false,_))));
+        assert!(matches!(settings.rows().get(17 - ROW_OFFSET),Some(Row::Toggle("Auto-update Mods",false,_))));
+    }
+    #[test]
+    fn extras_toggles_set_the_game_size_and_sliders_roundtrip(){
+        let mut a=Advanced::default();
+        assert_eq!((a.bloon_scale,a.boss_scale,a.tower_scale),(1.0,1.0,1.0));
+        a.toggle_extra(0);assert_eq!(a.bloon_scale,2.0);
+        a.toggle_extra(1);assert_eq!(a.bloon_scale,1.0);
+        a.toggle_extra(0);assert_eq!(a.bloon_scale,0.5);
+        a.toggle_extra(3);assert_eq!(a.tower_scale,0.5);
+        a.toggle_extra(2);assert_eq!(a.tower_scale,1.0);
+        a.toggle_extra(4);assert_eq!(a.boss_scale,0.4);
+        assert_eq!(a.extras(),[false,true,true,true,true]);
+        // The sliders reach the game's values and their ends.
+        a.slide(18 - ROW_OFFSET,0.0);assert_eq!(a.bloon_scale,SIZE_MIN);
+        a.slide(20 - ROW_OFFSET,1.0);assert_eq!(a.tower_scale,SIZE_MAX);
+        a.slide(19 - ROW_OFFSET,(0.4-SIZE_MIN)/(SIZE_MAX-SIZE_MIN));assert_eq!(a.boss_scale,0.4);
+        let b=Advanced::load(&serde_json::json!({"advanced":a}));
+        assert_eq!((b.bloon_scale,b.boss_scale,b.tower_scale,b.extras()),(SIZE_MIN,0.4,SIZE_MAX,a.extras()));
+        assert_eq!(Advanced::load(&serde_json::json!({"advanced":{"bloon_scale":99.0}})).bloon_scale,SIZE_MAX);
     }
     #[test]
     fn mods_button_is_opt_in_and_visibility_roundtrips(){

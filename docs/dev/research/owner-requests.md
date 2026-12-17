@@ -6,7 +6,7 @@
 
 ### Owner-reported (2026-12-09, lower priority; not forgotten)
 
-1. OPEN: BTD6's Extras: Big Bloons, Small Bloons, Big Monkeys, Small Monkeys (the game's own switches,
+1. DONE 2026-12-16 (size-modes.md; Settings > Extras, plus our size sliders in Advanced): BTD6's Extras: Big Bloons, Small Bloons, Big Monkeys, Small Monkeys (the game's own switches,
    client-side visual size only, no sim change). Port them exactly from the game's Extras menu (find the
    setting keys and the scale values in the decompile/settings dump), then the owner looks at how the
    switches fit RustTD6's settings UI before it ships.

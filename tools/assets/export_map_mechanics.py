@@ -507,8 +507,8 @@ def refresh_area_buffs(d):
 
 
 def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
-    """map.json's "spawner": the forward splitter of the map's PathSpawner, when it isn't a plain Splitter
-    (renderer/src/map_routes.rs)."""
+    """map.json's "spawner": the forward splitter of the map's PathSpawner, when it isn't a plain Splitter,
+    and "reverse_spawner": its reverse splitter (renderer/src/map_routes.rs)."""
     path = os.path.join(d, "map.json")
     if not os.path.exists(path):
         return
@@ -521,11 +521,9 @@ def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
             go = nodes[go]["parent"]
         return True
 
-    first = by.get(comp_id(by[first_spawner]["fields"].get("forwardSplitter"))) if first_spawner in by else None
-    spawner = None
-    if first and short(first) != "Splitter":
+    def splitter_def(first):
         f = first["fields"]
-        spawner = {"kind": short(first), "paths": [r["comp"] for r in f["paths"] if r and "comp" in r],
+        return {"kind": short(first), "paths": [r["comp"] for r in f["paths"] if r and "comp" in r],
                    "rounds_per_path": f.get("roundsPerPath", 0), "round_offset": f.get("currentRoundOffset", 0),
                    "does_not_loop": bool(f.get("doesNotLoop", 0)), "moab_only": list(f.get("moabOnlyPath") or []),
                    "tags": list(f.get("tagOnlyPath") or []), "groups": list(f.get("groupPaths") or []),
@@ -534,6 +532,15 @@ def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
                                        if comp_id(q.get("path")) == r["comp"]), "") for r in f["paths"] if r and "comp" in r],
                    # RuleSplitter's rule per path.
                    "rules": [short(by[i]) if i in by else "" for i in ids(f.get("pathsRules"))]}
+
+    fields = by[first_spawner]["fields"] if first_spawner in by else {}
+    first = by.get(comp_id(fields.get("forwardSplitter")))
+    spawner = splitter_def(first) if first and short(first) != "Splitter" else None
+    # The reverse splitter, plain ones too: Reverse mode spawns through it in its own paths order
+    # (ReverseModel.Mutate @0x18112d0c0 swaps the spawner's splitters; Balance's lists PathLHEnd
+    # before PathRHEnd, the side the game's first reversed Green takes). P-REVSPLITTER.
+    back = by.get(comp_id(fields.get("reverseSplitter")))
+    reverse_spawner = splitter_def(back) if back else None
     with open(path, encoding="utf-8") as stream:
         data = json.load(stream)
     # Each area's id: map.json has the scene's Area scripts with polygons, in the scene's order.
@@ -559,8 +566,9 @@ def write_spawner(d, components, nodes, scene_order, parts, first_spawner):
     # MapMods.bloonSpeed -> Map.mapWideBloonSpeed (Bloon.get_TotalSpeedFrames multiplies by it).
     mods = next((c["fields"] for c in components if c["type"].endswith(".MapMods")), None)
     bloon_speed = float(mods["bloonSpeed"]) if mods else 1.0
-    if data.get("spawner") != spawner or data.get("logic") != logic or "id" not in (data["areas"] or [{}])[0]             or data.get("bloon_speed", 1.0) != bloon_speed or buffs_changed:
+    if data.get("spawner") != spawner or data.get("reverse_spawner") != reverse_spawner or data.get("logic") != logic or "id" not in (data["areas"] or [{}])[0]             or data.get("bloon_speed", 1.0) != bloon_speed or buffs_changed:
         data["spawner"] = spawner
+        data["reverse_spawner"] = reverse_spawner
         data["logic"] = logic
         if bloon_speed != 1.0 or "bloon_speed" in data:
             data["bloon_speed"] = bloon_speed

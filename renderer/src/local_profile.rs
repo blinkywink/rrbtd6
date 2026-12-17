@@ -7,6 +7,8 @@ use serde_json::{Value,json};
 #[serde(default)]
 pub(crate) struct Profile {
     pub name:String, pub avatar:String, pub banner:String,
+    /// The hashes of the player's custom avatar / banner pictures (custom_picture.rs), empty when none; `avatar` / `banner` name one when it is in use.
+    pub custom_avatar:String, pub custom_banner:String,
     pub visible_stats:std::collections::BTreeMap<String,bool>,
     /// ProfileModel.xp: account XP up to the last rank's total (RankInfo, 180,000,000); the rest
     /// goes to veteran_xp (Btd6Player.GainPlayerXP).
@@ -58,7 +60,7 @@ pub(crate) struct Profile {
 #[serde(default)]
 pub(crate) struct InstaTower{pub tiers:[u8;3],pub quantity:u64,pub is_new:bool,pub new_to_collection:bool,pub has_collection:bool}
 impl Default for Profile {
-    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,insta_towers:Default::default()}}
+    fn default()->Self{Self{experience:0.0,rank:1,veteran_rank:0,veteran_xp:0.0,knowledge_points:0,ranks_migrated:false,maps:json!({}),visible_stats:Default::default(),name:"Player".into(),avatar:"ProfileAvatar01".into(),banner:"BannerDefault".into(),custom_avatar:String::new(),custom_banner:String::new(),wins:0,losses:0,highest_round:0,revision:1,trophies:0,monkey_money:0,money_earned:0,money_migrated:false,starter_money:false,trophy_items:Default::default(),powers:Default::default(),knowledge:Default::default(),knowledge_off:Default::default(),knowledge_disabled:false,monkey_names:Default::default(),named_stats:Default::default(),continues_used:0,insta_towers:Default::default()}}
 }
 /// Monkey Money every player starts with (DEVIATIONS.md).
 pub(crate) const STARTER_MONEY:u64=5000;

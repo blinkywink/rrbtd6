@@ -53,8 +53,14 @@ pub struct Field {
     pub s: Vec<(String, String)>,
     #[serde(default)]
     pub x: Option<String>,
+    /// Kind "bits": a flags field shown as one switch per bit ([bit, label key]).
+    #[serde(default)]
+    pub m: Vec<(i64, String)>,
 }
 impl Field {
+    pub fn is_bits(&self) -> bool {
+        self.t == "bits"
+    }
     pub fn is_bool(&self) -> bool {
         self.t == "b"
     }
@@ -93,6 +99,10 @@ pub struct Entity {
     pub category: Option<i64>,
     #[serde(default)]
     pub fields: Vec<Field>,
+    /// Bloons: the game browser's place (section, group key, dontShowInSandboxOnRelease,
+    /// layerNumber); none when the browser leaves it out (SimpleViewTrees.BuildBloons).
+    #[serde(default)]
+    pub browse: Option<(String, String, bool, i64)>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -286,7 +296,6 @@ pub enum Op {
     Mul,
 }
 impl Op {
-    pub const ALL: [Op; 3] = [Op::Set, Op::Add, Op::Mul];
     pub fn kind(self) -> &'static str {
         match self {
             Op::Set => "Set",
@@ -346,6 +355,21 @@ impl Amount {
         }
     }
 }
+/// The `valueType` label the game's editor writes beside an enum value, as in real packages
+/// ("BloonProperties:Purple", "BloonProperties:Lead, White": the type, then the flag names).
+/// Only bloonProperties' four immunity bits (Lead 1, Black 2, White 4, Purple 8) are known here;
+/// another value gets no label (the importer reads the number either way).
+fn value_type(field: &str, value: &Amount) -> Option<String> {
+    const NAMES: [(i64, &str); 4] = [(1, "Lead"), (2, "Black"), (4, "White"), (8, "Purple")];
+    let Amount::Num(v) = value else { return None };
+    let v = *v as i64;
+    if field != "bloonProperties" || v <= 0 || v & !15 != 0 {
+        return None;
+    }
+    let names: Vec<&str> = NAMES.iter().filter(|(b, _)| v & b != 0).map(|(_, n)| *n).collect();
+    Some(format!("BloonProperties:{}", names.join(", ")))
+}
+
 /// A number as JSON: whole numbers as integers (Newtonsoft writes a boxed double with a ".0").
 fn json_number(v: f64) -> Value {
     serde_json::Number::from_f64(v).map(Value::Number).unwrap_or(Value::from(0))
@@ -491,6 +515,9 @@ impl Draft {
             op.insert("id".into(), json!(c.id));
             op.insert("path".into(), json!(c.field));
             op.insert("value".into(), c.value.json());
+            if let Some(label) = value_type(&c.field, &c.value) {
+                op.insert("valueType".into(), json!(label));
+            }
             if c.reach == Reach::Isolate {
                 // A patch on the node itself (the anchor is the field's own node).
                 let target = json!({"selector": {"guid": c.node}, "operations": [Value::Object(op)]});
@@ -585,7 +612,7 @@ impl Draft {
         let ops = t.get("operations")?.as_array()?;
         let [op] = ops.as_slice() else { return None };
         let o = op.as_object()?;
-        if o.keys().any(|k| !matches!(k.as_str(), "op" | "id" | "path" | "value")) {
+        if o.keys().any(|k| !matches!(k.as_str(), "op" | "id" | "path" | "value" | "valueType")) {
             return None;
         }
         let field = o.get("path")?.as_str()?.to_owned();
@@ -661,7 +688,7 @@ impl Draft {
         let Some(ops) = o.get("patch").and_then(|p| p.as_object()).filter(|p| p.keys().all(|k| k == "operations")).and_then(|p| p.get("operations")?.as_array()) else { return false };
         let [op] = ops.as_slice() else { return false };
         let Some(op) = op.as_object() else { return false };
-        if op.keys().any(|k| !matches!(k.as_str(), "op" | "id" | "path" | "value" | "segments")) {
+        if op.keys().any(|k| !matches!(k.as_str(), "op" | "id" | "path" | "value" | "valueType" | "segments")) {
             return false;
         }
         let Some(segs) = segments_of(op.get("segments")) else { return false };
@@ -977,6 +1004,15 @@ mod tests {
         d.toggle_seed(&t, &segs, "emission", "emission.random", false, Reach::Direct);
         let emissions: Vec<_> = d.seeds.iter().filter(|s| s.member == "emission").map(|s| (s.seed.as_str(), s.action)).collect();
         assert_eq!(emissions, vec![("emission.random", SeedAction::Retype)]);
+    }
+
+    #[test]
+    fn flag_values_carry_the_games_value_type_label() {
+        assert_eq!(value_type("bloonProperties", &Amount::Num(5.0)).as_deref(), Some("BloonProperties:Lead, White"));
+        assert_eq!(value_type("bloonProperties", &Amount::Num(8.0)).as_deref(), Some("BloonProperties:Purple"));
+        assert_eq!(value_type("bloonProperties", &Amount::Num(0.0)), None);
+        assert_eq!(value_type("bloonProperties", &Amount::Num(16.0)), None);
+        assert_eq!(value_type("speed", &Amount::Num(5.0)), None);
     }
 
     #[test]

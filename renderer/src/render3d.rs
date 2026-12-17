@@ -1297,6 +1297,29 @@ pub fn flat_sprite(tex: &Texture2D, x: f32, y: f32, z: f32, w: f32, h: f32, pivo
     flat_sprite_tinted(tex, x, y, z, w, h, pivot, dir, [255; 4]);
 }
 
+/// Draws until dropped scaled by `k` about `at` (GL space), as a display node's scale (the
+/// Effects Scale setting on projectiles); nothing when `k` is 1.
+pub struct ScaledAbout(bool);
+
+impl ScaledAbout {
+    pub fn new(at: Vec3, k: f32) -> Self {
+        if k == 1.0 {
+            return Self(false);
+        }
+        let m = Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(k)) * Mat4::from_translation(-at);
+        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+        Self(true)
+    }
+}
+
+impl Drop for ScaledAbout {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        }
+    }
+}
+
 /// `flat_sprite` with a vertex colour (SpriteRenderer.color).
 #[allow(clippy::too_many_arguments)]
 pub fn flat_sprite_tinted(tex: &Texture2D, x: f32, y: f32, z: f32, w: f32, h: f32, pivot: [f32; 2], dir: [f32; 2], color: [u8; 4]) {
@@ -1313,11 +1336,41 @@ pub fn flat_sprite_tinted(tex: &Texture2D, x: f32, y: f32, z: f32, w: f32, h: f3
     draw_sprite_geometry(&[v(0.0,0.0),v(1.0,0.0),v(1.0,1.0),v(0.0,1.0)],&[0,1,2,0,2,3],Some(tex));
 }
 
-/// The in-game range display. Colours come from the game's `Assets/Monkeys/Materials/Range.png`
-/// lookup (valid: blue fill a=51, rim a=77; invalid: red fill a=89, rim a=128). The rim width is
-/// a guess.
+/// Settings > Accessibility > Tower Range Circle (advanced.rs range_circle: 0 Default, 1 High
+/// Contrast, 2 Colour Blind, 3 both), set each frame; `range_colours` reads it.
+pub static RANGE_STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The range display's colours: (rgb, fill alpha, rim alpha), valid or not, from the style's
+/// lookup texture (columns 0-3 invalid fill, 4-7 invalid rim, 8-11 valid fill, 12-15 valid rim).
+/// VERIFIED-DECOMP (58.2): Scene.UpdateRangeCircle @0x18187af00 runs
+/// AccessibilitySettings.CheckRangeCircleMode (None -> Default) and, when rangeCircleMode (+0x3c)
+/// changed, loads AccessibilityData.rangeCircleTextures[mode]'s fill and outline as the _MainTex
+/// of the RangeProject and RangeProjectOverlay projectors (b__44_0 @0x18187ad20, b__44_1
+/// @0x18187ae10); AccessibleRangeCircles.OnAccessibleRangeCircleSelected @0x1808a9ae0 sets the
+/// mode. GameData.accessibilityData's rangeCircleTextures (58.2 game_data bundle) gives modes
+/// 1-4 fill textures only (no outline): GUIDs 0eba43af.., dff7158d.., 523e009c.., ffa1df54..,
+/// which catalog.bin lists in path order as Range.png, RangeHighContrast.png,
+/// RangeColourBlind.png, RangeCBHighContrast.png (Assets/Monkeys/Materials, 16x16). Fill and rim
+/// sampled as Range.png's (range_disc). RRBTD6_NO_RANGE_STYLE: always Default.
+pub fn range_colours(valid: bool) -> ([u8; 3], u8, u8) {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let style = if *OFF.get_or_init(|| std::env::var_os("RRBTD6_NO_RANGE_STYLE").is_some()) { 0 } else { RANGE_STYLE.load(std::sync::atomic::Ordering::Relaxed) };
+    match (style, valid) {
+        (1, true) => ([255, 255, 255], 189, 225),
+        (1, false) => ([0, 0, 0], 255, 255),
+        (2, true) => ([126, 255, 255], 109, 130),
+        (2, false) => ([255, 34, 0], 105, 130),
+        (3, true) => ([126, 255, 255], 201, 241),
+        (3, false) => ([255, 34, 0], 194, 240),
+        (_, true) => ([0, 59, 99], 51, 77),
+        (_, false) => ([255, 9, 8], 89, 128),
+    }
+}
+
+/// The in-game range display, in `range_colours` (Range.png: valid blue fill a=51, rim a=77;
+/// invalid red fill a=89, rim a=128). The rim width is a guess.
 pub fn range_disc(x: f32, z: f32, r: f32, valid: bool) {
-    let (rgb, fill_a, rim_a) = if valid { ([0u8, 59, 99], 51u8, 77u8) } else { ([255, 9, 8], 89, 128) };
+    let (rgb, fill_a, rim_a) = range_colours(valid);
     let rim_w = 1.2f32.min(r * 0.5);
     let n = 72u16;
     let mut v = Vec::with_capacity(3 * n as usize + 1);

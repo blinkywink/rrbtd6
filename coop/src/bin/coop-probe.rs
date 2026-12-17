@@ -111,7 +111,7 @@ fn run()->Result<(),String>{
                 if mods_test&&(setup.room.mods.len()!=1||setup.room.mods[0].id!="relay-test"){return Err("Match lost selected mods".into());}
                 client.send(Command::Loaded(if desync&&role!="host"{[8;32]}else{checksum}))?;
             },
-            Event::Asset{..}|Event::AssetProgress{..}=>{},
+            Event::Asset{..}|Event::AssetProgress{..}|Event::Picture{..}=>{},
             Event::Running=>{
                 running=true;
                 if role=="rejoin"{if resumed!=Some(1){return Err(format!("Expected to resume after input 1, got {resumed:?}"));}continue;}

@@ -1,0 +1,1 @@
+{"name": "btd6mod_gsc_village_dart", "btd6_mods": ["ZFVDGSC"], "map": "Tutorial", "difficulty": "Hard", "mode": "Clicks", "frames": 1800, "quit": true, "round": 20, "seed": 699336078, "towers": [{"id": "DartMonkey", "x": -112.815414, "y": -30.9}, {"id": "MonkeyVillage-020", "x": 18.0, "y": 12.2}], "cash": 10000000}

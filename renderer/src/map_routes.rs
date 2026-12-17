@@ -87,7 +87,9 @@ impl SpawnRoute {
                 }
                 SpawnRoute::Multi { groups }
             }
-            "AlternateBloonSplitter" => SpawnRoute::Plain { active },
+            // A plain Splitter only comes as a reverse splitter (the exporter leaves the forward one
+            // out): its SpawnRout, the base one, in its own paths order (P-REVSPLITTER).
+            "AlternateBloonSplitter" | "Splitter" => SpawnRoute::Plain { active },
             "BloonTagSplitter" => {
                 let (mut tagged, mut others) = (Vec::new(), Vec::new());
                 for (i, &id) in def.paths.iter().enumerate() {
@@ -257,7 +259,12 @@ mod tests {
     }
 
     #[test]
-    fn plain_splitter_keeps_spawn_tracks() {
-        assert!(SpawnRoute::new(&SpawnerDef { kind: "Splitter".into(), ..Default::default() }, all).is_none());
+    fn plain_splitter_routes_in_its_own_order() {
+        // A reverse splitter (the only plain one exported, P-REVSPLITTER): Balance lists PathLHEnd
+        // (track 1 here) before PathRHEnd (track 0), and the first bloon takes the first.
+        let def = SpawnerDef { kind: "Splitter".into(), paths: vec![1, 0], ..Default::default() };
+        let r = SpawnRoute::new(&def, all).unwrap();
+        assert_eq!(r.route(0, 0, &[]), Some(1));
+        assert_eq!(r.route(1, 0, &[]), Some(0));
     }
 }

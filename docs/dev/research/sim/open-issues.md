@@ -1415,3 +1415,35 @@
   the clone), Alchemist rt 7 (ArriveAtTarget alt_speed 250 first-frame fraction, game 0.861 vs clone 0.752).
 - Alchemist rt 7 (cmb1613 / 1700 / 1843 / 2779, the alch with a second tower): the first potion's first move is
   shorter in the clone (cmb2779 projectile 133 from (-16.36, -100.36): game 5.76, clone 5.03), equal again at rt 8.
+- Clusters at 8f521b9a (first divergence of the 1,253 DIFFs, `~/cmbfirst` on the Mac): 37 Reverse at rt <= 2 (bloon spawn
+  spots), ~60 more at rt <= 10 (projectiles, mostly CHIMPS), the rest spread from rt 60 on.
+- Reverse rt 1 (2026-12-16): (a) FIXED by P-REVSPLITTER (sim-fixes-done.md, +23 of the 426 Reverse recordings). P-REVSPAWNPOINT (sim-fixes-done.md) fixes the spawn distance on maps with a LeakPoint
+  (Midnight Mansion, Dark Dungeons, Dark Castle). Still open: (a) the reversed spawn PATH order. SpawnerModel has a
+  forward and a reverse splitter (ReverseModel.Mutate @0x18112d0c0 swaps MapModel.spawner +0x28 / +0x30), and
+  export_map.py exports only the forward one. Balance's first Green spawns on reversed PathLHEnd (x +160) in the game
+  and on PathRHEnd (x -160) in the clone. The same happens on Dark Dungeons (PathRight, not PathMiddle) and
+  probably Luminous Cove, Bloonarius Prime, Chutes and Last Resort (~25 recordings). Fix: export the reverse
+  splitter (needs a game_data bump and a re-export). (b) Midnight Mansion reversed speeds (cmb0353 / 1201 / 3887,
+  rt 12): from rt 11 the game's Zebra keeps a constant 1.1199 a frame past reversed point 4 (speed 5 -> 1), and
+  the clone slows to 0.9375. Not explained by the point speeds; ruled out a shifted speed table.
+- Other clusters (2026-12-16, first projectile owner at the first position difference, `~/cmbpid` on the Mac):
+  Bloonscrapper ~40 (a held bloon's suction step 0.01-0.5 off, e.g. cmb0809 rt 9 (0-0-3): game step (1.5415, 1.3338),
+  clone (1.5267, 1.3264) from (-154.38, -22.9); the known suction-precision lead in towers/bloonscrapper.md), Spike
+  Factory x-5-0 ~18 at rt 1024 (the second Spike Storm volley: cmb0347, game 4 identical pairs, clone 4 at the game's
+  spots + 4 at the spots the game uses at 1026), Geared rt 4 ~8 (P-STARTWROTAFTER fixed cmb0602 / 1954; cmb1205 / 1576 / 3073 / 0365 still 0.0005-0.4
+  off at rt 4: the turn after rt 1 is 1.11771 in the clone and 1.11128 in the game (-89.582275 -> -88.47099), so some
+  turn state from before rt 1 (smoothing / the gear's share) is missing. Was cmb0602 / 1205 / 1576 / 1954 / 2898 / 3073 /
+  0365, mostly position-only: a tower on a gear turns to its target a frame early; cmb0602 game 133.59668 ->
+  133.142 -> 133.13318, clone 133.14388 -> 133.1332; cmb1205's Dartling -89.58 -> -84.86 over rt 1-4, the clone's
+  -84.41 at rt 4), Sniper x-3-x bounce ~6 (FIXED by P-BOUNCEKEEPOFF; was cmb3115 rt 192: the game's bullet moves 5.28 toward its next target,
+  the clone's jumps onto it), and Desperado / Alchemist / Wizard x-5-0 pairs.
+  Spike Storm recast (45 min, unresolved; also types_t46/spike_050_t46): ability_auto recasts it after frame 1022
+  while the last storm has 1 frame left (P-RECASTSAME replaces it). The game makes one missed-frame double per
+  storm weapon in frame 1023 (8 spikes, angles 122.5 / -120.0 / 126.9 / 135.3), then the next double at 1026.
+  The clone makes those 8 plus one more single per weapon at 1023 (angles 170.5 / -155.8 / 150.3 / 124.7, near the
+  game's 1026 ones), so its 1026 volley is short. Suspects: the between-frames activation pass
+  (use_ability_after_event, towers_phase(Some(t))) and frame 1023's pass both fire the recast weapon (last = NEVER
+  plus the kept missedRate). Ruled out RRBTD6_NO_RECASTSAME / NO_ONCEREMOVED / NO_ACTIVATEFRAME (no change).
+  Desperado 0-0-3 (4: cmb1589 rt 572, 1690 rt 871, 2429 rt 757, 2439 rt 1887; first look only): a three-shot fan made
+  away from the tower (cmb2439: P 2876/2884/2892 created at (-34.66, -88.20) etc., speed 8.43). The clone's fan has
+  the same shape, moved by one offset ((-4.55, +3.85) in cmb2439), so its creation point (a bloon's position?) is off.

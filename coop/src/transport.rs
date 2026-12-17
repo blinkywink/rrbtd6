@@ -266,6 +266,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
         }
     }}}
     let mut store=AssetStore::new();
+    // Custom profile pictures (pictures.rs): the ones this host holds, and one fetch per guest.
+    let mut pics=AssetStore::new();let mut pic_fetch:HashMap<u8,pictures::Fetch>=HashMap::new();
     let mut watchdog=tokio::time::interval(Duration::from_secs(1));let mut waiting_since=None;
     // Rejoining (every frame of the match is kept: a player back after closing the game replays
     // them all; rejoin keys are checked against the room's hashes): players leaving on purpose,
@@ -281,6 +283,16 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
             command=commands.recv()=>match command{
                 Some(Command::Assets(assets))=>{store=assets;},
                 Some(Command::Fetch(_))=>{},
+                Some(Command::Pictures(more))=>{for (d,b) in more{if pictures::valid_digest(&d)&&pictures::valid_bytes(&b){pics.insert(d,b);}}},
+                Some(Command::FetchPictures(list))=>{
+                    for (slot,digest) in list{
+                        let listed=state.room.players.iter().any(|p|p.slot==slot&&(p.profile.avatar_pic==digest||p.profile.banner_pic==digest));
+                        let Some(peer)=peers.iter().find(|p|p.slot==slot) else{continue};
+                        if pics.contains_key(&digest)||!listed||slot==me{continue;}
+                        let f=pic_fetch.entry(slot).or_default();if f.stale(){f.cancel();}
+                        if f.start(&digest){let _=peer.tx.try_send(Wire::AssetRequest{digest,offset:0});}
+                    }
+                },
                 // Test hook: this host's network goes for a few seconds (every connection drops,
                 // none are let in).
                 Some(Command::DropConnection)=>{
@@ -412,12 +424,27 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             // Only files the room lists, a chunk at a time.
                             Wire::AssetRequest{digest,offset}=>{
                                 let listed=state.room.mods.iter().flat_map(|m|m.files()).any(|f|f.digest==digest);
-                                if let Some(bytes)=store.get(&digest).filter(|_|listed){
+                                let pictured=state.room.players.iter().any(|p|p.profile.avatar_pic==digest||p.profile.banner_pic==digest);
+                                if let Some(bytes)=store.get(&digest).filter(|_|listed).or_else(||pics.get(&digest).filter(|_|pictured)){
                                     let start=(offset as usize).min(bytes.len());let end=(start+mods::ASSET_CHUNK).min(bytes.len());
                                     use base64::Engine as _;
                                     let data=base64::engine::general_purpose::STANDARD.encode(&bytes[start..end]);
                                     let _=peer.tx.try_send(Wire::AssetChunk{digest,offset:start as u64,data});
-                                }else{let _=peer.tx.try_send(Wire::Reject("That mod file isn't in this room".into()));}
+                                }
+                                // A listed picture this host doesn't have yet (its owner's still on the way): empty, ask again later.
+                                else if pictured{let _=peer.tx.try_send(Wire::AssetChunk{digest,offset:0,data:String::new()});}
+                                else{let _=peer.tx.try_send(Wire::Reject("That mod file isn't in this room".into()));}
+                            },
+                            // A guest's custom picture, answering this host's request.
+                            Wire::AssetChunk{digest,offset,data}=>{
+                                use base64::Engine as _;
+                                if let (Some(f),Ok(bytes))=(pic_fetch.get_mut(&slot),base64::engine::general_purpose::STANDARD.decode(data.as_bytes())){
+                                    match f.chunk(&digest,offset,&bytes){
+                                        Ok(pictures::Step::Ask(next))=>{let _=peer.tx.try_send(Wire::AssetRequest{digest,offset:next});},
+                                        Ok(pictures::Step::Done(bytes))=>{pics.insert(digest.clone(),Arc::new(bytes.clone()));emit(events,Event::Picture{digest,bytes});},
+                                        _=>{},
+                                    }
+                                }
                             },
                             // A guest's input out of order (or from a match it isn't in) is refused, not
                             // the end of the room.
@@ -448,7 +475,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                         let on_purpose=leaving.contains(&slot);leaving.retain(|s|*s!=slot);
                         if flow.running&&slot!=me&&!on_purpose{peers.retain(|p|!(p.slot==slot&&p.generation==id));flow.set_away(slot)?;continue;}
                         if flow.start.is_some(){flow.drop_player(slot)?;peers.retain(|p|p.slot!=slot);continue;}
-                        peers.retain(|p|p.slot!=slot);state.leave(slot);
+                        peers.retain(|p|p.slot!=slot);pic_fetch.remove(&slot);state.leave(slot);
                     }
                 },None=>break,
             },
@@ -684,7 +711,9 @@ async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>,mut handsh
 /// A guest's downloads of room mod art: one file at a time, requests paced under the host's
 /// 64-messages-a-second limit, each file checked against its hash.
 #[derive(Default)]
-struct Fetch{queue:Vec<AssetFile>,active:Option<(AssetFile,Vec<u8>,u64)>,total:u64,done:u64,window:Vec<Instant>}
+struct Fetch{queue:Vec<AssetFile>,active:Option<(AssetFile,Vec<u8>,u64)>,total:u64,done:u64,window:Vec<Instant>,
+    /// Custom profile pictures (pictures.rs): the ones this guest holds (served to the host) and the one being fetched.
+    pics:AssetStore,pic:pictures::Fetch}
 impl Fetch{
     fn received(&self)->u64{self.done+self.active.as_ref().map_or(0,|a|a.1.len() as u64)}
     /// Asks for the next chunks (up to four outstanding, at most 24 requests per 250 ms window).
@@ -910,6 +939,14 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
             Some(Command::Ready(ready))=>send!(Wire::Ready(ready)),
             Some(Command::Profile(profile))=>{if !st.prepared{send!(Wire::Profile(profile));}},
             Some(Command::PublicProfile(data))=>{if data.len()<=MAX_PUBLIC_PROFILE{send!(Wire::PublicProfile{slot:st.slot,data});}},
+            Some(Command::Pictures(more))=>{for (d,b) in more{if pictures::valid_digest(&d)&&pictures::valid_bytes(&b){fetch.pics.insert(d,b);}}},
+            Some(Command::FetchPictures(list))=>{
+                for (_,digest) in list{
+                    if fetch.pics.contains_key(&digest)||!st.room.players.iter().any(|p|p.profile.avatar_pic==digest||p.profile.banner_pic==digest){continue;}
+                    if fetch.pic.stale(){fetch.pic.cancel();}
+                    if fetch.pic.start(&digest){send!(Wire::AssetRequest{digest,offset:0});}
+                }
+            },
             Some(Command::Settings(_)|Command::Mods(_)|Command::Assets(_))=>emit(events,Event::Error("Only the host can change the room".into())),
             Some(Command::Fetch(files))=>{
                 for f in files{if st.room.mods.iter().flat_map(|m|m.files()).any(|g|*g==f)&&!fetch.queue.iter().any(|q:&AssetFile|q.digest==f.digest)&&!fetch.active.iter().any(|a|a.0.digest==f.digest){fetch.total=fetch.total.saturating_add(f.size);fetch.queue.push(f);}}
@@ -949,15 +986,32 @@ async fn guest_session(send:&mut SendStream,recv:&mut RecvStream,st:&mut GuestSt
             Some(Wire::Bye)=>{st.host_left=true;},
             Some(Wire::Pong(n))=>emit(events,Event::Latency((start.elapsed().as_millis() as u64).saturating_sub(n).min(u32::MAX as u64) as u32)),
             Some(Wire::Reject(e))=>emit(events,Event::Error(e)),
+            // The host asking for this guest's own custom picture.
+            Some(Wire::AssetRequest{digest,offset})=>{
+                use base64::Engine as _;
+                let (start,data)=match fetch.pics.get(&digest){
+                    Some(b)=>(offset.min(b.len() as u64),base64::engine::general_purpose::STANDARD.encode(pictures::slice(b,offset))),
+                    None=>(0,String::new()),
+                };
+                send!(Wire::AssetChunk{digest,offset:start,data});
+            },
             Some(Wire::AssetChunk{digest,offset,data})=>{
                 use base64::Engine as _;
                 let bytes=base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_|"Invalid mod file data".to_owned())?;
-                if let Some(done)=fetch.chunk(&digest,offset,&bytes)?{
-                    fetch.done+=done.len() as u64;
-                    emit(events,Event::Asset{digest,bytes:done});
+                if fetch.pic.active()==Some(digest.as_str()){
+                    match fetch.pic.chunk(&digest,offset,&bytes){
+                        Ok(pictures::Step::Ask(next))=>send!(Wire::AssetRequest{digest,offset:next}),
+                        Ok(pictures::Step::Done(bytes))=>{fetch.pics.insert(digest.clone(),Arc::new(bytes.clone()));emit(events,Event::Picture{digest,bytes});},
+                        _=>{},
+                    }
+                }else if fetch.active.as_ref().is_some_and(|a|a.0.digest==digest){
+                    if let Some(done)=fetch.chunk(&digest,offset,&bytes)?{
+                        fetch.done+=done.len() as u64;
+                        emit(events,Event::Asset{digest,bytes:done});
+                    }
+                    emit(events,Event::AssetProgress{done:fetch.received(),total:fetch.total});
+                    if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
                 }
-                emit(events,Event::AssetProgress{done:fetch.received(),total:fetch.total});
-                if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
             },
             _=>{},
         }},

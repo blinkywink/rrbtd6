@@ -1404,6 +1404,39 @@ def exported_types():
     return _EXPORTED
 
 
+# Gameplay fields build_game_data.py never reads (tools/assets/mod_read_audit.py over the 41 real
+# mods, 2026-12-17: written by a mod, never looked at while compiling, and the field name is nowhere
+# in build_game_data.py). A write to one compiles to no change, so without this check the mod
+# imported as exact while RustTD6 ignored part of it. Knowledge mod models (*ModModel) are baked
+# at extraction (apply_mk.py), so a mod's change to them never reaches the game data either.
+# Visual-only fields (displays, displayScale) are not listed: docs/dev/research/mods-import.md.
+UNREAD_FIELDS = {
+    ("AbilityModel", "additionalCharges"), ("TowerModel", "ignoreStun"), ("MonkeyBoostModel", "rateScale"),
+    ("DartTimeModel", "bloonSpeed"), ("DartTimeModel", "towerAttackSpeed"), ("ThriveModel", "cashScale"),
+    ("FreezeModel", "percentChanceToFreeze"), ("FreezeModel", "enablePercentChanceToFreeze"),
+    ("UpgradeCostModModel", "amountReduced"), ("StartingShieldModModel", "startingShield"),
+    ("StartingShieldModModel", "shieldPerRound"), ("EmissionArcCountModModel", "additionalCount"),
+    ("SimTowerDiscountModModel", "subtraction"), ("ProjectileRangePercentageModModel", "percentIncrease"),
+    ("SlowModifierModModel", "slowModifier"),
+}
+
+
+def unread_writes(model, undo):
+    """'<Type>.<field>' for every logged write that changed an UNREAD_FIELDS field of a node."""
+    if not undo:
+        return []
+    owner = {id(o.get("f")): o for o in model.objs.values() if isinstance(o.get("f"), dict)}
+    out = set()
+    for d, k, old in undo:
+        o = owner.get(id(d))
+        if o is None:
+            continue
+        short = str(o.get("type", "")).rsplit(".", 1)[-1]
+        if (short, k) in UNREAD_FIELDS and (old is ABSENT or d.get(k, ABSENT) != old):
+            out.add(f"{short}.{k}")
+    return sorted(out)
+
+
 def reads_type(decoded_type, exported=None):
     """build_game_data.py reads nodes of this decoded type (its short name, or the full name with
     underscores when the short one is shared)."""
@@ -4421,6 +4454,15 @@ ED_ABILITY = [("cooldown", "AbilityCooldown"), ("maxActivationsPerRound", "MaxAc
 ED_BLOON = [("speed", "Speed"), ("maxHealth", "Health"), ("leakDamage", "LeakDamage"), ("danger", "Danger"),
             ("radius", "Radius")]
 ED_BLOON_FLAGS = [("isImmuneToSlow", "ImmuneToSlow"), ("rotateToFollowPath", "RotateToFollowPath")]
+# BloonViewModel.OnBind's WireNestedFloat on the bloon's DistributeCashModel (`_cashForPop`):
+# what a pop pays. (Its camo / regrow / fortified switches also rewrite tags and the GrowModel
+# (BindTagFollows, SyncGrowModel), and the immunities are bloonProperties bits: not offered yet.)
+ED_BLOON_CASH = [("cash", "CashPerPop")]
+# BloonViewModel.OnBind's four immunity switches over bloonProperties (VERIFIED-DECOMP @0x1806d7430:
+# _immuneSharp / _immuneExplosion / _immuneFreezing / _immuneEnergy bound to bits 1 / 2 / 4 / 8 of
+# _vvmBloonProperties, i.e. Lead / Black / White / Purple). One catalog field (kind "bits") whose
+# "m" lists each switch's bit and label key (the keys are ours: the editor's own text isn't dumped).
+ED_BLOON_BITS = [(1, "ImmuneToSharp"), (2, "ImmuneToExplosion"), (4, "ImmuneToFreezing"), (8, "ImmuneToEnergy")]
 ED_POWER = [("cost", "Cost")]
 ED_POWER_FLAGS = [("canBeActivatedBetweenRounds", "CanBeActivatedBetweenRounds")]
 ED_KNOWLEDGE = [("monkeyMoneyCost", "MonkeyMoneyCost"), ("investmentRequired", "InvestmentRequired")]
@@ -4473,10 +4515,95 @@ class EditorCatalog:
                 out["x"] = "mods may not change this field"
         except Unsupported as e:
             out["x"] = str(e).split(": ", 1)[-1]
+        if (str(rec.get("type", "")).rsplit(".", 1)[-1], name) in UNREAD_FIELDS:
+            out["x"] = "RustTD6's game data doesn't read this field yet"
         return out
+
+    def bits(self, rec, name, spec):
+        """A flags field shown as one switch per bit (kind "bits"; "m": [[bit, label key], ...]).
+        A field the decode left out is its default, 0."""
+        f = rec["f"] if rec else None
+        if not f or self.guid(rec) is None or not isinstance(f.get(name, 0), int) or isinstance(f.get(name, 0), bool):
+            return []
+        had = name in f
+        f.setdefault(name, 0)
+        try:
+            out = self.field(rec, name, "BloonProperties", "Properties", [])
+        finally:
+            if not had:
+                f.pop(name, None)
+        if out is None:
+            return []
+        out["t"], out["m"] = "bits", [list(x) for x in spec]
+        return [out]
 
     def fields(self, rec, spec, group, segs):
         return [x for x in (self.field(rec, n, label, group, segs) for n, label in spec) if x]
+
+    # BossType's names (Il2CppAssets.Scripts.Data.Boss.BossType).
+    BOSS_TYPES = {"bloonarius", "lych", "vortex", "dreadbloon", "phayze", "blastapopoulos", "diamondback"}
+    # SimpleViewTrees.GetColorKey @0x1807cf580: overlayClass -> its colour (0-5, and 6-11 again).
+    COLOR_KEYS = ["Red", "Blue", "Green", "Yellow", "Pink", "White"]
+
+    def bloon_browse(self, bloons):
+        """The game browser's place for each bloon, SimpleViewTrees.BuildBloons @0x1807ce570
+        (VERIFIED-DECOMP): id(record) -> [section, group key, dontShowInSandboxOnRelease,
+        layerNumber]; left out: the variants (BloonType.BaseType @0x1814b8e30 removes "Regrow",
+        "Fortified", "Camo"; only ids it leaves unchanged are listed) and basic-less bloons a boss
+        spawns (TryRouteToBoss @0x1807066d0). Sections in order: "Bloons" and "MOABs" (grouped by
+        GetColorKey: baseId, else the overlay's colour, else id, else "Other"), "Bosses"
+        (IsBossFamily @0x1807061b0: isBoss and a BossType baseId; BossLeaves groups by baseId) and
+        "Special" (IsSpecialBloon @0x1807d0060: a legendsType, overlayClass 23, or "Golden" in the
+        id; grouped by baseId or id).
+        HYPOTHESIS: BuildSpawnToBossMap / CollectBossBaseIds are read as "bloon ids named anywhere
+        under a boss family's behaviors" / "the boss families' baseIds" (not fully decompiled)."""
+        def family(f):
+            return f.get("isBoss") is True and str(f.get("baseId") or "").lower() in self.BOSS_TYPES
+        ids = {b["f"].get("id") for b in bloons if b["f"].get("id")}
+        bases = {b["f"]["baseId"] for b in bloons if family(b["f"])}
+        spawns = {}
+
+        def walk(rec, base, seen):
+            if id(rec) in seen:
+                return
+            seen.add(id(rec))
+            info = self.eng.info.get(rec.get("type"), {})
+            for k, v in rec["f"].items():
+                for x in (v if isinstance(v, list) else [v]):
+                    if isinstance(x, str) and x in ids:
+                        spawns.setdefault(x, base)
+                    elif isinstance(x, int) and not isinstance(x, bool) and k in info \
+                            and value_class(info[k][1].rstrip("[]"), self.eng.enums) is None:
+                        r = self.model.objs.get(x)
+                        if r is not None:
+                            walk(r, base, seen)
+        for b in bloons:
+            if family(b["f"]):
+                for d in self.children(b, "behaviors"):
+                    walk(d, b["f"]["baseId"], set())
+        out = {}
+        for b in bloons:
+            f = b["f"]
+            bid = f.get("id") or ""
+            # (GameBrowserViewModel.AddTile @0x18079af30 also drops a bloon whose id has "TestBloon".)
+            if any(t in bid for t in ("Regrow", "Fortified", "Camo")) or "TestBloon" in bid:
+                continue
+            base = f.get("baseId") or ""
+            hide, layer = f.get("dontShowInSandboxOnRelease") is True, f.get("layerNumber") or 0
+            overlay = f.get("overlayClass")
+            if family(f):
+                section, key = "Bosses", base
+            elif f.get("isMoab") is True or not (f.get("legendsType", -1) != -1 or overlay == 23
+                                                  or "golden" in bid.lower()):
+                if f.get("isMoab") is not True and not f.get("basicTypeFlags") and (
+                        bid in spawns or base in spawns or any(x.lower() in bid.lower() for x in bases)):
+                    continue
+                color = self.COLOR_KEYS[overlay % 6] if isinstance(overlay, int) and 0 <= overlay < 12 else None
+                section, key = "MOABs" if f.get("isMoab") is True else "Bloons", base or color or bid or "Other"
+            else:
+                section, key = "Special", base or bid
+            out[id(b)] = [section, key, hide, layer]
+        return out
 
     def children(self, rec, member):
         """(record, its guid) of a list member's model nodes."""
@@ -4595,14 +4722,20 @@ class EditorCatalog:
             index["towers"].append({"id": base, "guid": self.guid(first), "set": first["f"].get("towerSet"),
                                     "icon": _sprite_name(first["f"].get("icon")), "count": len(towers)})
             files[base] = {"id": base, "tiers": [self.tower(t, upgrades) for t in towers], "upgrades": up_entries}
+        browse = self.bloon_browse(self.eng.entities(kinds["Bloon"]))
         for b in self.eng.entities(kinds["Bloon"]):
             f = b["f"]
             index["bloons"].append({
+                "browse": browse.get(id(b)),
                 "id": f.get("id") or f.get("_name"), "baseId": f.get("baseId"), "guid": self.guid(b),
                 "icon": _sprite_name(f.get("icon")),
                 "groups": [g for g, k in (("Moab", "isMoab"), ("Boss", "isBoss"), ("Camo", "isCamo"),
                                           ("Fortified", "isFortified"), ("Regrow", "isGrow")) if f.get(k) is True],
-                "fields": self.fields(b, ED_BLOON, "Stats", []) + self.fields(b, ED_BLOON_FLAGS, "Properties", [])})
+                "fields": self.fields(b, ED_BLOON, "Stats", []) + [
+                    x for d in self.children(b, "behaviors") if self.guid(d) is not None
+                    and self.eng._is(d, M + "Bloons.Behaviors.DistributeCashModel")
+                    for x in self.fields(d, ED_BLOON_CASH, "Stats", [("behaviors", self.guid(d))])]
+                    + self.fields(b, ED_BLOON_FLAGS, "Properties", []) + self.bits(b, "bloonProperties", ED_BLOON_BITS)})
         for p in self.eng.entities(kinds["Power"]):
             index["powers"].append({"id": p["f"].get("_name"), "guid": self.guid(p), "icon": _sprite_name(p["f"].get("icon")),
                                     "fields": self.fields(p, ED_POWER, "Stats", []) + self.fields(p, ED_POWER_FLAGS, "Properties", [])})
@@ -4633,6 +4766,7 @@ def write_catalog(root, out=None, importer=None):
     imp = importer or Importer(root, os.path.join(root, ".unused_mods"))
     model = imp.model()
     eng = RuleEngine(model, imp.chains, imp.field_info, imp.setters, imp.getters, imp.stored)
+    eng.enums = imp.enums or set()  # (as apply_packages gives it: enum fields classify as enums)
     index, files = EditorCatalog(eng).build()
     index["key"] = key
     write_catalog_files(out, index, files)
@@ -5239,6 +5373,10 @@ class Importer:
                                     self.stored, self.getters, self.flags, self.enums)
             if failed:
                 return None, failed
+            unread = unread_writes(model, undo)
+            if unread:
+                return None, [f"changes {', '.join(unread)}, which RustTD6's game data doesn't read yet "
+                              "(the game would change and RustTD6 wouldn't)"]
             modded = self.compile(model)
             clones = dict(model.family_bases)
             try:

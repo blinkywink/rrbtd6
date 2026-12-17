@@ -302,14 +302,15 @@ fn box_blur(src: &[[f32; 3]], w: usize, h: usize, r: usize, horizontal: bool) ->
 
 /// English.xml `<T id="..">text</T>` entries.
 pub(crate) fn load_loc(path: &Path) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let Ok(s) = std::fs::read_to_string(path) else { return out };
-    for part in s.split("<T id=\"").skip(1) {
-        let Some((id, rest)) = part.split_once("\">") else { continue };
-        let Some((text, _)) = rest.split_once("</T>") else { continue };
-        let unescape = |t: &str| t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
-        out.entry(unescape(id)).or_insert_with(|| unescape(text));
+    if !path.is_file() {
+        return HashMap::new();
     }
+    // English.xml: the active language's table over it (lang.rs; GetText falls back to English).
+    let mut out = if path.file_name().is_some_and(|n| n == "English.xml") {
+        crate::lang::load_table(path)
+    } else {
+        crate::lang::parse_table(&std::fs::read_to_string(path).unwrap_or_default())
+    };
     // LocsTextReplacer (Main.<LoadLocs>d__32, @0x1805007a0): "{INPUT_TYPE}" in any text is
     // GetText of the input word, "Click" in the PC build (its closure gets "Tap", then "Click";
     // INFERRED: the mobile builds keep "Tap"). (SHERIFF_NAME, the other replacer, names a hero the

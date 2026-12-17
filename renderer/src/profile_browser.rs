@@ -9,8 +9,13 @@ const OPTIONS:&str="Canvas/StatsCategoryOptions";
 /// The stat categories (StatCategoryDropdown). Main Game, Rogue and Frontier are gone
 /// (DEVIATIONS.md): Overall Stats is the only one, so the dropdown is a plain title.
 const CATEGORIES:[&str;1]=["Overall Stats"];
+const CUSTOM_CARD:&str="CosmeticCustom";
 pub(super) const MODAL:&str="Canvas/PlayerStatsScreen/SettingsMenu";
-pub(super) struct Browser {category:usize,dropdown:bool,public_stats:bool,root:std::path::PathBuf,catalog:Value,runtime:Value,open:bool,banners:bool,selected:Option<usize>,began:Option<f64>,closing:bool,equipped:[Option<String>;2],overall:Option<(Vec<Node>,Vec<Node>,String)>,named:Option<usize>,pub stats_changed:bool}
+pub(super) struct Browser {category:usize,dropdown:bool,public_stats:bool,root:std::path::PathBuf,catalog:Value,runtime:Value,open:bool,banners:bool,selected:Option<usize>,began:Option<f64>,closing:bool,equipped:[Option<String>;2],overall:Option<(Vec<Node>,Vec<Node>,String)>,named:Option<usize>,pub stats_changed:bool,custom:Custom}
+/// The Custom slot's state: the picture hashes in use (avatar, banner), the picture being chosen,
+/// and what went wrong with the last one.
+#[derive(Default)]
+struct Custom{digests:[String;2],job:Option<crate::custom_picture::Job>,note:Option<String>}
 impl Browser {
     pub fn load(root:&Path,node:&mut Node)->Option<Self>{
         let catalog:Value=serde_json::from_str(&std::fs::read_to_string(root.join("ui/runtime/profile_cosmetics.json")).ok()?).ok()?;
@@ -25,10 +30,15 @@ impl Browser {
                     card.hide_named(&["Selected","EquippedTick","TrophyStoreCost","IapStoreLock","QuestLock","LimitedTime"]);
                     card
                 }).collect();
+                // The Custom slot (DEVIATIONS.md), first: the player's own picture, chosen from a file.
+                let mut card=template.clone();card.name=CUSTOM_CARD.into();card.active=true;
+                card.hide_named(&["Selected","EquippedTick","TrophyStoreCost","IapStoreLock","QuestLock","LimitedTime"]);
+                list.children.insert(0,card);
             }
         }
         node.set_active(&format!("{DROPDOWN}/Arrow"),CATEGORIES.len()>1);
-        let mut browser=Self{category:0,dropdown:false,public_stats:false,root:root.to_owned(),catalog,runtime,open:false,banners:false,selected:None,began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false};
+        let own=crate::local_profile::get(root);
+        let mut browser=Self{category:0,dropdown:false,public_stats:false,root:root.to_owned(),catalog,runtime,open:false,banners:false,selected:None,began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,custom:Custom{digests:[own.custom_avatar,own.custom_banner],..Default::default()}};
         // Another player's profile: their public stats only (PlayerStatsScreen for others).
         if super::account_preview::viewing_other(){browser.public_stats=true;browser.stats_view(node);}
         if let Ok(tab)=std::env::var("RRBTD6_PROFILE_PICKER"){
@@ -54,7 +64,7 @@ impl Browser {
         }
         self.stats_view(node);
         if !self.open{return;}
-        self.sync_equipped(node);
+        self.sync_equipped(node);self.poll_job(node);
         let clip=if self.closing{"ClosedSettings"}else{"OpenSettings"};
         let complete=super::apply_animation(node,&self.runtime,"PlayerStatsSettings",clip,
             Some(self.began.map(|t|(get_time()-t) as f32).unwrap_or(0.0)));
@@ -69,13 +79,21 @@ impl Browser {
         let changed=self.selected.is_some() && self.selected!=self.equipped_index();
         let locked=self.selected.is_some_and(|j|self.locked(self.banners as usize,j).is_some());
         node.set_active(&format!("{MODAL}/Panel/Confirm"),local && changed && !locked);
-        node.set_active(&format!("{MODAL}/Panel/InfoMessage"),!local && changed);
-        node.set_text(&format!("{MODAL}/Panel/InfoMessage/Text"),"Choose artwork for your local profile.");
+        // The Custom slot: a note while one is chosen or failed.
+        let on_custom=self.selected.is_some_and(|j|j==self.catalog_len()&&!self.custom.digests[self.banners as usize].is_empty());
+        let note=self.custom.note.clone().or_else(||self.custom.job.is_some().then(||"Choosing a picture...".to_owned()))
+            .or_else(||on_custom.then(||"Click the Custom slot again to replace the picture.".to_owned()));
+        node.set_active(&format!("{MODAL}/Panel/InfoMessage"),(!local && changed)||(local&&note.is_some()));
+        node.set_text(&format!("{MODAL}/Panel/InfoMessage/Text"),note.as_deref().unwrap_or("Choose artwork for your local profile."));
     }
     pub fn presented(&mut self){if self.open && self.began.is_none(){self.began=Some(get_time());}}
+    /// How many catalogue cosmetics the open tab has: the Custom slot is the card after them.
+    fn catalog_len(&self)->usize{self.catalog[if self.banners{"banners"}else{"avatars"}].as_array().map_or(0,Vec::len)}
     fn equipped_index(&self)->Option<usize>{
         let category=if self.banners{"banners"}else{"avatars"};
         let icon=self.equipped[self.banners as usize].as_deref()?;
+        // (A custom picture in use: the Custom slot, after the catalogue's.)
+        if rrbtd6_coop::pictures::is_sprite_name(icon){return (!self.custom.digests[self.banners as usize].is_empty()).then(||self.catalog_len());}
         self.catalog[category].as_array()?.iter().position(|item|item["icon"].as_str()==Some(icon))
     }
     fn sync_equipped(&mut self,node:&mut Node){
@@ -93,12 +111,21 @@ impl Browser {
             (0..self.catalog[*category].as_array().map_or(0,|a|a.len())).map(|j|self.locked(*i,j)).collect()).collect();
         for (i,(category,group)) in [("avatars","ScrollAvatar/AvatarGroup"),("banners","ScrollBanner/BannerGroup")].iter().enumerate(){
             if let Some(list)=node.find_mut(&format!("{MODAL}/Panel/Container/{group}")){
-                for (j,card) in list.children.iter_mut().enumerate(){
+                for card in list.children.iter_mut(){
+                    // (Cards are named by their catalogue index; the Custom slot, first, has none.)
+                    let j=card.name.strip_prefix("Cosmetic").and_then(|n|n.parse::<usize>().ok()).unwrap_or(usize::MAX);
                     let lock=locks[i].get(j).copied().flatten();
                     card.set_active("TrophyStoreCost",lock.is_some());
                     if let Some(price)=lock{card.set_text("TrophyStoreCost/TextCount",&price.to_string());}
-                    card.set_active("EquippedTick",self.equipped[i].as_deref().is_some_and(|icon|self.catalog[category][j]["icon"].as_str()==Some(icon)));
-                    card.set_active("Selected",self.banners as usize==i && self.selected==Some(j));
+                    let custom=card.name==CUSTOM_CARD;
+                    let name=if custom{(!self.custom.digests[i].is_empty()).then(||rrbtd6_coop::pictures::sprite_name(&self.custom.digests[i]))}else{self.catalog[category][j]["icon"].as_str().map(str::to_owned)};
+                    if custom{
+                        // Empty: an outline of the slot with a plus, waiting for a picture.
+                        card.set_sprite("Image",Some(name.as_deref().unwrap_or(if i==1{"CustomBannerSlot"}else{"CustomAvatarSlot"})));
+                    }
+                    card.set_active("EquippedTick",name.is_some()&&self.equipped[i].as_deref()==name.as_deref());
+                    let index=if custom{self.catalog[category].as_array().map_or(0,Vec::len)}else{j};
+                    card.set_active("Selected",self.banners as usize==i && self.selected==Some(index));
                 }
             }
         }
@@ -109,7 +136,7 @@ impl Browser {
         node.set_text(&format!("{BASE}/Stats/Own/PublicSwapButton/Text"),if self.public_stats{"All Stats"}else{"Public Stats"});
     }
     fn tab(&mut self,node:&mut Node,banners:bool){
-        self.banners=banners;self.sync_equipped(node);self.selected=self.equipped_index();self.refresh_cards(node);
+        self.banners=banners;self.custom.note=None;self.sync_equipped(node);self.selected=self.equipped_index();self.refresh_cards(node);
         self.show_tab(node);
     }
     fn show_tab(&self,node:&mut Node){
@@ -251,7 +278,9 @@ impl Browser {
         }
         if super::account_preview::is_local() && hit(node,&format!("{MODAL}/Panel/Confirm")) {
             let category=if self.banners{"banners"}else{"avatars"};
-            if let Some(icon)=self.selected.and_then(|i|self.catalog[category][i]["icon"].as_str()) {
+            let custom=self.custom.digests[self.banners as usize].as_str();
+            let icon=self.selected.and_then(|i|if i==self.catalog_len(){(!custom.is_empty()).then(||rrbtd6_coop::pictures::sprite_name(custom))}else{self.catalog[category][i]["icon"].as_str().map(str::to_owned)});
+            if let Some(icon)=icon.as_deref() {
                 if crate::local_profile::update(&self.root,|p|if self.banners{p.banner=icon.to_owned();}else{p.avatar=icon.to_owned();}).is_ok(){
                     super::account_preview::refresh_local(&self.root);self.dismiss(node);
                 }
@@ -259,6 +288,8 @@ impl Browser {
             return true;
         }
         if hit(node,&format!("{MODAL}/Panel/Cancel")){self.dismiss(node);return true;}
+        let local=super::account_preview::is_local();
+        let custom_selected=self.selected.is_some_and(|j|j==self.catalog_len()&&!self.custom.digests[self.banners as usize].is_empty());
         for (name,banners) in [("Avatars",false),("Banners",true)]{
             if hit(node,&format!("{MODAL}/Panel/Tabs/{name}")){self.tab(node,banners);return true;}
         }
@@ -267,9 +298,37 @@ impl Browser {
         let selected=node.in_view(&format!("{MODAL}/Panel/Container/{scroll}"),pointer).then(||
             self.catalog[category].as_array().into_iter().flatten().enumerate().find_map(|(i,_)|hit(node,&format!("{path}/Cosmetic{i}")).then_some(i))).flatten();
         if let Some(i)=selected {
-            self.selected=Some(i);self.refresh_cards(node);
+            self.custom.note=None;self.selected=Some(i);self.refresh_cards(node);
+        }
+        // The Custom slot: an empty one (or a selected one, to replace it) asks for a picture file;
+        // one with a picture is selected like any other.
+        else if local&&self.custom.job.is_none()&&node.in_view(&format!("{MODAL}/Panel/Container/{scroll}"),pointer)&&hit(node,&format!("{path}/{CUSTOM_CARD}")){
+            self.custom.note=None;
+            if self.custom.digests[self.banners as usize].is_empty()||custom_selected{
+                self.custom.job=Some(crate::custom_picture::Job::start(if self.banners{crate::custom_picture::Kind::Banner}else{crate::custom_picture::Kind::Avatar}));
+            }else{self.selected=Some(self.catalog_len());self.refresh_cards(node);}
         }
         true
+    }
+    /// A picture chosen in the file dialog: saved, put in the Custom slot and selected.
+    fn poll_job(&mut self,node:&mut Node){
+        let Some((kind,result))=self.custom.job.as_ref().and_then(|j|j.poll().map(|r|(j.kind,r))) else{return};
+        self.custom.job=None;
+        let banners=kind==crate::custom_picture::Kind::Banner;
+        match result{
+            Ok(Some(png))=>match crate::custom_picture::save_own(&self.root,kind,&png){
+                Ok(digest)=>{
+                    let saved=digest.clone();
+                    let _=crate::local_profile::update(&self.root,|p|if banners{p.custom_banner=saved.clone();}else{p.custom_avatar=saved.clone();});
+                    self.custom.digests[banners as usize]=digest;self.custom.note=None;
+                    if self.banners==banners{self.selected=Some(self.catalog_len());}
+                    self.refresh_cards(node);
+                },
+                Err(e)=>self.custom.note=Some(e),
+            },
+            Ok(None)=>{},
+            Err(e)=>self.custom.note=Some(e),
+        }
     }
 }
 
@@ -292,7 +351,7 @@ mod tests {
     use super::*;
     #[test]
     fn closing_picker_keeps_modal_input_capture_during_native_close_animation(){
-        let mut browser=Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),catalog:Value::Null,runtime:Value::Null,open:true,banners:false,selected:Some(2),began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false};
+        let mut browser=Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),catalog:Value::Null,runtime:Value::Null,open:true,banners:false,selected:Some(2),began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,custom:Default::default()};
         let mut node=Node::from_json(&serde_json::json!({"name":"Scene","children":[{"name":"Canvas","children":[
             {"name":"PlayerStatsScreen","children":[{"name":"SettingsMenu","active":true}]}]}]}));
         assert_eq!(browser.modal(),Some(MODAL));
@@ -308,7 +367,7 @@ mod tests {
         let mut browser=Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),
             catalog:serde_json::json!({"avatars":[{},{}],"banners":[]}),runtime:Value::Null,
             open:true,banners:false,selected:None,began:None,closing:false,equipped:[None,None],
-            overall:None,named:None,stats_changed:false};
+            overall:None,named:None,stats_changed:false,custom:Default::default()};
         let mut node=Node::from_json(&serde_json::json!({"name":"Scene","active":true,"children":[{"name":"Canvas","active":true,"children":[
             {"name":"PlayerStatsScreen","active":true,"children":[{"name":"SettingsMenu","active":true,"children":[
                 {"name":"Panel","active":true,"children":[{"name":"Container","active":true,"children":[

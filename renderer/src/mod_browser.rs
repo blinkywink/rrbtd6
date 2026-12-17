@@ -1146,7 +1146,7 @@ impl Browser {
             crate::mod_updates::Relation::Newer=>"Update",crate::mod_updates::Relation::Other=>"Select",_=>"Add"};
         node.set_text(&format!("{c}/ButtonGroup/AddBtn/Text"),label);
         node.set_active(&format!("{c}/ButtonGroup/AddBtn/UpdatedPopUpPanel"),updated);
-        if updated{node.set_text(&format!("{c}/ButtonGroup/AddBtn/UpdatedPopUpPanel/PopUpDescription"),"Successfully updated!");}
+        if updated{node.set_text(&format!("{c}/ButtonGroup/AddBtn/UpdatedPopUpPanel/PopUpDescription"),&crate::lang::ours("Successfully updated!"));}
         node.set_active(&format!("{c}/ButtonGroup/AddBtn"),(!added && !unavailable)||updated);
         node.set_active(&format!("{c}/ButtonGroup/RemoveBtn"),added&&!updated);
         node.set_active(&format!("{c}/ButtonGroup/AddBtn/UpdateSpinner"),adding&&!added);
@@ -2117,9 +2117,9 @@ impl Browser {
                 children.push(self.gallery_block(&sprites));
             }
             let can_reset=self.room.is_none()&&card.error.is_none()&&(!card.settings.is_empty()||card.id.as_ref().is_some_and(|id|self.overrides.contains_key(id)));
-            let mut version=if card.version.is_empty(){if card.btd6{"BTD6 mod".to_owned()}else{"Local mod".to_owned()}}else{format!("Version {}",card.version)};
+            let mut version=if card.version.is_empty(){if card.btd6{crate::lang::ours("BTD6 mod")}else{crate::lang::ours("Local mod")}}else{format!("{} {}",crate::lang::ours("Version"),card.version)};
             if let Some(code)=&card.community{version.push_str(&format!(" \u{2022} Code {code}"));}
-            if !card.author.is_empty(){version.push_str(&format!(" \u{2022} by {}",card.author));}
+            if !card.author.is_empty(){version.push_str(&format!(" \u{2022} {} {}",crate::lang::ours("by"),card.author));}
             let reset=can_reset.then(||self.control_button("ResetSettings","Reset to Defaults",vec2(560.0,120.0)))
                 .or_else(||(card.created.is_some()&&self.room.is_none()).then(||self.control_button("EditMod","Edit Mod",vec2(560.0,120.0))))
                 .or_else(||(card.community.is_some()&&self.room.is_none()).then(||self.control_button("RemoveCommunity","Remove",vec2(560.0,120.0))));
@@ -2663,7 +2663,7 @@ impl Browser {
                 children.push(self.gallery_block(&sprites));
             }
             let icon=m.icon.as_ref().and_then(|a|self.catalog_art(format!("mod-catalog/{}/icon",m.id),a)).unwrap_or_else(||MODS_BUTTON_SPRITE.into());
-            let mut v=format!("Version {}",m.version);if !m.author.is_empty(){v.push_str(&format!(" \u{2022} by {}",m.author));}
+            let mut v=format!("{} {}",crate::lang::ours("Version"),m.version);if !m.author.is_empty(){v.push_str(&format!(" \u{2022} {} {}",crate::lang::ours("by"),m.author));}
             let standing=crate::mod_catalog::standing(&m,&self.catalog);
             let label=if self.extra.installing.as_deref()==Some(m.id.as_str()){"Installing..."}else{match standing{
                 crate::mod_catalog::Standing::Installed=>"Installed",crate::mod_catalog::Standing::Update=>"Update",_=>"Install"}};
@@ -2914,8 +2914,8 @@ impl Browser {
             let has_icon=preview.as_ref().is_some_and(|p|p.icon.is_some());
             if has_icon{children.push(self.gallery_block(&[(icon!=MODS_BUTTON_SPRITE).then(||icon.clone())]));}
             let mut line=format!("Code {}",m.id);
-            if let Some(v)=preview.as_ref().map(|p|p.version.as_str()).filter(|v|!v.is_empty()){line.push_str(&format!(" \u{2022} Version {v}"));}
-            if !m.author.is_empty(){line.push_str(&format!(" \u{2022} by {}",m.author));}
+            if let Some(v)=preview.as_ref().map(|p|p.version.as_str()).filter(|v|!v.is_empty()){line.push_str(&format!(" \u{2022} {} {v}",crate::lang::ours("Version")));}
+            if !m.author.is_empty(){line.push_str(&format!(" \u{2022} {} {}",crate::lang::ours("by"),m.author));}
             if !m.game_version.is_empty(){line.push_str(&format!(" \u{2022} BTD6 {}",m.game_version));}
             children.push(self.detail_header(&icon,&m.name,GOOD,&line,Some(add)));
             match (&preview,&record){

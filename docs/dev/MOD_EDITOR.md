@@ -1,5 +1,7 @@
 # RustTD6's Mod Editor
 
+The game's whole mod maker against ours, screen by screen, and the gaps in order: `docs/dev/research/mod-maker-ui.md`.
+
 Windows checks (2026-12-11). The manifest's change tiles open the edited target.
 Tower upgrades use icons where available. Weapons and Abilities group their own
 selectors and expose boolean parameters. Check a multi-weapon tower by changing
@@ -30,6 +32,7 @@ catalog and the import in the background), `renderer/src/mod_browser.rs` (Create
 | The mod's page | ModPackageView | name (ModNameInput), description, the edited entities (ModContentPreview / ModPackageItemDisplay), Edit Mod, Save, Delete |
 | The editor's frame | GameEditorEntityView | Home (back to the mod's page), Mod List (side panel), title, Reset (this entity's changes), Save, the breadcrumb's Back |
 | Entity browser | ComponentGameView | rail Monkeys / Bloons / Monkey Knowledge / Powers with each one's modded count, the filters (tower sets, bloon groups, knowledge categories), search, sections of tiles (modded mark) |
+| Bloon view | ComponentBloonView | name, variant label (TypeLabel), icon, variant chips (BloonViewModel.RebuildVariantOptions / RebuildBossVariantOptions: trait combinations or Elite + tiers 1..5), the same edits column |
 | Entity view | ComponentTowerView | portrait, name, tier; base / paragon / path buttons (crosspaths when the game has them) or hero levels; Stats sliders, Properties tags, a tab per weapon / ability with its parameters and the Effects (seeds) |
 | Value editor | ParameterEditorPanel | OG value, the typed value, Mod OP (Set / Add / Mul), Link type (Cascade All / Direct / Isolate), the result, reset; the toggle view for true / false fields |
 | Summary | ModEditorSidePanel | this mod's changes; what the import made of them (each compiled value before and after), or why it can't apply |

@@ -4,6 +4,7 @@ mod transport;
 pub mod identity;
 pub use identity::Build;
 pub mod mods;
+pub mod pictures;
 pub mod codes;
 pub use mods::{ModPackage,AssetFile,AssetStore};
 mod match_flow;
@@ -130,9 +131,15 @@ pub struct PlayerProfile{pub hero:String,pub avatar:String,pub banner:String,pub
     /// PlayerInfoExtensions.CreatePlayerInfo @0x181473750; none when knowledgeDisabled): a co-op
     /// match runs with every player's together (UI.<LoadGameEnumerator>d__7 adds each player's
     /// requestedMods to the match's activeMods), for everyone's towers.
-    #[serde(default)]pub knowledge:Vec<String>}
+    #[serde(default)]pub knowledge:Vec<String>,
+    /// Their custom profile pictures (pictures.rs), by hash; `avatar` / `banner` then hold the
+    /// matching sprite name. Left out when there are none, so an older client reads the entry as
+    /// before (and one that doesn't know them shows the default art).
+    #[serde(default,skip_serializing_if="String::is_empty")]pub avatar_pic:String,
+    #[serde(default,skip_serializing_if="String::is_empty")]pub banner_pic:String}
 impl PlayerProfile{
     fn valid(&self)->bool{
+        (self.avatar_pic.is_empty()||pictures::valid_digest(&self.avatar_pic))&&(self.banner_pic.is_empty()||pictures::valid_digest(&self.banner_pic))&&
         self.medal<6&&self.trophies.len()<=256&&self.knowledge.len()<=512&&[&self.hero,&self.avatar,&self.banner].into_iter().chain(&self.trophies).chain(&self.knowledge).all(|s|s.len()<=64&&s.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-'))
     }
 }
@@ -163,6 +170,12 @@ impl Room{
 pub enum Command{Profile(PlayerProfile),Settings(Settings),Mods(Vec<ModPackage>),
     /// Host: the room mods' art files, served on request. Guest: fetch these files from the host.
     Assets(AssetStore),Fetch(Vec<AssetFile>),
+    /// The custom pictures this player holds, by hash (its own and cached ones): served to the room,
+    /// added to what was sent before.
+    Pictures(AssetStore),
+    /// Custom pictures to fetch, as (owner's slot, hash): a guest asks the host (the slot is
+    /// ignored), the host asks the owner. Sent again until `Event::Picture` says they arrived.
+    FetchPictures(Vec<(u8,String)>),
     Ready(bool),Leave,Start,Loaded([u8;32]),Input{sequence:u64,action:Action},Advance,Ack{frame:u64,digest:[u8;32]},
     /// Tests (coop-probe --drop): end the guest's connection as if the network failed, so it rejoins.
     DropConnection,
@@ -181,6 +194,8 @@ pub enum Event{
     Prepare(MatchStart),Running,Frame(Frame),
     /// A room mod art file arrived complete and matching its hash; then the bytes so far.
     Asset{digest:String,bytes:Vec<u8>},AssetProgress{done:u64,total:u64},
+    /// A custom profile picture arrived complete: a PNG of at most 64 KiB matching its hash.
+    Picture{digest:String,bytes:Vec<u8>},
     /// The connection to the host dropped during the match: rejoin attempt `n` of RECONNECT_ATTEMPTS
     /// (the game's ConnectionSettings.reconnect: 20, a second apart); then Reconnected or Disconnected.
     Reconnecting(u32),Reconnected,
@@ -399,6 +414,21 @@ impl State{
         assert!(s.profile(1,mk(&["bad id"])).is_err(),"spaces aren't item ids");
         assert!(s.profile(1,mk(&[&"x".repeat(65)])).is_err(),"too long");
         assert!(s.profile(1,PlayerProfile{knowledge:vec!["A".into();513],..Default::default()}).is_err(),"too many");
+    }
+    #[test]fn a_room_entry_without_pictures_reads_both_ways_and_picture_hashes_are_checked(){
+        // An older client's entry (no picture fields) reads as no pictures; ours leaves empty ones out.
+        let old=r#"{"hero":"Quincy","avatar":"ProfileAvatar01","banner":"BannerDefault","level":3}"#;
+        let read:PlayerProfile=serde_json::from_str(old).unwrap();assert!(read.avatar_pic.is_empty()&&read.banner_pic.is_empty());
+        let written=serde_json::to_string(&read).unwrap();assert!(!written.contains("avatar_pic")&&!written.contains("banner_pic"));
+        // An older client ignores fields it doesn't know.
+        let d=pictures::digest(b"x");
+        let with=PlayerProfile{avatar:pictures::sprite_name(&d),avatar_pic:d.clone(),..Default::default()};
+        let json=serde_json::to_string(&with).unwrap();assert!(json.contains("avatar_pic")&&!json.contains("banner_pic"));
+        assert_eq!(serde_json::from_str::<PlayerProfile>(&json).unwrap(),with);
+        let mut s=State::new(Settings::default(),"Host").unwrap();
+        s.profile(0,with).unwrap();
+        assert!(s.profile(0,PlayerProfile{avatar_pic:"../../x".into(),..Default::default()}).is_err());
+        assert!(s.profile(0,PlayerProfile{banner_pic:d.to_uppercase(),..Default::default()}).is_err());
     }
     #[test]fn invalid_and_occupied_slot_settings_are_rejected(){
         let mut s=State::new(Settings::default(),"Host").unwrap();s.join("Guest").unwrap();

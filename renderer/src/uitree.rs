@@ -134,10 +134,12 @@ impl Txt {
     }
     /// The text as displayed (TMP case styles applied).
     pub fn shown(&self) -> std::borrow::Cow<'_, str> {
+        // In the active language when it is a game text that arrived resolved (lang::display).
+        let text = crate::lang::display(&self.text);
         match self.case {
-            16 => self.text.to_uppercase().into(),
-            8 => self.text.to_lowercase().into(),
-            _ => self.text.as_str().into(),
+            16 => text.to_uppercase().into(),
+            8 => text.to_lowercase().into(),
+            _ => text,
         }
     }
 }

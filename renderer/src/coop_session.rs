@@ -24,6 +24,9 @@ pub(super) struct Session{
     /// The data folder (where the hero and the local profile live) and what was last sent of
     /// this player's profile (PlayerProfile), checked once a second.
     root:Option<std::path::PathBuf>,profile_sent:Option<PlayerProfile>,profile_checked:f64,
+    /// Custom profile pictures (rrbtd6_coop::pictures) already handed to the connection to serve,
+    /// and when the missing ones were last asked for.
+    pics_known:std::collections::HashSet<String>,pics_asked:f64,
     /// The room's public profiles by slot (opened from the lobby's player info), and this
     /// player's as last sent and when it was last made.
     pub public_profiles:std::collections::HashMap<u8,serde_json::Value>,
@@ -183,7 +186,32 @@ impl Session{
         self.error=false;self.status.clear();self.latency=None;self.revision+=1;
         self.prepared=None;self.running=false;self.frames.clear();self.sequence=0;
         self.start_requested=false;self.test_readied=false;self.mod_job=None;self.mod_next=None;
-        self.profile_sent=None;self.fetching=None;
+        self.profile_sent=None;self.fetching=None;self.pics_known.clear();self.pics_asked=0.0;
+    }
+    /// Hands the connection these cached pictures to serve (once each).
+    fn share_pictures(&mut self,root:&Path,digests:&[&String]){
+        let mut files=rrbtd6_coop::AssetStore::new();
+        for d in digests.iter().filter(|d|!d.is_empty()&&!self.pics_known.contains(**d)){
+            if let Some(bytes)=rrbtd6_coop::pictures::cache_get(root,d){files.insert((*d).clone(),std::sync::Arc::new(bytes));}
+        }
+        if files.is_empty(){return;}
+        self.pics_known.extend(files.keys().cloned());self.send(Command::Pictures(files));
+    }
+    /// The other players' custom pictures: the cached ones are loaded (and offered to the room, the host
+    /// serving them on to the guests), the missing ones asked for every few seconds until they arrive.
+    fn sync_pictures(&mut self,now:f64){
+        let (Some(root),Some(room)) = (self.root.clone(),self.room.clone()) else{return};
+        if now-self.pics_asked<2.0{return;}
+        self.pics_asked=now;
+        let listed:Vec<(u8,String)>=room.players.iter().flat_map(|p|[&p.profile.avatar_pic,&p.profile.banner_pic].into_iter().filter(|d|!d.is_empty()).map(|d|(p.slot,d.clone()))).collect();
+        let mut wanted=Vec::new();
+        for (slot,digest) in &listed{
+            if rrbtd6_coop::pictures::cache_path(&root,digest).is_some(){crate::custom_picture::register(&root,digest);self.share_pictures(&root,&[digest]);}
+            else if Some(*slot)!=self.slot{wanted.push((*slot,digest.clone()));}
+        }
+        if !wanted.is_empty(){self.send(Command::FetchPictures(wanted));}
+        let keep:Vec<String>=listed.into_iter().map(|(_,d)|d).collect();
+        rrbtd6_coop::pictures::cache_prune(&root,&keep);
     }
     pub fn send(&mut self,command:Command){
         if let Some(client)=&self.client{if let Err(e)=client.send(command){self.status=e;self.error=true;self.revision+=1;}}
@@ -289,6 +317,12 @@ impl Session{
                         if let Err(e)=crate::coop_mods_popup::ModsPopup::save(root,&room.mods,&digest,&bytes){self.status=e;self.error=true;}
                     }
                 },
+                // Another player's custom picture (or this one's, came back): kept by hash, then a sprite.
+                Event::Picture{digest,bytes}=>{
+                    if let Some(root)=&self.root{
+                        if rrbtd6_coop::pictures::cache_put(root,&bytes).is_ok(){crate::custom_picture::register(root,&digest);self.pics_known.insert(digest);}
+                    }
+                },
                 Event::AssetProgress{done,total}=>{
                     self.fetching=(done<total).then_some((done,total));
                     self.status=if done<total{format!("Downloading mod files... {}%",done.saturating_mul(100)/total.max(1))}else{"Connected".into()};
@@ -299,6 +333,7 @@ impl Session{
         // This player's lobby profile: the hero picked (settings.json "hero"), the local profile's
         // avatar, banner and rank.
         let now=macroquad::time::get_time();
+        if self.slot.is_some()&&self.room.is_some(){self.sync_pictures(now);}
         if self.slot.is_some()&&self.room.is_some()&&self.prepared.is_none()&&now-self.profile_checked>=1.0{
             self.profile_checked=now;
             if let Some(root)=self.root.clone(){
@@ -309,8 +344,13 @@ impl Session{
                 let profile=PlayerProfile{hero,avatar:local.avatar.clone(),banner:local.banner.clone(),level:crate::local_profile::rank_display(&local,crate::local_profile::ranks_or_empty()).0,medal,medals,
                     trophies:crate::trophy_cosmetics::tower_item_ids(&root),
                     // (PlayerInfo.requestedMods: the acquired knowledge, for the whole match.)
-                    knowledge:local.knowledge.iter().cloned().collect()};
-                if self.profile_sent.as_ref()!=Some(&profile){self.send(Command::Profile(profile.clone()));self.profile_sent=Some(profile);}
+                    knowledge:local.knowledge.iter().cloned().collect(),
+                    // (A custom avatar / banner in use: its hash, for the others to fetch.)
+                    avatar_pic:own_picture(&local.avatar,&local.custom_avatar),banner_pic:own_picture(&local.banner,&local.custom_banner)};
+                if self.profile_sent.as_ref()!=Some(&profile){
+                    self.share_pictures(&root,&[&profile.avatar_pic,&profile.banner_pic]);
+                    self.send(Command::Profile(profile.clone()));self.profile_sent=Some(profile);
+                }
                 // The public profile: on joining, then every ten seconds if it changed.
                 if self.public_sent.is_none()||now-self.public_checked>=10.0{
                     self.public_checked=now;
@@ -342,4 +382,8 @@ impl Session{
             self.send(Command::Start);self.start_requested=true;
         }
     }
+}
+/// The hash of a custom picture when `name` (the avatar or banner in use) is it, else none.
+fn own_picture(name:&str,digest:&str)->String{
+    if !digest.is_empty()&&rrbtd6_coop::pictures::sprite_name(digest)==name{digest.to_owned()}else{String::new()}
 }

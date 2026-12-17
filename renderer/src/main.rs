@@ -71,7 +71,10 @@ mod bench;
 mod frame_bench;
 mod frame_pacer;
 mod platform;
+mod custom_picture;
 mod sim_thread;
+mod lang;
+mod lang_ours;
 mod presentation_check;
 mod round_bench;
 mod coop_game;
@@ -684,6 +687,7 @@ fn pace(frame_t0: std::time::Instant, adv: &advanced::Advanced, pacer: &mut fram
     // Minimized or behind another window: BACKGROUND_FPS at most (the sim still runs in real
     // time; only the redraws nobody sees drop).
     // (Advanced > Limit FPS In Background off: only a minimized window is capped.)
+    audio::set_background_muted(adv.mute_background && background);
     let background = background && (adv.background_cap || miniquad::window::is_minimized());
     let cap = if background { if adv.fps_cap == 0 { BACKGROUND_FPS } else { adv.fps_cap.min(BACKGROUND_FPS) } } else { adv.fps_cap };
     // RRBTD6_FPS_LOG: the frame rate and window state once a second (checking the background cap).
@@ -965,6 +969,9 @@ async fn game_main() {
     if benchmark_input("RRBTD6_BENCH_SETTINGS").is_none() {
         settings_recovery::startup(&settings_path(&root));
     }
+    // Settings > Language (lang.rs): every text table and font loaded after this is that language's.
+    lang::set_active(lang::saved(&read_settings(&root)));
+    lang::init(&root.join("text"));
     // (Mod shaders: --safe-mode-shaders, and Safe Mode after a run that stopped responding.)
     shader_guard::startup(&root);
     // RustTD6 Utility ships with the client (mods/rusttd6-utility), its switches read once here and
@@ -1416,6 +1423,7 @@ async fn game_main() {
     let mut fx_tag: u64 = 0xFA00_0000_0000_0000;
     // Tier effects that follow their model's joints: (tower, model dir) -> (tag, effect).
     let mut attached_fx: HashMap<(u64, String), (u64, String)> = HashMap::new();
+    particles.ambient_fx = adv.ambient_fx;
     particles.spawn_ambient(&map_key);
     // Particle systems inside tower prefabs (export_particles.py tiers:<Tower>): model dir ->
     // effect, per tower type; and which models' effects each placed tower is playing.
@@ -1520,6 +1528,8 @@ const VINE_END_FRAMES: i32 = 23;
     // 1 nudged by a third of the cursor's movement, 2 locked) and cursorPositionWorld (the next
     // frame's cursorPositionWorldLast). EnterPlacementMode starts at cursorMode 0.
     let (mut place_at, mut place_mode, mut place_cursor, mut place_def) = ([0.0f32; 2], 0u8, [0.0f32; 2], None);
+    // Tower Placement Snapping: InputManager.lastValidPosition (snap_place).
+    let mut place_last_valid: Option<[f32; 2]> = None;
     let mut selected: Option<usize> = None;
     // The removeable clicked on the map, and the model parts hidden for those bought so far.
     let mut selected_removeable: Option<usize> = None;
@@ -1644,6 +1654,8 @@ const VINE_END_FRAMES: i32 = 23;
     // An open full-screen menu (the game is paused behind it) and one requested this frame.
     let mut menu: Option<(menus::Menu, menus::Backdrop)> = None;
     let mut open_menu: Option<menus::Menu> = None;
+    // Whether the window was in the background last frame (Pause When Unfocused fires on the change).
+    let mut was_background = false;
     // A room link opened while playing (links.rs): its code while the game asks about it.
     let mut link_offer: Option<String> = None;
     // RRBTD6_MENU=pause|upgrades: autotest opens that menu shortly before its screenshot.
@@ -2350,6 +2362,16 @@ const VINE_END_FRAMES: i32 = 23;
                     in_front = false;
                 }
                 Some(frontend::FrontAction::Quit) => break,
+                // Settings > Language (LocalizationManager.UpdateLanguageAsync: every text object
+                // relocalized, fonts swapped): saved, the display index rebuilt (texts already on
+                // screen are drawn in the new language, lang::display) and the fonts reloaded.
+                Some(frontend::FrontAction::Language(id)) => {
+                    save_setting(&root, "language", serde_json::json!(id));
+                    lang::switch(id);
+                    if let Some(h) = hud.as_mut() {
+                        h.fonts = ui::Fonts::load(&root, &[("Btd6FontTitleSDF", "fonts/title"), ("Btd6FontBodySDF", "fonts/body")]).await;
+                    }
+                }
                 Some(frontend::FrontAction::ReturnToPause) => {
                     in_front=false;
                     if autotest.is_some(){eprintln!("autotest: options returned to retained pause menu: {}",menu.is_some());}
@@ -2389,7 +2411,14 @@ const VINE_END_FRAMES: i32 = 23;
                     if a.window_size != adv.window_size {
                         apply_window_size(&a);
                     }
+                    // Ambient Map Effects turned on / off: the map's tagged ambient effects go or
+                    // start again (MapLoader.ToggleAllAmbientFx, particles::Particles::spawn_ambient).
+                    let ambient_changed = a.ambient_fx != adv.ambient_fx;
                     adv = a;
+                    particles.ambient_fx = adv.ambient_fx;
+                    if ambient_changed {
+                        particles.toggle_ambient(&map_key);
+                    }
                     if let Some(h) = hud.as_mut() { h.apply_advanced(&adv); }
                     save_setting(&root, "advanced", serde_json::to_value(&adv).unwrap_or_default());
                 }
@@ -2479,6 +2508,13 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
         }
+        // Advanced > Pause When Unfocused: the window just lost focus or was minimized.
+        let background_now = miniquad::window::is_minimized() || miniquad::window::is_unfocused();
+        if background_now && !was_background && !in_front && menu.is_none() && game.match_result.is_none() && !game.game_over
+            && adv.pauses_unfocused(coop_runtime.is_some(), autotest.is_some() || std::env::var_os("RRBTD6_AUTOTEST").is_some()) {
+            open_menu = Some(menus::Menu::Pause);
+        }
+        was_background = background_now;
         // A room link opened while playing: the game pauses and asks whether to join it.
         if !in_front && link_offer.is_none() {
             if let Some(code) = front.link_inbox.as_ref().and_then(|i| i.try_recv().ok()).and_then(|l| links::join_code(&l)) {
@@ -3081,16 +3117,23 @@ const VINE_END_FRAMES: i32 = 23;
             let lock = hud.as_ref().is_some_and(|h| !h.menus.drag_and_drop);
             if place_def != Some(def) {
                 (place_mode, place_cursor) = (0, mouse_world);
+                place_last_valid = None;
+            }
+            // (The spot's validity as the range circle shows it.)
+            macro_rules! place_ok {
+                ($at:expr) => {{ let at: [f32; 2] = $at; game.can_place_here(def, at) && game.cash >= game.place_cost(def, at) }};
             }
             let mut last = place_cursor;
             if mouse_world[0] < 1e8 {
                 place_cursor = mouse_world;
             }
             let cursor = place_cursor;
-            // TryPlace at entityPositionWorld (no TowerSnappingData snap to lastValidPosition).
+            // TryPlace at entityPositionWorld; an invalid one first snaps to lastValidPosition
+            // (snap_place) and places nothing.
             macro_rules! try_place {
                 () => {
-                    if coop_runtime.is_some() {
+                    if !place_ok!(place_at) && snap_place(&mut place_at, place_last_valid) {
+                    } else if coop_runtime.is_some() {
                         // (Never off the map: past the co-op bound the match would end.)
                         if place_at.iter().all(|v| v.abs() <= 4096.0) {
                             front.coop_input(rrbtd6_coop::Action::Place { kind: game.tower_defs[def].0.clone(), at: place_at });
@@ -3136,6 +3179,11 @@ const VINE_END_FRAMES: i32 = 23;
                     if !lock {
                         try_place!();
                     }
+                    // (CursorUp @0x180db73c0: with snapping on, the tower in hand then rests at
+                    // lastValidPosition.)
+                    if let (true, Some(v)) = (adv.tower_snapping && snapping_on(), place_last_valid) {
+                        place_at = v;
+                    }
                     place_mode = 2;
                 }
             }
@@ -3147,6 +3195,19 @@ const VINE_END_FRAMES: i32 = 23;
                     place_at[1] = (place_at[1] + (cursor[1] - last[1]) * 0.33).clamp(-116.0, 116.0);
                 }
                 _ => {}
+            }
+            // InputManager.Update @0x180dbf520 with towerPlacementSnappingEnabled (+0x39): a valid
+            // entityPositionWorld becomes lastValidPosition; one more than
+            // TowerSnappingData.towerSnappingDistance (40) from it clears it.
+            if placing.is_some() && adv.tower_snapping && snapping_on() {
+                if place_ok!(place_at) {
+                    place_last_valid = Some(place_at);
+                } else if let Some(v) = place_last_valid {
+                    let d = ((v[0] - place_at[0]).powi(2) + (v[1] - place_at[1]).powi(2)).sqrt();
+                    if d > TOWER_SNAPPING_DISTANCE {
+                        place_last_valid = None;
+                    }
+                }
             }
         } else if in_map && is_mouse_button_pressed(MouseButton::Left) {
             // With the sandbox's bloon menu open, a press on the map only closes it: towers can't be
@@ -3568,6 +3629,9 @@ const VINE_END_FRAMES: i32 = 23;
                 p.draw(&shaders, outline_scale);
             }
             macroquad::set_draw_tag("towers");
+            // Big / Small Monkeys (Extras) and our Monkey Size: Tower.SetGlobalScale (VERIFIED-DECOMP
+            // @0x180d13be0) scales each tower's display by GameModel.globalTowerScale. Display only.
+            anim::set_display_scale(adv.tower_scale);
             let mod_visuals = mod_visual::active(&game);
             // ParagonTower.SetTowerActive (Steam build @0xd53930): a Paragon not yet active (its
             // purchase playing) has its display scaled to zero, shadow and attack displays with it
@@ -3631,11 +3695,20 @@ const VINE_END_FRAMES: i32 = 23;
                     m.draw_shadow([t.pos[0], 0.0, t.pos[1]], yaw);
                 }
             }
+            // Tower Placement Snapping's ghost (InputManager.towerSnappingGraphics, a second copy of
+            // the tower in hand: UpdateSnappingGraphicPosition @0x180dbf170) at lastValidPosition
+            // while the tower is on an invalid spot.
+            let snap_ghost = placing
+                .filter(|&def| adv.tower_snapping && snapping_on() && !(game.can_place_here(def, place_at) && game.cash >= game.place_cost(def, place_at)))
+                .and(place_last_valid);
             if let (Some(def), true) = (placing, in_map || place_mode != 0) {
                 let in_hand=tier_index[def].get("000").or(tier_index[def].get("100"));
                 let model=in_hand.and_then(|dir|tier_anims.get(&(def,dir.clone()))).and_then(|m|m.as_ref());
                 if let Some(m) = model.or(tower_anims[def].as_ref()) {
                     m.draw_shadow([place_at[0], 0.0, place_at[1]], std::f32::consts::PI);
+                    if let Some(g) = snap_ghost {
+                        m.draw_shadow([g[0], 0.0, g[1]], std::f32::consts::PI);
+                    }
                 }
             }
             // Co-op: while a tower is being placed, the division's placement areas lie on the
@@ -3657,7 +3730,8 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
             }
-            // Range circles lie on the ground, under towers and bloons.
+            // Range circles lie on the ground, under towers and bloons (in the Accessibility style).
+            render3d::RANGE_STYLE.store(adv.range_circle.min(3), std::sync::atomic::Ordering::Relaxed);
             if let (Some(def), true) = (placing, in_map || place_mode != 0) {
                 let ok = game.can_place_here(def, place_at) && game.cash >= game.place_cost(def, place_at);
                 render3d::range_disc(place_at[0], place_at[1], placement_radius(&game.tower_defs[def].1), ok);
@@ -3737,6 +3811,7 @@ const VINE_END_FRAMES: i32 = 23;
                                         }
                                         fx_tag += 1;
                                         if particles.spawn_tagged(&name, ap, fx_tag) {
+                                            particles.set_category(fx_tag, particles::CAT_TOWER);
                                             hover_fx.insert(t.id, (fx_tag, name));
                                         }
                                     }
@@ -3772,6 +3847,7 @@ const VINE_END_FRAMES: i32 = 23;
                                     }
                                     fx_tag += 1;
                                     if particles.spawn_tagged(&name, ap, fx_tag) {
+                                        particles.set_category(fx_tag, particles::CAT_TOWER);
                                         hover_fx.insert(t.id, (fx_tag, name));
                                     }
                                 }
@@ -3842,6 +3918,7 @@ const VINE_END_FRAMES: i32 = 23;
                                         }
                                         fx_tag += 1;
                                         if particles.spawn_tagged(&name, pos, fx_tag) {
+                                            particles.set_category(fx_tag, particles::CAT_TOWER);
                                             hover_fx.insert(fxk, (fx_tag, name));
                                         }
                                     }
@@ -4068,6 +4145,7 @@ const VINE_END_FRAMES: i32 = 23;
                 };
                 particles.draw_back(right, up, px_per_unit, vh);
             }
+            anim::set_display_scale(1.0);
             macroquad::set_draw_tag("bloons");
             let bloon_t0 = get_time();
             // One pose time for every MOAB-class model this frame: a run's flush (one per regular
@@ -4197,6 +4275,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 if !pet_fx.contains_key(&t.id) {
                                     fx_tag += 1;
                                     if particles.spawn_tagged(fx, at_pos, fx_tag) {
+                                        particles.set_category(fx_tag, particles::CAT_PET);
                                         pet_fx.insert(t.id, fx_tag);
                                     }
                                 }
@@ -4250,6 +4329,11 @@ const VINE_END_FRAMES: i32 = 23;
                 let overlays: Vec<&ProjDisplay> = overlays.iter().filter_map(|n| proj_displays.get(n)).collect();
                 let model_name = d.model_at(b.hp as f32 / d.max_health.max(1) as f32);
                 let model = model_name.and_then(|m| bloon_models.get_mut(m)).and_then(|m| m.as_mut());
+                // Big / Small Bloons, Small Bosses (Extras) and our size sliders: Bloon.Initialise
+                // (VERIFIED-DECOMP @0x1812f2300) takes GameModel.globalBossBloonScale for an isBoss or
+                // Miniboss-tagged bloon, else globalBloonScale (MOAB-class included). Display only.
+                let size = if d.is_boss || d.tags.iter().any(|t| t == "Miniboss") { adv.boss_scale } else { adv.bloon_scale };
+                anim::set_display_scale(size);
                 // Consecutive MOAB-class bloons draw as GPU instances (instanced.rs); anything
                 // else drawn here ends the run first, keeping the painter's order. One with an
                 // overlay draws on its own, the overlay right over it.
@@ -4257,7 +4341,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let mod_tint = if mod_visuals { mod_visual::tint(&game, mod_refs::BLOON, b.id, &b.mod_data) } else { None };
                 let bloon_slot = slot_owner.as_deref().and_then(|o| mod_visual::slot(&game, mod_refs::BLOON, b.id, o));
                 // (A mod's `models` override draws through its materials: CPU-posed, mod_shaders.)
-                let instance = model.as_ref().is_some_and(|m| !m.has_fx()) && instancer.is_some() && overlays.is_empty() && mod_tint.is_none() && mod_shaders::raw_generation("models").is_none();
+                let instance = size == 1.0 && model.as_ref().is_some_and(|m| !m.has_fx()) && instancer.is_some() && overlays.is_empty() && mod_tint.is_none() && mod_shaders::raw_generation("models").is_none();
                 if !instance {
                     if let Some(inst) = instancer.as_mut().filter(|x| x.pending()) {
                         inst.flush(&mut bloon_models, &shaders, bloon_pose_t, outline_scale, bloon_viewport);
@@ -4327,16 +4411,16 @@ const VINE_END_FRAMES: i32 = 23;
                                 let (h, lift) = if mod_pose.is_some() { (MOD_MOAB_H, 0.0) } else { (h, moab_rank.get(&i).copied().unwrap_or(0.0) * MOAB_STEP) };
                                 let a = render3d::PITCH_DEG.to_radians();
                                 let (fx, fz) = (heading.cos(), heading.sin());
-                                let x = p[0] + fz * l.trim[0] + fx * l.trim[1];
-                                let z = p[1] - h / tan60 - lift * a.cos() - fx * l.trim[0] + fz * l.trim[1];
-                                render3d::flat_sprite_tinted(t, x, h + lift * a.sin(), z, l.w, l.h, [0.5, 0.5], [fx, fz], tint);
+                                let x = p[0] + (fz * l.trim[0] + fx * l.trim[1]) * size;
+                                let z = p[1] - h / tan60 - lift * a.cos() + (-fx * l.trim[0] + fz * l.trim[1]) * size;
+                                render3d::flat_sprite_tinted(t, x, h + lift * a.sin(), z, l.w * size, l.h * size, [0.5, 0.5], [fx, fz], tint);
                                 continue;
                             }
-                            sprite_batch.shift_next(l.trim);
+                            sprite_batch.shift_next([l.trim[0] * size, l.trim[1] * size]);
                             if let Some(n) = bloon_slot { sprite_batch.normal_next(vec4(n as f32 + 1.0, 1.0, 0.0, 0.0)); }
                             match (&atlas, bloon_uv.get(b.kind).copied().flatten()) {
-                                (Some(a), Some(uv)) => sprite_batch.billboard_uv(&a.tex, uv, p[0], y, 20.0, l.w, l.h, tint),
-                                _ => sprite_batch.billboard(t, p[0], y, 20.0, l.w, l.h, tint),
+                                (Some(a), Some(uv)) => sprite_batch.billboard_uv(&a.tex, uv, p[0], y, 20.0, l.w * size, l.h * size, tint),
+                                _ => sprite_batch.billboard(t, p[0], y, 20.0, l.w * size, l.h * size, tint),
                             }
                             // Its overlay sprites (BlueGlueBasic...), untrimmed, centred on the
                             // bloon like the display they're parented to.
@@ -4344,23 +4428,24 @@ const VINE_END_FRAMES: i32 = 23;
                                 match o {
                                     ProjDisplay::Layers(ls) => {
                                         for ol in ls {
-                                            sprite_batch.shift_next([ol.offset[0], ol.offset[1]]);
-                                            sprite_batch.billboard(&ol.tex, p[0], y, 20.0, ol.w, ol.h, ol.color);
+                                            sprite_batch.shift_next([ol.offset[0] * size, ol.offset[1] * size]);
+                                            sprite_batch.billboard(&ol.tex, p[0], y, 20.0, ol.w * size, ol.h * size, ol.color);
                                         }
                                     }
-                                    ProjDisplay::Sprite { tex, w, h, .. } => sprite_batch.billboard(tex, p[0], y, 20.0, *w, *h, [255; 4]),
+                                    ProjDisplay::Sprite { tex, w, h, .. } => sprite_batch.billboard(tex, p[0], y, 20.0, *w * size, *h * size, [255; 4]),
                                     ProjDisplay::Mesh(_) => {}
                                 }
                             }
                         }
                         None => {
                             sprite_batch.flush();
-                            render3d::billboard(t, p[0], p[1], 2.0, d.radius * 1.9)
+                            render3d::billboard(t, p[0], p[1], 2.0, d.radius * 1.9 * size)
                         }
                     },
-                    None => draw_sphere(render3d::gl(p[0], d.radius, p[1]), d.radius, None, RED),
+                    None => draw_sphere(render3d::gl(p[0], d.radius, p[1]), d.radius * size, None, RED),
                 }
             }
+            anim::set_display_scale(1.0);
             // The Jungle Vines' stand-in bloons (bloonEffectDisplay: GameModel.GetBloon(
             // BloonType.Construct(list entry, camo, regrow))'s display), drawn as a bloon is until
             // the grab ends. STAND-IN: between the bloons and the effects, not between the vines'
@@ -4583,7 +4668,14 @@ const VINE_END_FRAMES: i32 = 23;
             // the others' mesh instances; without any, the order is the list's.
             let proj_tints = if mod_visuals { mod_visual::projectile_tints(&game) } else { Default::default() };
             let tinted = game.projectiles.iter().filter(|p| proj_tints.contains_key(&p.uid)).take(if proj_tints.is_empty() { 0 } else { usize::MAX });
+            // Settings > Accessibility > Effects Scale on projectile displays (DisplayCategory
+            // Projectile, 16): Scene.PresentModels scales the display node, 0 hides it
+            // (particles::display_scale).
+            let proj_k = particles::display_scale(adv.effects_scale, particles::CAT_PROJECTILE, false);
             for p in game.projectiles.iter().filter(|p| proj_tints.is_empty() || !proj_tints.contains_key(&p.uid)).chain(tinted) {
+                if proj_k <= 0.0 {
+                    break;
+                }
                 let mod_tint = if proj_tints.is_empty() { None } else { proj_tints.get(&p.uid).copied() };
                 // Display height 10 (HYPOTHESIS), tilt-corrected like bloons.
                 let (x, z) = (p.pos[0], p.pos[1] - 10.0 * tilt);
@@ -4609,6 +4701,11 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 // Landed spikes and bananas lie on the ground.
                 let (y, z) = if (n > 0 || p.spec.cash.is_some()) && p.vel == [0.0, 0.0] { (1.0, p.pos[1] - tilt) } else { (10.0, z) };
+                // (The display node scaled about its position; popped when this projectile is done.)
+                if proj_k != 1.0 {
+                    sprite_batch.flush(); // (Sprites queued before are not this projectile's.)
+                }
+                let _scaled = render3d::ScaledAbout::new(render3d::gl(x, y, z), proj_k);
                 // RotateModel spins the display (boomerangs) instead of facing the flight direction.
                 let heading = if p.spec.spin != 0.0 { (p.spec.spin * p.age / FPS).to_radians() } else { game.track_heading(p).unwrap_or_else(|| p.vel[1].atan2(p.vel[0])) };
                 // A Paragon's shot at its display level (ParagonAssetSwapModel: Bomb's cluster
@@ -4728,15 +4825,18 @@ const VINE_END_FRAMES: i32 = 23;
             }
             pops.extend(game.pops.drain(..).map(|p| (p, now)));
             pops.retain(|(_, t0)| now - t0 < pop_life.max(0.05) * (speed as f32).recip() + 0.2);
+            // (Bloon.Damage's pop is a SpawnEffect of DisplayCategory Effect: Effects Scale sizes it,
+            // 0 shows none; particles::display_scale.)
+            let fx_k = particles::display_scale(adv.effects_scale, particles::CAT_EFFECT, false);
             // Batched per flipbook frame (one draw call per frame texture, not per pop).
-            for k in 0..pop_frames.len() {
+            for k in (0..pop_frames.len()).filter(|_| fx_k > 0.0) {
                 let (t, w, h) = &pop_frames[k];
                 for (p, t0) in &pops {
                     let age = (now - t0) * speed as f32;
                     if age > pop_life || ((age * pop_fps) as usize).min(pop_frames.len() - 1) != k {
                         continue;
                     }
-                    sprite_batch.billboard(t, p[0], p[1] + 4.0 - 20.0 * tilt, 20.5, w * pop_scale, h * pop_scale, [255; 4]);
+                    sprite_batch.billboard(t, p[0], p[1] + 4.0 - 20.0 * tilt, 20.5, w * pop_scale * fx_k, h * pop_scale * fx_k, [255; 4]);
                 }
             }
             sprite_batch.flush();
@@ -4744,7 +4844,7 @@ const VINE_END_FRAMES: i32 = 23;
             // and brew splashes are the game's own exported effects, played from the shots' fx lists.
             bursts.extend(game.bursts.drain(..).map(|b| (b, now)));
             bursts.retain(|(_, t0)| (now - t0) * (speed as f32) < BURST_LIFE);
-            for (b, t0) in &bursts {
+            for (b, t0) in bursts.iter().filter(|_| fx_k > 0.0) {
                 let k = (now - t0) * speed as f32 / BURST_LIFE;
                 let a = 1.0 - k;
                 if b.ice {
@@ -4907,9 +5007,19 @@ const VINE_END_FRAMES: i32 = 23;
                 let in_hand = tier_index[def].get("000").or(tier_index[def].get("100")).cloned();
                 if let Some(m) = in_hand.and_then(|dir| tier_anims.get_mut(&(def, dir))).and_then(|m| m.as_mut()).or(tower_anims[def].as_mut()) {
                     let idle = m.idle_clip();
+                    // InputManager.CreateTowerGraphicsAsync scales the tower in hand by the same
+                    // Big / Small Monkeys factor (ProfileModel reads there too).
+                    anim::set_display_scale(adv.tower_scale);
                     m.draw(&shaders, idle, get_time() as f32, [place_at[0], 0.0, place_at[1]], std::f32::consts::PI, outline_scale, false, None);
+                    if let Some(g) = snap_ghost {
+                        m.draw(&shaders, idle, get_time() as f32, [g[0], 0.0, g[1]], std::f32::consts::PI, outline_scale, false, None);
+                    }
+                    anim::set_display_scale(1.0);
                 } else if let Some(m) = &tower_models[def] {
                     m.draw_at([place_at[0], 0.0, place_at[1]], std::f32::consts::PI, &mut scratch);
+                    if let Some(g) = snap_ghost {
+                        m.draw_at([g[0], 0.0, g[1]], std::f32::consts::PI, &mut scratch);
+                    }
                 }
             }
             // Particle effects: upgrades. Played at game speed (Unity's timeScale), paused with
@@ -5196,6 +5306,8 @@ const VINE_END_FRAMES: i32 = 23;
                 // (At a height, moved back along the camera tilt as the air units are drawn.)
                 if particles.spawn_display(&fx, [p[0], h, p[1] - h / tan60], 1.0, 0.0, false, Some(fx_tag)) {
                     particles.set_text(fx_tag, &text);
+                    // (Their CreateTextEffect callers pass DisplayCategory Default (1): not scaled.)
+                    particles.set_category(fx_tag, particles::CAT_DEFAULT);
                     degree_texts.push((fx_tag, game.sim_elapsed + (life * 60.0).round() as u64));
                 }
             }
@@ -5371,6 +5483,7 @@ const VINE_END_FRAMES: i32 = 23;
                         // (Scene.PresentText: a sprite display too.)
                         if particles.spawn_display(name, [at[0], 0.0, at[1]], 1.0, 0.0, true, Some(fx_tag)) {
                             particles.set_text(fx_tag, &s.degree.to_string());
+                            particles.set_category(fx_tag, particles::CAT_DEFAULT);
                             degree_texts.push((fx_tag, frame + (life * 60.0).round() as u64));
                         }
                     }
@@ -5516,6 +5629,7 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                         fx_tag += 1;
                         if particles.spawn_tagged(fx, p, fx_tag) {
+                            particles.set_category(fx_tag, particles::CAT_TOWER);
                             attached_fx.insert(key.clone(), (fx_tag, fx.clone()));
                         }
                     }
@@ -5614,6 +5728,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             emote_fx_until.retain(|&(tag, end)| get_time() < end || { particles.kill(tag); false });
             if menu.is_none() {
+                particles.effects_scale = adv.effects_scale;
                 particles.update(get_frame_time().min(0.1) * speed as f32);
                 map_motion_clock += get_frame_time().min(0.1) * speed as f32;
                 anim::set_spin_clock(map_motion_clock);
@@ -5770,7 +5885,10 @@ const VINE_END_FRAMES: i32 = 23;
             }
             crit_texts.extend(game.hit_texts.drain(..).map(|p| (p, now)));
             crit_texts.retain(|(_, t0)| now - t0 < 1.0);
-            if let Some(h) = hud.as_ref() {
+            // (Damage.Collide's crit text is CreateTextEffect with DisplayCategory Effect: below an
+            // Effects Scale of 1 Scene.PresentText @0x18187a220 hides it.)
+            let crit_shown = particles::display_scale(adv.effects_scale, particles::CAT_EFFECT, false) >= 1.0;
+            if let Some(h) = hud.as_ref().filter(|_| crit_shown) {
                 for (p, t0) in &crit_texts {
                     let k = (now - t0) as f32;
                     let y = 18.333 + 20.0 * k.min(1.0);
@@ -5880,8 +5998,9 @@ const VINE_END_FRAMES: i32 = 23;
                 if in_map || place_mode != 0 {
                     let ok = game.can_place_here(def, place_at) && game.cash >= game.place_cost(def, place_at);
                     let c = view.to_screen(place_at);
-                    // Range.png lookup colours (see render3d::range_disc).
-                    let col = if ok { Color::from_rgba(0, 59, 99, 51) } else { Color::from_rgba(255, 9, 8, 89) };
+                    // The range lookup's fill colour (see render3d::range_colours).
+                    let (rgb, fill_a, _) = render3d::range_colours(ok);
+                    let col = Color::from_rgba(rgb[0], rgb[1], rgb[2], fill_a);
                     draw_circle(c.x, c.y, placement_radius(&game.tower_defs[def].1) * view.s, col);
                     if let Some(tx) = tower_tex.get(def).and_then(Option::as_ref) {
                         let size = 20.0 * view.s;
@@ -6731,4 +6850,28 @@ mod hover_draw_tests {
         let hv = game::HoverState { pos: [3.0, 4.0], z: 0.0, heading: 90.0, ..Default::default() };
         assert_eq!(hover_pose_of([12.0, -34.0], Some(45.0), Some(&hv)), ([3.0, 4.0], 250.0, 90.0));
     }
+}
+
+/// TowerSnappingData.towerSnappingDistance (GameData, 58.2 game_data bundle).
+const TOWER_SNAPPING_DISTANCE: f32 = 40.0;
+
+/// RRBTD6_NO_TOWER_SNAPPING: Tower Placement Snapping as if off.
+fn snapping_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RRBTD6_NO_TOWER_SNAPPING").is_none())
+}
+
+/// InputManager.TryPlace @0x180dbe8f0 at an invalid spot: with a lastValidPosition at least
+/// 1e-10 (squared) away, entityPositionWorld moves there and TowerSnappingData.snapSound (UISnap,
+/// volume 1) plays; the tower is not placed either way (canPlace was checked before the snap).
+/// True when it snapped. (lastValidPosition is only set with the setting on: InputManager.Update.)
+fn snap_place(at: &mut [f32; 2], last_valid: Option<[f32; 2]>) -> bool {
+    let Some(v) = last_valid.filter(|_| snapping_on()) else { return false };
+    let (dx, dy) = (v[0] - at[0], v[1] - at[1]);
+    if dx * dx + dy * dy < 1e-10 {
+        return false;
+    }
+    *at = v;
+    audio::queue_ui_sound("UISnap", 1.0, 0.0);
+    true
 }

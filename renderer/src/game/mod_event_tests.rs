@@ -590,3 +590,23 @@ fn mod_free_many_towers_digest() {
     eprintln!("many towers digest: {} towers {} round {} popped {} next_uid {}", h.finalize(), placed.len(), g.round, g.popped, g.next_uid);
 }
 
+
+/// The Extras size modes and our size sliders (advanced.rs) are display only: with the display
+/// scale at the sliders' ends the simulation's states are the same as at size 1.
+#[test]
+#[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+fn size_sliders_never_change_the_simulation() {
+    use crate::advanced::{SIZE_MAX, SIZE_MIN};
+    let run = |size: f32| {
+        crate::anim::set_display_scale(size);
+        let mut g = game();
+        g.freeplay_seed = 1;
+        let r = scratch_digests(&mut g, 3, 1500, 25);
+        crate::anim::set_display_scale(1.0);
+        r
+    };
+    let base = run(1.0);
+    assert_eq!(run(1.0), base, "repeat");
+    assert_eq!(run(SIZE_MIN), base);
+    assert_eq!(run(SIZE_MAX), base);
+}

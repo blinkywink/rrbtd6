@@ -126,15 +126,73 @@ impl TmpStyle {
     }
 }
 
+#[derive(Clone)]
 struct Glyph {
     src: Rect,
+    /// In the font's own units (a fallback font's glyph scaled to them).
     bearing: Vec2,
     advance: f32,
+    /// Atlas: 0 the font's own, k its k-th fallback's (SdfFont::extra).
+    tex: usize,
+    /// The glyph's font point size over this font's: 1 for its own glyphs.
+    scale: f32,
+    /// Its atlas' padding.
+    pad: f32,
+}
+
+/// A TMP font asset's font.json and its fallback chain (m_FallbackFontAssetTable, depth first, each
+/// font once): `dir`'s, then the fallbacks' (fonts/lang/<name>, export_languages.py).
+pub fn font_chain(dir: &Path) -> Vec<(PathBuf, serde_json::Value)> {
+    fn walk(dir: &Path, lang_root: Option<&Path>, out: &mut Vec<(PathBuf, serde_json::Value)>) {
+        if out.iter().any(|(d, _)| d == dir) {
+            return;
+        }
+        let Some(meta) = std::fs::read_to_string(dir.join("font.json")).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { return };
+        let fallbacks: Vec<String> = meta["fallbacks"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        out.push((dir.to_owned(), meta));
+        if let Some(root) = lang_root {
+            for f in fallbacks {
+                walk(&root.join(f), Some(root), out);
+            }
+        }
+    }
+    let lang_root = dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "lang")).map(Path::to_path_buf);
+    let mut out = Vec::new();
+    walk(dir, lang_root.as_deref(), &mut out);
+    out
+}
+
+/// Every glyph the chain draws: TMP's lookup, the font's own first, then each fallback's, scaled
+/// by the point sizes (TMP_Text: a fallback glyph's scale is fontSize / its font's point size).
+/// Arabic presentation forms a font lacks draw its letter (lang::shape_rtl emits every form).
+fn chain_glyphs(chain: &[(PathBuf, serde_json::Value)]) -> HashMap<char, Glyph> {
+    let mut glyphs = HashMap::new();
+    let point = chain.first().and_then(|(_, m)| m["point_size"].as_f64()).unwrap_or(1.0) as f32;
+    for (k, (_, meta)) in chain.iter().enumerate() {
+        let scale = point / (meta["point_size"].as_f64().unwrap_or(point as f64) as f32).max(1e-3);
+        let pad = meta["padding"].as_f64().unwrap_or(0.0) as f32;
+        let Some(table) = meta["glyphs"].as_object() else { continue };
+        for (key, g) in table {
+            let Some(c) = key.parse::<u32>().ok().and_then(char::from_u32) else { continue };
+            let f = |i: usize| g[i].as_f64().unwrap_or(0.0) as f32;
+            glyphs.entry(c).or_insert(Glyph { src: Rect::new(f(0), f(1), f(2), f(3)), bearing: vec2(f(4), f(5)) * scale, advance: f(6) * scale, tex: k, scale, pad });
+        }
+    }
+    for (form, letter) in crate::lang::presentation_bases() {
+        if !glyphs.contains_key(&form) {
+            if let Some(g) = glyphs.get(&letter).cloned() {
+                glyphs.insert(form, g);
+            }
+        }
+    }
+    glyphs
 }
 
 pub struct SdfFont {
     identity:u64,
     tex: Texture2D,
+    /// The fallback fonts' atlases (Glyph::tex 1..).
+    extra: Vec<Texture2D>,
     glyphs: HashMap<char, Glyph>,
     pub point: f32,
     pub ascent: f32,
@@ -146,23 +204,25 @@ pub struct SdfFont {
 
 impl SdfFont {
     pub async fn load(dir: &Path) -> Option<Self> {
-        let dir=dir.to_owned();let (meta,image)=crate::load_work::spawn(move||{
-            let meta:serde_json::Value=serde_json::from_str(&std::fs::read_to_string(dir.join("font.json")).ok()?).ok()?;
-            let image=Image::from_file_with_format(&std::fs::read(dir.join("atlas.png")).ok()?,Some(ImageFormat::Png)).ok()?;
-            Some((meta,image))
+        let dir=dir.to_owned();let (chain,images)=crate::load_work::spawn(move||{
+            let chain=font_chain(&dir);
+            let images=chain.iter().map(|(d,_)|std::fs::read(d.join("atlas.png")).ok().and_then(|b|Image::from_file_with_format(&b,Some(ImageFormat::Png)).ok())).collect::<Vec<_>>();
+            (!chain.is_empty()&&images[0].is_some()).then_some((chain,images))
         }).await?;
-        let tex = crate::render3d::upload_cooperative(&image,false).await;
-        tex.set_filter(FilterMode::Linear);
-        let mut glyphs = HashMap::new();
-        for (k, g) in meta["glyphs"].as_object()? {
-            let Some(c) = k.parse::<u32>().ok().and_then(char::from_u32) else { continue };
-            let f = |i: usize| g[i].as_f64().unwrap_or(0.0) as f32;
-            glyphs.insert(c, Glyph { src: Rect::new(f(0), f(1), f(2), f(3)), bearing: vec2(f(4), f(5)), advance: f(6) });
+        let mut texs = Vec::new();
+        for image in &images {
+            let tex = match image { Some(i) => crate::render3d::upload_cooperative(i, false).await, None => Texture2D::empty() };
+            tex.set_filter(FilterMode::Linear);
+            texs.push(tex);
         }
+        let glyphs = chain_glyphs(&chain);
+        let meta = &chain[0].1;
+        let tex = texs.remove(0);
         let f = |k: &str| meta[k].as_f64().unwrap_or(0.0) as f32;
         Some(Self {
             identity:{static NEXT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);NEXT.fetch_add(1,std::sync::atomic::Ordering::Relaxed)},
             tex,
+            extra: texs,
             glyphs,
             point: f("point_size"),
             ascent: f("ascent"),
@@ -191,6 +251,12 @@ impl SdfFont {
 const WORDMARK_CHAR: char = '\u{E000}';
 /// width / height of assets/brand/rusttd6-wordmark-640.png (640 x 115).
 const WORDMARK_ASPECT: f32 = 640.0 / 115.0;
+const ADVANCED_ICON_PNG: &[u8] = include_bytes!("../../assets/brand/advanced-icon.png");
+/// The empty Custom slots of the profile pickers (tools/assets/make_custom_slot.py).
+const CUSTOM_SLOTS: [(&str, &[u8]); 2] = [
+    ("CustomAvatarSlot", include_bytes!("../../assets/brand/custom-avatar-slot.png")),
+    ("CustomBannerSlot", include_bytes!("../../assets/brand/custom-banner-slot.png")),
+];
 const WORDMARK_PNG: &[u8] = include_bytes!("../../assets/brand/rusttd6-wordmark-640.png");
 
 pub struct Fonts {
@@ -218,7 +284,7 @@ impl Fonts {
     pub async fn load(root: &Path, names: &[(&str, &str)]) -> Self {
         let mut fonts = HashMap::new();
         for (name, dir) in names {
-            if let Some(f) = SdfFont::load(&root.join(dir)).await {
+            if let Some(f) = SdfFont::load(&crate::lang::font_dir(root, dir)).await {
                 fonts.insert(name.to_string(), f);
             }
         }
@@ -260,6 +326,7 @@ impl Fonts {
     /// Lines laid out like TMP (no word wrap): returns the size actually used.
     pub fn line_size(&self, font: &str, text: &str, size: f32, spacing: f32) -> Vec2 {
         let Some(f) = self.get(font) else { return Vec2::ZERO };
+        let text = &*crate::lang::display(text);
         let k = size / f.point;
         let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
         let w = lines.iter().map(|l| f.line_width(l, spacing)).fold(0.0, f32::max) * k;
@@ -268,6 +335,7 @@ impl Fonts {
 
     /// Greedy word wrap of each line to `width` (same units as `size`).
     pub fn wrap(&self, font: &str, text: &str, size: f32, spacing: f32, width: f32) -> String {
+        let text = &*crate::lang::display(text);
         let mut out = String::new();
         for (i, para) in text.trim_end_matches('\n').split('\n').enumerate() {
             if i > 0 {
@@ -291,11 +359,18 @@ impl Fonts {
 
     pub fn draw(&self, font: &str, b: &TextBox) {
         let Some(f) = self.get(font) else { return };
+        // Text drawn straight (HUD, popups): in the active language when it is a game text
+        // (lang::display; uitree's text already is).
+        let shown = crate::lang::display(b.text);
+        let b = &TextBox { text: &shown, ..*b };
         let k = b.size / f.point;
         let dpi = screen_dpi_scale();
         let s = b.style;
         // TMP_SDF vertex: scale = screen px per SDF unit; bias/weight from dilate and bold.
-        let scale = k * dpi * s.gradient_scale;
+        // The material's gradient scale (padding + 1) is for the Latin atlases (padding 5); another
+        // language's font keeps its own spread (its folder's same-named material, padding 7-8 for CJK titles / Arabic).
+        let gradient_scale = s.gradient_scale * (f.padding + 1.0) / 6.0;
+        let scale = k * dpi * gradient_scale;
         let weight = ((if b.bold { s.weight_bold } else { s.weight_normal }) / 4.0 + s.face_dilate) * s.ratio_a * 0.5;
         let bias = (0.5 - weight) + 0.5 / scale;
         let outline = s.outline_width * s.ratio_a * scale;
@@ -305,8 +380,8 @@ impl Fonts {
                 let bscale = scale / (1.0 + soft * s.ratio_c * scale);
                 let bbias = (0.5 - weight) * bscale - 0.5 - dilate * s.ratio_c * 0.5 * bscale;
                 // Unity UVs are v-up; the exported atlas is v-down.
-                let du = -(off.x * s.ratio_c) * s.gradient_scale / f.atlas.x;
-                let dv = (off.y * s.ratio_c) * s.gradient_scale / f.atlas.y;
+                let du = -(off.x * s.ratio_c) * gradient_scale / f.atlas.x;
+                let dv = (off.y * s.ratio_c) * gradient_scale / f.atlas.y;
                 (c, vec4(du, dv, bscale, bbias))
             }
             None => (Color::new(0.0, 0.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0)),
@@ -359,10 +434,13 @@ impl Fonts {
                 }
                 let Some(g) = f.glyphs.get(&c) else { continue };
                 if g.src.w > 1.0 {
+                    let tex = if g.tex == 0 { &f.tex } else { &f.extra[g.tex - 1] };
+                    // (A fallback font's glyph: its own padding, in its own scale.)
+                    let (p, k) = if g.tex == 0 { (p, k) } else { (g.pad, k * g.scale) };
                     let src = Rect::new(g.src.x - p, g.src.y - p, g.src.w + 2.0 * p, g.src.h + 2.0 * p);
-                    let (x, y) = (pen + (g.bearing.x - p) * k, baseline - (g.bearing.y + p) * k);
+                    let (x, y) = (pen + (g.bearing.x / g.scale - p) * k, baseline - (g.bearing.y / g.scale + p) * k);
                     if let Some(corners) = b.gradient {
-                        let (tw, th) = (f.tex.width(), f.tex.height());
+                        let (tw, th) = (tex.width(), tex.height());
                         let mul = |c: Color| Color::new(c.r * b.color.r, c.g * b.color.g, c.b * b.color.b, c.a * b.color.a);
                         let (w, h) = (src.w * k, src.h * k);
                         let (u0, v0, u1, v1) = (src.x / tw, src.y / th, (src.x + src.w) / tw, (src.y + src.h) / th);
@@ -374,10 +452,10 @@ impl Fonts {
                                 Vertex::new(x + w, y + h, 0.0, u1, v1, mul(corners[3])),
                             ],
                             indices: vec![0, 1, 2, 1, 3, 2],
-                            texture: Some(f.tex.clone()),
+                            texture: Some(tex.clone()),
                         });
                     } else {
-                        draw_texture_ex(&f.tex, x, y, b.color, DrawTextureParams {
+                        draw_texture_ex(tex, x, y, b.color, DrawTextureParams {
                             dest_size: Some(vec2(src.w * k, src.h * k)),
                             source: Some(src),
                             ..Default::default()
@@ -482,7 +560,27 @@ impl Sprites {
                 }
             }
         }
+        // Advanced Options' icon is ours (docs/DEVIATIONS.md): assets/brand/advanced-icon.png, baked by
+        // tools/assets/make_advanced_icon.py, written beside the extracted sprites and used for the game's
+        // AccessibilityIcon (the Settings button and the pause menu's).
+        let ours = root.join("sprites").join("Ours");
+        let icon = ours.join("AccessibilityIcon.png");
+        if std::fs::read(&icon).ok().as_deref() != Some(ADVANCED_ICON_PNG) {
+            let _ = std::fs::create_dir_all(&ours);
+            let _ = std::fs::write(&icon, ADVANCED_ICON_PNG);
+        }
+        if icon.exists() {
+            for key in ["AccessibilityIcon", "Ui/AccessibilityIcon"] {
+                index.insert(key.to_string(), (icon.clone(), [0.0; 4], 10.8));
+            }
+        }
+        for (name, png) in CUSTOM_SLOTS {
+            let file = ours.join(format!("{name}.png"));
+            if std::fs::read(&file).ok().as_deref() != Some(png) { let _ = std::fs::create_dir_all(&ours); let _ = std::fs::write(&file, png); }
+            if file.exists() { index.insert(name.to_string(), (file, [0.0; 4], 10.8)); }
+        }
         crate::mod_assets::register_sprites(root, &mut index);
+        crate::custom_picture::init(root);
         index
     }
 
@@ -518,7 +616,7 @@ impl Sprites {
 
     /// A sprite of this name exists.
     pub fn has(&self, name: &str) -> bool {
-        self.record(name).is_some()
+        self.record(name).is_some() || crate::custom_picture::lookup(name).is_some()
     }
 
     /// The file behind a name. An atlas-qualified name ("Ui/PowersIcon", a prefab's own sprite)
@@ -577,9 +675,12 @@ impl Sprites {
     pub fn get(&mut self, name: &str) -> Option<&Sprite> {
         if !self.loaded.contains_key(name) {
             if std::env::var_os("RRBTD6_UI_MISS_TRACE").is_some() { eprintln!("ui-lazy-load: {name}"); }
-            let s = self.record(name).and_then(|(path, border, ppu)| {
-                let tex = shared_ui_texture(path)?;
-                Some(Sprite { tex, border: *border, ppu: *ppu })
+            // (A custom profile picture: a file in the picture cache, which may arrive later; until then not remembered as missing.)
+            let record = self.record(name).cloned().or_else(|| crate::custom_picture::lookup(name));
+            if record.is_none() && rrbtd6_coop::pictures::is_sprite_name(name) { return None; }
+            let s = record.and_then(|(path, border, ppu)| {
+                let tex = shared_ui_texture(&path)?;
+                Some(Sprite { tex, border, ppu })
             });
             let s=s.or_else(||{
                 let fallback=self.fallbacks.get(name)?.clone();
@@ -865,6 +966,60 @@ mod ability_icon_tests {
                 Some(*expected_stem),
                 "missing or mismatched icon for ability {name:?}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod font_chain_tests {
+    use super::*;
+
+    fn write(dir: &Path, point: f64, fallbacks: &[&str], glyphs: serde_json::Value) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("font.json"), serde_json::json!({"point_size": point, "padding": 5, "atlas": [64, 64],
+            "ascent": 30, "descent": -8, "line_height": 40, "glyphs": glyphs, "fallbacks": fallbacks}).to_string()).unwrap();
+    }
+
+    #[test]
+    fn cjk_glyph_resolves_through_the_fallback_font() {
+        let root = std::env::temp_dir().join(format!("rrbtd6_fonts_{}", std::process::id())).join("fonts/lang");
+        // A Latin-only primary whose fallback holds the CJK glyph at another point size.
+        write(&root.join("Main/body"), 40.0, &["Cjk/body", "Extras"], serde_json::json!({"65": [0, 0, 10, 10, 1, 9, 12]}));
+        write(&root.join("Cjk/body"), 20.0, &["Extras"], serde_json::json!({"20013": [10, 0, 20, 20, 2, 18, 22], "65": [0, 0, 1, 1, 0, 0, 1]}));
+        write(&root.join("Extras"), 40.0, &[], serde_json::json!({"8734": [0, 30, 8, 8, 0, 8, 9]}));
+        let chain = font_chain(&root.join("Main/body"));
+        assert_eq!(chain.len(), 3, "each font once, depth first");
+        let g = chain_glyphs(&chain);
+        assert_eq!(g[&'A'].tex, 0, "the font's own glyph first");
+        let cjk = &g[&'中'];
+        assert_eq!((cjk.tex, cjk.scale), (1, 2.0));
+        assert_eq!(cjk.advance, 44.0, "in the primary font's units");
+        assert_eq!(g[&'∞'].tex, 2);
+        let _ = std::fs::remove_dir_all(root.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn exported_cjk_fonts_draw_their_tables_and_ours() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        if !root.join("fonts/lang/ChineseSimplified/body/font.json").is_file() {
+            return;
+        }
+        let g = chain_glyphs(&font_chain(&root.join("fonts/lang/ChineseSimplified/body")));
+        assert_eq!(g[&'猴'].tex, 0);
+        // CurrencyExtras (the CJK fonts' fallback) draws what the CJK atlas lacks.
+        let extras = chain_glyphs(&font_chain(&root.join("fonts/lang/CurrencyExtras")));
+        let only_fallback = extras.keys().find(|c| g.get(c).is_some_and(|x| x.tex == 1)).copied();
+        assert!(only_fallback.is_some(), "a CurrencyExtras glyph resolves through the fallback");
+        // Every translation of ours draws in its language's fonts.
+        for l in crate::lang::LANGUAGES.iter() {
+            for kind in ["title", "body"] {
+                let g = chain_glyphs(&font_chain(&crate::lang::font_dir_for(&root, &format!("fonts/{kind}"), l)));
+                for (english, _) in crate::lang_ours::OURS {
+                    let t = crate::lang::ours_in(english, l);
+                    let missing: String = t.chars().filter(|c| *c != ' ' && !g.contains_key(c)).collect();
+                    assert!(missing.is_empty(), "{} {kind}: {english:?} lacks {missing:?}", l.name);
+                }
+            }
         }
     }
 }

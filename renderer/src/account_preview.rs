@@ -106,11 +106,13 @@ pub fn bind(root: &Path, node: &mut Node) {
     if node.find(STATS).is_some() {
         // (Another player's profile from the co-op lobby, else this player's.)
         let data=other.as_ref().unwrap_or(own);
+        // (Another player's custom picture: the default art with Advanced > Show Other Players' Custom Pictures off.)
+        let mine=other.is_none();
         if let Some(banner)=data["profileArtwork"]["profileBanner"].as_str().or_else(||data["profile"]["profileBanner"].as_str()) {
-            node.set_sprite(&format!("{STATS}/TopInfo/CustomBanner/Image"),Some(banner));
+            node.set_sprite(&format!("{STATS}/TopInfo/CustomBanner/Image"),Some(crate::custom_picture::shown(banner,mine,crate::custom_picture::Kind::Banner)));
         }
         if let Some(avatar)=data["profileArtwork"]["profileAvatar"].as_str().or_else(||data["profile"]["profileAvatar"].as_str()) {
-            node.set_sprite(&format!("{STATS}/TopInfo/PlayerAvatar/Icon"),Some(avatar));
+            node.set_sprite(&format!("{STATS}/TopInfo/PlayerAvatar/Icon"),Some(crate::custom_picture::shown(avatar,mine,crate::custom_picture::Kind::Avatar)));
         }
         node.set_active(&format!("{STATS}/TopInfo/EmptyBanner"),data["profileArtwork"]["profileBanner"].as_str().is_none_or(str::is_empty));
         node.set_active(&format!("{STATS}/TopInfo/CustomBanner"),data["profileArtwork"]["profileBanner"].as_str().is_some_and(|s|!s.is_empty()));

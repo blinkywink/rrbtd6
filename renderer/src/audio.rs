@@ -142,6 +142,8 @@ pub struct Audio {
     playlist: Vec<(String, String)>,
     music_enabled:bool,
     music_account:Option<(bool,u64)>,
+    /// BG_MUTED as the music's volume last applied it.
+    muted_seen:bool,
     requested_track:Option<usize>,
     /// The jukebox's saved playlist (owned tracks).
     jukebox:Vec<(String,String)>,
@@ -295,7 +297,7 @@ impl Audio {
             playing: HashMap::new(),
             all: Vec::new(),
             music: None,
-            playlist: Vec::new(),music_enabled:true,music_account:None,requested_track:None,
+            playlist: Vec::new(),music_enabled:true,music_account:None,muted_seen:false,requested_track:None,
             jukebox: playlist(root),
             sfx_volume: DEFAULT_SFX,
             music_volume: DEFAULT_MUSIC,
@@ -386,6 +388,10 @@ impl Audio {
     /// Keeps the playlist going: the next track starts when the current one ends. Also plays the
     /// menus' queued sounds (`queue_ui`), on the home screen as in a game.
     pub fn music(&mut self, now: f64) {
+        if self.muted_seen != BG_MUTED.load(std::sync::atomic::Ordering::Relaxed) {
+            self.muted_seen = !self.muted_seen;
+            self.set_music_volume(self.music_volume);
+        }
         let ui = due_ui(&mut UI_QUEUE.lock().unwrap(), std::time::Instant::now());
         for (name, volume) in ui {
             self.play_ui(&name, volume, now);
@@ -552,7 +558,16 @@ impl Audio {
 
 /// Output gain: 0 for screenshot and test runs (RRBTD6_AUTOTEST, or RRBTD6_MUTE), which play
 /// everything as usual but silently; 1 otherwise.
+/// Advanced > Mute in Background: set while the window is unfocused or minimized. Silences output
+/// without touching the saved volumes.
+static BG_MUTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_background_muted(on: bool) {
+    BG_MUTED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn gain() -> f32 {
+    if BG_MUTED.load(std::sync::atomic::Ordering::Relaxed) { return 0.0; }
     static MUTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *MUTED.get_or_init(|| std::env::var_os("RRBTD6_AUTOTEST").is_some() || std::env::var_os("RRBTD6_MUTE").is_some()) { 0.0 } else { 1.0 }
 }

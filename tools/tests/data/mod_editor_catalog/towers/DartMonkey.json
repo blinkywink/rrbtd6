@@ -79,7 +79,8 @@
      "v": false,
      "n": "0000000000000000000000000000000b",
      "p": "ignoreStun",
-     "s": []
+     "s": [],
+     "x": "RustTD6's game data doesn't read this field yet"
     },
     {
      "k": "00000000000000000000000000000015:range",
@@ -321,7 +322,8 @@
      "v": false,
      "n": "0000000000000000000000000000000c",
      "p": "ignoreStun",
-     "s": []
+     "s": [],
+     "x": "RustTD6's game data doesn't read this field yet"
     },
     {
      "k": "00000000000000000000000000000016:range",

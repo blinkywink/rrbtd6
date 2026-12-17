@@ -502,6 +502,10 @@ pub struct MapData {
     /// The spawner's splitter, when it isn't a plain one (map_routes.rs).
     #[serde(default)]
     pub spawner: Option<crate::map_routes::SpawnerDef>,
+    /// PathSpawner.reverseSplitter (plain ones too): Reverse mode spawns through it (ReverseModel.Mutate
+    /// @0x18112d0c0 swaps the spawner's splitters). None in older data and on custom maps.
+    #[serde(default)]
+    pub reverse_spawner: Option<crate::map_routes::SpawnerDef>,
     /// Removeables and map events (map_logic.rs).
     #[serde(default)]
     pub logic: Option<crate::game::map_logic::LogicDef>,
@@ -509,6 +513,20 @@ pub struct MapData {
     /// the map (Workshop 1.5).
     #[serde(default = "one_f32")]
     pub bloon_speed: f32,
+}
+
+impl MapData {
+    /// The splitter bloons spawn through: the reverse one in Reverse mode (P-REVSPLITTER; without it,
+    /// as before, none: the plain route over the spawn tracks). RRBTD6_NO_REVSPLITTER keeps that.
+    pub fn spawner_for(&self, reversed: bool) -> Option<&crate::map_routes::SpawnerDef> {
+        if !reversed {
+            self.spawner.as_ref()
+        } else if std::env::var_os("RRBTD6_NO_REVSPLITTER").is_some() {
+            None
+        } else {
+            self.reverse_spawner.as_ref()
+        }
+    }
 }
 
 #[derive(Deserialize, Clone)]

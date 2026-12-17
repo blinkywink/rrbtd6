@@ -1,6 +1,6 @@
 {
   "_how": "python website/count_progress.py (recording counts + website/regression_last.txt), then python website/build_progress.py. Sections: recorded scenarios that match the real game frame by frame / all recorded. Areas: rough estimates out of 10.",
-  "updated": "2026-12-16",
+  "updated": "2026-12-17",
   "areas": [
     [
       "Bloons & MOABs",
@@ -49,7 +49,7 @@
       [
         [
           "Dart Monkey",
-          746,
+          754,
           993
         ],
         [
@@ -84,7 +84,7 @@
         ],
         [
           "Sniper Monkey",
-          419,
+          421,
           472
         ],
         [
@@ -114,7 +114,7 @@
         ],
         [
           "Dartling Gunner",
-          367,
+          368,
           409
         ],
         [
@@ -359,12 +359,12 @@
         ],
         [
           "Every tier vs purple (round 62)",
-          232,
+          233,
           288
         ],
         [
           "Every tier vs DDT (round 93)",
-          216,
+          219,
           287
         ],
         [
@@ -409,12 +409,12 @@
         ],
         [
           "Tier 5 crosspaths vs purple (round 62)",
-          122,
+          124,
           162
         ],
         [
           "Tier 5 crosspaths vs DDT (round 93)",
-          107,
+          109,
           162
         ]
       ]
@@ -479,7 +479,7 @@
         ],
         [
           "Every boss vs every tier 5 and hero",
-          330,
+          332,
           594
         ],
         [
@@ -604,7 +604,7 @@
         ],
         [
           "58.0 changes",
-          904,
+          905,
           1179
         ]
       ]
@@ -704,42 +704,42 @@
         ],
         [
           "Random towers & heroes, batch 1",
-          317,
+          322,
           497
         ],
         [
           "Random towers & heroes, batch 2",
-          318,
+          327,
           497
         ],
         [
           "Random towers & heroes, batch 3",
-          336,
-          493
-        ],
-        [
-          "Random towers & heroes, batch 4",
-          342,
-          495
-        ],
-        [
-          "Random towers & heroes, batch 5",
-          330,
-          497
-        ],
-        [
-          "Random towers & heroes, batch 6",
           338,
           493
         ],
         [
+          "Random towers & heroes, batch 4",
+          350,
+          495
+        ],
+        [
+          "Random towers & heroes, batch 5",
+          337,
+          497
+        ],
+        [
+          "Random towers & heroes, batch 6",
+          347,
+          493
+        ],
+        [
           "Random towers & heroes, batch 7",
-          353,
+          358,
           495
         ],
         [
           "Random towers & heroes, batch 8",
-          308,
+          310,
           494
         ],
         [
@@ -801,7 +801,7 @@
     ]
   ],
   "totals": [
-    15591,
+    15649,
     20760
   ]
 }
