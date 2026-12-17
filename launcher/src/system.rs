@@ -212,11 +212,35 @@ pub fn free_bytes(dir: &Path) -> Option<u64> {
         let ok = unsafe { ffi::GetDiskFreeSpaceExW(wide_path(dir).as_ptr(), &mut avail, std::ptr::null_mut(), std::ptr::null_mut()) } != 0;
         ok.then_some(avail)
     }
+    // macOS and Linux: `df -Pk` (POSIX output, 1024-byte blocks), which every system has.
     #[cfg(not(windows))]
     {
-        let _ = dir;
-        None
+        let out = std::process::Command::new("df").arg("-Pk").arg("--").arg(dir).env("LC_ALL", "C")
+            .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        df_available_bytes(&String::from_utf8_lossy(&out.stdout))
     }
+}
+
+/// The "Available" column of `df -Pk`'s last line, in bytes. The columns are found from the
+/// "Capacity" one (`42%`), because a file system or mount name can hold spaces
+/// (`map auto_home`, `/Volumes/My Disk`), which shifts a plain column count.
+#[cfg_attr(windows, allow(dead_code))]
+fn df_available_bytes(output: &str) -> Option<u64> {
+    let line = output.lines().rev().find(|l| !l.trim().is_empty())?;
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let number = |i: usize| fields[i].parse::<u64>().ok();
+    (3..fields.len()).find_map(|i| {
+        let percent = fields[i].strip_suffix('%')?;
+        if percent.is_empty() || !percent.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        number(i - 3)?;
+        number(i - 2)?;
+        number(i - 1)?.checked_mul(1024)
+    })
 }
 
 /// SHA-256 of `bytes`, lowercase hex (Windows' own BCrypt).
@@ -346,6 +370,32 @@ mod tests {
         std::fs::create_dir_all(console.join("steamapps/content")).unwrap();
         assert!(unix_candidates(&home).contains(&console.join("steamapps/content/app_960090/depot_960091")));
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn df_output_gives_the_available_column_in_bytes() {
+        let linux = "Filesystem     1024-blocks      Used Available Capacity Mounted on\n/dev/nvme0n1p2   488245288 301234568 162137652      66% /\n";
+        assert_eq!(df_available_bytes(linux), Some(162137652 * 1024));
+        // macOS: a file system and a mount point with spaces in their names.
+        let mac = "Filesystem   1024-blocks      Used Available Capacity  Mounted on\nmap auto_home           0         0         0     100%  /System/Volumes/Data/home\n";
+        assert_eq!(df_available_bytes(mac), Some(0));
+        let volume = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk4s1 1000 400 600 40% /Volumes/My 100% Disk\n";
+        assert_eq!(df_available_bytes(volume), Some(600 * 1024));
+        // Nothing usable: the header alone, an error text, a dash where a number belongs.
+        assert_eq!(df_available_bytes("Filesystem 1024-blocks Used Available Capacity Mounted on\n"), None);
+        assert_eq!(df_available_bytes("df: /nowhere: No such file or directory\n"), None);
+        assert_eq!(df_available_bytes("none - - - 5% /proc\n"), None);
+        assert_eq!(df_available_bytes(""), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn free_space_is_read_for_a_folder_with_spaces_and_non_ascii_letters() {
+        let dir = std::env::temp_dir().join(format!("rrbtd6 fr\u{e9}\u{e9} sp\u{e5}ce {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let free = free_bytes(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(free.is_some(), "df gave no free space for {}", dir.display());
     }
 
     #[test]
