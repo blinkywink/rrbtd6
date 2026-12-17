@@ -791,7 +791,7 @@ fn copy_app_bundle(src: &Path, dst: &Path) -> Result<()> {
 fn install_macos_app(me: &Path, target: &Path) {
     let Some(running_app) = app_bundle_root(me) else { return };
     let candidates = macos_applications_dirs();
-    if candidates.iter().any(|c| running_app == *c) {
+    if candidates.contains(&running_app) {
         return;
     }
     for dest in candidates {
