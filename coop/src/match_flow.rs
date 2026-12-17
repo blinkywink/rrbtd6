@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 pub const STEPS_PER_FRAME:u8=6;
 pub const IN_FLIGHT:usize=8;
-const INPUTS_PER_PLAYER:usize=32;
+pub(crate) const INPUTS_PER_PLAYER:usize=32;
 
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub enum Action{
@@ -217,7 +217,12 @@ pub(crate) struct Flow{
     /// match's): the host takes them out (`take_diverged`), rather than one player's bad
     /// acknowledgement ending everyone's match.
     diverged:Vec<u8>,
+    /// Each player's inputs that came ahead of their next sequence, or past the frame's per-player
+    /// cap (by sequence): they go into frames in order as the gap fills or room frees up.
+    held:[std::collections::BTreeMap<u64,Action>;MAX_PLAYERS],
 }
+/// The most inputs a player can have waiting beyond the next frame (held).
+pub(crate) const HELD_INPUTS:usize=4*INPUTS_PER_PLAYER;
 impl Flow{
     pub fn begin(&mut self,room:&Room)->Result<MatchStart,String>{
         if self.start.is_some(){return Err("Match has already started".into());}
@@ -240,18 +245,32 @@ impl Flow{
         self.progress+=1;
         self.running=slots.iter().all(|&s|self.loaded[s].is_some());Ok(self.running)
     }
+    /// A player's input, by its sequence: they go into frames in sequence order whatever order
+    /// they arrive in. One already had (sent twice) is ignored; one ahead of the next is held
+    /// until the gap fills (Err past HELD_INPUTS).
     pub fn input(&mut self,slot:u8,sequence:u64,action:Action)->Result<(),String>{
         let slots=self.slots()?;
         if !self.running||!slots.contains(&(slot as usize))||!action.valid()||action==Action::Leave{return Err("Invalid match input".into());}
-        if sequence!=self.sequences[slot as usize]+1{return Err("Input sequence is out of order".into());}
-        if self.pending.iter().filter(|i|i.slot==slot).count()>=INPUTS_PER_PLAYER{return Err("Too many pending inputs".into());}
-        // Only a disconnected player can be removed, by someone else.
-        let removed=match action{Action::Remove{slot:t}=>{
-            if t==slot||!self.is_away(t)||!slots.contains(&(t as usize)){return Err("That player can't be removed".into());}
-            Some(t)
-        },_=>None};
-        self.sequences[slot as usize]=sequence;self.pending.push(Input{slot,sequence,action});
-        if let Some(t)=removed{self.drop_player(t)?;}
+        let s=slot as usize;
+        if sequence<=self.sequences[s]||self.held[s].contains_key(&sequence){return Ok(());}
+        if sequence-self.sequences[s]>HELD_INPUTS as u64||self.held[s].len()>=HELD_INPUTS{return Err("Input sequence is out of order".into());}
+        self.held[s].insert(sequence,action);
+        self.release(slot)
+    }
+    /// Moves player `slot`'s held inputs that are next in sequence into the coming frame (up to
+    /// its per-player cap).
+    fn release(&mut self,slot:u8)->Result<(),String>{
+        let s=slot as usize;
+        while self.pending.iter().filter(|i|i.slot==slot).count()<INPUTS_PER_PLAYER{
+            let sequence=self.sequences[s]+1;
+            let Some(action)=self.held[s].remove(&sequence) else{break};
+            // Only a disconnected player can be removed, by someone else. A Remove that can't
+            // (they came back meanwhile) still goes in the frame, where the simulation ignores it:
+            // dropping it would leave a gap in this player's sequence, stopping all their inputs.
+            let removed=match action{Action::Remove{slot:t} if t!=slot&&self.is_away(t)&&!self.slots_left(t)=>Some(t),_=>None};
+            self.sequences[s]=sequence;self.pending.push(Input{slot,sequence,action});
+            if let Some(t)=removed{self.drop_player(t)?;}
+        }
         Ok(())
     }
     pub fn advance(&mut self)->Result<Option<Frame>,String>{
@@ -259,7 +278,10 @@ impl Flow{
         if self.receipts.len()>=IN_FLIGHT{return Ok(None);}
         let frame=Frame{number:self.next,actions:std::mem::take(&mut self.pending)};
         for i in &frame.actions{self.framed[i.slot as usize]=i.sequence;}
-        self.next+=1;self.receipts.push_back((frame.number,[None;MAX_PLAYERS]));Ok(Some(frame))
+        self.next+=1;self.receipts.push_back((frame.number,[None;MAX_PLAYERS]));
+        // Inputs past the last frame's cap go in the next one.
+        for slot in 0..MAX_PLAYERS as u8{if !self.held[slot as usize].is_empty(){self.release(slot)?;}}
+        Ok(Some(frame))
     }
     /// Player `slot` left a running match: the next frame tells everyone (Action::Leave, in
     /// their own sequence) and their acknowledgements are no longer awaited. The host can't leave
@@ -270,7 +292,9 @@ impl Flow{
         if slot==self.host||!slots.contains(&(slot as usize)){return Err("Invalid player departure".into());}
         if slots.len()<=1{return Err("Every other player left".into());}
         self.pending.retain(|i|i.slot!=slot);
-        let i=slot as usize;self.sequences[i]+=1;
+        // Their Leave follows the last input of theirs in a frame (the ones still waiting were
+        // just dropped): every peer checks that a player's sequences have no gap.
+        let i=slot as usize;self.held[i].clear();self.sequences[i]=self.framed[i]+1;
         self.pending.push(Input{slot,sequence:self.sequences[i],action:Action::Leave});
         self.left[i]=true;self.progress+=1;
         let slots=self.slots()?;
@@ -402,7 +426,9 @@ impl Flow{
         let mut f=running();
         f.input(1,1,Action::StartRound).unwrap();
         assert_eq!(f.sequence(1),1);
-        assert!(f.input(1,1,Action::StartRound).is_err());
+        // Sent twice (a resend after a reconnect): ignored, not an error, and not in a frame twice.
+        f.input(1,1,Action::StartRound).unwrap();
+        assert_eq!(f.advance().unwrap().unwrap().actions.len(),1);
     }
     #[test]fn monkey_names_are_short_and_printable(){
         let name=|key:&str,name:&str|Action::MonkeyName{key:key.into(),name:name.into()}.valid();
@@ -422,7 +448,8 @@ name"));
         f.drop_player(1).unwrap();
         assert!(!f.waiting(),"the frame only it hadn't acknowledged is settled");
         let next=f.advance().unwrap().unwrap();
-        assert_eq!(next.actions,vec![Input{slot:1,sequence:2,action:Action::Leave}]);
+        // Its input still waiting is dropped, so the Leave takes its sequence: no gap for the peers.
+        assert_eq!(next.actions,vec![Input{slot:1,sequence:1,action:Action::Leave}]);
         assert!(f.ack(1,next.number,[2;32]).is_err());
         assert!(f.drop_player(0).is_err(),"the host's leaving ends the room instead");
     }
@@ -468,18 +495,22 @@ name"));
     }
     #[test]fn a_disconnected_player_can_be_removed_and_their_leave_goes_in_the_same_frame(){
         let mut f=running();
-        assert!(f.input(0,1,Action::Remove{slot:1}).is_err(),"only a disconnected player");
-        f.set_away(1).unwrap();
-        assert!(f.input(0,1,Action::Remove{slot:0}).is_err(),"not oneself");
+        // Only a disconnected player, not oneself: otherwise it removes no one (it still takes its
+        // sequence, so the sender's later inputs aren't stuck behind it).
         f.input(0,1,Action::Remove{slot:1}).unwrap();
+        f.set_away(1).unwrap();
+        f.input(0,2,Action::Remove{slot:0}).unwrap();
+        assert!(!f.slots_left(1)&&!f.slots_left(0));
+        f.input(0,3,Action::Remove{slot:1}).unwrap();
         let frame=f.advance().unwrap().unwrap();
-        assert_eq!(frame.actions,vec![Input{slot:0,sequence:1,action:Action::Remove{slot:1}},Input{slot:1,sequence:1,action:Action::Leave}]);
+        assert_eq!(frame.actions,vec![Input{slot:0,sequence:1,action:Action::Remove{slot:1}},Input{slot:0,sequence:2,action:Action::Remove{slot:0}},
+            Input{slot:0,sequence:3,action:Action::Remove{slot:1}},Input{slot:1,sequence:1,action:Action::Leave}]);
         assert!(f.slots_left(1),"they can't rejoin");
     }
     fn room()->Room{let mut s=State::new(Settings::default(),"Host").unwrap();s.join("Guest").unwrap();s.ready(0,true).unwrap();s.ready(1,true).unwrap();s.room}
     fn running()->Flow{let mut f=Flow::default();f.begin(&room()).unwrap();assert!(!f.loaded(0,[7;32]).unwrap());assert!(f.loaded(1,[7;32]).unwrap());f}
     #[test]fn loading_barrier_and_initial_digest(){let mut f=Flow::default();let mut r=room();r.players[1].ready=false;assert!(f.begin(&r).is_err());r.players[1].ready=true;f.begin(&r).unwrap();assert!(f.advance().is_err());f.loaded(0,[1;32]).unwrap();assert!(f.loaded(1,[2;32]).is_err());assert!(!f.running);assert!(f.loaded(1,[1;32]).unwrap());}
-    #[test]fn host_assigns_slots_and_orders_inputs(){let mut f=running();f.input(1,1,Action::StartRound).unwrap();f.input(0,1,Action::Sell{tower:5}).unwrap();assert!(f.input(1,1,Action::StartRound).is_err());assert!(f.input(3,1,Action::StartRound).is_err());let frame=f.advance().unwrap().unwrap();assert_eq!(frame.number,1);assert_eq!(frame.actions.iter().map(|i|i.slot).collect::<Vec<_>>(),vec![1,0]);assert!(frame.valid(&room()));}
+    #[test]fn host_assigns_slots_and_orders_inputs(){let mut f=running();f.input(1,1,Action::StartRound).unwrap();f.input(0,1,Action::Sell{tower:5}).unwrap();f.input(1,1,Action::StartRound).unwrap();assert!(f.input(3,1,Action::StartRound).is_err());let frame=f.advance().unwrap().unwrap();assert_eq!(frame.number,1);assert_eq!(frame.actions.iter().map(|i|i.slot).collect::<Vec<_>>(),vec![1,0]);assert!(frame.valid(&room()));}
     #[test]fn slow_peer_bounds_memory_and_duplicate_acks_are_refused(){let mut f=running();for _ in 0..IN_FLIGHT{assert!(f.advance().unwrap().is_some());}assert!(f.advance().unwrap().is_none());f.ack(0,1,[1;32]).unwrap();f.ack(1,1,[1;32]).unwrap();assert!(f.advance().unwrap().is_some());assert!(f.ack(1,1,[1;32]).is_err());assert!(f.take_diverged().is_empty());}
     #[test]fn a_guest_whose_digest_differs_from_the_hosts_is_marked_whoever_acks_first(){
         // Host first: the guest's different digest marks the guest.
@@ -502,5 +533,8 @@ name"));
         let _=f.ack(0,u64::MAX,[1;32]);
         assert!(f.input(1,u64::MAX,Action::StartRound).is_err());
     }
-    #[test]fn invalid_coordinates_and_per_player_input_cap(){let mut f=running();assert!(f.input(1,1,Action::Pointer{at:[f32::NAN,0.0]}).is_err());for n in 1..=INPUTS_PER_PLAYER{f.input(1,n as u64,Action::StartRound).unwrap();}assert!(f.input(1,33,Action::StartRound).is_err());}
+    #[test]fn invalid_coordinates_and_per_player_input_cap(){let mut f=running();assert!(f.input(1,1,Action::Pointer{at:[f32::NAN,0.0]}).is_err());for n in 1..=INPUTS_PER_PLAYER+1{f.input(1,n as u64,Action::StartRound).unwrap();}
+        // Past the cap: in the next frame, not refused (a refusal would leave a gap in the sequence).
+        assert_eq!(f.advance().unwrap().unwrap().actions.len(),INPUTS_PER_PLAYER);assert_eq!(f.advance().unwrap().unwrap().actions.len(),1);
+        assert!(f.input(1,(INPUTS_PER_PLAYER+2+HELD_INPUTS) as u64,Action::StartRound).is_err(),"too far ahead");}
 }
