@@ -658,7 +658,7 @@ impl Draft {
                 (Target { kind, name: id.clone(), base: id, guid, tiers: [0; 3] }, Reach::Direct)
             }
         };
-        let Some(ops) = o.get("patch").and_then(|p| p.as_object()).filter(|p| p.keys().all(|k| k == "operations")).and_then(|p| p["operations"].as_array()) else { return false };
+        let Some(ops) = o.get("patch").and_then(|p| p.as_object()).filter(|p| p.keys().all(|k| k == "operations")).and_then(|p| p.get("operations")?.as_array()) else { return false };
         let [op] = ops.as_slice() else { return false };
         let Some(op) = op.as_object() else { return false };
         if op.keys().any(|k| !matches!(k.as_str(), "op" | "id" | "path" | "value" | "segments")) {
@@ -940,6 +940,28 @@ mod tests {
         assert_eq!(out["patches"], pkg["patches"]);
         assert_eq!(out["modifiers"][0]["rules"][0], pkg["modifiers"][1]["rules"][0]);
         assert_eq!(out["modifiers"][1], pkg["modifiers"][0]);
+    }
+
+    #[test]
+    fn rules_of_any_shape_are_kept_and_never_panic() {
+        // A rule for a real target with an empty "patch" used to panic here and close the game.
+        let tower = json!({"entityType": "Tower", "filters": {"ids": ["DartMonkey"], "minTiers": [0, 0, 0]}});
+        let hero = json!({"entityType": "Hero", "filters": {"ids": ["Quincy"]}});
+        let patches = [json!({}), json!({"operations": 3}), json!({"operations": []}), json!(null), json!({"operations": [null]}),
+            json!({"operations": [{}]}), json!({"operations": [{"op": "Mul", "path": 5, "value": "x", "segments": "y"}]}),
+            json!({"operations": [{"op": "Mul", "path": "rate", "value": 2}, {"op": "Add", "path": "rate", "value": 1}]})];
+        let mut odd = vec![json!({}), json!(null), json!([]), json!("x"), json!({"patch": {}}), json!({"patch": {}, "target": 1})];
+        for patch in patches {
+            odd.push(json!({"patch": patch.clone(), "target": tower.clone(), "cascade": "AllDescendants", "label": "DartMonkey", "authoredOnGuid": "g"}));
+            odd.push(json!({"patch": patch, "target": hero.clone()}));
+        }
+        for rule in odd {
+            let pkg = json!({"manifest": {"id": "abc", "name": "Odd"}, "modifiers": [{"rootType": "GameModel", "name": BUNDLE, "rules": [rule.clone()]}]});
+            let d = Draft::from_package(&pkg).unwrap_or_else(|| panic!("the package was turned away over {rule}"));
+            assert!(d.changes.is_empty() && d.seeds.is_empty(), "{rule}");
+            assert_eq!(d.keep_rules, vec![rule.clone()], "an unread rule is kept as it was");
+            assert_eq!(d.package()["modifiers"][0]["rules"][0], rule);
+        }
     }
 
     #[test]
