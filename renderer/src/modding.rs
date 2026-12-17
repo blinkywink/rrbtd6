@@ -289,6 +289,7 @@ impl SandboxRules {
 impl Manifest {
     pub fn parse(bytes:&[u8])->Result<Self,String>{
         if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
+        if let Some(problem)=encoding_problem(bytes){return Err(problem.into());}
         let m:Self=serde_json::from_slice(bytes).map_err(|e|format!("Invalid manifest: {e}"))?;
         if !(1..=API_VERSION).contains(&m.api_version){return Err(format!("Requires mod API {}; this client supports 1-{API_VERSION}",m.api_version));}
         if !valid_mod_id(&m.id) {
@@ -452,6 +453,25 @@ impl Catalog {
     }
 }
 
+/// Why a mod.json can't be read as text at all, in words that say how to fix it. Windows tools
+/// write these without being asked (Windows PowerShell's `>` and Out-File save UTF-16, its
+/// `-Encoding utf8` and older Notepad add a byte order mark), and the JSON reader alone only says
+/// "expected value at line 1 column 1".
+fn encoding_problem(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Some("mod.json starts with a byte order mark (BOM). Save it as UTF-8 without BOM.");
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) || (bytes.len() >= 2 && (bytes[0] == 0) != (bytes[1] == 0)) {
+        return Some("mod.json is saved as UTF-16. Save it as UTF-8 without BOM.");
+    }
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Some("mod.json is empty");
+    }
+    if std::str::from_utf8(bytes).is_err() {
+        return Some("mod.json isn't UTF-8 text. Save it as UTF-8 without BOM.");
+    }
+    None
+}
 fn valid_mod_id(id: &str) -> bool {
     id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && id.len() <= 64
@@ -1083,5 +1103,48 @@ mod tests{
         for name in ["one","two"]{let p=dir.join(name);std::fs::create_dir_all(&p).unwrap();std::fs::write(p.join("mod.json"),serde_json::to_vec(&manifest("duplicate")).unwrap()).unwrap();}
         let catalog=Catalog::scan(&dir);assert_eq!(catalog.entries.len(),2);assert!(catalog.entries.iter().all(|e|e.manifest.is_err()));
         for name in ["one","two"]{std::fs::remove_file(dir.join(name).join("mod.json")).unwrap();std::fs::remove_dir(dir.join(name)).unwrap();}std::fs::remove_dir(dir).unwrap();
+    }
+}
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+    const GOOD: &str = r#"{"api_version":1,"id":"practice","name":"Präctice","version":"1.0"}"#;
+    #[test]
+    fn a_manifest_saved_in_the_wrong_encoding_says_how_to_fix_it() {
+        assert_eq!(Manifest::parse(GOOD.as_bytes()).unwrap().id, "practice");
+        let with_accent = GOOD.replace("\\u00e4", "\u{e4}");
+        assert_eq!(Manifest::parse(with_accent.as_bytes()).unwrap().name, "Pr\u{e4}ctice");
+        let bom = [&[0xEF, 0xBB, 0xBF][..], GOOD.as_bytes()].concat();
+        let utf16 = |bom: &[u8], big: bool| -> Vec<u8> {
+            bom.iter().copied().chain(GOOD.encode_utf16().flat_map(|u| if big { u.to_be_bytes() } else { u.to_le_bytes() })).collect()
+        };
+        let latin1: Vec<u8> = with_accent.chars().map(|c| c as u8).collect();
+        for (bytes, want) in [
+            (bom, "byte order mark"),
+            (utf16(&[0xFF, 0xFE], false), "UTF-16"),
+            (utf16(&[0xFE, 0xFF], true), "UTF-16"),
+            (utf16(&[], false), "UTF-16"),
+            (utf16(&[], true), "UTF-16"),
+            (latin1, "isn't UTF-8"),
+            (Vec::new(), "is empty"),
+            (b" \r\n\t".to_vec(), "is empty"),
+        ] {
+            let error = Manifest::parse(&bytes).err().unwrap_or_else(|| panic!("{want}: parsed"));
+            assert!(error.contains(want), "{want}: {error}");
+        }
+        // (Ordinary JSON mistakes keep the reader's line and column.)
+        let error = Manifest::parse(b"{\"api_version\":1,").err().unwrap();
+        assert!(error.starts_with("Invalid manifest:") && error.contains("line 1"), "{error}");
+    }
+    #[test]
+    fn the_mods_screen_gets_the_encoding_message() {
+        let dir = std::env::temp_dir().join(format!("rrbtd6-mod-encoding-{}", std::process::id()));
+        let folder = dir.join("practice");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("mod.json"), [&[0xEF, 0xBB, 0xBF][..], GOOD.as_bytes()].concat()).unwrap();
+        let catalog = Catalog::scan(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(catalog.entries.len(), 1);
+        assert!(catalog.entries[0].manifest.as_ref().err().is_some_and(|e| e.contains("byte order mark")));
     }
 }
