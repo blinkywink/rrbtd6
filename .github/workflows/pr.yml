@@ -1,0 +1,108 @@
+# Quick checks on every pull request, so a broken tool, launcher or workflow is seen before it reaches
+# main (the release workflow only runs after a merge). No game build and no game data: each job runs
+# only when the files it covers changed, and a newer push to the same pull request cancels the older run.
+name: pr
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Which areas the pull request touches (from GitHub's own file list: no full clone needed).
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.files.outputs.python }}
+      rust: ${{ steps.files.outputs.rust }}
+      website: ${{ steps.files.outputs.website }}
+      workflows: ${{ steps.files.outputs.workflows }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
+          echo "$files"
+          touched() { if echo "$files" | grep -Eq "$1"; then echo true; else echo false; fi; }
+          {
+            echo "python=$(touched '^(tools/|mods/|website/|renderer/src/mod_content\.rs$|\.github/workflows/pr\.yml$)')"
+            echo "rust=$(touched '^(launcher/|coop/|engine/|vendor/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
+            echo "website=$(touched '^(website/|mods/|\.github/workflows/pr\.yml$)')"
+            echo "workflows=$(touched '^\.github/workflows/')"
+          } >> "$GITHUB_OUTPUT"
+
+  # Every tools/tests/test_*.py, as tools/check.sh runs them locally.
+  tools:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install storage test dependencies
+        run: python -m pip install soundfile==0.13.1 numpy==2.5.4 zstandard==0.25.0
+      - name: Tool tests
+        run: sh tools/check.sh
+
+  # The setup program and the co-op crate: small, and neither needs the game built.
+  launcher-and-coop:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pr
+          env-vars: "CARGO_PROFILE_DEV_DEBUG"
+      - name: Test launcher and co-op
+        run: cargo test --locked -p rrbtd6-launcher -p rrbtd6-coop
+
+  # The site still builds, and the generated docs pages are the ones committed.
+  website:
+    needs: changes
+    if: needs.changes.outputs.website == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the site
+        run: python3 website/build_pages.py "$RUNNER_TEMP/site"
+      - name: Generated docs are up to date
+        run: |
+          python3 website/build_docs.py
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            echo "::error::website/build_docs.py changes these files. Run it and commit the result."
+            exit 1
+          fi
+
+  workflows:
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint the workflows
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/actionlint.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
