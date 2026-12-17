@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f80f5">
-<meta name="description" content="Every RustTD6 mod: the ones the game installs from its catalogue, the ones in the repository, and the examples.">
+<meta name="description" content="Browse every RustTD6 mod: what each one does and how to get it.">
 <title>Mods | RustTD6</title>
 <link rel="canonical" href="https://rusttd6.com/mod-gallery/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RustTD6">
 <meta property="og:title" content="Mods | RustTD6">
-<meta property="og:description" content="Every RustTD6 mod: the ones the game installs from its catalogue, the ones in the repository, and the examples.">
+<meta property="og:description" content="Browse every RustTD6 mod: what each one does and how to get it.">
 <meta property="og:url" content="https://rusttd6.com/mod-gallery/">
 <meta property="og:image" content="https://rusttd6.com/social.png">
 <meta property="og:image:width" content="1200">
@@ -51,141 +51,243 @@
 
   <section id="mod-gallery" class="block">
     <h1>Mods</h1>
-    <p class="intro">Every RustTD6 mod there is right now: 21 in all. Mods are data and sandboxed scripts, so the game never runs a program from one. To make your own, start with the <a href="/docs/">Mod API docs</a>.</p>
+    <p class="intro">21 mods so far. Pick one to see what it does and get it. Want to make your own? Start with the <a href="/docs/">Mod API docs</a>.</p>
     <h2 class="sub">In the game's catalogue <span>(1)</span></h2>
-    <p class="intro">Install these from the Mods screen in RustTD6: open Mods, pick one and press Install. The game checks every download against the catalogue. <a href="/docs/mods-menu/#catalogue">How the catalogue works</a></p>
-    <ul class="modlist">
-      <li class="modcard" id="rusttd6-utility">
-        <h3>RustTD6 Utility</h3>
-        <p class="modmeta">Version 1.2.0 · by RustTD6 · Mod API 1</p>
-        <p>Switches for playing your way: all Monkey Knowledge, infinite Monkey Money, Powers, Knowledge points, free Continues, and infinite cash or lives in single-player games. Turn each one on or off below. They never apply in co-op rooms or official events.</p>
-        <p class="modtags"><span>utility</span></p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rusttd6-mods/releases/download/rusttd6-utility-v1.2.0/rusttd6-utility-1.2.0.zip" rel="noopener">Download zip</a> <a href="https://github.com/blinkywink/rusttd6-mods/tree/main/mods/rusttd6-utility" target="_blank" rel="noopener">Files</a></p>
-      </li>
+    <ul class="modgrid">
+      <li><a class="modtile" href="#mod-rusttd6-utility"><img class="modicon" src="/mod-gallery/icons/rusttd6-utility.png" width="96" height="96" alt="" loading="lazy"><strong>RustTD6 Utility</strong><span>Switches for playing your way</span></a></li>
     </ul>
     <h2 class="sub">In the RustTD6 repository <span>(2)</span></h2>
-    <p class="intro">Not in the catalogue yet. To try one, copy its folder into your mods folder (Mods, then Open Mods Folder) and press Reload Mods.</p>
-    <ul class="modlist">
-      <li class="modcard" id="practice-start">
-        <h3>Practice Start</h3>
-        <p class="modmeta">Version 1.0.0 · Mod API 1</p>
-        <p>Choose the cash and lives for your next local Sandbox.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/mods/practice-start" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="ultimate-crosspathing">
-        <h3>Ultimate Crosspathing</h3>
-        <p class="modmeta">Version 2.3.0 · by RustTD6 (after doombubbles) · Mod API 1</p>
-        <p>Towers can take upgrades on all three paths, up to 5-5-5. Upgrades keep their prices, and each crosspath combines its paths as doombubbles&#x27; BTD6 mod does: attacks, abilities and projectiles merge part by part, each new upgrade looks like the tower its main path comes from, and the mod&#x27;s fixes apply (a 5-5-5 Spike Factory&#x27;s Spike Storm throws Super Mines, MOAB Glue glues everything, Marketplace cash comes straight in, and more). Powers Pro towers can take all nine upgrades, and the Beast Handler keeps to two paths. Takes effect from the next new or restarted game.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/mods/ultimate-crosspathing" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
+    <ul class="modgrid">
+      <li><a class="modtile" href="#mod-practice-start"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a6b"/><stop offset="1" stop-color="#a8324f"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-red)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">PS</text></svg><strong>Practice Start</strong><span>Choose the cash and lives for your next local Sandbox</span></a></li>
+      <li><a class="modtile" href="#mod-ultimate-crosspathing"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a877f2"/><stop offset="1" stop-color="#4a3aa8"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-purple)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">UC</text></svg><strong>Ultimate Crosspathing</strong><span>Towers can take upgrades on all three paths, up to 5-5-5</span></a></li>
     </ul>
-    <h2 class="sub">Examples for mod authors <span>(18, source only)</span></h2>
-    <p class="intro">Small mods written to show one part of the Mod API. They come as source: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows, or read it beside the docs.</p>
-    <ul class="modlist">
-      <li class="modcard" id="first-person">
-        <h3>First Person</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Play Bloons from a monkey&#x27;s eye, Minecraft style, alone or in co-op. The mouse looks; W A S D walk, Left Ctrl sprints, Space jumps. Right click places the hotbar block: grass $1, dirt $2, stone $5, planks $10, log $25, brick $50, glass $100, gold $200. A block on the track is a road spike: it pops a layer off as many bloons as it cost (not lead), cracking, then breaks. Mining a block gives back what&#x27;s left of it. F switches to the normal camera and back. 1-8 or the wheel pick a block. E frees the mouse to buy towers from the shop; E again takes it back. Up to 250 blocks. Glass is see-through and gold shines.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/first-person" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="first-person-rhai">
-        <h3>First Person (Rhai)</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>First Person with its presentation module in Rhai, for comparing script engines: play Bloons from a monkey&#x27;s eye, Minecraft style. W A S D walk, Left Ctrl sprints, Space jumps; right click places, left click mines; 1-8 or the wheel pick a block; blocks on the track are road spikes worth their price; E frees the mouse; F the normal camera.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/first-person-rhai" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="leak-insurance">
-        <h3>Leak Insurance</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/leak-insurance" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="leak-insurance-rhai">
-        <h3>Leak Insurance (Rhai)</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/leak-insurance-rhai" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="orbit-camera">
-        <h3>Orbit Camera</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Press C: an orbit around the map, then a mouse look from the map&#x27;s edge (pointer locked), then the normal view.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/orbit-camera" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="predict-walk">
-        <h3>Predict Walk</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Spike: W A S D walk a first-person eye, predicted locally every frame and sent to the simulation as messages.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/predict-walk" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="predict-walk-rhai">
-        <h3>Predict Walk (Rhai)</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Spike: W A S D walk a first-person eye, predicted locally every frame and sent to the simulation as messages, all in Rhai.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/predict-walk-rhai" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="ricochet">
-        <h3>Ricochet</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/ricochet" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="spike-drop">
-        <h3>Spike Drop</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Press B with the mouse over the map to drop road spikes there (once a second per player).</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/spike-drop" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="sprite-tint">
-        <h3>Sprite Tint</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Bloons, projectiles and effects look warmer, and darker near the map&#x27;s edges.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/sprite-tint" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="stacking-poison">
-        <h3>Stacking Poison</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/stacking-poison" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="status-glow">
-        <h3>Status Glow</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Tower hits poison bloons; poisoned bloons glow and pulse with their stacks.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/status-glow" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="status-glow-rhai">
-        <h3>Status Glow (Rhai)</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Status Glow written entirely in Rhai: tower hits poison bloons; poisoned bloons glow and pulse with their stacks.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/status-glow-rhai" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="trap-bloons">
-        <h3>Trap Bloons</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Spike Bloons leave road spikes where they pop; Bomb Bloons explode like a bomb. Both join rounds 3 to 8.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/trap-bloons" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="versus-lanes">
-        <h3>Versus Lanes</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>Two players, a lane each (Party Parade for left/right or Twin Lanes for top/bottom in private co-op): waves every 20 s, income every 6 s, send bloons to the other lane, 100 lives each.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/versus-lanes" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="war-drums">
-        <h3>War Drums</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/war-drums" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="wasm-shield">
-        <h3>Wasm Shield</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/wasm-shield" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
-      <li class="modcard" id="world-look">
-        <h3>World Look</h3>
-        <p class="modmeta">Mod API 2</p>
-        <p>An evening grade on the map and monkeys, warmer effects, and a vignette.</p>
-        <p class="modlinks"><a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/world-look" target="_blank" rel="noopener">Source on GitHub</a></p>
-      </li>
+    <h2 class="sub">Examples for mod authors <span>(18)</span></h2>
+    <ul class="modgrid">
+      <li><a class="modtile" href="#mod-first-person"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-teal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3fc1b0"/><stop offset="1" stop-color="#1d5f9a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-teal)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">FP</text></svg><strong>First Person</strong><span>Play Bloons from a monkey&#x27;s eye</span></a></li>
+      <li><a class="modtile" href="#mod-first-person-rhai"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-pink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8fc7"/><stop offset="1" stop-color="#a03a9a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-pink)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">FP</text></svg><strong>First Person (Rhai)</strong><span>First Person with its presentation module in Rhai</span></a></li>
+      <li><a class="modtile" href="#mod-leak-insurance"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">LI</text></svg><strong>Leak Insurance</strong><span>Example for mod authors</span></a></li>
+      <li><a class="modtile" href="#mod-leak-insurance-rhai"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb14a"/><stop offset="1" stop-color="#c8552d"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-orange)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">LI</text></svg><strong>Leak Insurance (Rhai)</strong><span>Example for mod authors</span></a></li>
+      <li><a class="modtile" href="#mod-orbit-camera"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd35a"/><stop offset="1" stop-color="#c07a1c"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-gold)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">OC</text></svg><strong>Orbit Camera</strong><span>Press C: an orbit around the map</span></a></li>
+      <li><a class="modtile" href="#mod-predict-walk"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">PW</text></svg><strong>Predict Walk</strong><span>Spike: W A S D walk a first-person eye</span></a></li>
+      <li><a class="modtile" href="#mod-predict-walk-rhai"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd35a"/><stop offset="1" stop-color="#c07a1c"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-gold)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">PW</text></svg><strong>Predict Walk (Rhai)</strong><span>Spike: W A S D walk a first-person eye</span></a></li>
+      <li><a class="modtile" href="#mod-ricochet"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a877f2"/><stop offset="1" stop-color="#4a3aa8"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-purple)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">R</text></svg><strong>Ricochet</strong><span>Example for mod authors</span></a></li>
+      <li><a class="modtile" href="#mod-spike-drop"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a877f2"/><stop offset="1" stop-color="#4a3aa8"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-purple)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">SD</text></svg><strong>Spike Drop</strong><span>Press B with the mouse over the map to drop road spikes there…</span></a></li>
+      <li><a class="modtile" href="#mod-sprite-tint"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb14a"/><stop offset="1" stop-color="#c8552d"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-orange)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">ST</text></svg><strong>Sprite Tint</strong><span>Bloons, projectiles and effects look warmer, and darker near…</span></a></li>
+      <li><a class="modtile" href="#mod-stacking-poison"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">SP</text></svg><strong>Stacking Poison</strong><span>Example for mod authors</span></a></li>
+      <li><a class="modtile" href="#mod-status-glow"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2456c7"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-blue)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">SG</text></svg><strong>Status Glow</strong><span>Tower hits poison bloons</span></a></li>
+      <li><a class="modtile" href="#mod-status-glow-rhai"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">SG</text></svg><strong>Status Glow (Rhai)</strong><span>Status Glow written entirely in Rhai</span></a></li>
+      <li><a class="modtile" href="#mod-trap-bloons"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd35a"/><stop offset="1" stop-color="#c07a1c"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-gold)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">TB</text></svg><strong>Trap Bloons</strong><span>Spike Bloons leave road spikes where they pop</span></a></li>
+      <li><a class="modtile" href="#mod-versus-lanes"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a877f2"/><stop offset="1" stop-color="#4a3aa8"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-purple)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">VL</text></svg><strong>Versus Lanes</strong><span>Two players, a lane each (Party Parade for left/right or Twin…</span></a></li>
+      <li><a class="modtile" href="#mod-war-drums"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">WD</text></svg><strong>War Drums</strong><span>Example for mod authors</span></a></li>
+      <li><a class="modtile" href="#mod-wasm-shield"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-pink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8fc7"/><stop offset="1" stop-color="#a03a9a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-pink)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">WS</text></svg><strong>Wasm Shield</strong><span>Example for mod authors</span></a></li>
+      <li><a class="modtile" href="#mod-world-look"><svg class="modicon" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true"><defs><linearGradient id="modgrad-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a6b"/><stop offset="1" stop-color="#a8324f"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-red)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">WL</text></svg><strong>World Look</strong><span>An evening grade on the map and monkeys</span></a></li>
     </ul>
     <p class="more-link"><a class="pill-link" href="https://github.com/blinkywink/rusttd6-mods" target="_blank" rel="noopener">List your mod in the catalogue <span aria-hidden="true">→</span></a></p>
+    <article class="modsheet" id="mod-rusttd6-utility" aria-labelledby="mod-rusttd6-utility-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><img class="modicon" src="/mod-gallery/icons/rusttd6-utility.png" width="72" height="72" alt="" loading="lazy"><div><h2 id="mod-rusttd6-utility-name">RustTD6 Utility</h2><p class="modmeta">In the game's catalogue · Version 1.2.0 · by RustTD6 · Mod API 1</p></div></div>
+        <p>Switches for playing your way: all Monkey Knowledge, infinite Monkey Money, Powers, Knowledge points, free Continues, and infinite cash or lives in single-player games. Turn each one on or off below. They never apply in co-op rooms or official events.</p>
+        <p class="modtags"><span>utility</span></p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rusttd6-mods/releases/download/rusttd6-utility-v1.2.0/rusttd6-utility-1.2.0.zip" rel="noopener">Download</a> <a href="https://github.com/blinkywink/rusttd6-mods/tree/main/mods/rusttd6-utility" target="_blank" rel="noopener">Files on GitHub</a></p>
+        <p class="modhow">Easiest in the game: open <strong>Mods</strong>, pick it and press <strong>Install</strong>. With the zip: unpack it into your mods folder (<strong>Mods</strong>, then <strong>Open Mods Folder</strong>) and press <strong>Reload Mods</strong>.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-practice-start" aria-labelledby="mod-practice-start-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a6b"/><stop offset="1" stop-color="#a8324f"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-red)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">PS</text></svg><div><h2 id="mod-practice-start-name">Practice Start</h2><p class="modmeta">In the RustTD6 repository · Version 1.0.0 · Mod API 1</p></div></div>
+        <p>Choose the cash and lives for your next local Sandbox.</p>
+        <p class="modget"><a class="modbutton" href="/mod-gallery/files/practice-start.zip" download>Download</a> <a href="https://github.com/blinkywink/rrbtd6/tree/main/mods/practice-start" target="_blank" rel="noopener">Source on GitHub</a></p>
+        <p class="modhow">Unpack the zip into your mods folder (<strong>Mods</strong>, then <strong>Open Mods Folder</strong>) and press <strong>Reload Mods</strong>.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-ultimate-crosspathing" aria-labelledby="mod-ultimate-crosspathing-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a877f2"/><stop offset="1" stop-color="#4a3aa8"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-purple)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">UC</text></svg><div><h2 id="mod-ultimate-crosspathing-name">Ultimate Crosspathing</h2><p class="modmeta">In the RustTD6 repository · Version 2.3.0 · by RustTD6 (after doombubbles) · Mod API 1</p></div></div>
+        <p>Towers can take upgrades on all three paths, up to 5-5-5. Upgrades keep their prices, and each crosspath combines its paths as doombubbles&#x27; BTD6 mod does: attacks, abilities and projectiles merge part by part, each new upgrade looks like the tower its main path comes from, and the mod&#x27;s fixes apply (a 5-5-5 Spike Factory&#x27;s Spike Storm throws Super Mines, MOAB Glue glues everything, Marketplace cash comes straight in, and more). Powers Pro towers can take all nine upgrades, and the Beast Handler keeps to two paths. Takes effect from the next new or restarted game.</p>
+        <p class="modget"><a class="modbutton" href="/mod-gallery/files/ultimate-crosspathing.zip" download>Download</a> <a href="https://github.com/blinkywink/rrbtd6/tree/main/mods/ultimate-crosspathing" target="_blank" rel="noopener">Source on GitHub</a></p>
+        <p class="modhow">Unpack the zip into your mods folder (<strong>Mods</strong>, then <strong>Open Mods Folder</strong>) and press <strong>Reload Mods</strong>.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-first-person" aria-labelledby="mod-first-person-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-teal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3fc1b0"/><stop offset="1" stop-color="#1d5f9a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-teal)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">FP</text></svg><div><h2 id="mod-first-person-name">First Person</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Play Bloons from a monkey&#x27;s eye, Minecraft style, alone or in co-op. The mouse looks; W A S D walk, Left Ctrl sprints, Space jumps. Right click places the hotbar block: grass $1, dirt $2, stone $5, planks $10, log $25, brick $50, glass $100, gold $200. A block on the track is a road spike: it pops a layer off as many bloons as it cost (not lead), cracking, then breaks. Mining a block gives back what&#x27;s left of it. F switches to the normal camera and back. 1-8 or the wheel pick a block. E frees the mouse to buy towers from the shop; E again takes it back. Up to 250 blocks. Glass is see-through and gold shines.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/first-person" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-first-person-rhai" aria-labelledby="mod-first-person-rhai-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-pink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8fc7"/><stop offset="1" stop-color="#a03a9a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-pink)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">FP</text></svg><div><h2 id="mod-first-person-rhai-name">First Person (Rhai)</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>First Person with its presentation module in Rhai, for comparing script engines: play Bloons from a monkey&#x27;s eye, Minecraft style. W A S D walk, Left Ctrl sprints, Space jumps; right click places, left click mines; 1-8 or the wheel pick a block; blocks on the track are road spikes worth their price; E frees the mouse; F the normal camera.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/first-person-rhai" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-leak-insurance" aria-labelledby="mod-leak-insurance-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">LI</text></svg><div><h2 id="mod-leak-insurance-name">Leak Insurance</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/leak-insurance" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-leak-insurance-rhai" aria-labelledby="mod-leak-insurance-rhai-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb14a"/><stop offset="1" stop-color="#c8552d"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-orange)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">LI</text></svg><div><h2 id="mod-leak-insurance-rhai-name">Leak Insurance (Rhai)</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/leak-insurance-rhai" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-orbit-camera" aria-labelledby="mod-orbit-camera-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd35a"/><stop offset="1" stop-color="#c07a1c"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-gold)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">OC</text></svg><div><h2 id="mod-orbit-camera-name">Orbit Camera</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Press C: an orbit around the map, then a mouse look from the map&#x27;s edge (pointer locked), then the normal view.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/orbit-camera" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-predict-walk" aria-labelledby="mod-predict-walk-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">PW</text></svg><div><h2 id="mod-predict-walk-name">Predict Walk</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Spike: W A S D walk a first-person eye, predicted locally every frame and sent to the simulation as messages.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/predict-walk" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-predict-walk-rhai" aria-labelledby="mod-predict-walk-rhai-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd35a"/><stop offset="1" stop-color="#c07a1c"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-gold)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">PW</text></svg><div><h2 id="mod-predict-walk-rhai-name">Predict Walk (Rhai)</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Spike: W A S D walk a first-person eye, predicted locally every frame and sent to the simulation as messages, all in Rhai.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/predict-walk-rhai" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-ricochet" aria-labelledby="mod-ricochet-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a877f2"/><stop offset="1" stop-color="#4a3aa8"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-purple)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">R</text></svg><div><h2 id="mod-ricochet-name">Ricochet</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/ricochet" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-spike-drop" aria-labelledby="mod-spike-drop-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a877f2"/><stop offset="1" stop-color="#4a3aa8"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-purple)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">SD</text></svg><div><h2 id="mod-spike-drop-name">Spike Drop</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Press B with the mouse over the map to drop road spikes there (once a second per player).</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/spike-drop" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-sprite-tint" aria-labelledby="mod-sprite-tint-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb14a"/><stop offset="1" stop-color="#c8552d"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-orange)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">ST</text></svg><div><h2 id="mod-sprite-tint-name">Sprite Tint</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Bloons, projectiles and effects look warmer, and darker near the map&#x27;s edges.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/sprite-tint" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-stacking-poison" aria-labelledby="mod-stacking-poison-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">SP</text></svg><div><h2 id="mod-stacking-poison-name">Stacking Poison</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/stacking-poison" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-status-glow" aria-labelledby="mod-status-glow-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2456c7"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-blue)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">SG</text></svg><div><h2 id="mod-status-glow-name">Status Glow</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Tower hits poison bloons; poisoned bloons glow and pulse with their stacks.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/status-glow" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-status-glow-rhai" aria-labelledby="mod-status-glow-rhai-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">SG</text></svg><div><h2 id="mod-status-glow-rhai-name">Status Glow (Rhai)</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Status Glow written entirely in Rhai: tower hits poison bloons; poisoned bloons glow and pulse with their stacks.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/status-glow-rhai" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-trap-bloons" aria-labelledby="mod-trap-bloons-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd35a"/><stop offset="1" stop-color="#c07a1c"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-gold)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">TB</text></svg><div><h2 id="mod-trap-bloons-name">Trap Bloons</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Spike Bloons leave road spikes where they pop; Bomb Bloons explode like a bomb. Both join rounds 3 to 8.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/trap-bloons" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-versus-lanes" aria-labelledby="mod-versus-lanes-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-purple" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a877f2"/><stop offset="1" stop-color="#4a3aa8"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-purple)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">VL</text></svg><div><h2 id="mod-versus-lanes-name">Versus Lanes</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>Two players, a lane each (Party Parade for left/right or Twin Lanes for top/bottom in private co-op): waves every 20 s, income every 6 s, send bloons to the other lane, 100 lives each.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/versus-lanes" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-war-drums" aria-labelledby="mod-war-drums-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fd46a"/><stop offset="1" stop-color="#1f7f6a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-green)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">WD</text></svg><div><h2 id="mod-war-drums-name">War Drums</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/war-drums" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-wasm-shield" aria-labelledby="mod-wasm-shield-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-pink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8fc7"/><stop offset="1" stop-color="#a03a9a"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-pink)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">WS</text></svg><div><h2 id="mod-wasm-shield-name">Wasm Shield</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/wasm-shield" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
+    <article class="modsheet" id="mod-world-look" aria-labelledby="mod-world-look-name">
+      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>
+      <div class="modsheet-box">
+        <a class="modsheet-close" href="#browse">Close</a>
+        <div class="modsheet-head"><svg class="modicon" viewBox="0 0 96 96" width="72" height="72" aria-hidden="true"><defs><linearGradient id="modgrad-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a6b"/><stop offset="1" stop-color="#a8324f"/></linearGradient></defs><rect width="96" height="96" rx="22" fill="url(#modgrad-red)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">WL</text></svg><div><h2 id="mod-world-look-name">World Look</h2><p class="modmeta">Example for mod authors · Mod API 2</p></div></div>
+        <p>An evening grade on the map and monkeys, warmer effects, and a vignette.</p>
+        <p class="modget"><a class="modbutton" href="https://github.com/blinkywink/rrbtd6/tree/main/tools/mod_examples/world-look" target="_blank" rel="noopener">Get the source</a></p>
+        <p class="modhow">Examples come as source, not as a download: build one with the SDK as <a href="/docs/quick-start/">Quick start</a> shows.</p>
+      </div>
+    </article>
   </section>
 
 </main>

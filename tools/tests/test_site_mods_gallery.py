@@ -4,8 +4,10 @@ and tools/mod_examples/, and a catalogue entry can't put markup or a stray link 
     python -I tools/tests/test_site_mods_gallery.py
 """
 import json
+import re
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 
 WEBSITE = Path(__file__).resolve().parents[2] / "website"
@@ -26,13 +28,49 @@ class ModsGalleryTests(unittest.TestCase):
         data = json.loads((WEBSITE / "mods_catalog.json").read_text(encoding="utf-8"))
         page = build_mods.build(data)
         for mod in build_mods.catalogue(data):
-            self.assertIn(f'id="{mod["id"]}"', page)
+            self.assertIn(f'id="mod-{mod["id"]}"', page)
         for folder in ("practice-start", "ultimate-crosspathing"):   # mods/
-            self.assertIn(f'id="{folder}"', page)
-        self.assertIn('id="versus-lanes"', page)                      # tools/mod_examples/
-        ids = [line.split('id="')[1].split('"')[0] for line in page.splitlines() if 'class="modcard"' in line]
-        self.assertEqual(len(ids), len(set(ids)), "a mod is listed once")
-        self.assertIn(f"{len(ids)} in all", page)
+            self.assertIn(f'id="mod-{folder}"', page)
+        self.assertIn('id="mod-versus-lanes"', page)                  # tools/mod_examples/
+        tiles = re.findall(r'class="modtile" href="#mod-([^"]+)"', page)
+        sheets = re.findall(r'<article class="modsheet" id="mod-([^"]+)"', page)
+        self.assertEqual(len(tiles), len(set(tiles)), "a mod is listed once")
+        self.assertEqual(tiles, sheets, "every tile opens a sheet of its own")
+        self.assertIn(f"{len(tiles)} mods so far", page)
+
+    def test_every_mod_has_a_picture_and_a_way_to_get_it(self):
+        data = json.loads((WEBSITE / "mods_catalog.json").read_text(encoding="utf-8"))
+        page = build_mods.build(data)
+        public = WEBSITE / "public"
+        for sheet in page.split('<article class="modsheet"')[1:]:
+            self.assertEqual(sheet.count('class="modicon"'), 1)
+            self.assertEqual(sheet.count('class="modbutton"'), 1)
+        for src in re.findall(r'<img class="modicon" src="([^"]+)"', page):
+            self.assertTrue(build_mods.png((public / src.lstrip("/")).read_bytes()), src)
+        self.assertNotIn("http", " ".join(re.findall(r'<img[^>]*>', page)), "pictures come from the site itself")
+        listed, local, samples = build_mods.collect(data)
+        for mod in local:    # a zip of the mod's folder, the same bytes on every build
+            path = public / "mod-gallery" / "files" / (mod["id"] + ".zip")
+            self.assertIn(f'href="/mod-gallery/files/{mod["id"]}.zip"', page)
+            with zipfile.ZipFile(path) as z:
+                self.assertIn(mod["id"] + "/mod.json", z.namelist())
+                self.assertTrue(all(n.startswith(mod["id"] + "/") and ".." not in n for n in z.namelist()))
+                self.assertEqual(z.read(mod["id"] + "/mod.json"), (WEBSITE.parent / "mods" / mod["id"] / "mod.json").read_bytes())
+        for mod in samples:
+            self.assertNotIn(f'/files/{mod["id"]}.zip', page)
+
+    def test_a_tile_line_is_short(self):
+        self.assertEqual(build_mods.short("Does a thing. And more."), "Does a thing")
+        long = build_mods.short("Bloons, projectiles and effects look warmer, and darker near the edge of the screen in a way that goes on")
+        self.assertLessEqual(len(long), 65)
+        self.assertTrue(long.endswith("…"))
+
+    def test_only_a_real_small_png_counts_as_an_icon(self):
+        head = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR"
+        self.assertTrue(build_mods.png(head + (256).to_bytes(4, "big") * 2 + b"x"))
+        self.assertFalse(build_mods.png(head + (4096).to_bytes(4, "big") * 2 + b"x"))
+        self.assertFalse(build_mods.png(b"<svg onload=x>" + b" " * 40))
+        self.assertFalse(build_mods.png(None))
 
     def test_every_example_folder_is_listed(self):
         folders = {p.parent.name for p in (WEBSITE.parent / "tools" / "mod_examples").glob("*/mod.py")}
@@ -40,12 +78,13 @@ class ModsGalleryTests(unittest.TestCase):
 
     def test_a_catalogue_mod_is_not_listed_again_from_the_repository(self):
         page = build_mods.build(index({**GOOD, "id": "practice-start", "name": "Practice Start"}))
-        self.assertEqual(page.count('id="practice-start"'), 1)
+        self.assertEqual(page.count('id="mod-practice-start"'), 1)
+        self.assertEqual(page.count('href="#mod-practice-start"'), 1)
 
     def test_catalogue_text_is_escaped(self):
         page = build_mods.build(index({**GOOD, "name": "<script>x</script>", "description": 'a "b" <img src=x>', "author": "<b>"}))
         self.assertNotIn("<script>", page)
-        self.assertNotIn("<img", page)
+        self.assertNotIn("<img src=x", page)
         self.assertNotIn("<b>", page)
         self.assertIn("&lt;script&gt;x&lt;/script&gt;", page)
 
@@ -66,6 +105,9 @@ class ModsGalleryTests(unittest.TestCase):
     def test_odd_optional_fields_are_dropped_not_shown(self):
         mod = build_mods.catalogue(index({**GOOD, "tags": ["ok", "<b>", 3], "version": ["1"], "api_version": "9", "description": "x\x00y"}))[0]
         self.assertEqual((mod["tags"], mod["version"], mod["api"], mod["description"]), (["ok"], "", None, ""))
+        odd = build_mods.build(index({**GOOD, "accent": '"><b>', "icon": {"url": "https://example.com/x.png", "sha256": "0"}}))
+        self.assertNotIn("example.com", odd)
+        self.assertNotIn("<b>", odd)
 
     def test_something_that_is_not_an_index_is_refused(self):
         for data in ([], {"index_version": 2, "mods": []}, {"index_version": 1, "mods": {}}):
