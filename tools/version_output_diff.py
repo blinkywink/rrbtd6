@@ -69,14 +69,34 @@ def json_counts(root):
     return counts
 
 
-def main():
+def folder_problem(label, path):
+    """Why PATH can't be compared (None when it can): a missing or empty folder reads as "nothing lost"."""
+    if not os.path.isdir(path):
+        return f"{label} folder not found: {path}"
+    try:
+        if not os.listdir(path):
+            return f"{label} folder is empty: {path}"
+    except OSError as error:
+        return f"{label} folder can't be read: {path} ({error})"
+    return None
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("old")
     ap.add_argument("new")
     ap.add_argument("--depth", type=int, default=2, help="folder levels compared (default 2: effects/<name>)")
     ap.add_argument("--all", action="store_true", help="every missing name, not the first 12 of each kind")
-    args = ap.parse_args()
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # (names aren't all ASCII)
+    args = ap.parse_args(argv)
+    if args.depth < 0:
+        ap.error("--depth can't be negative")
+    problems = [p for p in (folder_problem("OLD", args.old), folder_problem("NEW", args.new)) if p]
+    if not problems and os.path.realpath(args.old) == os.path.realpath(args.new):
+        problems = [f"OLD and NEW are the same folder: {args.old}"]
+    if problems:
+        ap.error("; ".join(problems))
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # (names aren't all ASCII)
     old, new = tree(args.old, args.depth), tree(args.new, args.depth)
     try:
         index = json.load(open(os.path.join(args.new, "all_container_paths.json"), encoding="utf-8"))
