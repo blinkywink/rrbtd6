@@ -64,10 +64,22 @@ impl Default for Profile {
 pub(crate) const STARTER_MONEY:u64=5000;
 static LOCAL:OnceLock<Mutex<Profile>>=OnceLock::new();
 fn state(root:&Path)->&'static Mutex<Profile>{LOCAL.get_or_init(||Mutex::new(load(root)))}
+/// A profile file's contents; None when it is missing or damaged (cut short, not a profile).
+fn read(path:&Path)->Option<Profile>{serde_json::from_slice(&std::fs::read(path).ok()?).ok()}
+/// local-profile.json is there but can't be read: a copy is kept as local-profile.damaged.json
+/// (the next save replaces the file itself), and the log says what the game went on with.
+fn set_aside(root:&Path,using:&str){
+    let kept=std::fs::copy(root.join("local-profile.json"),root.join("local-profile.damaged.json")).is_ok();
+    eprintln!("local-profile.json is damaged; using {using}.{}",if kept{" The damaged file is kept as local-profile.damaged.json."}else{""});
+}
 fn load(root:&Path)->Profile {
-    for file in ["local-profile.json","local-profile.backup.json"] {
-        if let Ok(bytes)=std::fs::read(root.join(file)) {
-            if let Ok(mut profile)=serde_json::from_slice::<Profile>(&bytes){
+    // The saved profile; else the one before its last change; else a change that was fully
+    // written but never put in place (save: the temporary file is complete before the rename).
+    let files=[("local-profile.json","it"),("local-profile.backup.json","the profile from before the last change"),("local-profile.tmp","the last change, which was written but not put in place")];
+    for (i,(file,what)) in files.into_iter().enumerate() {
+        {
+            if let Some(mut profile)=read(&root.join(file)){
+                if i>0&&root.join("local-profile.json").exists(){set_aside(root,what);}
                 // A profile from when wins gave trophies: their Monkey Money worth, once.
                 if !profile.money_migrated {
                     let money=(profile.trophies as f64*7.5).round() as u64;
@@ -81,6 +93,7 @@ fn load(root:&Path)->Profile {
             }
         }
     }
+    if root.join("local-profile.json").exists(){set_aside(root,"a new profile, as no earlier one could be read");}
     let mut profile=Profile::default();
     starter_gift(&mut profile);
     migrate_ranks(&mut profile,ranks(root));
@@ -144,7 +157,9 @@ fn save(root:&Path,profile:&Profile)->std::io::Result<()> {
     let file=root.join("local-profile.json");let temporary=root.join("local-profile.tmp");
     let bytes=serde_json::to_vec_pretty(profile)?;
     {use std::io::Write;let mut output=std::fs::File::create(&temporary)?;output.write_all(&bytes)?;output.sync_all()?;}
-    if file.exists(){std::fs::copy(&file,root.join("local-profile.backup.json"))?;}
+    // (Only a readable profile: a damaged file must never replace the good backup, or a crash
+    // before the rename below would leave no profile at all.)
+    if read(&file).is_some(){std::fs::copy(&file,root.join("local-profile.backup.json"))?;}
     std::fs::rename(temporary,file)
 }
 /// Writes the profile in use to local-profile.json (a new one is only in memory until its first
@@ -576,8 +591,47 @@ fn preview_of(p:Profile)->Value {
         save(&root,&Profile{name:"Next".into(),..p}).unwrap();
         std::fs::write(root.join("local-profile.json"),b"interrupted").unwrap();
         assert_eq!(load(&root).name,"Local Test");assert_eq!(load(&root).wins,2);
-        for file in ["local-profile.json","local-profile.backup.json"]{std::fs::remove_file(root.join(file)).unwrap();}
-        std::fs::remove_dir(root).unwrap();
+        assert_eq!(std::fs::read(root.join("local-profile.damaged.json")).unwrap(),b"interrupted","the damaged file is kept");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    fn folder(name:&str)->std::path::PathBuf{
+        let root=std::env::temp_dir().join(format!("rrbtd6-profile-{name}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();root
+    }
+    #[test] fn saving_over_a_damaged_profile_keeps_the_good_backup(){
+        let root=folder("backup");
+        let p=Profile{name:"Before".into(),wins:3,..Default::default()};
+        save(&root,&p).unwrap();save(&root,&Profile{name:"After".into(),..p.clone()}).unwrap();
+        // The file is cut short, the game starts from the backup, and the next save is interrupted
+        // after the backup step (the temporary file is written, the rename never happens).
+        std::fs::write(root.join("local-profile.json"),b"{\"name\":\"Af").unwrap();
+        let loaded=load(&root);assert_eq!(loaded.name,"Before");
+        save(&root,&Profile{wins:4,..loaded}).unwrap();
+        assert_eq!(read(&root.join("local-profile.backup.json")).unwrap().name,"Before","the damaged file didn't replace the backup");
+        assert_eq!(load(&root).wins,4);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn a_change_written_but_never_put_in_place_is_the_last_resort(){
+        let root=folder("tmp");
+        let bytes=serde_json::to_vec(&Profile{name:"Pending".into(),wins:9,..Default::default()}).unwrap();
+        std::fs::write(root.join("local-profile.tmp"),&bytes).unwrap();
+        std::fs::write(root.join("local-profile.json"),b"").unwrap();
+        std::fs::write(root.join("local-profile.backup.json"),b"[1,2").unwrap();
+        assert_eq!(load(&root).name,"Pending");assert_eq!(load(&root).wins,9);
+        // A cut-short temporary file is not a profile: a new one, and the damaged file is kept.
+        std::fs::write(root.join("local-profile.tmp"),&bytes[..bytes.len()/2]).unwrap();
+        std::fs::write(root.join("local-profile.json"),b"not json").unwrap();
+        assert_eq!(load(&root).name,"Player");
+        assert_eq!(std::fs::read(root.join("local-profile.damaged.json")).unwrap(),b"not json");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn files_that_are_json_but_not_a_profile_never_panic(){
+        let root=folder("shapes");
+        for text in ["null","[]","7","\"x\"","{\"wins\":\"many\"}","{\"maps\":7,\"rank\":-1}","{\"experience\":1e999}","{\"name\":null}","\u{feff}{}"]{
+            std::fs::write(root.join("local-profile.json"),text).unwrap();
+            let _=load(&root);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 
