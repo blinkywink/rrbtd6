@@ -392,8 +392,12 @@ class CacheCleanupTests(unittest.TestCase):
             with self.subTest(extra=extra, fail=fail), tempfile.TemporaryDirectory(prefix="rrbtd6-cache-plan-") as folder:
                 root = Path(folder)
                 game = root / "game"
-                game.mkdir()
-                (game / "GameAssembly.dll").write_bytes(b"fixture")
+                # (The files setup looks for before it starts: see extract_all.game_problem.)
+                for name in ["GameAssembly.dll", "BloonsTD6_Data/il2cpp_data/Metadata/global-metadata.dat",
+                             "BloonsTD6_Data/StreamingAssets/aa/catalog.bin",
+                             "BloonsTD6_Data/StreamingAssets/aa/StandaloneWindows64/fixture.bundle"]:
+                    (game / name).parent.mkdir(parents=True, exist_ok=True)
+                    (game / name).write_bytes(b"fixture")
                 steps = [successful, failure] if fail else [successful]
                 with patch.object(sys, "argv", ["extract_all.py", "--game", str(game), "--root", str(root), *extra]), \
                      patch.object(driver, "install_hook"), patch.object(driver, "fingerprint", return_value="fixture"), \

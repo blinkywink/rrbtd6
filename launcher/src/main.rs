@@ -361,6 +361,10 @@ impl Problem {
             return Problem { heading: "Setup got stuck", retry: true, pick_folder: false,
                 body: "Setup stopped making progress, so RustTD6 stopped it. Press Try again, or close RustTD6 and open it again: it carries on from where it stopped." };
         }
+        if has(&["btd6's files are incomplete"]) {
+            return Problem { heading: "BTD6 isn't fully downloaded", retry: true, pick_folder: false,
+                body: "Some of BTD6's own files are missing, which usually means Steam or Epic is still downloading or updating it. Let it finish, then press Try again. If it keeps happening, have Steam check the game: right-click Bloons TD 6 > Properties > Installed Files > Verify integrity of game files." };
+        }
         if has(&["setup understands", "only v39", "newer unity", "type table"]) {
             return Problem { heading: "This BTD6 version isn't supported yet", retry: false, pick_folder: false,
                 body: "BTD6 has updated in a way RustTD6's setup doesn't understand yet. RustTD6 updates itself when support is added, so try again in a day or two." };
@@ -383,6 +387,20 @@ impl Problem {
         }
         Problem { heading: "Setup couldn't finish", retry: true, pick_folder: false,
             body: "Something went wrong while setting up RustTD6. Press Try again: it carries on from where it stopped. If it keeps happening, ask for help on Discord (discord.gg/GBah4crmpC) and attach setup.log." }
+    }
+}
+
+#[cfg(test)]
+mod game_files_tests {
+    use super::*;
+
+    #[test]
+    fn an_incomplete_btd6_folder_is_named_as_that_and_can_be_retried() {
+        // The line tools/extract_all.py game_problem() prints (tools/tests/test_setup_game_check.py).
+        let p = Problem::of("BTD6's files are incomplete in /games/BTD6 (missing: BloonsTD6_Data/StreamingAssets/aa/catalog.bin). Let Steam or Epic finish downloading BTD6, or have it verify the game's files, then try again.");
+        assert_eq!(p.heading, "BTD6 isn't fully downloaded");
+        assert!(p.retry && !p.pick_folder);
+        assert_eq!(Problem::of("Not a BTD6 install: /games/BTD6").heading, "Setup couldn't finish");
     }
 }
 
