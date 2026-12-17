@@ -2,6 +2,15 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Clippy clean launcher and co-op (Claude, 2026-12-17)
+
+Pull requests now run `cargo clippy -p rrbtd6-launcher -p rrbtd6-coop --all-targets -- -D warnings` on all three
+systems. The only behaviour change is in the setup window: it no longer holds its state lock while waiting for the
+next frame.
+
+- [ ] Run a fresh install or update with the setup window open: the progress bar and tips still move, and Stop setup
+      still asks first and then closes.
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file

@@ -790,147 +790,151 @@ mod mq {
             let mouse = vec2(mx, my);
             let clicked = is_mouse_button_pressed(MouseButton::Left);
             let quit = is_quit_requested();
-            let mut s = lock.lock().unwrap();
-            if s.done && s.message.is_none() {
-                break;
-            }
-            s.ticks += 1;
-            s.sweep = (s.sweep + 0.012) % 1.3;
-            if s.ticks % 240 == 0 {
-                s.tip = (s.tip + 7) % TIPS.len();
-            }
-            clear_background(WHITE);
-            draw_rectangle(0.0, 0.0, WIDTH, 64.0, BLUE);
-            draw_texture_ex(&title_tex, 28.0, 15.0, WHITE, DrawTextureParams { dest_size: Some(vec2(165.0, 34.0)), ..Default::default() });
-            let pad = 28.0;
-            let mut want = 250.0;
-            // Closing the window: during a message it's the last button; while working, ask first.
-            if quit {
-                if let Some((_, _, buttons)) = &s.message {
-                    s.choice = Some(buttons.len().saturating_sub(1));
-                    cv.notify_all();
-                } else {
-                    confirm_stop = true;
+            // The state lock is held only while drawing this frame, never across next_frame().await, so
+            // the download thread can update it between frames.
+            let want = {
+                let mut s = lock.lock().unwrap();
+                if s.done && s.message.is_none() {
+                    break;
                 }
-            }
-            let stopping = confirm_stop && s.message.is_none();
-            let message = if stopping {
-                Some(("Stop setting up RustTD6?".to_string(),
-                      "Everything finished so far is kept, so next time it carries on from here.".to_string(),
-                      vec!["Keep going".to_string(), "Stop".to_string()]))
-            } else {
-                s.message.clone()
-            };
-            if let Some((heading, body, buttons)) = message {
-                let mut y = 100.0;
-                for line in wrap(f, &heading, 20, WIDTH - 2.0 * pad) {
-                    text(f, &line, pad, y, 20, INK);
-                    y += 26.0;
+                s.ticks += 1;
+                s.sweep = (s.sweep + 0.012) % 1.3;
+                if s.ticks % 240 == 0 {
+                    s.tip = (s.tip + 7) % TIPS.len();
                 }
-                y += 4.0;
-                for line in wrap(f, &body, 15, WIDTH - 2.0 * pad) {
-                    text(f, &line, pad, y, 15, MUTED);
-                    y += 21.0;
-                }
-                // Tick boxes, the whole row clickable.
-                let mut toggled = None;
-                y += 6.0;
-                for (i, (label, on)) in s.checks.iter().enumerate() {
-                    let row = Rect::new(pad, y, WIDTH - 2.0 * pad, 28.0);
-                    let b = Rect::new(pad, y + 4.0, 20.0, 20.0);
-                    if *on {
-                        draw_rectangle(b.x, b.y, b.w, b.h, BLUE);
-                        draw_line(b.x + 5.0, b.y + 10.0, b.x + 9.0, b.y + 15.0, 2.5, WHITE);
-                        draw_line(b.x + 9.0, b.y + 15.0, b.x + 16.0, b.y + 5.0, 2.5, WHITE);
-                    } else {
-                        draw_rectangle_lines(b.x, b.y, b.w, b.h, 2.0, MUTED);
-                    }
-                    text(f, label, b.x + 30.0, y + 20.0, 16, INK);
-                    if clicked && row.contains(mouse) {
-                        toggled = Some(i);
-                    }
-                    y += 32.0;
-                }
-                if let Some(i) = toggled {
-                    s.checks[i].1 = !s.checks[i].1;
-                }
-                // Buttons, right-aligned rows (wrapping when they don't fit); the first is the main one.
-                y += 14.0;
-                let widths: Vec<f32> = buttons.iter().map(|b| measure_text(b, f, 16, 1.0).width + 36.0).collect();
-                let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
-                let mut used = 0.0;
-                for (i, w) in widths.iter().enumerate() {
-                    let empty = rows.last().unwrap().is_empty();
-                    let need = if empty { *w } else { used + 10.0 + w };
-                    if need > WIDTH - 2.0 * pad && !empty {
-                        rows.push(Vec::new());
-                        used = *w;
-                    } else {
-                        used = need;
-                    }
-                    rows.last_mut().unwrap().push(i);
-                }
-                let mut pressed = None;
-                for row in &rows {
-                    let total: f32 = row.iter().map(|&i| widths[i]).sum::<f32>() + 10.0 * (row.len() as f32 - 1.0);
-                    let mut x = WIDTH - pad - total;
-                    for &i in row {
-                        let r = Rect::new(x, y, widths[i], 38.0);
-                        let hover = r.contains(mouse);
-                        let (bg, fg) = if i == 0 { (if hover { BLUE_DARK } else { BLUE }, WHITE) } else { (if hover { TRACK } else { SOFT }, INK) };
-                        draw_rectangle(r.x, r.y, r.w, r.h, bg);
-                        let tw = measure_text(&buttons[i], f, 16, 1.0).width;
-                        text(f, &buttons[i], r.x + (r.w - tw) / 2.0, r.y + 25.0, 16, fg);
-                        if clicked && hover {
-                            pressed = Some(i);
-                        }
-                        x += widths[i] + 10.0;
-                    }
-                    y += 48.0;
-                }
-                if let Some(i) = pressed {
-                    if stopping {
-                        if i == 1 {
-                            drop(s);
-                            crate::stop_children();
-                            std::process::exit(0);
-                        }
-                        confirm_stop = false;
-                    } else {
-                        s.choice = Some(i);
+                clear_background(WHITE);
+                draw_rectangle(0.0, 0.0, WIDTH, 64.0, BLUE);
+                draw_texture_ex(&title_tex, 28.0, 15.0, WHITE, DrawTextureParams { dest_size: Some(vec2(165.0, 34.0)), ..Default::default() });
+                let pad = 28.0;
+                let mut want = 250.0;
+                // Closing the window: during a message it's the last button; while working, ask first.
+                if quit {
+                    if let Some((_, _, buttons)) = &s.message {
+                        s.choice = Some(buttons.len().saturating_sub(1));
                         cv.notify_all();
+                    } else {
+                        confirm_stop = true;
                     }
                 }
-                want = y + 10.0;
-            } else {
-                let stage = s.stage.clone();
-                text(f, &stage, pad, 106.0, 19, INK);
-                let bar = Rect::new(pad, 126.0, WIDTH - 2.0 * pad, 14.0);
-                draw_rectangle(bar.x, bar.y, bar.w, bar.h, TRACK);
-                match s.percent {
-                    Some(p) => draw_rectangle(bar.x, bar.y, (bar.w * p / 100.0).max(14.0), bar.h, BLUE),
-                    None => {
-                        let seg = bar.w / 4.0;
-                        let start = bar.x + (s.sweep - 0.3) * bar.w;
-                        let (a, b) = (start.max(bar.x), (start + seg).min(bar.x + bar.w));
-                        if b > a {
-                            draw_rectangle(a, bar.y, b - a, bar.h, BLUE);
+                let stopping = confirm_stop && s.message.is_none();
+                let message = if stopping {
+                    Some(("Stop setting up RustTD6?".to_string(),
+                          "Everything finished so far is kept, so next time it carries on from here.".to_string(),
+                          vec!["Keep going".to_string(), "Stop".to_string()]))
+                } else {
+                    s.message.clone()
+                };
+                if let Some((heading, body, buttons)) = message {
+                    let mut y = 100.0;
+                    for line in wrap(f, &heading, 20, WIDTH - 2.0 * pad) {
+                        text(f, &line, pad, y, 20, INK);
+                        y += 26.0;
+                    }
+                    y += 4.0;
+                    for line in wrap(f, &body, 15, WIDTH - 2.0 * pad) {
+                        text(f, &line, pad, y, 15, MUTED);
+                        y += 21.0;
+                    }
+                    // Tick boxes, the whole row clickable.
+                    let mut toggled = None;
+                    y += 6.0;
+                    for (i, (label, on)) in s.checks.iter().enumerate() {
+                        let row = Rect::new(pad, y, WIDTH - 2.0 * pad, 28.0);
+                        let b = Rect::new(pad, y + 4.0, 20.0, 20.0);
+                        if *on {
+                            draw_rectangle(b.x, b.y, b.w, b.h, BLUE);
+                            draw_line(b.x + 5.0, b.y + 10.0, b.x + 9.0, b.y + 15.0, 2.5, WHITE);
+                            draw_line(b.x + 9.0, b.y + 15.0, b.x + 16.0, b.y + 5.0, 2.5, WHITE);
+                        } else {
+                            draw_rectangle_lines(b.x, b.y, b.w, b.h, 2.0, MUTED);
+                        }
+                        text(f, label, b.x + 30.0, y + 20.0, 16, INK);
+                        if clicked && row.contains(mouse) {
+                            toggled = Some(i);
+                        }
+                        y += 32.0;
+                    }
+                    if let Some(i) = toggled {
+                        s.checks[i].1 = !s.checks[i].1;
+                    }
+                    // Buttons, right-aligned rows (wrapping when they don't fit); the first is the main one.
+                    y += 14.0;
+                    let widths: Vec<f32> = buttons.iter().map(|b| measure_text(b, f, 16, 1.0).width + 36.0).collect();
+                    let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
+                    let mut used = 0.0;
+                    for (i, w) in widths.iter().enumerate() {
+                        let empty = rows.last().unwrap().is_empty();
+                        let need = if empty { *w } else { used + 10.0 + w };
+                        if need > WIDTH - 2.0 * pad && !empty {
+                            rows.push(Vec::new());
+                            used = *w;
+                        } else {
+                            used = need;
+                        }
+                        rows.last_mut().unwrap().push(i);
+                    }
+                    let mut pressed = None;
+                    for row in &rows {
+                        let total: f32 = row.iter().map(|&i| widths[i]).sum::<f32>() + 10.0 * (row.len() as f32 - 1.0);
+                        let mut x = WIDTH - pad - total;
+                        for &i in row {
+                            let r = Rect::new(x, y, widths[i], 38.0);
+                            let hover = r.contains(mouse);
+                            let (bg, fg) = if i == 0 { (if hover { BLUE_DARK } else { BLUE }, WHITE) } else { (if hover { TRACK } else { SOFT }, INK) };
+                            draw_rectangle(r.x, r.y, r.w, r.h, bg);
+                            let tw = measure_text(&buttons[i], f, 16, 1.0).width;
+                            text(f, &buttons[i], r.x + (r.w - tw) / 2.0, r.y + 25.0, 16, fg);
+                            if clicked && hover {
+                                pressed = Some(i);
+                            }
+                            x += widths[i] + 10.0;
+                        }
+                        y += 48.0;
+                    }
+                    if let Some(i) = pressed {
+                        if stopping {
+                            if i == 1 {
+                                drop(s);
+                                crate::stop_children();
+                                std::process::exit(0);
+                            }
+                            confirm_stop = false;
+                        } else {
+                            s.choice = Some(i);
+                            cv.notify_all();
                         }
                     }
+                    want = y + 10.0;
+                } else {
+                    let stage = s.stage.clone();
+                    text(f, &stage, pad, 106.0, 19, INK);
+                    let bar = Rect::new(pad, 126.0, WIDTH - 2.0 * pad, 14.0);
+                    draw_rectangle(bar.x, bar.y, bar.w, bar.h, TRACK);
+                    match s.percent {
+                        Some(p) => draw_rectangle(bar.x, bar.y, (bar.w * p / 100.0).max(14.0), bar.h, BLUE),
+                        None => {
+                            let seg = bar.w / 4.0;
+                            let start = bar.x + (s.sweep - 0.3) * bar.w;
+                            let (a, b) = (start.max(bar.x), (start + seg).min(bar.x + bar.w));
+                            if b > a {
+                                draw_rectangle(a, bar.y, b - a, bar.h, BLUE);
+                            }
+                        }
+                    }
+                    if let Some(p) = s.percent {
+                        text(f, &format!("{}%", p as i32), pad, 164.0, 15, MUTED);
+                    }
+                    let eta_w = measure_text(&s.eta, f, 15, 1.0).width;
+                    text(f, &s.eta, WIDTH - pad - eta_w, 164.0, 15, MUTED);
+                    let tip = TIPS[s.tip % TIPS.len()];
+                    let tw = measure_text(tip, f, 14, 1.0).width;
+                    text(f, tip, (WIDTH - tw) / 2.0, 198.0, 14, MUTED);
+                    let note = "You can minimise this window. Closing it pauses setup.";
+                    let nw = measure_text(note, f, 13, 1.0).width;
+                    text(f, note, (WIDTH - nw) / 2.0, 226.0, 13, Color::new(0.53, 0.60, 0.71, 1.0));
                 }
-                if let Some(p) = s.percent {
-                    text(f, &format!("{}%", p as i32), pad, 164.0, 15, MUTED);
-                }
-                let eta_w = measure_text(&s.eta, f, 15, 1.0).width;
-                text(f, &s.eta, WIDTH - pad - eta_w, 164.0, 15, MUTED);
-                let tip = TIPS[s.tip % TIPS.len()];
-                let tw = measure_text(tip, f, 14, 1.0).width;
-                text(f, tip, (WIDTH - tw) / 2.0, 198.0, 14, MUTED);
-                let note = "You can minimise this window. Closing it pauses setup.";
-                let nw = measure_text(note, f, 13, 1.0).width;
-                text(f, note, (WIDTH - nw) / 2.0, 226.0, 13, Color::new(0.53, 0.60, 0.71, 1.0));
-            }
-            drop(s);
+                want
+            };
             if (want - height).abs() > 1.0 {
                 height = want;
                 resize(height);

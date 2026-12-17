@@ -80,12 +80,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           key: pr
           env-vars: "CARGO_PROFILE_DEV_DEBUG"
       - name: Test launcher and co-op
         run: cargo test --locked -p rrbtd6-launcher -p rrbtd6-coop
+      # Clippy's default lints, on each system (each has its own platform code). The game crate is not checked.
+      - name: Clippy (launcher and co-op)
+        run: cargo clippy --locked -p rrbtd6-launcher -p rrbtd6-coop --all-targets -- -D warnings
 
   # The game crate's mod loader, mod browser and platform tests: the same filters the release workflow
   # runs after a merge, so a broken mod loader is seen on the pull request. This compiles the game for

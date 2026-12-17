@@ -48,7 +48,9 @@ pub fn identity(salt:&str,build:&Build,files:&[&Path])->Result<String,String>{
 
 /// data_hash, kept for the file's contents (hosting again doesn't parse 40 MB again).
 fn cached_data_hash(path:&Path,bytes:&[u8])->Result<[u8;32],String>{
-    static CACHE:std::sync::Mutex<Vec<(std::path::PathBuf,[u8;32],[u8;32])>>=std::sync::Mutex::new(Vec::new());
+    /// (file, hash of its bytes, its canonical hash)
+    type Entry=(std::path::PathBuf,[u8;32],[u8;32]);
+    static CACHE:std::sync::Mutex<Vec<Entry>>=std::sync::Mutex::new(Vec::new());
     let raw=*blake3::hash(bytes).as_bytes();
     if let Ok(cache)=CACHE.lock()&&let Some(e)=cache.iter().find(|e|e.0==path&&e.1==raw){return Ok(e.2);}
     let skip=if path.file_name().is_some_and(|n|n=="game.json"){DERIVED_FIELDS}else{&[]};

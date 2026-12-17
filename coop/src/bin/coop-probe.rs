@@ -120,7 +120,7 @@ fn run()->Result<(),String>{
             Event::Frame(frame)=>{
                 if frame.number!=frames+1{return Err("Frame order differs".into());}
                 if frame.actions.iter().any(|i|i.slot==own_slot&&i.sequence==2){held_seen=true;}
-                let mut hash=blake3::Hasher::new();hash.update(&checksum);hash.update(&serde_json::to_vec(&frame).map_err(|e|e.to_string())?);checksum=*hash.finalize().as_bytes();
+                let mut hash=blake3::Hasher::new();hash.update(&checksum);hash.update(&serde_json::to_vec(&frame).map_err(|e|e.to_string())?);checksum = *hash.finalize().as_bytes();
                 frames=frame.number;client.send(Command::Ack{frame:frames,digest:checksum})?;
                 if drop_test&&role!="host"&&frames==30&&!dropped{dropped=true;client.send(Command::DropConnection)?;}
                 if host_outage&&role=="host"&&frames==30&&!dropped{dropped=true;client.send(Command::DropConnection)?;}
