@@ -1,5 +1,5 @@
 """Writes the Mods gallery (website/public/mod-gallery/index.html): every RustTD6 mod there is, as a
-tile each (picture, name, one line). A tile opens that mod's sheet: what it does and how to get it.
+tile each (a wide thumbnail, name, one line). A tile opens that mod's sheet: what it does and how to get it.
 
     python website/build_mods.py              # rebuild the page from what is checked in
     python website/build_mods.py --refresh    # first fetch the catalogue's index.json and icons again
@@ -15,10 +15,13 @@ Nothing on the page is written by hand. It lists, in this order:
   download is a zip of the folder, written to public/mod-gallery/files/;
 - the example mods under tools/mod_examples/ (the Mod(...) line of each mod.py), which come as source.
 
-Pictures: a mod's own icon.png (the catalogue's is checked against the size and SHA-256 the index
-gives, and copied to public/mod-gallery/icons/, since the site's security policy loads no pictures
-from other sites). A mod without one gets a drawn tile with its initials. No game art, and the
-catalogue's in-game screenshots stay in the game. The sheets open with CSS (:target), no script.
+Pictures are the mod's own, the ones the game's Mods screen shows: its gallery (mod.json "gallery",
+up to 8 PNGs, each at most 2048 x 2048 and 4 MiB) and its icon. A mod's thumbnail is its first gallery
+picture, so a 16:9 one drawn at 1920 x 1080 is what fills a tile; the sheet shows the whole gallery.
+A mod without a gallery gets a drawn 16:9 card with its name. The catalogue's pictures are checked
+against the size and SHA-256 the index gives and copied to public/mod-gallery/icons/ and shots/,
+since the site's security policy loads no pictures from other sites. Nothing here is game art.
+The sheets open with CSS (:target), no script.
 """
 import argparse
 import ast
@@ -48,9 +51,10 @@ MAX_INDEX = 4 * 1024 * 1024
 # A catalogue icon is a PNG in the catalogue repository's mods/<id>/ folder.
 ICON_URL = re.compile(r"https://raw\.githubusercontent\.com/blinkywink/rusttd6-mods/main/(mods/[a-z0-9._-]+/[A-Za-z0-9._/-]+\.png)\Z")
 MAX_ICON, MAX_ICON_SIDE = 4 * 1024 * 1024, 512
+MAX_SHOTS, MAX_SHOT_SIDE = 8, 2048    # the game's gallery limits
 MAX_ZIP = 10 * 1024 * 1024
 OUT = os.path.join(HERE, "public", "mod-gallery")
-ICONS, FILES = os.path.join(OUT, "icons"), os.path.join(OUT, "files")
+ICONS, FILES, SHOTS = os.path.join(OUT, "icons"), os.path.join(OUT, "files"), os.path.join(OUT, "shots")
 # The game's accent names (mod.json "accent"), and the colours a tile without an icon is drawn in.
 ACCENTS = {"teal": ("#3fc1b0", "#1d5f9a"), "purple": ("#a877f2", "#4a3aa8"), "blue": ("#58a6ff", "#2456c7"),
            "green": ("#6fd46a", "#1f7f6a"), "orange": ("#ffb14a", "#c8552d"), "red": ("#ff7a6b", "#a8324f"),
@@ -58,10 +62,20 @@ ACCENTS = {"teal": ("#3fc1b0", "#1d5f9a"), "purple": ("#a877f2", "#4a3aa8"), "bl
 PALETTE = sorted(ACCENTS)
 
 
-def png(data):
-    """True for a whole-looking PNG no larger than a mod icon may be."""
+def png(data, side=MAX_ICON_SIDE):
+    """True for a whole-looking PNG no larger than a mod icon (or, with side, a gallery picture) may be."""
     return (isinstance(data, bytes) and 24 < len(data) <= MAX_ICON and data[:8] == b"\x89PNG\r\n\x1a\n"
-            and 0 < int.from_bytes(data[16:20], "big") <= MAX_ICON_SIDE and 0 < int.from_bytes(data[20:24], "big") <= MAX_ICON_SIDE)
+            and 0 < int.from_bytes(data[16:20], "big") <= side and 0 < int.from_bytes(data[20:24], "big") <= side)
+
+
+def art(raw):
+    """The pictures a catalogue entry names: (item, where its checked copy is kept, largest side)."""
+    mod = entry(raw)
+    if not mod:
+        return []
+    gallery = raw.get("gallery") if isinstance(raw.get("gallery"), list) else []
+    return ([(raw.get("icon"), os.path.join(ICONS, mod["id"] + ".png"), MAX_ICON_SIDE)]
+            + [(g, os.path.join(SHOTS, f"{mod['id']}-{n}.png"), MAX_SHOT_SIDE) for n, g in enumerate(gallery[:MAX_SHOTS], 1)])
 
 
 def clean(value, limit):
@@ -90,6 +104,7 @@ def entry(raw):
         "tags": [t for t in tags if isinstance(t, str) and TAG.match(t)][:6],
         "accent": raw.get("accent") if raw.get("accent") in ACCENTS else None,
         "icon": None,
+        "shots": [],
     }
 
 
@@ -123,11 +138,14 @@ def catalogue(data):
         seen.add(mod["id"])
         mod["download"] = download
         mod["group"] = "catalogue"
-        icon, path = raw.get("icon"), os.path.join(ICONS, mod["id"] + ".png")
-        if isinstance(icon, dict) and os.path.isfile(path):   # the copy --refresh checked and saved
-            data = open(path, "rb").read()
-            if png(data) and hashlib.sha256(data).hexdigest() == icon.get("sha256"):
-                mod["icon"] = data
+        for n, (item, path, side) in enumerate(art(raw)):
+            if isinstance(item, dict) and os.path.isfile(path):   # the copy --refresh checked and saved
+                data = open(path, "rb").read()
+                if png(data, side) and hashlib.sha256(data).hexdigest() == item.get("sha256"):
+                    if n == 0:
+                        mod["icon"] = data
+                    else:
+                        mod["shots"].append(data)
         mods.append(mod)
     return mods
 
@@ -148,6 +166,12 @@ def repository(skip):
             if isinstance(icon, str) and re.fullmatch(r"[A-Za-z0-9._-]+\.png", icon) and os.path.isfile(os.path.join(base, folder, icon)):
                 data = open(os.path.join(base, folder, icon), "rb").read()
                 mod["icon"] = data if png(data) else None
+            gallery = raw.get("gallery") if isinstance(raw.get("gallery"), list) else []
+            for name in gallery[:MAX_SHOTS]:
+                if isinstance(name, str) and re.fullmatch(r"(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.png", name) and os.path.isfile(os.path.join(base, folder, name)):
+                    data = open(os.path.join(base, folder, name), "rb").read()
+                    if png(data, MAX_SHOT_SIDE):
+                        mod["shots"].append(data)
             mods.append(mod)
     return sorted(mods, key=lambda m: m["name"].lower())
 
@@ -179,20 +203,41 @@ def examples():
     return sorted(mods, key=lambda m: m["name"].lower())
 
 
-def picture(mod, size):
-    """The mod's own icon, or a drawn tile: its initials on its accent colour (or one picked by its id)."""
-    e = html.escape
-    if mod["icon"]:
-        return f'<img class="modicon" src="/mod-gallery/icons/{e(mod["id"], quote=True)}.png" width="{size}" height="{size}" alt="" loading="lazy">'
-    words = re.findall(r"[A-Za-z0-9]+", mod["name"]) or [mod["id"]]
-    letters = (words[0][0] + (words[1][0] if len(words) > 1 else "")).upper()
+def colours(mod):
     accent = mod["accent"] or PALETTE[int(hashlib.sha256(mod["id"].encode()).hexdigest(), 16) % len(PALETTE)]
-    top, bottom = ACCENTS[accent]
+    return accent, ACCENTS[accent]
+
+
+def thumb(mod, shot=1):
+    """A 16:9 picture: the mod's gallery picture, or a drawn card (its name on its accent colour, or on
+    a colour picked by its id) when it has no gallery."""
+    e = html.escape
+    if mod["shots"]:
+        return f'<img class="modthumb" src="/mod-gallery/shots/{e(mod["id"], quote=True)}-{shot}.png" width="1920" height="1080" alt="" loading="lazy">'
+    accent, (top, bottom) = colours(mod)
     grad = "modgrad-" + accent
-    return (f'<svg class="modicon" viewBox="0 0 96 96" width="{size}" height="{size}" aria-hidden="true"><defs><linearGradient id="{grad}" x1="0" y1="0" x2="0" y2="1">'
+    lines = [""]
+    for word in mod["name"].split():        # the name on up to two lines
+        if lines[-1] and len(lines[-1]) + len(word) > 11 and len(lines) < 2:
+            lines.append(word)
+        else:
+            lines[-1] = (lines[-1] + " " + word).strip()
+    size = min(40, int(270 / (0.6 * max(len(line) for line in lines))))    # the widest line fits 270 of 320
+    first = 90 - (len(lines) - 1) * size * 0.55 + size * 0.35
+    text = "".join(f'<text x="160" y="{first + n * size * 1.1:.0f}" text-anchor="middle" font-family="Luckiest Guy, sans-serif" font-size="{size}" fill="#fff">{e(line)}</text>'
+                   for n, line in enumerate(lines))
+    return (f'<svg class="modthumb" viewBox="0 0 320 180" role="img" aria-hidden="true"><defs><linearGradient id="{grad}" x1="0" y1="0" x2="1" y2="1">'
             f'<stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs>'
-            f'<rect width="96" height="96" rx="22" fill="url(#{grad})"/>'
-            f'<text x="48" y="50" text-anchor="middle" dominant-baseline="central" font-family="Luckiest Guy, sans-serif" font-size="40" fill="#fff">{e(letters)}</text></svg>')
+            f'<rect width="320" height="180" fill="url(#{grad})"/>'
+            '<circle cx="268" cy="28" r="74" fill="#fff" opacity=".1"/><circle cx="40" cy="176" r="96" fill="#000" opacity=".1"/>'
+            f'{text}</svg>')
+
+
+def icon(mod, size):
+    """The mod's own square icon as a small mark, when it ships one."""
+    if not mod["icon"]:
+        return ""
+    return f'<img class="modicon" src="/mod-gallery/icons/{html.escape(mod["id"], quote=True)}.png" width="{size}" height="{size}" alt="" loading="lazy">'
 
 
 LABEL = {"catalogue": "In the game's catalogue", "repository": "In the RustTD6 repository", "example": "Example for mod authors"}
@@ -201,7 +246,7 @@ LABEL = {"catalogue": "In the game's catalogue", "repository": "In the RustTD6 r
 def tile(mod):
     e = html.escape
     line = short(mod["description"]) if mod["description"] else LABEL[mod["group"]]
-    return (f'      <li><a class="modtile" href="#mod-{e(mod["id"], quote=True)}">{picture(mod, 96)}'
+    return (f'      <li><a class="modtile" href="#mod-{e(mod["id"], quote=True)}"><span class="modshot">{thumb(mod)}{icon(mod, 44)}</span>'
             f'<strong>{e(mod["name"])}</strong><span>{e(line)}</span></a></li>')
 
 
@@ -220,7 +265,8 @@ def sheet(mod):
            '      <a class="modsheet-shade" href="#browse" aria-label="Close" tabindex="-1"></a>',
            '      <div class="modsheet-box">',
            '        <a class="modsheet-close" href="#browse">Close</a>',
-           f'        <div class="modsheet-head">{picture(mod, 72)}<div><h2 id="mod-{ident}-name">{e(mod["name"])}</h2>'
+           '        <div class="modshots">' + "".join(thumb(mod, n) for n in range(1, max(1, len(mod["shots"])) + 1)) + "</div>",
+           f'        <div class="modsheet-head">{icon(mod, 56)}<div><h2 id="mod-{ident}-name">{e(mod["name"])}</h2>'
            f'<p class="modmeta">{" · ".join(meta)}</p></div></div>']
     if mod["description"]:
         out.append(f"        <p>{e(mod['description'])}</p>")
@@ -274,18 +320,20 @@ def build(data):
 
 def write_files(data):
     """public/mod-gallery/files/<id>.zip for each repository mod (its folder, stored uncompressed with
-    fixed dates so the same files always give the same zip), and nothing else left in files/ or icons/."""
+    fixed dates so the same files always give the same zip), each repository mod's pictures, and
+    nothing else left in files/, icons/ or shots/."""
     listed, local, _ = collect(data)
-    os.makedirs(ICONS, exist_ok=True)
-    os.makedirs(FILES, exist_ok=True)
-    icons, zips = set(), set()
+    for folder in (ICONS, FILES, SHOTS):
+        os.makedirs(folder, exist_ok=True)
+    icons, zips, shots = set(), set(), set()
     for mod in listed + local:
-        if mod["icon"]:
-            name = mod["id"] + ".png"
-            icons.add(name)
+        pictures = [(ICONS, icons, mod["id"] + ".png", mod["icon"])] if mod["icon"] else []
+        pictures += [(SHOTS, shots, f"{mod['id']}-{n}.png", body) for n, body in enumerate(mod["shots"], 1)]
+        for folder, kept, name, body in pictures:
+            kept.add(name)
             if mod["group"] == "repository":
-                with open(os.path.join(ICONS, name), "wb") as f:
-                    f.write(mod["icon"])
+                with open(os.path.join(folder, name), "wb") as f:
+                    f.write(body)
     for mod in local:
         name, total = mod["id"] + ".zip", 0
         with zipfile.ZipFile(os.path.join(FILES, name), "w", zipfile.ZIP_STORED) as z:
@@ -302,7 +350,7 @@ def write_files(data):
                     info.external_attr = 0o644 << 16
                     z.writestr(info, body)
         zips.add(name)
-    for folder, keep in ((ICONS, icons), (FILES, zips)):
+    for folder, keep in ((ICONS, icons), (FILES, zips), (SHOTS, shots)):
         for leaf in os.listdir(folder):
             if leaf not in keep:
                 os.remove(os.path.join(folder, leaf))
@@ -323,24 +371,25 @@ def refresh(source):
         json.dump(data, f, indent=2, ensure_ascii=False)
         f.write("\n")
     print("wrote", SNAPSHOT)
-    # Each listed mod's icon, kept only when it is the PNG the index describes (catalogue() checks again).
+    # Each listed mod's icon and gallery, kept only when they are the PNGs the index describes
+    # (catalogue() checks again); a gallery picture that isn't ends the mod's gallery there.
     os.makedirs(ICONS, exist_ok=True)
+    os.makedirs(SHOTS, exist_ok=True)
     for raw in data["mods"]:
-        mod, icon = entry(raw), raw.get("icon") if isinstance(raw, dict) else None
-        url = ICON_URL.match(icon["url"]) if mod and isinstance(icon, dict) and isinstance(icon.get("url"), str) else None
-        if not url or ".." in url.group(1):
-            continue
-        try:
-            body = open(os.path.join(os.path.dirname(os.path.abspath(source)), *url.group(1).split("/")), "rb").read(MAX_ICON + 1) if source else fetch(icon["url"], MAX_ICON)
-        except OSError as err:
-            print(f"build_mods: no icon for {mod['id']}: {err}", file=sys.stderr)
-            continue
-        if png(body) and len(body) == icon.get("size") and hashlib.sha256(body).hexdigest() == icon.get("sha256"):
-            with open(os.path.join(ICONS, mod["id"] + ".png"), "wb") as f:
-                f.write(body)
-        else:
-            print(f"build_mods: {mod['id']}'s icon isn't the PNG the index describes; a drawn tile is used", file=sys.stderr)
-
+        for item, path, side in art(raw):
+            url = ICON_URL.match(item["url"]) if isinstance(item, dict) and isinstance(item.get("url"), str) else None
+            if not url or ".." in url.group(1):
+                continue
+            try:
+                body = open(os.path.join(os.path.dirname(os.path.abspath(source)), *url.group(1).split("/")), "rb").read(MAX_ICON + 1) if source else fetch(item["url"], MAX_ICON)
+            except OSError as err:
+                print(f"build_mods: no {os.path.basename(path)}: {err}", file=sys.stderr)
+                continue
+            if png(body, side) and len(body) == item.get("size") and hashlib.sha256(body).hexdigest() == item.get("sha256"):
+                with open(path, "wb") as f:
+                    f.write(body)
+            else:
+                print(f"build_mods: {os.path.basename(path)} isn't the PNG the index describes; it is left out", file=sys.stderr)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])

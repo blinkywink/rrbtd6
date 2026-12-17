@@ -42,11 +42,16 @@ class ModsGalleryTests(unittest.TestCase):
         data = json.loads((WEBSITE / "mods_catalog.json").read_text(encoding="utf-8"))
         page = build_mods.build(data)
         public = WEBSITE / "public"
+        tiles = re.findall(r'<li><a class="modtile".*?</li>', page)
+        for tile in tiles:   # one wide thumbnail each: the mod's first gallery picture, or a drawn card
+            self.assertEqual(tile.count('class="modthumb"'), 1)
         for sheet in page.split('<article class="modsheet"')[1:]:
-            self.assertEqual(sheet.count('class="modicon"'), 1)
+            self.assertGreaterEqual(sheet.count('class="modthumb"'), 1)
             self.assertEqual(sheet.count('class="modbutton"'), 1)
-        for src in re.findall(r'<img class="modicon" src="([^"]+)"', page):
-            self.assertTrue(build_mods.png((public / src.lstrip("/")).read_bytes()), src)
+        self.assertIn('src="/mod-gallery/shots/rusttd6-utility-1.png"', page)
+        for kind, side in (("modicon", 512), ("modthumb", 2048)):
+            for src in re.findall(rf'<img class="{kind}" src="([^"]+)"', page):
+                self.assertTrue(build_mods.png((public / src.lstrip("/")).read_bytes(), side), src)
         self.assertNotIn("http", " ".join(re.findall(r'<img[^>]*>', page)), "pictures come from the site itself")
         listed, local, samples = build_mods.collect(data)
         for mod in local:    # a zip of the mod's folder, the same bytes on every build
@@ -73,6 +78,16 @@ class ModsGalleryTests(unittest.TestCase):
         self.assertFalse(build_mods.png(head + (4096).to_bytes(4, "big") * 2 + b"x"))
         self.assertFalse(build_mods.png(b"<svg onload=x>" + b" " * 40))
         self.assertFalse(build_mods.png(None))
+        self.assertTrue(build_mods.png(head + (1920).to_bytes(4, "big") + (1080).to_bytes(4, "big") + b"x", 2048), "a gallery picture")
+
+    def test_a_mod_without_a_gallery_gets_a_drawn_card_with_its_name(self):
+        mod = build_mods.catalogue(index({**GOOD, "name": "A <Long> Name For A Mod", "gallery": [{"url": "https://example.com/x.png", "sha256": "0"}]}))[0]
+        card = build_mods.thumb(mod)
+        self.assertEqual(mod["shots"], [])
+        self.assertTrue(card.startswith('<svg class="modthumb" viewBox="0 0 320 180"'))
+        self.assertIn("&lt;Long&gt;", card)
+        self.assertNotIn("example.com", card)
+        self.assertEqual(card.count("<text "), 2)
 
     def test_every_example_folder_is_listed(self):
         folders = {p.parent.name for p in (WEBSITE.parent / "tools" / "mod_examples").glob("*/mod.py")}

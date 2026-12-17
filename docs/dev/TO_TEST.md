@@ -6,11 +6,13 @@ Added without a hands-on check. Tick them off (or note what's wrong) when you pl
 
 Built and link-checked in the cloud; the page was not opened in a browser:
 
-- [ ] `/mod-gallery/` looks like the other pages (header, footer, blue page): a grid of tiles, each a picture, a name and
-      one short line, in three groups (the game's catalogue, the repository, examples). RustTD6 Utility shows its own
-      icon; the others show a drawn tile with their initials.
-- [ ] Clicking a tile opens a white sheet over the page with the mod's details; Close, and a click outside the sheet,
-      close it without the page jumping. Back in the browser closes it too. It fits a phone screen and scrolls if long.
+- [ ] `/mod-gallery/` looks like the other pages (header, footer, blue page): a grid of tiles, three across on a
+      desktop and one on a phone, each a wide 16:9 thumbnail with a name and one short line under it, in three groups
+      (the game's catalogue, the repository, examples). RustTD6 Utility shows its first gallery picture with its icon
+      in the corner; the others show a drawn card with their name, and no name runs off its card.
+- [ ] Clicking a tile opens a white sheet over the page: the big picture on top (Utility's three scroll sideways), then
+      the mod's details. Close, and a click outside the sheet, close it without the page jumping. Back in the browser
+      closes it too. It fits a phone screen and scrolls if long.
 - [ ] Download: RustTD6 Utility gets the catalogue's zip; Practice Start and Ultimate Crosspathing get a zip whose one
       folder, dropped into the mods folder, loads after Reload Mods. Examples offer "Get the source" only.
 - [ ] Home page: "See the mods" sits under "Read the Mod API docs" in Make it yours, and the footer has a Mods link.

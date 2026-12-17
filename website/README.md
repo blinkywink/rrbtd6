@@ -25,11 +25,13 @@ The home page's about text uses it for a true semi-bold, because `fonts-src/Inte
 `python website/build_news.py` writes What's new from `news.json` (what is on the way, then each release, newest first);
 add a release there when one is published.
 
-`/mod-gallery/` (Mods) is a browser of every mod there is: a tile per mod (picture, name, one line), and a tile
+`/mod-gallery/` (Mods) is a browser of every mod there is: a tile per mod (a wide thumbnail, name, one line), and a tile
 opens that mod's details and its download. None of it is written by hand: `python website/build_mods.py`
 builds it from `mods_catalog.json` (a copy of the online catalogue's `index.json`, from
 [rusttd6-mods](https://github.com/blinkywink/rusttd6-mods)), the `mods/` folder and `tools/mod_examples/`. It also
-writes `public/mod-gallery/icons/` (each mod's own icon; a mod without one gets a drawn tile, never game art) and
+writes `public/mod-gallery/shots/` and `icons/` (each mod's own gallery and icon, the ones the game's Mods screen shows;
+a mod's thumbnail is its first gallery picture, best drawn 16:9 at 1920 x 1080, and a mod without a gallery gets a
+drawn card with its name, never game art) and
 `public/mod-gallery/files/` (a zip of each `mods/` folder the catalogue doesn't have). `--refresh` fetches the
 catalogue again; the website workflow does that on every deploy and once a day.
 
