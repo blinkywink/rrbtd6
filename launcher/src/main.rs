@@ -580,24 +580,72 @@ fn recommended_dir() -> Option<PathBuf> {
     })
 }
 
+/// Why a folder path of `length` characters is too long for RustTD6 (None: it isn't). Only Windows
+/// has the 260-character limit; macOS and Linux allow paths far longer than the game data needs.
+fn path_length_problem(length: usize, windows: bool) -> Option<String> {
+    // Windows limits paths to 260 characters and the game data goes about 160 deep.
+    (windows && length > 95).then(|| format!("The folder path is {length} characters long; Windows limits file paths to 260 and the game data goes about 160 deep."))
+}
+
+/// The closing line of the "can't install there" question: the example folder fits the system.
+fn folder_tip(windows: bool) -> &'static str {
+    if windows { "Choose another folder? A short path like C:\\Games works well." } else { "Choose another folder? One in your home folder works well." }
+}
+
 /// Why RustTD6 can't go in `folder` (None: it can).
 fn folder_problem(folder: &Path) -> Option<String> {
-    let text = folder.display().to_string();
-    // Windows limits paths to 260 characters and the game data goes about 160 deep.
-    if text.chars().count() > 95 {
-        return Some(format!("The folder path is {} characters long; Windows limits file paths to 260 and the game data goes about 160 deep.", text.chars().count()));
+    if let Some(problem) = path_length_problem(folder.display().to_string().chars().count(), cfg!(windows)) {
+        return Some(problem);
     }
-    for var in ["ProgramFiles", "ProgramFiles(x86)", "SystemRoot"] {
-        if let Some(root) = std::env::var_os(var)
-            && folder.starts_with(PathBuf::from(root))
-        {
-            return Some("Windows only lets administrators change files there, so RustTD6 couldn't save its data.".into());
+    if cfg!(windows) {
+        for var in ["ProgramFiles", "ProgramFiles(x86)", "SystemRoot"] {
+            if let Some(root) = std::env::var_os(var)
+                && folder.starts_with(PathBuf::from(root))
+            {
+                return Some("Windows only lets administrators change files there, so RustTD6 couldn't save its data.".into());
+            }
         }
     }
     if fs::create_dir_all(folder).and_then(|_| fs::write(folder.join(".write-test"), b"ok")).and_then(|_| fs::remove_file(folder.join(".write-test"))).is_err() {
         return Some("RustTD6 can't write to that folder.".into());
     }
     None
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn only_windows_has_the_path_length_limit() {
+        assert_eq!(path_length_problem(95, true), None);
+        let long = path_length_problem(96, true).expect("96 characters is too long on Windows");
+        assert!(long.contains("96 characters") && long.contains("Windows"), "{long}");
+        assert_eq!(path_length_problem(96, false), None);
+        assert_eq!(path_length_problem(400, false), None);
+    }
+
+    #[test]
+    fn a_long_folder_with_spaces_and_non_ascii_letters_is_fine_off_windows() {
+        let folder = std::env::temp_dir()
+            .join(format!("rrbtd6 folder test {}", std::process::id()))
+            .join("Jeux vid\u{e9}o \u{2013} \u{65e5}\u{672c}\u{8a9e} ".repeat(4).trim_end())
+            .join("RustTD6");
+        assert!(folder.display().to_string().chars().count() > 95);
+        let problem = folder_problem(&folder);
+        let _ = fs::remove_dir_all(folder.parent().unwrap().parent().unwrap());
+        if cfg!(windows) {
+            assert!(problem.is_some_and(|p| p.contains("Windows limits file paths")));
+        } else {
+            assert_eq!(problem, None);
+        }
+    }
+
+    #[test]
+    fn the_example_folder_fits_the_system() {
+        assert!(folder_tip(true).contains("C:\\Games"));
+        assert!(!folder_tip(false).contains("C:\\"));
+    }
 }
 
 /// Run from anywhere that isn't an install yet (a download): install into the recommended folder
@@ -622,7 +670,7 @@ fn standalone_install(dir: &Path) -> Result<Install> {
         }
     }
     while let Some(problem) = folder_problem(&target) {
-        let text = format!("RustTD6 can't install to {}.\n\n{problem}\n\nChoose another folder? A short path like C:\\Games works well.", target.display());
+        let text = format!("RustTD6 can't install to {}.\n\n{problem}\n\n{}", target.display(), folder_tip(cfg!(windows)));
         if system::ask("RustTD6 Setup", &text, true) != 6 {
             std::process::exit(0);
         }
