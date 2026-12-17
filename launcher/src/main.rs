@@ -1133,6 +1133,44 @@ fn download_part(agent: &ureq::Agent, url: &str, part: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Downloads the game program to `to` and checks it. `packed` is the release's zipped copy of it
+/// (`rrbtd6.exe.zip`: the same file, a third of the size); releases before it have none. If that
+/// copy can't be downloaded, opened or checked, the plain file is downloaded instead, so a bad zip
+/// never stops an update. Either way the program is checked against the release's SHA-256.
+fn fetch_game(remote: &serde_json::Value, packed: Option<&str>, plain: &str, zipped: &Path, to: &Path,
+    get: impl Fn(&str, &Path) -> Result<()>) -> Result<()> {
+    if let Some(url) = packed {
+        let smaller = get(url, zipped).and_then(|()| unpack_game(zipped, to)).and_then(|()| verify(remote, ASSETS.0, to));
+        let _ = fs::remove_file(zipped);
+        match smaller {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                say!("  the smaller download did not work ({e}); downloading the full file");
+                let _ = fs::remove_file(to);
+            }
+        }
+    }
+    get(plain, to)?;
+    verify(remote, ASSETS.0, to)
+}
+
+/// Writes the one file inside the release's zipped game to `to`. Its name inside the zip is not
+/// used as a path.
+fn unpack_game(zipped: &Path, to: &Path) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(zipped)?)?;
+    if archive.len() != 1 {
+        return Err(format!("the zipped game holds {} files, not one", archive.len()).into());
+    }
+    let mut entry = archive.by_index(0)?;
+    if !entry.is_file() {
+        return Err("the zipped game holds a folder, not a file".into());
+    }
+    let mut file = fs::File::create(to)?;
+    io::copy(&mut entry, &mut file)?;
+    file.flush()?;
+    Ok(())
+}
+
 /// The first byte a `Content-Range: bytes 100-999/1000` answer starts at.
 fn content_range_start(header: Option<&str>) -> Option<u64> {
     header?.trim().strip_prefix("bytes")?.trim_start().split('-').next()?.trim().parse().ok()
@@ -1170,13 +1208,15 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     let payload = transaction::prepare(dir)?;
     let staging = transaction::staging(dir);
     // One bar across the update's files, from the sizes the release lists.
-    let mut sizes = vec![size(ASSETS.0), size("rrbtd6-tools.zip")];
+    // The game comes zipped when the release has it that way: about a third of the download.
+    let packed = format!("{}.zip", ASSETS.0);
+    let mut sizes = vec![size(&packed).or(size(ASSETS.0)), size("rrbtd6-tools.zip")];
     if asset(ASSETS.1).is_some() {
         sizes.push(size(ASSETS.1));
     }
     let group = DownloadGroup::start(&sizes);
-    download(asset(ASSETS.0).ok_or("this release has no game for this system")?, &payload.join(GAME))?;
-    verify(&remote, ASSETS.0, &payload.join(GAME))?;
+    fetch_game(&remote, asset(&packed), asset(ASSETS.0).ok_or("this release has no game for this system")?,
+        &staging.join("game.zip"), &payload.join(GAME), download)?;
     make_executable(&payload.join(GAME));
     download(asset("rrbtd6-tools.zip").ok_or("release has no rrbtd6-tools.zip")?, &staging.join("tools.zip"))?;
     verify(&remote, "rrbtd6-tools.zip", &staging.join("tools.zip"))?;
@@ -1686,6 +1726,59 @@ mod update_tests{
         let _=fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A zip holding `files`, written to `path`.
+    fn write_zip(path:&Path,files:&[(&str,&[u8])]){
+        let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name,bytes) in files{
+            z.start_file(*name,zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(bytes).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn the_game_comes_from_the_zipped_copy_and_falls_back_to_the_plain_file(){
+        let dir=download_dir("packed");
+        let game:Vec<u8>=(0..200_000u32).map(|i|(i%7) as u8).collect();
+        let remote=serde_json::json!({"sha256":{ASSETS.0:system::sha256_hex(&game).unwrap()}});
+        fs::write(dir.join("plain"),&game).unwrap();
+        write_zip(&dir.join("good.zip"),&[("../../elsewhere.exe",&game)]);
+        write_zip(&dir.join("other.zip"),&[(ASSETS.0,b"another build")]);
+        write_zip(&dir.join("two.zip"),&[(ASSETS.0,&game),("extra",b"x")]);
+        fs::write(dir.join("cut.zip"),&fs::read(dir.join("good.zip")).unwrap()[..100]).unwrap();
+        assert!(fs::metadata(dir.join("good.zip")).unwrap().len()<game.len() as u64/10,"the zip is deflated");
+        let asked=std::cell::RefCell::new(Vec::new());
+        // "Downloads" by copying the file named by the url; a missing one fails like a lost network.
+        let get=|url:&str,to:&Path|->Result<()>{
+            asked.borrow_mut().push(url.to_owned());
+            fs::copy(dir.join(url),to)?;
+            Ok(())
+        };
+        let (zipped,to)=(dir.join("game.zip"),dir.join("rrbtd6 game"));
+        let run=|packed:Option<&str>|{
+            asked.borrow_mut().clear();
+            let _=fs::remove_file(&to);
+            let result=fetch_game(&remote,packed,"plain",&zipped,&to,get);
+            assert!(!zipped.exists(),"the zip is not left behind");
+            (result.map_err(|e|e.to_string()),asked.borrow().clone())
+        };
+        // The zipped copy alone is enough, and its inner name is never used as a path.
+        assert_eq!(run(Some("good.zip")),(Ok(()),vec!["good.zip".to_owned()]));
+        assert_eq!(fs::read(&to).unwrap(),game);
+        assert!(!dir.parent().unwrap().join("elsewhere.exe").exists());
+        // A release without one, and every way the zipped copy can be bad, ends with the plain file.
+        assert_eq!(run(None),(Ok(()),vec!["plain".to_owned()]));
+        for bad in ["missing.zip","cut.zip","other.zip","two.zip"]{
+            assert_eq!(run(Some(bad)),(Ok(()),vec![bad.to_owned(),"plain".to_owned()]),"{bad}");
+            assert_eq!(fs::read(&to).unwrap(),game,"{bad}");
+        }
+        // A plain file that is damaged too is still an error, as before.
+        fs::write(dir.join("plain"),b"damaged").unwrap();
+        assert!(run(Some("cut.zip")).0.unwrap_err().contains("checksum"));
+        assert!(!to.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
