@@ -61,6 +61,7 @@ mod mod_ui;
 mod mod_visual;
 mod mod_shaders;
 mod shader_guard;
+mod settings_recovery;
 mod mod_maps;
 mod custom_maps;
 mod custom_map_render;
@@ -371,12 +372,9 @@ fn load_settings(root: &std::path::Path) -> Option<[f32; 3]> {
 fn save_setting(root: &std::path::Path, key: &str, value: serde_json::Value) {
     let mut v = read_settings(root);
     v[key] = value;
-    // Through a temporary file: an interrupted write (power loss, a full disk) keeps the old one.
-    let path = settings_path(root);
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, v.to_string()).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    // Through a temporary file that is on disk first: an interrupted write (power loss, a full
+    // disk) keeps the old one.
+    let _ = settings_recovery::write(&settings_path(root), &v);
 }
 
 fn save_settings(root: &std::path::Path, v: [f32; 3]) {
@@ -961,6 +959,11 @@ async fn game_main() {
     let load_t0 = std::time::Instant::now();
     let mark = |what: &str| if std::env::var("RRBTD6_TIMING").is_ok() { eprintln!("load: {what} at {:.0} ms, {} MB", load_t0.elapsed().as_secs_f64() * 1e3, private_mb()) };
     let root = root();
+    // (Before anything reads settings.json: a damaged one is replaced by its newest readable copy.
+    // Not for a benchmark's own settings file.)
+    if benchmark_input("RRBTD6_BENCH_SETTINGS").is_none() {
+        settings_recovery::startup(&settings_path(&root));
+    }
     // (Mod shaders: --safe-mode-shaders, and Safe Mode after a run that stopped responding.)
     shader_guard::startup(&root);
     // RustTD6 Utility ships with the client (mods/rusttd6-utility), its switches read once here and

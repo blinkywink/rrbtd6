@@ -108,9 +108,10 @@ jobs:
           env-vars: "CARGO_PROFILE_DEV_DEBUG"
       - name: Build the game's tests
         run: cargo test --locked -p btd6-game --no-run
+      # (settings_recovery:: is not in the release workflow's list: the damaged settings file tests.)
       - name: Mod, mod browser and platform tests
         run: |
-          for filter in mod_entities:: mod_runtime::tests modding:: frontend::mod_browser:: platform:: animation_storage::; do
+          for filter in mod_entities:: mod_runtime::tests modding:: frontend::mod_browser:: platform:: animation_storage:: settings_recovery::; do
             echo "::group::$filter"
             cargo test --locked -p btd6-game "$filter"
             echo "::endgroup::"

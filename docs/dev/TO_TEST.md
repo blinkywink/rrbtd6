@@ -2,6 +2,17 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Damaged settings file recovery (Claude, 2026-12-17)
+
+Tested in the cloud on Linux with made-up files; not run in the game, on Windows or on macOS:
+
+- [ ] Start the game once, close it: `local_extracted/settings.backup.json` exists and matches `settings.json`.
+- [ ] Close the game, replace `settings.json` with an empty file (or delete its second half), start the game: mods,
+      hotkeys, hero and volumes are as before; `settings.damaged.json` holds the bad file.
+- [ ] Change a setting in the game (a volume slider, a hotkey): it is still there after a restart, and no
+      `settings.json.tmp` is left in the folder.
+- [ ] Delete `settings.json` (leave the backup): the game starts with default settings, as before.
+
 ## Website: downloads, Progress and What's new pages (Claude, 2026-12-13)
 
 Built and link-checked in the cloud; no page was opened in a browser:
