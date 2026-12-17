@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 import tempfile
@@ -146,6 +147,78 @@ class DataPackTests(unittest.TestCase):
         self.assertEqual(out["towers"]["200"]["prefab"], "A/Their200.prefab")  # ours is gone from this install
         self.assertEqual(out["projectiles"]["g1"]["prefab"], "A/DartProj.prefab")
         self.assertIs(hosted_plans.prefer("Unknown", theirs), theirs)
+
+
+
+class _Answer:
+    """What urlopen gives back: the body in pieces, then (for `cut`) a dropped connection."""
+
+    def __init__(self, body, cut=False):
+        self.body, self.cut = body, cut
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, n):
+        if not self.body and self.cut:
+            raise ConnectionResetError("connection reset by peer")
+        piece, self.body = self.body[:n], self.body[n:]
+        return piece
+
+
+class DownloadTests(unittest.TestCase):
+    BODY = b"numbers pack " * 5000
+    SHA = hashlib.sha256(BODY).hexdigest()
+
+    def fetch(self, answers):
+        """download_pack against a list of answers (bytes, an _Answer, or an exception to raise),
+        into a folder with spaces and non-ASCII letters: (result, requests made, folder's files, pack)."""
+        asked = []
+
+        def opener(req, timeout=None):
+            asked.append(req.full_url)
+            a = answers[len(asked) - 1]
+            if isinstance(a, Exception):
+                raise a
+            return a if isinstance(a, _Answer) else _Answer(a)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Jeux vid\u00e9o \u65e5\u672c\u8a9e"
+            root.mkdir()
+            pack = root / ".hosted_data.tar.zst"
+            why = data_pack.download_pack("https://example.invalid/pack", self.SHA, pack, pause=0, opener=opener)
+            return why, len(asked), sorted(p.name for p in root.iterdir()), pack.read_bytes() if pack.is_file() else None
+
+    def test_a_good_download_is_saved_in_one_request(self):
+        self.assertEqual(self.fetch([self.BODY]), (None, 1, [".hosted_data.tar.zst"], self.BODY))
+
+    def test_a_dropped_connection_or_damaged_file_is_tried_again(self):
+        answers = [OSError("timed out"), _Answer(self.BODY[:900], cut=True), self.BODY]
+        self.assertEqual(self.fetch(answers), (None, 3, [".hosted_data.tar.zst"], self.BODY))
+        self.assertEqual(self.fetch([self.BODY[:-1], self.BODY])[:2], (None, 2))
+
+    def test_three_failures_give_the_reason_and_leave_no_file(self):
+        why, asked, left, pack = self.fetch([self.BODY[:-1]] * 3)
+        self.assertEqual((why, asked, left, pack), ("checksum mismatch", 3, [], None))
+        why, asked, left, pack = self.fetch([OSError("timed out")] * 3)
+        self.assertEqual((asked, left, pack), (3, [], None))
+        self.assertIn("timed out", why)
+
+    def test_a_missing_file_is_not_asked_for_again(self):
+        import urllib.error
+        gone = urllib.error.HTTPError("https://example.invalid/pack", 404, "Not Found", None, None)
+        why, asked, left, _ = self.fetch([gone, self.BODY])
+        self.assertEqual((asked, left), (1, []))
+        self.assertIn("404", why)
+
+    def test_file_sha256_matches_hashlib(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a b.bin"
+            f.write_bytes(self.BODY)
+            self.assertEqual(data_pack.file_sha256(f), self.SHA)
 
 
 if __name__ == "__main__":

@@ -316,6 +316,48 @@ def install_current(like):
     return sorted(k for k, v in extract_all.STEP_VERSIONS.items() if k not in ("hosted_data", "dedupe") and done.get(k) != v)
 
 
+def file_sha256(path):
+    """A file's sha256, read a piece at a time (a pack is not held in memory)."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for piece in iter(lambda: f.read(1 << 20), b""):
+            h.update(piece)
+    return h.hexdigest()
+
+
+def download_pack(url, sha256, pack, tries=3, pause=2.0, opener=urllib.request.urlopen):
+    """url saved as pack when its sha256 matches: written beside it as <pack>.part a piece at a time,
+    up to `tries` attempts (a dropped connection or a short or damaged file is tried again; a 404 is
+    not). Returns None on success, else why it failed; the .part file never stays behind."""
+    import time
+    pack = Path(pack)
+    tmp = pack.with_name(pack.name + ".part")
+    why = "no attempt made"
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(pause)
+        try:
+            h = hashlib.sha256()
+            req = urllib.request.Request(url, headers={"User-Agent": "RustTD6-setup"})
+            with opener(req, timeout=120) as r, open(tmp, "wb") as f:
+                for piece in iter(lambda: r.read(1 << 20), b""):
+                    h.update(piece)
+                    f.write(piece)
+            if h.hexdigest() == sha256:
+                os.replace(tmp, pack)
+                return None
+            why = "checksum mismatch"
+        except Exception as e:
+            why = f"download failed ({e})"
+            if getattr(e, "code", None) == 404:
+                break
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    return why
+
+
 def ensure_pack(root):
     """The pack named in tools/hosted_data.json, kept as <root>/.hosted_data.tar.zst (downloaded once,
     verified); None when none is configured, in a dev checkout, or the download fails."""
@@ -324,21 +366,16 @@ def ensure_pack(root):
         return None
     cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
     pack = root / ".hosted_data.tar.zst"
-    if pack.is_file() and hashlib.sha256(pack.read_bytes()).hexdigest() == cfg["sha256"]:
+    if pack.is_file() and file_sha256(pack) == cfg["sha256"]:
         return pack
     url = f"https://github.com/{REPO}/releases/download/{cfg['tag']}/{cfg['name']}"
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "RustTD6-setup"})
-        with urllib.request.urlopen(req, timeout=120) as r:
-            body = r.read()
-    except Exception as e:
-        print(f"hosted data: download failed ({e}); keeping this install's own extracted data"); return None
-    if hashlib.sha256(body).hexdigest() != cfg["sha256"]:
-        print("hosted data: checksum mismatch; keeping this install's own extracted data"); return None
-    root.mkdir(parents=True, exist_ok=True)
-    tmp = pack.with_name(pack.name + ".part")
-    tmp.write_bytes(body)
-    os.replace(tmp, pack)
+        root.mkdir(parents=True, exist_ok=True)
+        why = download_pack(url, cfg["sha256"], pack)
+    except OSError as e:
+        why = f"can't write to {root} ({e})"
+    if why:
+        print(f"hosted data: {why}; keeping this install's own extracted data"); return None
     return pack
 
 
