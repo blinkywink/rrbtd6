@@ -1267,3 +1267,9 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
   the same Druid once per tower in the game (more_combo5/cmb2874_beast_druid: game +120 a frame and one AB line, clone
   +360 with three towers). cmb1204_druid_dart matches; cmb2874 / cmb3797 move from rt 2 to 1763 / 2612.
   RRBTD6_NO_AUTOONCE.
+- P-CTAEND (HYPOTHESIS on VERIFIED-DECOMP CallToArms.Process 58.2 @0x18114d720: lifespan -= 1, the mutators removed in
+  the frame it reaches 0; Activate @0x180e19600 adds them at once): Call to Arms / Homeland Defense ends on the 1200th
+  frame after the use, a frame before the clone had it (its temp_supports countdown was still 1 in step A + 1201).
+  more_combo cmb0720_dartling_village / cmb1985_dart_village / cmb3422_village_dartling (HD by ability_auto at rt 891,
+  the other tower's x2 rate gone at 2091) match. +5 newly match (also cmb1116, gaps_stack/supermonkey_homeland), none
+  newly differ over the 76 sets. RRBTD6_NO_CTAEND.

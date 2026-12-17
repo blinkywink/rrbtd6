@@ -151,14 +151,33 @@ places the clone is meant to differ, by the owner's request.
   on or off (the game keeps each mod's choice under a master switch); the list order is saved in
   `<install>/mods/.mod_order.json` and the game data applies enabled mods in that order (mods
   not in it after, by id), while two mods setting the same value still can't be on together;
-  rows have no like heart, update button, cosmetic slot or expandable parts list (no NK account,
-  versions or per-part switches); a mod RustTD6 can't apply shows the game's notice pip and a
+  rows have no like heart, cosmetic slot or expandable parts list (no NK account or per-part
+  switches); a mod RustTD6 can't apply shows the game's notice pip and a
   greyed toggle (its reasons in plain words come with the pip's popup; pressing a row does nothing: the
   game's page behind a row is a Content Browser page, and RustTD6's own Mods screen is gone, below); while the import runs a status strip with
   a spinner, the seconds so far, the importer's last progress line and the mods waiting tops the
   list, and if the import failed it says why and to press Reload Mods. Messages show on the
-  sub-header strip. 58.0's update pip on the Mod Manager button
-  and its all-mods switch in the extra settings (next to Double Cash / Fast Track) are hidden.
+  sub-header strip. 58.0's all-mods switch in the extra settings (next to Double Cash / Fast
+  Track) is hidden.
+- **Mod versions** (docs/dev/research/mod-versions.md): as in 58.2, a newer version is never
+  installed by itself; the Mod Manager button's pip, the row's Update and the Content Browser
+  card's update pip show it, and the player takes it (the old version is not kept). Differences:
+  RustTD6 has no signed NK account query, so a newer version of a downloaded NK mod is found only
+  as the game also finds one, from its Content Browser card or page (remembered across launches);
+  RustTD6 catalogue mods (ours, not in the game) are checked against the catalogue's index.json at
+  start and when the Mod Manager opens (at most once a minute), and their row's Update installs the
+  new zip directly (size and SHA-256 checked) instead of opening a page. The Content Browser card
+  no longer shows the version (the game's doesn't; its page does, "v4, 58.0").
+- **Auto-update Mods** (Advanced, on by default, 2026-12-16, owner's decision; the game has no such
+  setting): 5 seconds after the game opens, and when the Mod Manager opens (at most once a
+  minute), a background job updates catalogue mods to index.json's version (size and SHA-256
+  checked) and each imported Content Browser mod to its newest version: candidates are the mods
+  index's newest entries with the same name, each fetched with the card / page call (the package
+  from NK's CDN), one request at a time at least 1 s apart; the newest with the same manifest id and
+  a higher version is taken as the page's Update takes it (old package deleted, re-imported, on /
+  off and order kept). It never runs during a match or in a co-op room (it stops between files if
+  one starts; the import waits until it ends). Mods made by hand are never touched. No notice (the
+  game has no matching toast); the page's version shows the new one. Off: pips and Update only.
   58.0's Perks button there is Social Season Perks, removed with Social Seasons (section 10).
 - **Owner decision 2026-12-09, three places for mods:** (1) the **Mod Manager** popup (map / difficulty / mode select)
 - **Content Browser Maps tab (2026-12-09):** lists NK community maps (from the community maps index, else NK's public newest / trending / mostLiked lists: names and codes only, no like or play counts). A card downloads the map and opens the difficulty and mode choice on it, as MapPanel.OpenPlayScene does. Each visible card's plays, win rate, upvotes, creator and preview come from NK's public map API per card (bounded parallel downloads and a disk cache). The cards are the game's map card (ContentBrowserMapPanel; the challenge card when setup hasn't extracted it). Maps play on a plain background until the custom map renderer exists (docs/dev custom maps notes).
@@ -188,7 +207,7 @@ places the clone is meant to differ, by the owner's request.
   accolades, Nexus, curation and Continue. Pressing a card opens the game's own mod page over the
   browser (ModPackageView, as ModPanel.OnOpenClicked shows a published mod): the name, Icon
   Studio thumbnail, description, Mod Info with the version, upvotes and the share code (Copy puts
-  it on the clipboard), Content and Add (Remove once added; Back closes it). Differences: Content
+  it on the clipboard), Content and Add (Update for a downloaded mod's newer version, Select for another version of it; Remove once added; Back closes it). Differences: Content
   shows one item per kind the package changes with its count (Towers: 16, Bloons: 21, Round sets:
   1) rather than each changed entity; the maker's name shows only when the published list has it;
   the avatar, likes, favourite, stats, report,

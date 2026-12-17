@@ -1410,7 +1410,8 @@
   cmb0091_boomerang_ace_gwen rt 373 (one extra clone projectile), cmb0112 (Reverse, BFB health at rt 1001).
   Druid rt 2 fixed (P-AUTOONCE).
 - Village x-5-x (Homeland Defense) in CHIMPS combos, rt 2092 (cmb0720 / 1985 / 3422): the clone keeps the other
-  tower's Call to Arms one frame longer than CallToArms.Process @0x18114d720 (removed in the frame lifespan hits 0);
-  P-CTAEND (a frame earlier) makes all three match, regression pending.
+  fixed by P-CTAEND (sim-fixes-done.md). Ruled out (45 min each, no fix): cmb1669_ace_alch Reverse rt 1 (clone's Red 3
+  frames ahead, round 2, tower 0 refused), cmb0091_boomerang_ace_gwen rt 373 (boomerang 1388 expires in the game, not
+  the clone), Alchemist rt 7 (ArriveAtTarget alt_speed 250 first-frame fraction, game 0.861 vs clone 0.752).
 - Alchemist rt 7 (cmb1613 / 1700 / 1843 / 2779, the alch with a second tower): the first potion's first move is
   shorter in the clone (cmb2779 projectile 133 from (-16.36, -100.36): game 5.76, clone 5.03), equal again at rt 8.

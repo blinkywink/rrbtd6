@@ -37,6 +37,7 @@ mod official_mods;
 mod mod_package;
 mod mod_editor;
 mod community_mods;
+mod mod_updates;
 mod community_index;
 mod card_info;
 mod nk_maps;
@@ -2033,6 +2034,8 @@ const VINE_END_FRAMES: i32 = 23;
                 jukebox_screen:front.screen==frontend::Screen::Menu(frontend::MenuPage::Jukebox),
                 switched:game.logic.music.as_deref(),boss:boss_music.1.as_deref()});
         }
+        // (Auto-update mods: the setting, and whether a match or co-op room is on; mod_updates.rs.)
+        mod_updates::set_state(&root,adv.auto_update_mods,!in_front||front.coop_in_room());
         // A transition is captured on the frame that requested it, before any clear.
         #[cfg(target_os = "windows")]
         if display_pending {

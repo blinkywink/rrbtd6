@@ -697,6 +697,8 @@ impl FrontEnd {
     pub fn coop_frame(&mut self)->Option<rrbtd6_coop::Frame>{self.net.frames.pop_front()}
     pub fn coop_running(&self)->bool{self.net.running&&!self.net.error&&self.net.active()}
     pub fn coop_host(&self)->bool{self.net.host}
+    /// In a co-op room (a client is connected), match or lobby.
+    pub fn coop_in_room(&self)->bool{self.net.active()}
     pub fn coop_slot(&self)->u8{self.net.slot.unwrap_or(0)}
     pub fn coop_status(&self)->&str{&self.net.status}
     /// Rejoining after a dropped connection; another player is, and the match waits.
@@ -756,6 +758,8 @@ impl FrontEnd {
     }
     pub fn new(root: &Path) -> Self {
         let list = Self::map_list(root);
+        // (ModRegistry's start: looks for newer versions of downloaded mods; mod_updates.rs.)
+        crate::mod_updates::start(root);
         Self {
             account_generation:0,map_group_key:None,map_group_began:None,motion_screen:None,motion_began:None,motion_pending:false,motion_snap:false,screen_motions:Vec::new(),
             dir: root.join("ui").join("prefabs"),
@@ -2554,6 +2558,8 @@ impl Hud {
                     // 58.0's Mod Manager (showModManagerButton; the game also needs mods visible,
                     // Btd6Player.CanSeeMods): RustTD6's Mods page.
                     ("ButtonsLayoutGroup/ModManager",panel.mod_manager&&fe.adv.show_mods&&!editing),
+                    // (Its pip: PipEventChecker event 8, a newer mod version the Mod Manager hasn't shown.)
+                    ("ButtonsLayoutGroup/ModManager/ModManagerButton/UpdatePip",panel.mod_manager&&fe.adv.show_mods&&crate::mod_updates::unseen(&fe.root)),
                     ("ExtraSettings",panel.extras),("ExtraSettings/Mods",false),("ButtonsLayoutGroup/Perks",false),("Heading",!panel.heading.is_empty()&&!editing)] {
                     fore.set_active(&format!("{FORE}/{path}"),on);
                 }

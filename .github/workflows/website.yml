@@ -1,5 +1,8 @@
 # Every push to main that touches the website deploys website/public to GitHub Pages
 # (https://rusttd6.com; the custom domain is set in the repository's Pages settings).
+# The Mods gallery (/mod-gallery/) is rebuilt on every deploy from the mod catalogue's index.json
+# (github.com/blinkywink/rusttd6-mods), its only source; the daily
+# run picks up a mod added to the catalogue without a push here.
 name: website
 
 on:
@@ -8,6 +11,8 @@ on:
     paths:
       - 'website/**'
       - '.github/workflows/website.yml'
+  schedule:
+    - cron: '23 9 * * *'
   workflow_dispatch:
 
 permissions:
@@ -25,6 +30,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+
+      # If the catalogue can't be fetched or read, the copy checked in (website/mods_catalog.json) is used.
+      - name: Mods gallery from the catalogue
+        run: |
+          python3 website/build_mods.py --refresh || {
+            echo "::warning::The mod catalogue couldn't be read; the gallery uses website/mods_catalog.json as checked in."
+            git checkout -- website/mods_catalog.json
+            python3 website/build_mods.py
+          }
 
       - name: Build
         run: python3 website/build_pages.py _site

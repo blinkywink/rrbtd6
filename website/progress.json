@@ -124,7 +124,7 @@
         ],
         [
           "Super Monkey",
-          421,
+          422,
           519
         ],
         [
@@ -449,7 +449,7 @@
       [
         [
           "Buff stacking",
-          58,
+          59,
           64
         ],
         [
@@ -709,17 +709,17 @@
         ],
         [
           "Random towers & heroes, batch 2",
-          317,
+          318,
           497
         ],
         [
           "Random towers & heroes, batch 3",
-          335,
+          336,
           493
         ],
         [
           "Random towers & heroes, batch 4",
-          341,
+          342,
           495
         ],
         [
@@ -734,7 +734,7 @@
         ],
         [
           "Random towers & heroes, batch 7",
-          352,
+          353,
           495
         ],
         [
@@ -801,7 +801,7 @@
     ]
   ],
   "totals": [
-    15586,
+    15591,
     20760
   ]
 }

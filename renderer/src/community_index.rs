@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 pub const BRANCH_URL: &str = "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/community/";
 /// Ninja Kiwi's Open Data: one community challenge by its code.
 pub const NK_CHALLENGE: &str = "https://data.ninjakiwi.com/btd6/challenges/challenge/";
-const MAX_META: u64 = 64 * 1024;
-const MAX_CHUNK: u64 = 512 * 1024;
+pub(crate) const MAX_META: u64 = 64 * 1024;
+pub(crate) const MAX_CHUNK: u64 = 512 * 1024;
 const MAX_CHALLENGE: u64 = 1024 * 1024;
 const MAX_CHUNKS: usize = 1000;
 /// Between two chunk requests (GitHub's raw host, not NK's; still never a burst).

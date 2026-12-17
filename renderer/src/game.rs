@@ -23755,7 +23755,13 @@ impl Game {
                 continue;
             }
             let now = self.steps as u64;
-            for sp in tier.supports.iter().chain(src.temp_supports.iter().filter(|x| if x.0.instant { x.2 < now && x.1 > 0.0 } else { x.2 + 1 < now && x.1 > if Some(s) == skip { -2.0 } else { -1.0 } }).map(|(sp, _, _)| sp)) {
+            // HYPOTHESIS P-CTAEND: CallToArms.Process (VERIFIED-DECOMP 58.2 @0x18114d720) takes one off
+            // lifespan each frame and removes the mutators in the frame it reaches 0, the 1200th Process
+            // after an Activate at rt 891: rt 2091 (more_combo3/cmb1985_dart_village: Homeland Defense
+            // at 891, the game's Dart Monkey shoots unboosted at 2104; the clone kept the x2 through
+            // step 2092 with f at 1 and shot at 2092). RRBTD6_NO_CTAEND.
+            let cta_end = if env_flag!("RRBTD6_NO_CTAEND") { 0.0 } else { 1.0 };
+            for sp in tier.supports.iter().chain(src.temp_supports.iter().filter(|x| if x.0.instant { x.2 < now && x.1 > if x.0.kind == "cta" { cta_end } else { 0.0 } } else { x.2 + 1 < now && x.1 > if Some(s) == skip { -2.0 } else { -1.0 } }).map(|(sp, _, _)| sp)) {
                 if Some(s) == skip && !sp.on_self {
                     continue;
                 }

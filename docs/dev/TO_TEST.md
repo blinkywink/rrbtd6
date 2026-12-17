@@ -717,3 +717,16 @@ the purchase and applies the real local extract.
 - Mac install (Claude, 2026-12-14; none of it run on a Mac): the first install stays in one window from "Install RustTD6" to "RustTD6 is ready"; on "Get BTD6's Windows files", Copy command and Open Steam console both put `download_depot 960090 960091` on the clipboard; after the download, Try again finds it under `~/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steamapps/content` and setup deletes it when done. On the site, the Mac install popup's Copy button copies the command.
 - Mac setup window (Claude, 2026-12-14; not run on a Mac): on a Retina screen the setup window stays 520 wide and fits its text when it changes height (it used to double in size with blank white around the text; if the bottom is cut off or has a gap, the 28-point title bar allowance in `launcher/src/ui.rs` `resize` is off); the Dock shows RustTD6's icon while setup runs from the installed launcher.
 - Mac game window (Claude, 2026-12-14; not run on a Mac): Advanced > Window Size gives a window of the chosen size on a Retina screen, not twice it, with no strip cut off or left over at the bottom (the 28-point title bar allowance in `apply_window_size`, `renderer/src/main.rs`).
+## Website: Mods gallery (Claude, 2026-12-16)
+Built and link-checked in the cloud; the page was not opened in a browser:
+- [ ] `/mod-gallery/` looks like the other pages (header, footer, blue page): a grid of tiles, one per mod in the
+      rusttd6-mods catalogue (today only RustTD6 Utility), each a wide 16:9 thumbnail with the mod's icon in its
+      corner, its name and one short line.
+- [ ] Clicking a tile opens a white sheet over the page: the big picture on top (Utility's three scroll sideways), then
+      the mod's details. Close, and a click outside the sheet, close it without the page jumping. Back in the browser
+      closes it too. It fits a phone screen and scrolls if long.
+- [ ] Download gets the catalogue's zip, and "Files on GitHub" opens the mod's folder in rusttd6-mods.
+- [ ] A mod added to rusttd6-mods' index.json shows on the site after the next deploy or the daily run; one without a
+      gallery shows a drawn card with its name.
+- [ ] Home page: "See the mods" sits under "Read the Mod API docs" in Make it yours, and the footer has a Mods link.
+- [ ] After this merges, the website workflow's "Mods gallery from the catalogue" step passes, and its daily run deploys.

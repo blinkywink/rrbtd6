@@ -67,6 +67,8 @@ pub struct Advanced {
     pub perf_overlay: bool,
     /// In game: each shop tower shows its hotkey in the button's top-right corner (ours; DEVIATIONS.md).
     pub shop_hotkeys: bool,
+    /// Download newer versions of installed mods in the background (ours; DEVIATIONS.md 7, mod_updates.rs).
+    pub auto_update_mods: bool,
 }
 
 impl Default for Advanced {
@@ -83,7 +85,7 @@ impl Default for Advanced {
             show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
             show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
-            fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false }
+            fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false, auto_update_mods: true }
     }
 }
 
@@ -174,6 +176,8 @@ impl Advanced {
                 "In game, shows frame rate, lows, frame times, CPU and memory use and a frame time graph under your lives and cash."),
             Row::Toggle("Show Hotkeys On Shop", self.shop_hotkeys,
                 "In game, shows each tower's hotkey on its shop button. Change the keys in Settings > Hotkeys."),
+            Row::Toggle("Auto-update Mods", self.auto_update_mods,
+                "Downloads newer versions of mods you added (Content Browser and RustTD6 catalogue mods) in the background. Never during a match or co-op. Mods you made are not touched."),
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
@@ -196,6 +200,7 @@ impl Advanced {
             14 => self.background_cap = !self.background_cap,
             15 => self.perf_overlay = !self.perf_overlay,
             16 => self.shop_hotkeys = !self.shop_hotkeys,
+            17 => self.auto_update_mods = !self.auto_update_mods,
             _ => {}
         }
         self.disable_hidden_features();
@@ -284,6 +289,14 @@ mod hidden_features_tests{
         settings.toggle(12 - ROW_OFFSET);assert!(settings.hide_mailbox);
         assert!(Advanced::load(&serde_json::json!({"advanced":settings})).hide_mailbox);
         assert!(!Advanced::load(&serde_json::json!({"advanced":{}})).hide_mailbox);
+    }
+    #[test]
+    fn mod_auto_update_is_on_by_default_and_roundtrips(){
+        let mut settings=Advanced::default();assert!(settings.auto_update_mods);
+        assert!(Advanced::load(&serde_json::json!({"advanced":{}})).auto_update_mods);
+        settings.toggle(17 - ROW_OFFSET);assert!(!settings.auto_update_mods);
+        assert!(!Advanced::load(&serde_json::json!({"advanced":settings})).auto_update_mods);
+        assert!(matches!(settings.rows().last(),Some(Row::Toggle("Auto-update Mods",false,_))));
     }
     #[test]
     fn mods_button_is_opt_in_and_visibility_roundtrips(){

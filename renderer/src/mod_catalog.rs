@@ -13,13 +13,13 @@
 //! for the installed copy in one rename; settings live in settings.json, keyed by the mod's id,
 //! so they're kept.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 pub const INDEX_URL: &str = "https://raw.githubusercontent.com/blinkywink/rusttd6-mods/main/index.json";
-const MAX_INDEX: u64 = 1024 * 1024;
+pub(crate) const MAX_INDEX: u64 = 1024 * 1024;
 use rrbtd6_coop::mods::{MAX_MOD_BYTES, MOD_TOO_BIG};
 /// The zip file itself: a mod is under MAX_MOD_BYTES unpacked, manifest included, and a zip of
 /// incompressible files is that plus its headers (at most MAX_FILES entries of well under 256 bytes each).
@@ -32,14 +32,14 @@ const MAX_UNPACKED: u64 = MAX_MOD_BYTES;
 /// https_get only follows https).
 const HOSTS: [&str; 3] = ["https://github.com/", "https://raw.githubusercontent.com/", "https://objects.githubusercontent.com/"];
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Art {
     pub url: String,
     pub size: u64,
     pub sha256: String,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct CatalogMod {
     pub id: String,
     pub name: String,
@@ -199,7 +199,24 @@ pub fn install_bytes(mods_dir: &Path, entry: &CatalogMod, bytes: &[u8]) -> Resul
         return Err(format!("Couldn't install the mod: {e}"));
     }
     let _ = std::fs::remove_dir_all(&old);
+    // (Marks it as the catalogue's, so mod_updates.rs checks it for newer versions; a mod the
+    // player made or copied in has no marker and is never looked at.)
+    let marker = serde_json::json!({"id": entry.id, "version": entry.version, "sha256": entry.sha256});
+    let _ = std::fs::write(target.join(MARKER), serde_json::to_vec(&marker).unwrap_or_default());
     Ok(entry.version.clone())
+}
+
+/// In a mod folder installed from the catalogue: {id, version, sha256} of the zip it came from.
+pub const MARKER: &str = ".catalog.json";
+
+/// The mods installed from the catalogue, (id, installed version): the marker's id, when the
+/// folder's mod.json still has that id (its version is the one compared).
+pub fn from_catalog(mods_dir: &Path) -> Vec<(String, String)> {
+    crate::modding::Catalog::scan(mods_dir).entries.into_iter().filter_map(|e| {
+        let m = e.manifest.ok()?;
+        let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(mods_dir.join(&e.folder).join(MARKER)).ok()?).ok()?;
+        (marker["id"].as_str() == Some(m.id.as_str())).then(|| (m.id.clone(), m.version.clone()))
+    }).collect()
 }
 
 use std::io::Read;
@@ -400,6 +417,10 @@ mod tests {
         assert_eq!(standing(&entry(&z2, "1.1.0"), &installed), Standing::Installed);
         assert_eq!(standing(&entry(&z2, "1.2.0"), &installed), Standing::Update);
         assert!(!mods.join("my-demo/icon.png").exists());
+        // Only the catalogue's installs are checked for newer versions; a mod made by hand isn't.
+        assert_eq!(from_catalog(&mods), vec![("demo".to_owned(), "1.1.0".to_owned())]);
+        std::fs::remove_file(mods.join("my-demo").join(MARKER)).unwrap();
+        assert!(from_catalog(&mods).is_empty());
         let _ = std::fs::remove_dir_all(&mods);
     }
 }

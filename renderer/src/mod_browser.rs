@@ -6,6 +6,10 @@ use std::{collections::HashSet,path::{Path,PathBuf}};
 // EditChallengeIcon, the same round home-button art, is in 57.4 and 58.0.)
 const MODS_BUTTON_SPRITE:&str="MainMenuUiAtlas/EditChallengeIcon";
 const BASE:&str="Canvas/JukeboxScreen";
+/// How long "Successfully updated!" shows over the mod page's button (its TimedInfoPopup).
+const UPDATED_FOR:std::time::Duration=std::time::Duration::from_secs(2);
+/// A Mod Manager row's newer version (mod_updates.rs): an NK download's, or a catalogue mod's.
+enum NewerOf{Nk(crate::mod_updates::NkNewer),Catalog(crate::mod_catalog::CatalogMod)}
 const LIST:&str="Canvas/JukeboxScreen/AvailableTracks/Scroll/Container/Content";
 const DETAILS:&str="Canvas/JukeboxScreen/Playlist/Scroll/Container/Content";
 const TOOLS:&str="Canvas/JukeboxScreen/AvailableTracks/BrowserTools";
@@ -347,6 +351,10 @@ mod favourites;
 #[derive(Default)]
 struct Extra{
     favourites: favourites::Favourites,
+    /// A version being taken (mod_updates.rs): the download it replaces (TakeVersionAsync), the
+    /// catalogue mod being updated from the Mod Manager, when "Successfully updated!" showed, and
+    /// the update notes' generation last drawn.
+    taking:Option<String>,updating:Option<String>,updated_at:Option<std::time::Instant>,updates_seen:u64,
     // Snapshot refreshed with the manager after installs, removals and imports.
     downloads: Vec<crate::community_mods::Info>,
     /// The gallery image shown (both tabs).
@@ -761,7 +769,9 @@ impl Browser {
             node.set_active(&format!("{BASE}/ContentBrowser"),false);node.set_active(&format!("{BASE}/AvailableTracks"),true);
             if self.extra.mm_row.is_none(){for part in ["JukeboxBg","TopInfo","Playlist","TrackPlayer","ModsIcon"]{node.set_active(&format!("{BASE}/{part}"),true);}}
         }
-        if popup{self.filter=ModFilter::Manager;self.search_focus=false;self.extra.code_focus=false;}
+        if popup{self.filter=ModFilter::Manager;self.search_focus=false;self.extra.code_focus=false;
+            // (ModManagerViewModel.SetService: CheckSubscriptionsAsync and MarkNewerVersionsSeen.)
+            if self.room.is_none(){crate::mod_updates::manager_opened(&self.root);}}
         if self.extra.mm_row.is_none(){return;}
         let k=usize::from(popup);
         for (path,rt,layout,fit) in &self.extra.views{
@@ -815,7 +825,8 @@ impl Browser {
             row.set_active(&format!("{b}/Content/NotificationPip"),card.blocked()&&!card.pending);
             row.set_active(&format!("{b}/EditMod"),card.created.is_some());
             row.set_active(&format!("{b}/ActionButtons/ExpandBtn"),false);
-            row.set_active(&format!("{b}/ActionButtons/UpdateMod"),false);
+            // ModItemView's updateGroup: HasNewerVersion (ModItemViewModel.ShowNewerVersion).
+            row.set_active(&format!("{b}/ActionButtons/UpdateMod"),self.room.is_none()&&self.newer_of(card).is_some());
             row.set_active(&format!("{b}/ActionButtons/CosmeticSlot"),false);
             row.set_active(&format!("{b}/SelectedBg"),false);
             row.set_active("AllAssets",false);
@@ -875,6 +886,10 @@ impl Browser {
             }
             if hit(node,&format!("{row}/Content/NotificationPip"))&&node.find(&format!("{BASE}/BlockedPopup")).is_some(){
                 show_blocked(node,&self.rows[i]);
+                return true;
+            }
+            if hit(node,&format!("{row}/ActionButtons/UpdateMod/UpdateButton"))&&self.room.is_none(){
+                self.update_row(node,i);
                 return true;
             }
             if hit(node,&format!("{row}/EditMod/EditButton")){
@@ -1094,9 +1109,10 @@ impl Browser {
         // Mod Info (PlayerContentInfo): the maker, the version, the upvotes and the share code.
         let info=format!("{c}/PlayModeStuff/PlayerContentInfo");
         node.set_text(&format!("{info}/AuthorGroup/NameStarGroup/AuthorNameTxt"),listed.map(|m| m.author.as_str()).unwrap_or(""));
-        let version=preview.as_ref().map(|p|p.version.clone()).filter(|v|!v.is_empty());
+        // ModPackageViewModel.RefreshFromPackage: GameEditorHelpers.ModVersionLabel (VX / VXGameX).
+        let version=preview.as_ref().filter(|p|!p.version.is_empty()).map(|p|crate::mod_updates::version_label(&p.version,&p.game_version));
         node.set_active(&format!("{info}/VersionTxt"),version.is_some());
-        if let Some(v)=&version{node.set_text(&format!("{info}/VersionTxt"),&format!("v{v}"));}
+        if let Some(v)=&version{node.set_text(&format!("{info}/VersionTxt"),v);}
         let likes = listed.map(|m| cm::count(m.upvotes)).unwrap_or_else(|| "Unknown".to_owned());
         node.set_text(&format!("{info}/LikeGroup/RatingTxt"), &likes);
         node.set_text(&format!("{info}/CodeAndCopy/Code/Text"), &code);
@@ -1119,8 +1135,20 @@ impl Browser {
         let added = installed.is_some();
         let unavailable = record.as_ref().is_some_and(|r| r.missing);
         let adding=self.extra.community.busy.is_some();
-        node.set_active(&format!("{c}/ButtonGroup/AddBtn"),!added && !unavailable);
-        node.set_active(&format!("{c}/ButtonGroup/RemoveBtn"),added);
+        // PublishedModActions.AddAction by RelationOf: Add, Update (the newer version noted for a
+        // download), Select (another version of a downloaded mod); ModPackageView.ShowAddAction
+        // @0x180775eb0 reads the keys "Add" / "ModUpdate" / "Select".
+        if let Some(p)=&preview{crate::mod_updates::note_live(&self.root,&self.extra.downloads,&code,p);}
+        // ("Successfully updated!": the button's UpdatedPopUpPanel, TimedInfoPopup, over Update.)
+        let updated=self.extra.updated_at.is_some_and(|t|t.elapsed()<UPDATED_FOR);
+        let label=match crate::mod_updates::relation(&self.root,&self.extra.downloads,&code,preview.as_ref()){
+            _ if updated=>"Update",
+            crate::mod_updates::Relation::Newer=>"Update",crate::mod_updates::Relation::Other=>"Select",_=>"Add"};
+        node.set_text(&format!("{c}/ButtonGroup/AddBtn/Text"),label);
+        node.set_active(&format!("{c}/ButtonGroup/AddBtn/UpdatedPopUpPanel"),updated);
+        if updated{node.set_text(&format!("{c}/ButtonGroup/AddBtn/UpdatedPopUpPanel/PopUpDescription"),"Successfully updated!");}
+        node.set_active(&format!("{c}/ButtonGroup/AddBtn"),(!added && !unavailable)||updated);
+        node.set_active(&format!("{c}/ButtonGroup/RemoveBtn"),added&&!updated);
         node.set_active(&format!("{c}/ButtonGroup/AddBtn/UpdateSpinner"),adding&&!added);
         for b in ["AddBtn","RemoveBtn"]{if let Some(n)=node.find_mut(&format!("{c}/ButtonGroup/{b}")){n.alpha=if adding{0.5}else{1.0};}}
         if let Some(panel)=node.find_mut(&format!("{p}/Panel")) {
@@ -1148,7 +1176,12 @@ impl Browser {
         let adding=self.extra.community.busy.is_some();
         if hit(node,&format!("{c}/ButtonGroup/AddBtn"))&&!adding&&!crate::community_mods::installed(&self.root,&code){
             let root=self.root.clone();
-            self.notice=Some(match self.extra.community.add(&root,code.clone()){Ok(())=>format!("Adding {code}..."),Err(e)=>e});
+            // (Update / Switch: TakeVersionAsync, the old version goes once this one is here.)
+            let preview=self.extra.previews.get(&root,&code);
+            let old=crate::mod_updates::replaces(&root,&self.extra.downloads,&code,preview.as_ref());
+            self.notice=Some(match self.extra.community.add(&root,code.clone()){
+                Ok(())=>{self.extra.taking=old.clone();if old.is_some(){"Updating...".to_owned()}else{format!("Adding {code}...")}}
+                Err(e)=>e});
         }else if hit(node,&format!("{c}/ButtonGroup/RemoveBtn"))&&!adding{
             let name=match &self.extra.listing{Some(Ok(l))=>l.find(&code).map_or(code.clone(),|m|m.name.clone()),_=>code.clone()};
             self.remove_download(&code,&name);self.load_rows();
@@ -1533,12 +1566,16 @@ impl Browser {
             if let Some(img)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapImg")).and_then(|n|n.img.as_mut()){img.preserve=true;}
             card.set_active(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner"),!ready&&!tried);
             if let Some(n)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner")){n.spin_rate=-270.0;}
-            card.set_active(&format!("{b}/MapGroup/ModInfo/UpdateAvailablePip"),false);
+            // ModPanel.ShowVersionState: NoteLiveVersion, then UpdateAvailablePip for a downloaded
+            // mod's newer version and InstalledIcon for the downloaded version (RelationOf 2 / 1).
+            if let Some(p)=&preview{crate::mod_updates::note_live(&self.root,&self.extra.downloads,&m.id,p);}
+            let relation=crate::mod_updates::relation(&self.root,&self.extra.downloads,&m.id,preview.as_ref());
+            card.set_active(&format!("{b}/MapGroup/ModInfo/UpdateAvailablePip"),relation==crate::mod_updates::Relation::Newer);
             card.set_active(&format!("{b}/MapGroup/ModInfo/InstalledIcon"),added.contains(m.id.as_str()));
             // Some index rows have no public creator. Keep the share code useful offline.
+            // (The game's card has no version; it shows on the mod's page.)
             let byline = if m.author.is_empty() { m.id.as_str() } else { &m.author };
-            let version = preview.as_ref().map(|p| p.version.as_str()).unwrap_or_default();
-            let footer = if version.is_empty() { byline.to_owned() } else { format!("{byline}   v{version}") };
+            let footer = byline.to_owned();
             if let Some(line) = card.find_mut("Background/CreatorGroup/AuthorNameTxt") {
                 place(line, Vec2::splat(0.5), Vec2::splat(0.5), Vec2::ZERO, vec2(802.0, 105.0));
                 if let Some(t) = &mut line.txt {
@@ -2562,13 +2599,22 @@ impl Browser {
         if done.is_empty(){return;}
         for d in done{
             match d{
-                crate::mod_catalog::Done::Index(r)=>{self.extra.fetching=false;self.extra.index=Some(r);self.extra.online_focus=0;}
+                crate::mod_catalog::Done::Index(r)=>{
+                    if let Ok(i)=&r{crate::mod_updates::note_catalog(&self.root,i);}
+                    self.extra.fetching=false;self.extra.index=Some(r);self.extra.online_focus=0;}
                 crate::mod_catalog::Done::Art(sprite,Ok(path))=>self.extra.art_new.push((sprite,path)),
                 crate::mod_catalog::Done::Art(_,Err(_))=>{}
                 crate::mod_catalog::Done::Installed(id,r)=>{
                     self.extra.installing=None;
                     self.catalog=Catalog::scan(&modding::directory(&self.root));self.icons_dirty=true;
-                    self.notice=Some(match r{Ok(v)=>format!("Installed {id} {v}. Switch it on in the list."),Err(e)=>format!("Couldn't install {id}: {e}")});
+                    let update=self.extra.updating.take().is_some_and(|u|u==id);
+                    if r.is_ok(){crate::mod_updates::took_catalog(&self.root,&id);}
+                    self.notice=Some(match r{
+                        Ok(_) if update=>"Successfully updated!".to_owned(),
+                        Ok(v)=>format!("Installed {id} {v}. Switch it on in the list."),
+                        Err(_) if update=>"Could not get this version. Try again later.".to_owned(),
+                        Err(e)=>format!("Couldn't install {id}: {e}")});
+                    if update{self.load_rows();self.refresh_popup(node);}
                     // (An enabled mod that changed is reloaded, as Reload Mods does.)
                     let mut ids:Vec<_>=self.selected.iter().cloned().collect();ids.sort();self.pending=Some(ids);
                 }
@@ -2742,20 +2788,40 @@ impl Browser {
         }
         if let Some((code,r))=self.extra.community.poll(){
             use crate::community_mods::{import_state,Import,Outcome};
+            // (TakeVersionAsync: the new version is here, so the old one's copy goes; the import
+            // then rewrites the mod from the new one, its on / off choice and place kept.)
+            let took=self.extra.taking.take().filter(|_|r.is_ok());
+            if let Some(old)=&took{
+                if let Err(e)=crate::community_mods::retire(&self.root,old){self.notice=Some(e);}
+                self.extra.downloads=crate::community_mods::list(&self.root);
+                self.extra.updated_at=Some(std::time::Instant::now());
+            }
             // (Added: its page shows where it stands; the Mod Manager lists it.)
             if r.is_ok(){self.extra.listing_pick=Some(code.clone());self.catalog=Catalog::scan(&modding::directory(&self.root));self.load_rows();}
             let should_import=matches!(r,Ok(Outcome::Downloaded))||(r.is_ok()&&import_state(&self.root,&code)==Import::Pending);
             let name=self.extra.downloads.iter().find(|m|m.code==code).map_or(&code, |m| &m.name);
+            let failed_take=r.is_err()&&self.extra.cb_page_of.as_deref()==Some(code.as_str())&&crate::mod_updates::relation(&self.root,&self.extra.downloads,&code,self.extra.previews.get(&self.root,&code).as_ref())!=crate::mod_updates::Relation::None;
             self.notice=Some(match r{
+                _ if took.is_some()=>"Successfully updated!".to_owned(),
+                Err(_) if failed_take=>"Could not get this version. Try again later.".to_owned(),
                 Ok(Outcome::Downloaded)=>{self.extra.code.clear();format!("Added {name} ({code}). Importing it; it shows in Mod Manager.")}
                 Ok(Outcome::Unchanged)=>{self.extra.code.clear();format!("{name} ({code}) is up to date.")}
                 Ok(Outcome::Recent(_))=>{self.extra.code.clear();format!("{name} ({code}) was checked less than 20 minutes ago; using the downloaded copy.")}
                 Err(e)=>e,
             });
             // (The import skips packages it already converted, so a re-run is quick.)
-            if should_import{crate::official_mods::refresh_in_background(&self.root);}
+            if should_import||took.is_some(){crate::official_mods::refresh_in_background(&self.root);}
             changed=true;
         }
+        // (Newer versions found in the background, and "Successfully updated!" timing out.)
+        let g=crate::mod_updates::generation();
+        if g!=self.extra.updates_seen{
+            self.extra.updates_seen=g;changed=true;
+            // (Auto-update may have replaced mods meanwhile.)
+            self.catalog=Catalog::scan(&modding::directory(&self.root));self.extra.downloads=crate::community_mods::list(&self.root);self.icons_dirty=true;self.load_rows();
+            if self.extra.popup{self.refresh_popup(node);}
+        }
+        if self.extra.updated_at.is_some_and(|t|t.elapsed()>=UPDATED_FOR){self.extra.updated_at=None;changed=true;}
         let finished=crate::official_mods::finished();
         if finished!=self.extra.imports_seen{
             self.extra.imports_seen=finished;
@@ -2984,6 +3050,28 @@ impl Browser {
     }
     /// Remove (Mod Manager, a community download): the download, its import, and its place in the
     /// enabled list.
+    /// A row's newer version (ModItemViewModel.HasNewerVersion): only downloads (a code) and
+    /// catalogue installs have one; mods made by hand never do.
+    fn newer_of(&self,card:&Card)->Option<NewerOf>{
+        if let Some(code)=&card.community{return crate::mod_updates::nk_newer(&self.root,code).map(NewerOf::Nk);}
+        if card.btd6||card.error.is_some(){return None;}
+        card.id.as_ref().and_then(|id|crate::mod_updates::catalog_newer(&self.root,id)).map(NewerOf::Catalog)
+    }
+    /// A row's Update: an NK download opens its newer version's page, whose Add reads Update
+    /// (ModItemViewModel.OpenNewerVersion -> CreationHubService.ShowNewerVersionAsync); a
+    /// catalogue mod installs its new zip (checked against the index's size and SHA-256).
+    fn update_row(&mut self,node:&mut Node,i:usize){
+        let Some(card)=self.rows.get(i) else{return};
+        match self.newer_of(card){
+            Some(NewerOf::Nk(n))=>{self.show_browser(node);self.extra.cb_page_of=Some(n.code);self.notice=None;self.refresh_browser(node);}
+            Some(NewerOf::Catalog(m))=>{
+                if self.extra.installing.is_some(){return;}
+                self.extra.installing=Some(m.id.clone());self.extra.updating=Some(m.id.clone());
+                self.notice=Some("Updating...".into());self.worker().install(m);self.refresh_popup(node);
+            }
+            None=>{}
+        }
+    }
     fn remove_download(&mut self,code:&str,name:&str){
         match crate::community_mods::remove(&self.root,code){
             Ok(ids)=>{

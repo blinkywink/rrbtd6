@@ -267,6 +267,7 @@ pub fn remove(root: &Path, code: &str) -> Result<Vec<String>, String> {
         Err(e) => return Err(format!("Couldn't delete {}: {e}", file.display())),
     }
     let _ = std::fs::remove_file(dir.join(STATE).join(format!("{code}.json")));
+    crate::mod_updates::forget_nk(root, code);
     let mods = crate::modding::directory(root);
     let mut removed = Vec::new();
     for e in std::fs::read_dir(&mods).into_iter().flatten().flatten() {
@@ -287,6 +288,36 @@ pub fn remove(root: &Path, code: &str) -> Result<Vec<String>, String> {
         let _ = std::fs::write(&report, serde_json::to_vec_pretty(&v).unwrap_or_default());
     }
     Ok(removed)
+}
+
+/// A version replaced by a newer one (TakeVersionAsync's PlayerContentManager.DeleteCachedMod):
+/// its package and cache record go; the mod imported from it stays until the next import
+/// rewrites it from the new version (the same manifest id, so the same mods/btd6-<id>).
+pub fn retire(root: &Path, code: &str) -> Result<(), String> {
+    if !valid_id(code) {
+        return Err("Not a mod code.".into());
+    }
+    let dir = folder(root);
+    let file = dir.join(format!("{code}.json"));
+    match std::fs::remove_file(&file) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Couldn't delete {}: {e}", file.display())),
+    }
+    let _ = std::fs::remove_file(dir.join(STATE).join(format!("{code}.json")));
+    crate::mod_updates::took_nk(root, code);
+    Ok(())
+}
+
+/// Every package preview in the cache (the cards seen before), for mod_updates' start check.
+pub fn cached_previews(root: &Path) -> Vec<(String, Preview)> {
+    let d = folder(root).join(PREVIEW);
+    std::fs::read_dir(&d).into_iter().flatten().flatten().filter_map(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let code = name.strip_suffix(".json").filter(|c| valid_id(c))?.to_owned();
+        let r: PreviewRecord = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
+        Some((code, r.preview?))
+    }).collect()
 }
 
 /// A source path the import recorded is this code's download (<...>/mods_btd6_community/<code>.json).
@@ -597,6 +628,9 @@ const BACKOFF_SECS: u64 = 300;
 /// What a package says about itself (from its manifest and patches).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Preview {
+    /// manifest.id: the same for every version of one mod (ModRegistry's key; mod_updates.rs).
+    #[serde(default)]
+    pub id: String,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -690,6 +724,7 @@ pub fn preview_of(pkg: &serde_json::Value) -> Preview {
     }
     let version = match &m["version"] { serde_json::Value::Number(n) => n.to_string(), v => text(v, 16) };
     Preview {
+        id: text(&m["id"], 64),
         name: text(&m["name"], 80),
         description: text(&m["description"], 1000), version, game_version: text(&m["gameVersion"], 16), tags, changes,
         open_source: m["openSource"].as_bool(), icon: m["icon"].is_object().then(|| m["icon"].clone()),
@@ -709,7 +744,7 @@ pub struct PreviewRecord {
     #[serde(default)]
     pub preview: Option<Preview>,
 }
-fn read_preview(dir: &Path, code: &str) -> Option<PreviewRecord> {
+pub(crate) fn read_preview(dir: &Path, code: &str) -> Option<PreviewRecord> {
     std::fs::read(dir.join(PREVIEW).join(format!("{code}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
 }
 fn write_preview(dir: &Path, code: &str, r: &PreviewRecord) -> Result<(), String> {

@@ -25,6 +25,16 @@ The home page's about text uses it for a true semi-bold, because `fonts-src/Inte
 `python website/build_news.py` writes What's new from `news.json` (what is on the way, then each release, newest first);
 add a release there when one is published.
 
+`/mod-gallery/` (Mods) is a browser of the mods in the online catalogue,
+[rusttd6-mods](https://github.com/blinkywink/rusttd6-mods), the list the game's Mods screen installs from. That
+repository is its only source: the mod list, each mod's details, pictures and download all come from its `index.json`,
+so a mod added there appears on the site without a change here. A tile is a wide thumbnail, a name and one line, and
+opens that mod's details and its download. `python website/build_mods.py` builds it from `mods_catalog.json` (a copy of
+that `index.json`) and the checked copies of the pictures in `public/mod-gallery/shots/` and `icons/`. A mod's
+thumbnail is its first gallery picture, best drawn 16:9 at 1920 x 1080; a mod without a gallery gets a drawn card with
+its name. `--refresh` fetches the catalogue and its pictures again; the website workflow does that on every deploy and
+once a day.
+
 ## Progress section
 
 The home page's Progress (the "Still to match" list, the whole-game estimates, and every tower and hero behind "Show every tower and hero") comes from `progress.json`: one block per section (Towers, Heroes, Maps, Monkey Knowledge,

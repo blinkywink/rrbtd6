@@ -135,6 +135,9 @@ jobs:
             echo "::error::website/build_docs.py changes these files. Run it and commit the result."
             exit 1
           fi
+      # Built again on every deploy, so the checked-in page may lag: this only has to run.
+      - name: The Mods gallery builds
+        run: python3 website/build_mods.py
 
   workflows:
     needs: changes
