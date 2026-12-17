@@ -397,6 +397,18 @@ jobs:
             if [ -d "artifacts/$system" ]; then cp "artifacts/$system"/* dist/; else echo "no $system files"; fi
           done
           revision="$(tr -d ' \r\n' < dist/assets_revision.txt)"; rm dist/assets_revision.txt
+          # A zipped copy of each game program, about a third of its size: the launcher's updater
+          # downloads it when it is there and checks the unzipped file against version.json's SHA-256
+          # of the plain file. The plain files stay for launchers from before this.
+          python3 - <<'PY'
+          import os, zipfile
+          for name in ["rrbtd6.exe", "rrbtd6-macos", "rrbtd6-linux"]:
+              path = os.path.join("dist", name)
+              if os.path.exists(path):
+                  with zipfile.ZipFile(path + ".zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+                      z.write(path, name)
+                  print(name, os.path.getsize(path), "->", os.path.getsize(path + ".zip"))
+          PY
           python3 - "$revision" <<'PY'
           import hashlib, json, os, sys
           names = ["rrbtd6.exe", "rrbtd6-launcher.exe", "rrbtd6-tools.zip", "rrbtd6-macos", "rrbtd6-launcher-macos",
