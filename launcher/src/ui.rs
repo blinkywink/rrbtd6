@@ -114,6 +114,25 @@ pub fn stage(text: &str) {
     repaint(&s);
 }
 
+/// A download's progress: the bar fills to `done` of `total` bytes, with both in words beside it.
+pub fn download(done: u64, total: u64) {
+    let Some((percent, text)) = download_text(done, total) else { return };
+    let mut s = state().0.lock().unwrap();
+    s.percent = Some(percent);
+    s.eta = text;
+    repaint(&s);
+}
+
+/// The bar's fill (0 to 100) and the words for `done` of `total` bytes ("12.3 of 96.0 MB").
+fn download_text(done: u64, total: u64) -> Option<(f32, String)> {
+    if total == 0 {
+        return None;
+    }
+    let mb = |bytes: u64| bytes as f64 / 1_048_576.0;
+    let done = done.min(total);
+    Some(((done as f64 * 100.0 / total as f64) as f32, format!("{:.1} of {:.1} MB", mb(done), mb(total))))
+}
+
 /// One line of extraction output: its progress lines move the bar
 /// ("[###---]  12.3% | Preparing maps | ETA: ~5m (estimate)").
 pub fn line(text: &str) {
@@ -918,5 +937,19 @@ mod mq {
             }
             next_frame().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_shows_its_share_and_its_megabytes() {
+        assert_eq!(download_text(0, 0), None);
+        assert_eq!(download_text(0, 100 << 20), Some((0.0, "0.0 of 100.0 MB".into())));
+        assert_eq!(download_text(25 << 20, 100 << 20), Some((25.0, "25.0 of 100.0 MB".into())));
+        // Never past the end, whatever the server sends.
+        assert_eq!(download_text(300 << 20, 100 << 20), Some((100.0, "100.0 of 100.0 MB".into())));
     }
 }
