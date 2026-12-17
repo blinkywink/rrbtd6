@@ -39,7 +39,7 @@ jobs:
             echo "python=$(touched '^(tools/|mods/|website/|renderer/src/mod_content\.rs$|\.github/workflows/pr\.yml$)')"
             echo "rust=$(touched '^(launcher/|coop/|engine/|vendor/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
             echo "game=$(touched '^(renderer/|engine/|vendor/|mods/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
-            echo "website=$(touched '^(website/|mods/|tools/mod_examples/|\.github/workflows/pr\.yml$)')"
+            echo "website=$(touched '^(website/|mods/|\.github/workflows/pr\.yml$)')"
             echo "workflows=$(touched '^\.github/workflows/')"
           } >> "$GITHUB_OUTPUT"
 
