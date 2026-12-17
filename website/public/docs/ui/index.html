@@ -106,12 +106,16 @@ UI renderer.</p>
   <li>Trees rebuild only when they change.</li>
 </ul>
 
+<h2 id="widget-fields">Widget fields</h2>
+<p>Every field of the <code>widget</code> map (Rust: the <code>ui</code> builder). Any other field makes the batch invalid.</p>
+<div class="table"><table><thead><tr><th>Field</th><th>Default</th><th>Does</th></tr></thead><tbody><tr><td><code>id</code></td><td>(required)</td><td>1 to 64 characters. The same id again replaces the widget; <code>remove_ui</code> removes it</td></tr><tr><td><code>tree</code></td><td>(required)</td><td>The node tree above: at most 128 nodes, 12 deep, each with a <code>name</code> (1 to 96 characters, no <code>/</code>)</td></tr><tr><td><code>actions</code></td><td>none</td><td>Node path (relative to the root) to the hook its button calls; at most 32</td></tr><tr><td><code>modal</code></td><td><code>false</code></td><td>While it shows, it takes all input (for its player only, with <code>player</code>)</td></tr><tr><td><code>player</code></td><td>everyone</td><td>API 2, co-op: shown only to this slot (0 to 3), and only that player's presses count. See <a href='/docs/versus/'>Players &amp; versus</a></td></tr><tr><td><code>tower_types</code></td><td>any</td><td>Shown only while one of these tower types (ids such as <code>"DartMonkey"</code>) is selected. Its buttons' hooks get <code>ctx.event.tower</code> (the selected tower's id) and <code>ctx.event.player</code>; in co-op only the tower's owner can press them</td></tr><tr><td><code>hide_lives</code></td><td><code>false</code></td><td>Hides the game's own lives readout while the widget shows, so the widget can draw its own</td></tr><tr><td><code>hide_round</code></td><td><code>false</code></td><td>Hides the game's own round readout while the widget shows</td></tr><tr><td><code>bloon_tray</code></td><td><code>false</code></td><td>Co-op with separate wallets (not Sandbox): drawn inside the shop tray the bloon button opens, instead of on the map view. It can't also be <code>modal</code> or have <code>tower_types</code></td></tr></tbody></table></div>
+
 <div class="table"><table><thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody><tr><td>Active widgets</td><td>64</td></tr><tr><td>Nodes per widget</td><td>128</td></tr><tr><td>Tree depth</td><td>12 levels</td></tr><tr><td>Action bindings</td><td>32</td></tr></tbody></table></div>
 <div class="callout note"><strong>Note</strong><p>Runtime UI targets in-match overlays. To change existing frontend pages, use <a href='/docs/menus/'>menu edits</a>; arbitrary new frontend screens are still pending.</p></div>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/scripts/"><span>Previous</span>Event scripts</a><a class="next" href="/docs/entities/"><span>Next</span>Entities & hooks</a></nav>
   </main>
-  
+  <aside class="toc"><p>On this page</p><ul><li><a href="#tree">The tree format</a></li><li><a href="#widget-fields">Widget fields</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

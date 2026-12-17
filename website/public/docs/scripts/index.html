@@ -188,13 +188,19 @@ that script for the match.</p>
 writes a line for you and changes nothing in the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
 lines show.</p>
 
+<h2 id="math">Math</h2>
+<p>Rhai's trig, log and power functions are replaced by ones that give the same bits on every player, so co-op
+stays in step. Angles are in radians; <code>PI()</code>, <code>sqrt</code>, <code>abs</code>, <code>floor</code> and the rest are Rhai's own.</p>
+<div class="table"><table><thead><tr><th>Function</th><th>Result</th></tr></thead><tbody><tr><td><code>sin(x)</code>, <code>cos(x)</code>, <code>tan(x)</code></td><td>Sine, cosine, tangent</td></tr><tr><td><code>asin(x)</code>, <code>acos(x)</code>, <code>atan(x)</code></td><td>Their inverses</td></tr><tr><td><code>atan(y, x)</code></td><td>The angle of the point (x, y), as atan2</td></tr><tr><td><code>sinh(x)</code>, <code>cosh(x)</code>, <code>tanh(x)</code>, <code>asinh(x)</code>, <code>acosh(x)</code>, <code>atanh(x)</code></td><td>Hyperbolic functions and their inverses</td></tr><tr><td><code>exp(x)</code>, <code>ln(x)</code>, <code>log(x)</code></td><td>e to the x, natural log, base-10 log</td></tr><tr><td><code>log(x, base)</code></td><td>Log in any base</td></tr><tr><td><code>hypot(x, y)</code></td><td>The length of (x, y), without overflow</td></tr><tr><td><code>x ** y</code>, <code>x **= y</code></td><td>x to the power y</td></tr></tbody></table></div>
+<p>Wasm modules get <code>rtd6_mod::sqrt</code> (see <a href="/docs/wasm/#limits">WebAssembly mods</a>).</p>
+
 <h2 id="limits">Limits</h2>
 <div class="table"><table><thead><tr><th>Limit</th><th>Value</th></tr></thead><tbody><tr data-doc-lang="rhai"><td>Operations per callback</td><td>30,000</td></tr><tr data-doc-lang="rhai"><td>Operations per simulation tick (all scripts)</td><td>100,000</td></tr><tr data-doc-lang="rhai"><td>Call depth</td><td>16</td></tr><tr><td>Commands per callback</td><td>512</td></tr><tr><td>Persistent <code>this</code> state</td><td>64 KiB</td></tr><tr><td>Script source</td><td>32 KiB (inside the manifest)</td></tr><tr><td>Callback output</td><td>256 KiB</td></tr><tr data-doc-lang="wasm"><td>Wasm module, memory, fuel</td><td>See <a href='/docs/wasm/#limits'>WebAssembly mods</a></td></tr></tbody></table></div>
 <div class="callout warn"><strong>Limit</strong><p>Scripts have no filesystem, network, process or clock APIs. In co-op they run inside the shared simulation on every player, and a widget button runs its event for everyone on behalf of the player who pressed it.</p></div>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/models/"><span>Previous</span>Custom models</a><a class="next" href="/docs/ui/"><span>Next</span>Custom UI</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#first">Your first script</a></li><li><a href="#hooks">Hooks</a></li><li><a href="#ctx">The ctx snapshot</a></li><li><a href="#commands">Commands</a></li><li><a href="#more-commands">More commands</a></li><li><a href="#limits">Limits</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#first">Your first script</a></li><li><a href="#hooks">Hooks</a></li><li><a href="#ctx">The ctx snapshot</a></li><li><a href="#commands">Commands</a></li><li><a href="#more-commands">More commands</a></li><li><a href="#math">Math</a></li><li><a href="#limits">Limits</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

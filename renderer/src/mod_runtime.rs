@@ -1760,3 +1760,6 @@ mod limit_tests{
         for bad in [f32::MAX,f32::MIN,f32::INFINITY,f32::NAN,2e9]{assert!(!super::hero_xp_ok(bad),"{bad}");}
     }
 }
+#[cfg(test)]
+#[path = "mod_examples_tests.rs"]
+mod tests_examples;

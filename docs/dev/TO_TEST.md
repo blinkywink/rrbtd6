@@ -2,6 +2,17 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Mod API reference and example mods (Claude, 2026-12-17)
+
+Pages rebuilt and checked by tests in the cloud (every hook, Rhai function, helper, Wasm import, op, op field and
+widget field is named in the docs; the Rhai example mods run with no game data); no page opened in a browser:
+
+- [ ] Docs > Custom UI: the new "Widget fields" table reads well and its links work.
+- [ ] Docs > WebAssembly mods: the "Host imports" tables (sim and presentation) and the `rtd6_mod::sqrt` note read well.
+- [ ] Docs > Event scripts: the new "Math" table; try `hypot(3.0, 4.0)` and `atan(1.0, 1.0)` in a mod and check the values.
+- [ ] Docs > Fields: the note on the Rust SDK's typed helpers (`rtd6_mod::fields::tower_ref::point_x`) matches what the SDK offers.
+- [ ] With game data: `cargo test -p btd6-game mod_example` still passes (the full example runs in `game/mod_example_tests.rs`).
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file
