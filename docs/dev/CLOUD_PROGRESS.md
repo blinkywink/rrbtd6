@@ -26,6 +26,21 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 | 15 | Co-op lobby logic tests | todo | |
 | 16 | DEVIATIONS.md check | todo | |
 
+## Dependency advisories (cargo deny, 2026-12-18)
+
+Crates marked "sim" are used by the game/simulation crate code paths: not bumped (determinism risk).
+
+| Advisory | Crate | Used by | Fix | Plan |
+|---|---|---|---|---|
+| RUSTSEC-2026-0367, -0368, -0369, -0429, -0545, -0548 | zip 2.6.1 | launcher (extracts its own release zips), mod catalogue | only in zip 9 (major) | owner decision |
+| RUSTSEC-2026-0649, -0650, -0659 | serde_json 1.0.154 | sim, coop, launcher | >=1.0.157 | not bumped (sim) |
+| RUSTSEC-2026-0391 | zstd 0.13.3 | packed assets, animations | ^0.13.4 | own PR if tests pass |
+| RUSTSEC-2026-0398, -0403 | zstd-safe 7.3.0 | same | ^7.4.0 | with zstd |
+| RUSTSEC-2026-0592 | url 2.5.8 | co-op (iroh), launcher (ureq) | >=2.5.9 | own PR if tests pass |
+| RUSTSEC-2026-0620 | curve25519-dalek 5.0.0 | co-op (iroh); AVX-512 backend only, not enabled | >=5.1.0 | own PR if iroh allows |
+| yanked | serde / serde_core / serde_derive 1.0.229 | everything (sim) | newer 1.0.x | not bumped (sim) |
+| yanked | pin-project-lite 0.2.17 | co-op/async | newer 0.2.x | own PR if tests pass |
+
 ## Extra tasks (added after the list)
 
 | # | Task | Status | Notes |
