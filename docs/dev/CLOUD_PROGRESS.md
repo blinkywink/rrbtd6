@@ -77,3 +77,4 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 
 - 12:40 UTC follow-up on owner review: #79 reworked (tools/rec/pick_test_exe.py parses cargo JSON; four rec scripts use it). Hand tests moved from docs/dev/TO_TEST.md into PR bodies for #69, #70, #75, #76, #77, #79, #85, #87, #88.
 - 13:15 UTC: PRs 69, 70, 75-77, 82-89 all merged. #79 (recording scripts' JSON picker) is the only open PR of mine besides 71-73 (held by owner); main merged into it twice to clear conflicts, CI running.
+- 13:40 UTC: #79's game-mods failure is a test that fails on main too (headless crash test looked for the old RustTD6-crash.log; 0.874 moved reports to logs/crash-*.txt). Fixed in #90 (test-only). Commented on #79.
