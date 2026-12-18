@@ -1,0 +1,2 @@
+# Graphics fallback: the message when the graphics fail at start (unit tests and a forced failure).
+graphics_fallback

@@ -81,6 +81,17 @@ Tested in the cloud with unit tests and built example modules only; not run in t
 - [ ] `$env:RRBTD6_MOD_LOG = "mod_log.txt"`: the lines are added to that file (in the folder the game was started from).
 - [ ] A Rust module that calls `rtd6_mod::log` in `on_round_end` does the same, and a co-op match with it stays in sync.
 
+## Graphics fallback (Claude, 2026-12-18)
+
+When the game's graphics can't start, a dialog says so, names the graphics card and driver, and suggests a driver update.
+
+- [ ] Windows: start the game with `RRBTD6_FORCE_GRAPHICS_FAILURE=context` set (PowerShell: `$env:RRBTD6_FORCE_GRAPHICS_FAILURE="context"; .\btd6-game.exe`): a "RustTD6: graphics driver needed" box opens; its "Graphics:" line names your card and driver version (compare with Device Manager > Display adapters); the update tip names your card's maker (nvidia.com, amd.com or intel.com).
+- [ ] The same with `=shader`.
+- [ ] macOS: the same two; the alert names the Mac's graphics (Chipset Model in System Information).
+- [ ] Linux: the same two in a desktop session with zenity (GNOME) or kdialog (KDE) installed: a dialog appears (before, nothing showed outside a terminal); the "Graphics:" line names the vendor and driver.
+- [ ] Without the variable the game starts as before.
+- [ ] If you can: a real failure (a PC with only the basic display driver, a virtual machine without 3D, or Remote Desktop) shows the same dialog.
+
 ## Website (Claude, 2026-12-13)
 
 Built and link-checked from files only; nobody has looked at these in a browser:

@@ -61,6 +61,7 @@ mod mod_entities;
 mod mod_ui;
 mod mod_visual;
 mod mod_shaders;
+mod graphics_fallback;
 mod shader_guard;
 mod settings_recovery;
 mod mod_maps;
@@ -955,6 +956,8 @@ fn main() {
     if std::env::var_os("RRBTD6_FRONT").is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && !menu_background_mode() {
         platform::hide_window_until_ready();
     }
+    // RRBTD6_FORCE_GRAPHICS_FAILURE: the graphics failing at start, to check its message.
+    graphics_fallback::forced();
     macroquad::Window::from_config(conf(),presentation_check::wrap(game_main()));
 }
 
