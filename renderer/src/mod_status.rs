@@ -162,7 +162,7 @@ impl Decl {
             return bad("modify: bloons take speed (0-10), damage_taken_add (+-1e6), damage_taken_mult (0-100); towers range (0.01-10), rate (0.01-100), damage, pierce (0-100)");
         }
         if !self.owner.is_empty() { return bad("owner is set by the game"); }
-        if let Some(v) = &self.visual { if let Err(e) = v.validate() { return bad(&e); } }
+        if let Some(v) = &self.visual && let Err(e) = v.validate() { return bad(&e); }
         Ok(())
     }
 }

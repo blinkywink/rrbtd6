@@ -321,7 +321,7 @@ fn expand(items: Vec<Item>) -> Result<Vec<Tok>, String> {
     }
     let mut macros: HashMap<String, Macro> = HashMap::new();
     let mut out = Vec::new();
-    let mut it = items.into_iter().peekable();
+    let it = items.into_iter().peekable();
     let mut pending: Vec<Tok> = Vec::new();
     // (Runs of code tokens between directives expand together, so a call's arguments may span lines.)
     let flush = |pending: &mut Vec<Tok>, macros: &HashMap<String, Macro>, out: &mut Vec<Tok>| -> Result<(), String> {
@@ -329,7 +329,7 @@ fn expand(items: Vec<Item>) -> Result<Vec<Tok>, String> {
         while let Some(t) = run.next() { push(t, &mut run, macros, &mut Vec::new(), out)?; }
         Ok(())
     };
-    while let Some(item) = it.next() {
+    for item in it {
         match item {
             Item::Tok(t) => pending.push(t),
             Item::Define(n, m) => { flush(&mut pending, &macros, &mut out)?; macros.insert(n, m); }
@@ -923,7 +923,7 @@ fn sync(decls: &std::sync::Arc<Vec<Decl>>, root: &std::path::Path, shared: Optio
             r.data.insert(id, texs);
         }
         // (Marks made before the build upload with the next frame: everything staged so far.)
-        if let Some(sh) = shared { if let Ok(mut st) = sh.lock() { for m in st.mods.values_mut() { for t in &mut m.tex { t.dirty = Some((0, t.w * t.h - 1)); } } } }
+        if let Some(sh) = shared && let Ok(mut st) = sh.lock() { for m in st.mods.values_mut() { for t in &mut m.tex { t.dirty = Some((0, t.w * t.h - 1)); } } }
     });
 }
 
@@ -948,7 +948,7 @@ fn frame_inputs(r: &mut Registry, shared: &Shared, tick: u64, owed: f32, speed: 
     let now = get_time();
     if r.last_tick.0 != tick { r.last_tick = (tick, now); }
     let w = if now - r.last_tick.1 > 0.1 { 0.0 } else { speed };
-    let clock = vec4((tick % 1800) as f32, (tick / 1800) as f32, (owed * crate::game::FPS as f32).clamp(0.0, 1.0), w);
+    let clock = vec4((tick % 1800) as f32, (tick / 1800) as f32, (owed * crate::game::FPS).clamp(0.0, 1.0), w);
     let real = r.loaded.map_or(0.0, |t| (t.elapsed().as_secs_f64() % 1800.0) as f32);
     let screen = vec4(screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale(), 1.0 / (screen_width() * screen_dpi_scale()).max(1.0), 1.0 / (screen_height() * screen_dpi_scale()).max(1.0));
     let Ok(mut st) = shared.lock() else { return };
@@ -1139,11 +1139,10 @@ pub fn write(decls: &[Decl], shared: &Shared, owner: &str, id: u32, offset: u32,
     let end = offset as u64 + bytes.len() as u64;
     if end > (w * h * 4) as u64 || *used + bytes.len() > CALL_BYTES { return REFUSED; }
     *used += bytes.len();
-    if let Ok(mut s) = shared.lock() {
-        if let Some(tex) = s.mods.get_mut(owner).and_then(|m| m.tex.get_mut(id as usize)) {
+    if let Ok(mut s) = shared.lock()
+        && let Some(tex) = s.mods.get_mut(owner).and_then(|m| m.tex.get_mut(id as usize)) {
             tex.bytes[offset as usize..end as usize].copy_from_slice(bytes);
         }
-    }
     0
 }
 
@@ -1155,11 +1154,10 @@ pub fn dirty(decls: &[Decl], shared: &Shared, owner: &str, id: u32, first: u32, 
     let n = w * h;
     let (a, b) = if count == 0 { (0, n - 1) } else { (first, first.saturating_add(count) - 1) };
     if a >= n || b >= n { return REFUSED; }
-    if let Ok(mut s) = shared.lock() {
-        if let Some(tex) = s.mods.get_mut(owner).and_then(|m| m.tex.get_mut(id as usize)) {
+    if let Ok(mut s) = shared.lock()
+        && let Some(tex) = s.mods.get_mut(owner).and_then(|m| m.tex.get_mut(id as usize)) {
             tex.dirty = Some(tex.dirty.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
         }
-    }
     0
 }
 
@@ -1167,9 +1165,8 @@ pub fn dirty(decls: &[Decl], shared: &Shared, owner: &str, id: u32, first: u32, 
 pub fn uniform(decls: &[Decl], shared: &Shared, owner: &str, id: u32, v: [f32; 4]) -> u32 {
     let Some(k) = id.checked_sub(UNIFORM_ID).filter(|k| decl_of(decls, owner).is_some_and(|d| (*k as usize) < d.uniforms.len())) else { return REFUSED };
     if v.iter().any(|x| !x.is_finite()) { return REFUSED; }
-    if let Ok(mut s) = shared.lock() {
-        if let Some(m) = s.mods.get_mut(owner) { m.uniforms[k as usize] = v; }
-    }
+    if let Ok(mut s) = shared.lock()
+        && let Some(m) = s.mods.get_mut(owner) { m.uniforms[k as usize] = v; }
     0
 }
 

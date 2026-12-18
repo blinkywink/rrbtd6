@@ -791,9 +791,8 @@ pub fn compose(icon: &Icon, assets: &dyn Assets, res: f32) -> Canvas {
     let bg = Rgba { w: tw, h: th, px: tex.iter().map(|p| [byte(p.r), byte(p.g), byte(p.b), byte(p.a)]).collect() };
     let full = Place { cx: 0.0, cy: 0.0, w: aw, h: AREA_H, rot: 0.0, fx: 1.0, fy: 1.0 };
     draw_image(&mut c, &bg, full, 1.0, res);
-    if !icon.art.is_empty() {
-        if let Some(art) = assets.sprite(&icon.art) { draw_image(&mut c, &art, full, 1.0, res); }
-    }
+    if !icon.art.is_empty()
+        && let Some(art) = assets.sprite(&icon.art) { draw_image(&mut c, &art, full, 1.0, res); }
     for l in &icon.layers {
         let alpha = l.opacity.clamp(0.0, 1.0);
         match l.kind {
@@ -914,11 +913,9 @@ impl InstallAssets {
                     let start = from + at + "\"mat\":".len();
                     from = start;
                     let Some(end) = object_end(&text[start..]) else { break };
-                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text[start..start + end]) {
-                        if let Some(style) = v["name"].as_str().and_then(|n| n.strip_prefix("Btd6FontTitleSDF")) {
-                            if !style.is_empty() { out.entry(style.to_owned()).or_insert_with(|| Look::from_json(&v)); }
-                        }
-                    }
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text[start..start + end])
+                        && let Some(style) = v["name"].as_str().and_then(|n| n.strip_prefix("Btd6FontTitleSDF"))
+                            && !style.is_empty() { out.entry(style.to_owned()).or_insert_with(|| Look::from_json(&v)); }
                 }
             }
             out
@@ -1028,9 +1025,8 @@ impl Painter {
                     let Some((key, icon)) = job else { break };
                     let path = cache_dir(&root).join(format!("{key}.png"));
                     let c = compose(&icon, &assets, 1.0);
-                    if write_png(&c, &path).is_ok() {
-                        if let Ok(mut s) = inner.lock() { s.ready.push((key, path)); }
-                    }
+                    if write_png(&c, &path).is_ok()
+                        && let Ok(mut s) = inner.lock() { s.ready.push((key, path)); }
                 }
             });
         }

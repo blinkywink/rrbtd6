@@ -466,11 +466,10 @@ impl ModEditor {
         self.rebuild = true;
         self.catalog_job = Some(crate::official_mods::catalog_in_background(&self.root));
         // Autotest: RRBTD6_MOD_EDITOR=browse|tower|param|summary opens there (screenshots).
-        if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
-            if let Ok(v) = std::env::var("RRBTD6_MOD_EDITOR") {
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some()
+            && let Ok(v) = std::env::var("RRBTD6_MOD_EDITOR") {
                 self.autotest = Some(v);
             }
-        }
     }
 
     fn text(&self, key: &str, fallback: &str) -> String {
@@ -701,12 +700,11 @@ impl ModEditor {
                 Some(Sel::Simple { entity, .. }) => self.name_of(&entity.id),
                 None => String::new(),
             };
-            if let Some(b) = n.find_mut(&format!("{CRUMBS}/Mask/Content")) {
-                if let Some(c) = b.children.first_mut() {
+            if let Some(b) = n.find_mut(&format!("{CRUMBS}/Mask/Content"))
+                && let Some(c) = b.children.first_mut() {
                     c.active = true;
                     c.set_text("Button/Text", &title);
                 }
-            }
         }
     }
 
@@ -808,13 +806,11 @@ impl ModEditor {
     }
     /// The target a field's change is made on (an upgrade's cost: the Upgrade entity).
     fn target_for(&self, target: &Target, f: &Field) -> Target {
-        if f.g == "Upgrade" {
-            if let Some(Sel::Tower { family, tier }) = &self.sel {
-                if let Some(u) = family.tiers.get(*tier).and_then(|t| t.upgrade.as_ref()).and_then(|u| family.upgrades.iter().find(|x| &x.name == u)) {
+        if f.g == "Upgrade"
+            && let Some(Sel::Tower { family, tier }) = &self.sel
+                && let Some(u) = family.tiers.get(*tier).and_then(|t| t.upgrade.as_ref()).and_then(|u| family.upgrades.iter().find(|x| &x.name == u)) {
                     return Target { kind: Kind::Upgrade, name: u.name.clone(), base: u.name.clone(), guid: u.guid.clone().unwrap_or_default(), tiers: [0; 3] };
                 }
-            }
-        }
         target.clone()
     }
     fn field_change(&self, target: &Target, f: &Field) -> Option<&Change> {
@@ -1040,8 +1036,8 @@ impl ModEditor {
                 kids.push(c);
             }
         }
-        if !props.is_empty() {
-            if let Some(mut c) = self.t_tags.clone() {
+        if !props.is_empty()
+            && let Some(mut c) = self.t_tags.clone() {
                 c.name = "Properties".into();
                 c.set_text("SectionHeader/SectionTitle", &self.text("Properties", "Properties"));
                 c.set_active("SectionHeader", true);
@@ -1059,7 +1055,6 @@ impl ModEditor {
                 }
                 kids.push(c);
             }
-        }
         let (weapons, abilities) = match &sel {
             Some(Sel::Tower { family, tier }) => (family.tiers[*tier].weapons.clone(), family.tiers[*tier].abilities.clone()),
             _ => (Vec::new(), Vec::new()),
@@ -1318,7 +1313,7 @@ impl ModEditor {
         n.set_active(&format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn"), true);
         text_of(n, &format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn/LinkTypeLabel"), &self.reach_name(p.reach));
         n.set_sprite(&format!("{PV}/ParameterInfo/LinkTypeGroup/LinkTypeBtn/LinkTypeIcon"), Some(p.reach.icon()));
-        text_of(n, &format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn/LinkTypeLabel"), &p.op.label());
+        text_of(n, &format!("{PV}/ParameterInfo/LinkTypeGroup/ModOPBtn/LinkTypeLabel"), p.op.label());
         text_of(n, &format!("{PV}/Bottom/OriginalValueGroup/OriginalValueLabel"), &self.text("OgValue", "OG value"));
         text_of(n, &format!("{PV}/Bottom/OriginalValueGroup/OriginalValue/OriginalValueTxt"), &Self::value_text(&p.field, p.field.number()));
         let caret = if self.focus == Some(Focus::Value) && (get_time() * 2.0) as i64 % 2 == 0 { "|" } else { "" };
@@ -1733,11 +1728,10 @@ impl ModEditor {
         // A change on a sub-tower's node: open that sub-tower nested.
         if let Some(Sel::Tower { family, tier }) = &self.sel {
             let t = &family.tiers[*tier];
-            if !t.fields.iter().any(|f| f.k == change.key) {
-                if let Some(path) = pkg::find_nested(&t.sub_towers, &|s| s.fields.iter().any(|f| f.k == change.key)) {
+            if !t.fields.iter().any(|f| f.k == change.key)
+                && let Some(path) = pkg::find_nested(&t.sub_towers, &|s| s.fields.iter().any(|f| f.k == change.key)) {
                     self.enter_nested_path(&path);
                 }
-            }
         }
         let Some((target, fields)) = self.entity_fields() else { return };
         let Some(field) = fields.into_iter().find(|f| {
@@ -1763,11 +1757,10 @@ impl ModEditor {
         if let Some(Sel::Tower { family, tier }) = &self.sel {
             let t = &family.tiers[*tier];
             let has = |w: &pkg::Weapon| w.projectile.as_ref() == Some(&seed.segs) || w.seg == seed.segs;
-            if !t.weapons.iter().any(has) {
-                if let Some(path) = pkg::find_nested(&t.sub_towers, &|s| s.weapons.iter().any(has)) {
+            if !t.weapons.iter().any(has)
+                && let Some(path) = pkg::find_nested(&t.sub_towers, &|s| s.weapons.iter().any(has)) {
                     self.enter_nested_path(&path);
                 }
-            }
         }
         if let Some(Sel::Tower { family, tier }) = &self.sel {
             let weapons = &family.tiers[*tier].weapons;
@@ -1780,14 +1773,13 @@ impl ModEditor {
     }
 
     fn set_tier(&mut self, tiers: [i64; 3], paragon: bool) {
-        if let Some(Sel::Tower { family, tier }) = &mut self.sel {
-            if let Some(i) = family.tiers.iter().position(|t| t.paragon == paragon && (paragon || t.tiers3() == tiers)) {
+        if let Some(Sel::Tower { family, tier }) = &mut self.sel
+            && let Some(i) = family.tiers.iter().position(|t| t.paragon == paragon && (paragon || t.tiers3() == tiers)) {
                 *tier = i;
                 self.tab = 0;
                 self.param = None;
                 self.rebuild = true;
             }
-        }
     }
     fn reaches(&self, target: &Target, f: Option<&Field>) -> Vec<Reach> {
         let upgrade = f.is_some_and(|f| f.g == "Upgrade");
@@ -1923,13 +1915,12 @@ impl ModEditor {
     fn delete(&mut self) -> Option<Closed> {
         let mut removed = Vec::new();
         if let Some(path) = self.saved.take() {
-            if let Err(e) = std::fs::remove_file(&path) {
-                if e.kind() != std::io::ErrorKind::NotFound {
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound {
                     self.saved = Some(path);
                     self.status = format!("Couldn't delete this mod: {e}");
                     return None;
                 }
-            }
             if let Some(file_name) = path.file_name() {
                 let is_this = |s: &str| {
                     let p = Path::new(s);
@@ -2070,8 +2061,8 @@ impl ModEditor {
                 }
             }
         }
-        if let Some(at) = self.imports_at_save {
-            if crate::official_mods::finished() > at && !crate::official_mods::running() {
+        if let Some(at) = self.imports_at_save
+            && crate::official_mods::finished() > at && !crate::official_mods::running() {
                 self.imports_at_save = None;
                 self.summary = self.saved.as_ref().and_then(|p| pkg::summary(&crate::modding::directory(&self.root), p));
                 self.status = match &self.summary {
@@ -2081,7 +2072,6 @@ impl ModEditor {
                 };
                 self.rebuild = true;
             }
-        }
         self.autotest_step();
         self.typing();
         if !self.icons_registered {
@@ -2134,15 +2124,14 @@ impl ModEditor {
             self.node = Some(node);
             return closed;
         }
-        if self.view == View::Browse {
-            if let Some(w) = node.find(GLIST).map(|c| c.unclipped_screen.w / k.max(1e-3)).filter(|w| *w > 100.0) {
+        if self.view == View::Browse
+            && let Some(w) = node.find(GLIST).map(|c| c.unclipped_screen.w / k.max(1e-3)).filter(|w| *w > 100.0) {
                 let cols = (((w - 20.0 + 33.0) / 433.0).floor() as usize).max(1);
                 if cols != self.grid_cols {
                     self.grid_cols = cols;
                     self.rebuild = true;
                 }
             }
-        }
         let closed = if is_mouse_button_pressed(MouseButton::Left) { self.click(&mut node) } else { None };
         let closed = closed.or_else(|| if is_key_pressed(KeyCode::Escape) { self.escape() } else { None });
         self.node = Some(node);
@@ -2169,14 +2158,13 @@ impl ModEditor {
         self.focus = Some(Focus::Rename);
     }
     fn finish_rename(&mut self, ok: bool) {
-        if let Some((name, _)) = self.rename.take() {
-            if ok && !name.trim().is_empty() && name != self.draft.name {
+        if let Some((name, _)) = self.rename.take()
+            && ok && !name.trim().is_empty() && name != self.draft.name {
                 self.draft.name = name;
                 self.confirm_leave = false;
                 self.dirty = true;
                 self.rebuild = true;
             }
-        }
         self.focus = None;
     }
     /// The open SetNamePopup over the editor (modal). Some(result) when this frame's input was its.
@@ -2321,11 +2309,10 @@ impl ModEditor {
             match self.entity_fields() {
                 Some((t, _)) if self.view == View::Entity => {
                     self.draft.reset_entity(&t.name);
-                    if let Some(Sel::Tower { family, tier }) = &self.sel {
-                        if let Some(u) = family.tiers[*tier].upgrade.clone() {
+                    if let Some(Sel::Tower { family, tier }) = &self.sel
+                        && let Some(u) = family.tiers[*tier].upgrade.clone() {
                             self.draft.reset_entity(&u);
                         }
-                    }
                     self.status = "This entity's changes were taken back.".into();
                 }
                 _ => self.status = "Open something to reset its changes.".into(),
@@ -2523,8 +2510,8 @@ impl ModEditor {
         let Some((target, fields)) = self.entity_fields() else { return };
         let in_left = in_mask(&format!("{TV}/ModDisplay/Mask"));
         // A bloon's variant chips open that variant (BindVariantItem's click: NavigateTo).
-        if let Some(Sel::Simple { kind: Kind::Bloon, entity }) = self.sel.clone() {
-            if self.bloon_selected() {
+        if let Some(Sel::Simple { kind: Kind::Bloon, entity }) = self.sel.clone()
+            && self.bloon_selected() {
                 let variants = self.bloon_variants(&entity);
                 if let Some(v) = (0..variants.len()).find(|i| hit(&format!("{BLEFT}/Toggles/V{i}"))).map(|i| &variants[i]) {
                     if v.id != entity.id {
@@ -2534,14 +2521,13 @@ impl ModEditor {
                     return;
                 }
             }
-        }
         if in_left && hit(&format!("{LEFT}/GameAssetDisplay/PortraitContainer/InsertImage/SwitchVisualButton")) {
             self.show_icon = !self.show_icon;
             self.rebuild = true;
             return;
         }
         // Tiers.
-        if in_left { if let Some(Sel::Tower { family, tier }) = self.sel.clone() {
+        if in_left && let Some(Sel::Tower { family, tier }) = self.sel.clone() {
             if hit(&format!("{LEFT}/TowerUpgradeButtons/BaseTowerButton")) {
                 return self.set_tier([0; 3], false);
             }
@@ -2572,7 +2558,7 @@ impl ModEditor {
                 self.rebuild = true;
                 return;
             }
-        } }
+        }
         if !in_mask(&format!("{TV}/ScrollRect/Mask")) {
             return;
         }
@@ -2687,20 +2673,18 @@ impl ModEditor {
             self.draft.name = "Sharper Darts".into();
             self.draft.description = "Dart Monkeys pierce one more bloon, and their darts seek.".into();
         }
-        if step == "manifest" || step == "summary" || step == "param" || step == "tower" {
-            if let Some(f) = self.family("DartMonkey") {
+        if (step == "manifest" || step == "summary" || step == "param" || step == "tower")
+            && let Some(f) = self.family("DartMonkey") {
                 let t = &f.tiers[0];
                 let target = Target { kind: Kind::Tower, name: t.name.clone(), base: f.id.clone(), guid: t.guid.clone(), tiers: t.tiers3() };
                 if let Some(p) = t.fields.iter().find(|x| x.p == "pierce") {
                     self.draft.set_change(Change { id: pkg::new_id(), target: target.clone(), key: p.k.clone(), field: p.p.clone(), node: p.n.clone(), segs: p.s.clone(), op: Op::Add, value: Amount::Num(1.0), reach: Reach::CascadeAll });
                 }
-                if let Some(w) = t.weapons.first() {
-                    if let Some(proj) = w.projectile.clone() {
+                if let Some(w) = t.weapons.first()
+                    && let Some(proj) = w.projectile.clone() {
                         self.draft.toggle_seed(&target, &proj, "behaviors", "homing", false, Reach::CascadeAll);
                     }
-                }
             }
-        }
         match step.as_str() {
             "browse" => {
                 self.view = View::Browse;
@@ -2712,14 +2696,12 @@ impl ModEditor {
                 if let Some(t) = self.tiles.iter().find(|t| t.id == "DartMonkey").cloned() {
                     self.open_entity(&t);
                 }
-                if step == "param" {
-                    if let Some(Sel::Tower { family, .. }) = &self.sel {
-                        if let Some(f) = family.tiers[0].fields.iter().find(|x| x.p == "pierce").cloned() {
+                if step == "param"
+                    && let Some(Sel::Tower { family, .. }) = &self.sel
+                        && let Some(f) = family.tiers[0].fields.iter().find(|x| x.p == "pierce").cloned() {
                             self.open_param(&f);
                             self.focus = None;
                         }
-                    }
-                }
                 if step == "summary" {
                     if let Ok(path) = std::env::var("RRBTD6_MOD_EDITOR_SOURCE") {
                         self.summary = pkg::summary(&crate::modding::directory(&self.root), Path::new(&path));
@@ -2760,6 +2742,48 @@ fn change_text(before: &serde_json::Value, after: &serde_json::Value) -> String 
         return parts.join(", ");
     }
     format!("{} -> {}", pkg::show_value(before), pkg::show_value(after))
+}
+
+/// Resolves the UI portrait PNG path for a tower, paragon, or hero level.
+fn find_tower_portrait(root: &Path, family_id: &str, t: &Tier, hero: bool) -> Option<PathBuf> {
+    let dir = root.join("ui/portraits").join(family_id);
+    let pngs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "png"))
+        .collect();
+    if t.paragon {
+        return pngs.into_iter().find(|p| {
+            p.file_name().is_some_and(|s| {
+                let s = s.to_string_lossy();
+                s.contains("Paragon") && !s.contains("SentryParagon")
+            })
+        });
+    }
+    let [a, b, c] = t.tiers3();
+    if hero {
+        let base_stem = format!("{family_id}Portrait");
+        let lvl_prefix = format!("{base_stem}Lvl");
+        return pngs
+            .into_iter()
+            .filter_map(|p| {
+                let stem = p.file_stem()?.to_string_lossy();
+                let lvl = if stem == base_stem {
+                    1
+                } else {
+                    let rest = stem.strip_prefix(&lvl_prefix)?;
+                    rest.parse::<i64>().ok()?
+                };
+                (lvl <= a).then_some((lvl, p))
+            })
+            .max_by_key(|(lvl, _)| *lvl)
+            .map(|(_, p)| p);
+    }
+    let key = format!("{a}{b}{c}-");
+    pngs.into_iter()
+        .find(|p| p.file_name().is_some_and(|s| s.to_string_lossy().starts_with(&key)))
 }
 
 #[cfg(test)]
@@ -3074,12 +3098,11 @@ mod tests {
             assert_eq!(p10.file_name().unwrap().to_string_lossy(), "QuincyPortraitLvl10.png");
         }
         for tower in ["BoomerangMonkey", "EngineerMonkey", "SpikeFactory", "WizardMonkey"] {
-            if let Some(fam) = Family::load(&dir, tower) {
-                if let Some(paragon) = fam.tiers.iter().find(|t| t.paragon) {
+            if let Some(fam) = Family::load(&dir, tower)
+                && let Some(paragon) = fam.tiers.iter().find(|t| t.paragon) {
                     let p = find_tower_portrait(&root, tower, paragon, false);
                     assert!(p.is_some(), "missing paragon portrait for {tower}");
                 }
-            }
         }
     }
 
@@ -3108,47 +3131,4 @@ mod tests {
         assert!(report["imported"].as_array().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
-}
-
-/// Resolves the UI portrait PNG path for a tower, paragon, or hero level.
-fn find_tower_portrait(root: &Path, family_id: &str, t: &Tier, hero: bool) -> Option<PathBuf> {
-    let dir = root.join("ui/portraits").join(family_id);
-    let pngs: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "png"))
-        .collect();
-    if t.paragon {
-        return pngs.into_iter().find(|p| {
-            p.file_name().is_some_and(|s| {
-                let s = s.to_string_lossy();
-                s.contains("Paragon") && !s.contains("SentryParagon")
-            })
-        });
-    }
-    let [a, b, c] = t.tiers3();
-    if hero {
-        let base_stem = format!("{family_id}Portrait");
-        let lvl_prefix = format!("{base_stem}Lvl");
-        return pngs
-            .into_iter()
-            .filter_map(|p| {
-                let stem = p.file_stem()?.to_string_lossy();
-                let lvl = if stem == base_stem {
-                    1
-                } else if let Some(rest) = stem.strip_prefix(&lvl_prefix) {
-                    rest.parse::<i64>().ok()?
-                } else {
-                    return None;
-                };
-                (lvl <= a).then_some((lvl, p))
-            })
-            .max_by_key(|(lvl, _)| *lvl)
-            .map(|(_, p)| p);
-    }
-    let key = format!("{a}{b}{c}-");
-    pngs.into_iter()
-        .find(|p| p.file_name().is_some_and(|s| s.to_string_lossy().starts_with(&key)))
 }

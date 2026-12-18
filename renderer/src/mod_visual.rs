@@ -76,9 +76,8 @@ pub fn validate(icons: &[String], statuses: &[crate::mod_status::Decl], api: u32
     if icons.len() > MAX_ICONS { return Err(format!("A mod lists at most {MAX_ICONS} icons")); }
     if let Some(bad) = icons.iter().find(|i| !icon_path_ok(i)) { return Err(format!("Icon {bad:?} must be <folder>/<file>.png under assets/")); }
     for d in statuses {
-        if let Some(icon) = d.visual.as_ref().and_then(|v| v.icon.as_ref()) {
-            if !icons.contains(icon) { return Err(format!("Status {}: icon {icon:?} is not in the mod's icons", d.id)); }
-        }
+        if let Some(icon) = d.visual.as_ref().and_then(|v| v.icon.as_ref())
+            && !icons.contains(icon) { return Err(format!("Status {}: icon {icon:?} is not in the mod's icons", d.id)); }
     }
     Ok(())
 }
@@ -183,9 +182,8 @@ impl Visuals {
                 }
                 Op::Text(t) => {
                     // (Past its share, a mod's oldest text makes room; other mods' stay.)
-                    if self.texts.iter().filter(|x| x.owner == t.owner).count() >= self.share(MAX_TEXTS) {
-                        if let Some(k) = self.texts.iter().position(|x| x.owner == t.owner) { self.texts.remove(k); }
-                    }
+                    if self.texts.iter().filter(|x| x.owner == t.owner).count() >= self.share(MAX_TEXTS)
+                        && let Some(k) = self.texts.iter().position(|x| x.owner == t.owner) { self.texts.remove(k); }
                     if self.texts.len() >= MAX_TEXTS { self.texts.pop_front(); }
                     self.texts.push_back(t);
                 }
@@ -251,9 +249,9 @@ pub fn drawn(g: &Game, r: i64, slots: &m::ModSlots) -> Option<Drawn> {
     let (mut sum, mut tints) = ([0u32; 3], 0u32);
     let mut add = |out: &mut Drawn, tint: Option<[u8; 3]>, icon: Option<String>, bar: Option<f32>, color: Option<[u8; 3]>, effect: Option<usize>| {
         if let Some(t) = tint { for k in 0..3 { sum[k] += t[k] as u32; } tints += 1; }
-        if let Some(i) = icon { if out.icons.len() < MAX_DRAWN_ICONS && !out.icons.contains(&i) { out.icons.push(i); } }
-        if let Some(b) = bar { if out.bars.len() < MAX_DRAWN_BARS { out.bars.push((b, color.or(tint).unwrap_or([255, 220, 60]))); } }
-        if let Some(e) = effect { if !out.effects.iter().any(|x| x.0 == e) { out.effects.push((e, color.or(tint).unwrap_or([255; 3]))); } }
+        if let Some(i) = icon && out.icons.len() < MAX_DRAWN_ICONS && !out.icons.contains(&i) { out.icons.push(i); }
+        if let Some(b) = bar && out.bars.len() < MAX_DRAWN_BARS { out.bars.push((b, color.or(tint).unwrap_or([255, 220, 60]))); }
+        if let Some(e) = effect && !out.effects.iter().any(|x| x.0 == e) { out.effects.push((e, color.or(tint).unwrap_or([255; 3]))); }
     };
     for s in slots.as_deref().into_iter().flatten().flat_map(|s| s.statuses.iter()) {
         let Some(d) = g.mod_statuses.get(s.key as usize) else { continue };
@@ -327,7 +325,7 @@ pub fn draw_overlay(g: &Game, cam: &Camera3D, vw: f32, vh: f32, hud: Option<&cra
     use crate::render3d::to_screen;
     if icons.session != g.mod_runtime.session { icons.session = g.mod_runtime.session; icons.loaded.clear(); }
     let rgb = |c: [u8; 3], a: u8| Color::from_rgba(c[0], c[1], c[2], a);
-    let clock = g.sim_elapsed as f32 / crate::game::FPS as f32;
+    let clock = g.sim_elapsed as f32 / crate::game::FPS;
     let tilt = 1.0 / 60f32.to_radians().tan();
     // `at`: the entity's place on screen, `u` pixels per world unit, `r` its radius, `top` how
     // far above it the bars and icons start (world units).

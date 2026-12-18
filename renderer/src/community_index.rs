@@ -326,11 +326,10 @@ impl Loader {
                 self.pager.meta = Some(r);
             }
             Answer::Chunk(sort, n, r) => {
-                if let (0, Ok(items), Some(page)) = (n, &r, first_pages().get_mut(&self.kind)) {
-                    if self.pager.meta.as_ref().and_then(|m| m.as_ref().ok()) == Some(&page.meta) {
+                if let (0, Ok(items), Some(page)) = (n, &r, first_pages().get_mut(&self.kind))
+                    && self.pager.meta.as_ref().and_then(|m| m.as_ref().ok()) == Some(&page.meta) {
                         page.rows.insert(sort.clone(), items.clone());
                     }
-                }
                 self.pager.insert(&sort, n, r);
             }
         }
@@ -383,11 +382,10 @@ pub fn indexed_line(p: &Pager, kind: Kind, sort: &str) -> String {
 // ---- Community challenges by code: data.ninjakiwi.com, cached ----
 
 pub fn challenge_folder(root: &Path) -> PathBuf {
-    if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
-        if let Some(d) = std::env::var_os("RRBTD6_CHALLENGE_DIR") {
+    if std::env::var_os("RRBTD6_AUTOTEST").is_some()
+        && let Some(d) = std::env::var_os("RRBTD6_CHALLENGE_DIR") {
             return PathBuf::from(d);
         }
-    }
     root.parent().unwrap_or(root).join(CHALLENGE_FOLDER)
 }
 
@@ -441,11 +439,10 @@ pub fn fetch_challenge_with(dir: &Path, code: &str, now: u64, fetch: impl FnOnce
         return Err("A BTD6 challenge code is 7 letters.".into());
     }
     let kept = cached(dir, code);
-    if let Some((body, t)) = &kept {
-        if now.saturating_sub(*t) < REFETCH_SECS {
+    if let Some((body, t)) = &kept
+        && now.saturating_sub(*t) < REFETCH_SECS {
             return Ok(body.clone());
         }
-    }
     let got = fetch(&format!("{NK_CHALLENGE}{code}")).map_err(|e| format!("Couldn't reach Ninja Kiwi's server ({e}). Check your internet connection."))
         .and_then(|r| match r.status {
             200..=299 => parse_challenge(&r.body),
@@ -495,11 +492,10 @@ impl ChallengeFetch {
     /// Asks for a challenge; a kept recent copy answers at once (no request).
     pub fn request(&mut self, root: &Path, code: &str) -> Option<Result<serde_json::Value, String>> {
         let dir = challenge_folder(root);
-        if let Some((body, t)) = cached(&dir, code) {
-            if now().saturating_sub(t) < REFETCH_SECS || cfg!(test) {
+        if let Some((body, t)) = cached(&dir, code)
+            && (now().saturating_sub(t) < REFETCH_SECS || cfg!(test)) {
                 return Some(Ok(body));
             }
-        }
         if cfg!(test) {
             return Some(Err("offline in tests".into()));
         }

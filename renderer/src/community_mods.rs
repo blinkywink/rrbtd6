@@ -41,9 +41,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// `<install>/mods_btd6_community` (beside mods/). RRBTD6_COMMUNITY_DIR overrides it in autotests.
 pub fn folder(root: &Path) -> PathBuf {
-    if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
-        if let Some(d) = std::env::var_os("RRBTD6_COMMUNITY_DIR") { return PathBuf::from(d); }
-    }
+    if std::env::var_os("RRBTD6_AUTOTEST").is_some()
+        && let Some(d) = std::env::var_os("RRBTD6_COMMUNITY_DIR") { return PathBuf::from(d); }
     root.parent().unwrap_or(root).join(FOLDER)
 }
 
@@ -266,11 +265,10 @@ pub fn remove(root: &Path, code: &str) -> Result<Vec<String>, String> {
     let mods = crate::modding::directory(root);
     let mut removed = Vec::new();
     for e in std::fs::read_dir(&mods).into_iter().flatten().flatten() {
-        if imported_from(&e.path(), code) {
-            if std::fs::remove_dir_all(e.path()).is_ok() {
+        if imported_from(&e.path(), code)
+            && std::fs::remove_dir_all(e.path()).is_ok() {
                 removed.push(e.file_name().to_string_lossy().into_owned());
             }
-        }
     }
     // The import report's line for it (the next import rewrites the report anyway).
     let report = mods.join(".btd6_official_import.json");

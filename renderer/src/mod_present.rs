@@ -322,7 +322,7 @@ impl Module {
         let block_of = instance.get_typed_func::<(), u32>(&store, "rtd6_present")
             .map_err(|_| "Presentation module has no rtd6_present() -> u32 export (its block: build it with rtd6_mod)".to_owned())?;
         let block = block_of.call(&mut store, ()).map_err(|e| e.to_string())? as usize;
-        if block % 8 != 0 || block.checked_add(blk::BYTES).is_none_or(|end| end > memory.data_size(&store)) {
+        if !block.is_multiple_of(8) || block.checked_add(blk::BYTES).is_none_or(|end| end > memory.data_size(&store)) {
             return Err("Presentation module's block (rtd6_present) is not 8-aligned inside its memory".into());
         }
         let panic_at = crate::mod_wasm::panic_header(&instance, &mut store);
@@ -353,7 +353,7 @@ impl Module {
         put(data, blk::PUBLISHED_LEN, frame.published.as_ref().map_or(u32::MAX, |p| p.len() as u32));
         if let (true, Some(p)) = (changed, &frame.published) {
             let (ptr, cap) = (u32_at(data, b + blk::PUBLISHED_PTR), u32_at(data, b + blk::PUBLISHED_CAP) as usize);
-            if p.len() <= cap { if let Some(r) = span(data.len(), ptr, p.len()) { data[r].copy_from_slice(p); } }
+            if p.len() <= cap && let Some(r) = span(data.len(), ptr, p.len()) { data[r].copy_from_slice(p); }
         }
         self.last_published.clone_from(&frame.published);
         // The inbox: the messages that fit, length-prefixed; the rest wait for the next frame.
@@ -428,7 +428,7 @@ impl Module {
                     }
                     blk::CMD_HIDE if n >= 8 => { if let Some(api) = &api { api.hide(f64_ref(p)); } }
                     blk::CMD_FLOAT if n >= 12 => {
-                        if let (Some(api), Ok(text)) = (&api, std::str::from_utf8(&p[12..])) { if text.len() <= TEXT_BYTES { api.float_text(f64_ref(p), text, rgb(u32_at(p, 8))); } }
+                        if let (Some(api), Ok(text)) = (&api, std::str::from_utf8(&p[12..])) && text.len() <= TEXT_BYTES { api.float_text(f64_ref(p), text, rgb(u32_at(p, 8))); }
                     }
                     blk::CMD_SPAWN_EFFECT if n >= 12 => {
                         let (pos, scale) = ([f32_at(p, 0), f32_at(p, 4)], f32_at(p, 8));
@@ -447,7 +447,7 @@ impl Module {
                         }
                     }
                     blk::CMD_REMOVE_PROP => {
-                        if let Ok(id) = std::str::from_utf8(p) { if crate::mod_runtime::valid_prop_id(id, false) && out.props.len() < MAX_PROP_OPS { out.props.push(PropOp::Remove(id.to_owned())); } }
+                        if let Ok(id) = std::str::from_utf8(p) && crate::mod_runtime::valid_prop_id(id, false) && out.props.len() < MAX_PROP_OPS { out.props.push(PropOp::Remove(id.to_owned())); }
                     }
                     blk::CMD_CAMERA_RESET => { if out.camera.len() < MAX_CAMERA_CALLS { out.camera.push(CameraCall::Reset); } }
                     blk::CMD_POINTER_LOCK if n >= 1 => { if out.camera.len() < MAX_CAMERA_CALLS { out.camera.push(CameraCall::Lock(p[0] != 0)); } }
@@ -562,7 +562,7 @@ fn shader_put(name: &str, first: i64, bytes: &[u8]) -> i64 {
     let refused = crate::mod_shaders::REFUSED as i64;
     let (Some((decls, shared, owner, id)), Ok(first)) = (shader_parts(name), u32::try_from(first)) else { return refused };
     let Some(offset) = first.checked_mul(4) else { return refused };
-    if bytes.is_empty() || bytes.len() % 4 != 0 { return refused; }
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) { return refused; }
     let mut used = with_state(0, |s| s.shader_bytes);
     let r = crate::mod_shaders::write(&decls, &shared, &owner, id, offset, bytes, &mut used);
     with_state((), |s| s.shader_bytes = used);
@@ -832,7 +832,7 @@ impl Layer {
                 Err(err) => { e.disabled = true; self.camera.retain(|_| false); let id = e.id.clone(); self.props.retain(|(o, _), _| *o != id); eprintln!("Mod script {} presentation module disabled: {err}", e.id); }
             }
         }
-        if std::env::var_os("RRBTD6_PRESENT_STATS").is_some() && self.stats.0 > 0 && self.stats.0 % 600 == 0 {
+        if std::env::var_os("RRBTD6_PRESENT_STATS").is_some() && self.stats.0 > 0 && self.stats.0.is_multiple_of(600) {
             eprintln!("present: {} calls, mean {:.1} us, worst {:.1} us, {} messages dropped", self.stats.0, self.stats.1 / self.stats.0 as f64 * 1e6, self.stats.2 * 1e6, self.dropped);
         }
         drawn
@@ -1019,7 +1019,7 @@ mod tests {
         let out = Module::new(&commands_module(&cmds), "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.unwrap();
         assert_eq!((out.camera.len(), out.visuals.len()), (MAX_CAMERA_CALLS, 0));
         // Malformed: each disables the module with a reason.
-        let run = |wasm: Vec<u8>| Module::new(&wasm, "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.err().expect("disabled");
+        let run = |wasm: Vec<u8>| Module::new(&wasm, "m").unwrap().frame(frame(0.0), 16, FRAME_FUEL).0.expect_err("disabled");
         assert!(run(commands_module(&cmd(99, &[]))).contains("command 99"));
         assert!(run(commands_module(&[1, 0, 200, 0, 0])).contains("ends inside a command"), "payload past the array");
         assert!(run(commands_module(&[1, 0, 0])).contains("ends inside a command"), "half a header");

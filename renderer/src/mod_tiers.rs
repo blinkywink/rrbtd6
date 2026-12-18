@@ -300,11 +300,10 @@ impl Generate {
                 return Err(format!("generate_tiers: invalid tower ID {bad:?}"));
             }
         }
-        if let Some(Num::Value(v)) = &self.max_total {
-            if !(v.is_finite() && v.fract() == 0.0 && (1.0..=MAX_TOTAL as f64).contains(v)) {
+        if let Some(Num::Value(v)) = &self.max_total
+            && !(v.is_finite() && v.fract() == 0.0 && (1.0..=MAX_TOTAL as f64).contains(v)) {
                 return Err(format!("generate_tiers: max_total must be a whole number from 1 to {MAX_TOTAL} (found {v})"));
             }
-        }
         for (id, groups) in &self.attack_displays {
             if !id_ok(id) || groups.len() > 216 {
                 return Err("invalid attack display group list".into());
@@ -442,8 +441,8 @@ pub fn parents(priority: [u8; 3], tiers: [u8; 3], three_tier: bool) -> ([u8; 3],
     let (mut left, mut right) = (tiers, tiers);
     let mut ordered = tiers;
     ordered.sort_unstable_by(|a, b| b.cmp(a));
-    if three_tier {
-        if let Some(zero) = tiers.iter().position(|&t| t == 0) {
+    if three_tier
+        && let Some(zero) = tiers.iter().position(|&t| t == 0) {
             if zero == high {
                 left[low] = 0;
                 right[medium] = 0;
@@ -456,7 +455,6 @@ pub fn parents(priority: [u8; 3], tiers: [u8; 3], three_tier: bool) -> ([u8; 3],
             }
             return (left, right);
         }
-    }
     if tiers.iter().all(|&t| t == ordered[0]) {
         left[low] = 0;
         right[medium] = 0;
@@ -1264,11 +1262,10 @@ impl FixAction {
                     None => Some(&*state),
                 };
                 let Some(src) = src.and_then(|s| first(s, from)).cloned() else { return };
-                if let Some(t) = unless_same_in {
-                    if ctx.state(t).and_then(|s| first(s, from)) == Some(&src) {
+                if let Some(t) = unless_same_in
+                    && ctx.state(t).and_then(|s| first(s, from)) == Some(&src) {
                         return;
                     }
-                }
                 visit_mut(state, &path(to), false, &mut |v| {
                     let mut new = src.clone();
                     if let Some(o) = new.as_object_mut() {
@@ -1296,7 +1293,7 @@ impl FixAction {
                     let hit = |x: &Value| {
                         let mut found = Vec::new();
                         select(x, &w, &mut found);
-                        found.iter().any(|f| *f == equals)
+                        found.contains(&equals)
                     };
                     let idx: Vec<usize> = (0..list.len()).filter(|&i| hit(&list[i])).collect();
                     if idx.len() > 1 {

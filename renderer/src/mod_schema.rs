@@ -457,7 +457,7 @@ mod tests {
         assert_eq!((ids.len(), names.len()), (n, n));
         assert!(DECIDE.iter().enumerate().all(|(i, f)| f.id == i as u32));
         for f in all() { assert_eq!(field_id(f.name), Some(f.id)); }
-        assert_eq!(m::make(BLOON, 1) > 0, true);
+        assert!(m::make(BLOON, 1) > 0);
     }
 
     /// Every writable row of every kind, through the real queue: the value reads back (as the
