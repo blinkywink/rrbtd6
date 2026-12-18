@@ -58,6 +58,13 @@ Open https://rusttd6.com/progress/ (or `website/public/progress/index.html` from
   to do about `zip` 2.x (fixed only in a new major version; the launcher extracts its own release
   zips with it).
 
+## Hotkeys next to new actions (Claude, 2026-12-18)
+
+- Settings > Hotkeys: rebind a few keys, restart, and they're still as you left them.
+- With a settings.json from an older version where a tower or action uses a key that a newer action
+  now has as its default (e.g. a tower on U, from before the Heroes hotkey): only that tower fires on U,
+  and Heroes shows as unbound until you give it a key.
+
 ## Co-op hardening (Claude, 2026-12-17)
 
 Tested in the cloud with in-process pipes, paused clocks and loopback connections on one Linux machine; never between

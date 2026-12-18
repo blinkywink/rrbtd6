@@ -1,0 +1,2 @@
+# Hotkeys: saving, loading, swapping, and new actions next to saved keys (renderer/src/keybinds.rs).
+keybinds::
