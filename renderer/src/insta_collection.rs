@@ -191,11 +191,10 @@ impl Collection {
                             dur = (clip["stop"].as_f64().unwrap_or(0.0) - clip["start"].as_f64().unwrap_or(0.0)).max(1e-3);
                         }
                         for b in clip["bindings"].as_array_mut().into_iter().flatten() {
-                            if let Some(p) = b["path"].as_str() {
-                                if let Some(rel) = p.strip_prefix(&prefix) {
+                            if let Some(p) = b["path"].as_str()
+                                && let Some(rel) = p.strip_prefix(&prefix) {
                                     b["path"] = serde_json::Value::String(rel.to_owned());
                                 }
-                            }
                         }
                     }
                     Some((serde_json::json!({"animators": [a]}), dur))
@@ -210,12 +209,11 @@ impl Collection {
                 if std::env::var_os("RRBTD6_INSTA_OPEN").is_some() {
                     self.open = true;
                 }
-                if let Ok(t) = std::env::var("RRBTD6_INSTA_TOWER") {
-                    if !t.is_empty() {
+                if let Ok(t) = std::env::var("RRBTD6_INSTA_TOWER")
+                    && !t.is_empty() {
                         self.open = true;
                         self.tower = Some(t);
                     }
-                }
                 if std::env::var_os("RRBTD6_INSTA_FULL").is_some() {
                     self.full_view = true;
                 }
@@ -371,11 +369,10 @@ impl Collection {
                                 if let Some((rt, len)) = &self.glint_runtime {
                                     crate::frontend::apply_animation(tile_node, rt, "InstaGlintVfxAnimation", "Instasparkleglints", Some(t.rem_euclid(*len) as f32));
                                 }
-                            } else if tile_node.find("BlackBorder").is_some_and(|b| b.active) {
-                                if let Some((rt, len)) = &self.sparkle_runtime {
+                            } else if tile_node.find("BlackBorder").is_some_and(|b| b.active)
+                                && let Some((rt, len)) = &self.sparkle_runtime {
                                     crate::frontend::apply_animation(tile_node, rt, "InstaSparkleVfxAnimation", "Instasparkletrail", Some(t.rem_euclid(*len) as f32));
                                 }
-                            }
                         }
                     }
                 }

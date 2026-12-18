@@ -345,8 +345,8 @@ impl Hud {
         }
         // TowerSelectionMenu.GetAdvancedStat: Damage, Pops, Round Placed, Current Value, Cash
         // Spent, Cash Earnt, Lives Gained, each a copy of the Stat row.
-        if let Some(content) = tsm.find_mut(&format!("{INFO}/AdvancedStats/Anim/Viewport/Content")) {
-            if let Some(tpl) = content.children.iter().find(|c| c.name == "Stat").cloned() {
+        if let Some(content) = tsm.find_mut(&format!("{INFO}/AdvancedStats/Anim/Viewport/Content"))
+            && let Some(tpl) = content.children.iter().find(|c| c.name == "Stat").cloned() {
                 content.children.retain(|c| c.name != "Stat");
                 for i in 0..ADV_STATS {
                     let mut row = tpl.clone();
@@ -354,7 +354,6 @@ impl Hud {
                     content.children.push(row);
                 }
             }
-        }
 
         let lg = "LeftGroup/LayoutGroup";
         hide(&mut left, &["LeftGroup/TwitchButton"]);
@@ -1217,11 +1216,10 @@ impl Hud {
                 sorter.rt.pos.y = self.scroll;
             }
         }
-        if let Some(def) = placing {
-            if let Some(i) = game.shop.iter().position(|it| it.id == game.tower_defs[def].0) {
+        if let Some(def) = placing
+            && let Some(i) = game.shop.iter().position(|it| it.id == game.tower_defs[def].0) {
                 self.shop_sel = i;
             }
-        }
         for (i, item) in game.shop.iter().enumerate() {
             let b = format!("{list}/Sorter/Tower{i}");
             let afford = game.cash >= item.cost;
@@ -1251,11 +1249,10 @@ impl Hud {
                     continue;
                 }
                 // Only towers with simulation data can be placed so far.
-                if let Some(def) = game.tower_defs.iter().position(|(n, _)| n == &item.id) {
-                    if afford && !locked && !hero_out {
+                if let Some(def) = game.tower_defs.iter().position(|(n, _)| n == &item.id)
+                    && afford && !locked && !hero_out {
                         out.push(if pulled { Action::Drag(def) } else { Action::Buy(def) });
                     }
-                }
             }
         }
         let sel_name = game.shop.get(self.shop_sel).map(|it| self.menus.loc.get(&it.id).cloned().unwrap_or_else(|| crate::spaced(&it.id))).unwrap_or_default();
@@ -1353,11 +1350,10 @@ impl Hud {
                 }
                 let can_name = key.is_some() && self.named.other_owner.is_none();
                 self.tsm.set_active(&format!("{banner}/EditButton"), can_name);
-                if can_name && self.tsm.clicked(&format!("{banner}/EditButton")) {
-                    if let (Some(k), Some(current)) = (key.as_deref(), shown.as_deref()) {
+                if can_name && self.tsm.clicked(&format!("{banner}/EditButton"))
+                    && let (Some(k), Some(current)) = (key.as_deref(), shown.as_deref()) {
                         self.named.edit(k, current);
                     }
-                }
             }
             // TowerSelectionMenu.UpdatePopInfo: Damage, or Pops with the player's setting;
             // TSMThemeDefault.HideDamagePopsStatsCheck: neither for a tower that doesn't attack.
@@ -1475,8 +1471,8 @@ impl Hud {
             // LevelIndicator; the button hidden at max, else interactable when canUpgrade and the
             // cash covers the cost, its text DarkDungeonsStatueLevelUp formatted with (level + 1,
             // cost as N0). OnButtonPress (@0x180eebf70) sends PerformTsmThemeAction (queued).
-            if theme_id == "SmallUpgradeable" {
-                if let Some((level, can, max, cost)) = game.projectile_upgrade_info(t) {
+            if theme_id == "SmallUpgradeable"
+                && let Some((level, can, max, cost)) = game.projectile_upgrade_info(t) {
                     if let Some(n) = self.menus.loc.get("DarkDungeonsStatueName").cloned() {
                         self.tsm.set_text(&format!("{th}/TowerNameText"), &n);
                     }
@@ -1495,7 +1491,6 @@ impl Hud {
                         }
                     }
                 }
-            }
             // Monkey Ace: reverse (with its cooldown clock); the long button sets the centre of
             // Centered Path. Heli Pilot: the long button sets the Lock In Place point.
             if theme_id == "MonkeyAce" {
@@ -2011,9 +2006,8 @@ impl Hud {
             if self.current_popup.is_some() && !is_mouse_button_down(MouseButton::Left) {
                 self.current_popup = None;
             }
-            if let Some((p, began)) = self.current_hover {
-                if get_time() - began >= 0.2 { self.current_popup = Some((t, p)); self.current_hover = None; }
-            }
+            if let Some((p, began)) = self.current_hover
+                && get_time() - began >= 0.2 { self.current_popup = Some((t, p)); self.current_hover = None; }
             if self.current_popup.is_some_and(|(pt, p)| pt != t || owned_names[p].is_none()) {
                 self.current_popup = None;
             }
@@ -2163,8 +2157,8 @@ impl Hud {
             }
         }
         // IMF Loan: what's still owed, in red under the cash.
-        if game.debt > 0.0 {
-            if let Some(r) = self.left.rect(&format!("{lg}/CashGroup/Cash")) {
+        if game.debt > 0.0
+            && let Some(r) = self.left.rect(&format!("{lg}/CashGroup/Cash")) {
                 self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: None,
                     text: &format!("-{}", money(game.debt.ceil())),
                     rect: Rect::new(r.x, r.bottom(), r.w, r.h * 0.7),
@@ -2177,7 +2171,6 @@ impl Hud {
                     spacing: 0.0,
                 });
             }
-        }
         // The selected removeable's RemovablePanel over the HUD (its Background tints the whole UIRect).
         {
             let want = self.removeable.map(|(cost, afford, at)| crate::removable_panel::Shown { cost, afford, at });

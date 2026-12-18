@@ -128,8 +128,8 @@ impl LevelUp {
         }
         let ranks = crate::local_profile::ranks(&self.root);
         let mut shown = None;
-        if self.level.is_some() && crate::local_profile::update(&self.root, |p| shown = crate::local_profile::level_up(p, ranks)).is_ok() {
-            if let Some((rank, veteran, reward)) = shown {
+        if self.level.is_some() && crate::local_profile::update(&self.root, |p| shown = crate::local_profile::level_up(p, ranks)).is_ok()
+            && let Some((rank, veteran, reward)) = shown {
                 crate::frontend::account_preview::refresh_local(&self.root);
                 self.queue.push_back(Page::Level(rank, veteran));
                 match reward {
@@ -138,7 +138,6 @@ impl LevelUp {
                     None => {}
                 }
             }
-        }
         if self.queue.is_empty() {
             return false;
         }
@@ -181,12 +180,11 @@ impl LevelUp {
             Page::Insta(_) => self.insta.as_mut(),
         };
         let Some(sc) = scene else { return };
-        if let Some(c) = closing {
-            if now - c >= sc.len(sc.close) {
+        if let Some(c) = closing
+            && now - c >= sc.len(sc.close) {
                 self.next();
                 return;
             }
-        }
         let screen = sc.screen;
         match page {
             Page::Level(rank, veteran) => {
@@ -223,11 +221,10 @@ impl LevelUp {
         draw_tree(&mut sc.node, full, ctx);
         let opened_fully = closing.is_none() && now - opened >= sc.len(sc.open);
         let pressed = is_mouse_button_pressed(MouseButton::Left) || is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Escape);
-        if opened_fully && pressed {
-            if let Some(cur) = self.current.as_mut() {
+        if opened_fully && pressed
+            && let Some(cur) = self.current.as_mut() {
                 cur.2 = Some(now);
             }
-        }
         crate::uitree::block_input(true);
     }
 }

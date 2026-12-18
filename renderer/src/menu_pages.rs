@@ -163,17 +163,16 @@ impl Page {
         }
     }
     pub(super) fn dismiss_search(&mut self)->bool {
-        if let Some(browser) = &mut self.powers {
-            if let Some((true, _)) = browser.info_popup {
+        if let Some(browser) = &mut self.powers
+            && let Some((true, _)) = browser.info_popup {
                 browser.info_popup = Some((false, get_time()));
                 return true;
             }
-        }
         if self.mods.as_mut().is_some_and(|m|m.dismiss(&mut self.node)){return true;}
         if self.coop.as_mut().is_some_and(|p|p.dismiss(&mut self.node)){return true;}
         if self.profile.as_mut().is_some_and(|p|p.dismiss(&mut self.node)){return true;}
 
-        if let Some(code)=&mut self.join_code {if code.focused {code.focused=false;return true;}}
+        if let Some(code)=&mut self.join_code&& code.focused {code.focused=false;return true;}
         false
     }
     pub(super) fn warm(&mut self,sprites:&mut crate::ui::Sprites){
@@ -181,14 +180,15 @@ impl Page {
         if self.first_presentation{super::button_motion::warm_visible(&self.node,sprites);}
 
     }
-    pub(super) fn presented(&mut self){if let Some(profile)=&mut self.profile{profile.presented();}if self.first_presentation{self.first_presentation=false;if let Some(animation)=&mut self.animation{animation.began=Some(get_time());}}}
+    pub(super) fn presented(&mut self){if let Some(profile)=&mut self.profile{profile.presented();}
+if self.first_presentation{self.first_presentation=false;if let Some(animation)=&mut self.animation{animation.began=Some(get_time());}}}
     /// Mods page: how it opens (mod_browser Browser::set_entry); a page just made shows it at once.
     pub(super) fn set_mods_entry(&mut self,entry:u8){
         let now=self.first_presentation;
         if let Some(m)=&mut self.mods{m.set_entry(&mut self.node,entry,now);}
     }
     pub(super) fn reopen(&mut self) {
-        if !self.first_presentation{if let Some(mods)=&mut self.mods{mods.reopen(&mut self.node);}}
+        if !self.first_presentation&& let Some(mods)=&mut self.mods{mods.reopen(&mut self.node);}
         self.first_presentation=true;
         self.buttons.reset();
         if let Some(animation)=&mut self.animation {animation.began=Some(get_time());}
@@ -200,23 +200,18 @@ impl Page {
         if let Some(profile)=&mut self.profile{profile.animate(&mut self.node);}
         if let Some(coop)=&self.coop{coop.animate(&mut self.node);}
 
-        if let Some(animation)=&mut self.animation {
-            if let Some(began)=animation.began {
-                if apply_animation(&mut self.node,&animation.data,animation.controller,animation.clip,Some(if self.first_presentation{0.0}else{(get_time()-began) as f32})) {
+        if let Some(animation)=&mut self.animation
+            && let Some(began)=animation.began
+                && apply_animation(&mut self.node,&animation.data,animation.controller,animation.clip,Some(if self.first_presentation{0.0}else{(get_time()-began) as f32})) {
                     animation.began=None;
                 }
-            }
-        }
-        if let Some(browser)=&mut self.knowledge {
-            if let Some(animation)=&mut browser.panel_animation {
-                if let Some(began)=animation.began {
-                    if apply_animation(&mut self.node,&animation.data,animation.controller,animation.clip,Some((get_time()-began) as f32)) {
+        if let Some(browser)=&mut self.knowledge
+            && let Some(animation)=&mut browser.panel_animation
+                && let Some(began)=animation.began
+                    && apply_animation(&mut self.node,&animation.data,animation.controller,animation.clip,Some((get_time()-began) as f32)) {
                         animation.began=None;
                         if animation.clip=="SelectedPanelClose" {self.node.set_active(KNOWLEDGE_PANEL,false);}
                     }
-                }
-            }
-        }
         self.refresh_knowledge();
         self.refresh_trophies();
         if self.powers.as_ref().is_some_and(|b|!b.bound) && super::account_preview::power_account().is_some() {self.bind_powers();}
@@ -233,8 +228,8 @@ impl Page {
         if let Some(browser)=&self.powers {
             // Live launch packs have no image/product bound in an offline catalog.
             self.node.set_active("Canvas/PowersSelectScreen/SafeArea/IapPackButton",false);
-            if let Some(Some(portrait))=browser.portraits.get(&browser.selected) {
-                if let Some(container)=self.node.find_mut(POWER_TOP) {
+            if let Some(Some(portrait))=browser.portraits.get(&browser.selected)
+                && let Some(container)=self.node.find_mut(POWER_TOP) {
                     for animator in portrait.runtime["animators"].as_array().into_iter().flatten() {
                         if let Some(clip)=animator["clips"].as_array().and_then(|c|c.first()) {
                             let duration=(clip["stop"].as_f64().unwrap_or(0.0)-clip["start"].as_f64().unwrap_or(0.0)).max(0.001);
@@ -245,28 +240,24 @@ impl Page {
                         }
                     }
                 }
-            }
         }
     }
     pub(super) fn update_scroll(&mut self, input: ScrollInput) {
-        if !crate::uitree::input_blocked() {
-            if let Some(mods)=&mut self.mods{mods.input(&mut self.node);}
-        }
+        if !crate::uitree::input_blocked()
+            && let Some(mods)=&mut self.mods{mods.input(&mut self.node);}
         self.reset_mod_scrolls();
-        if !crate::uitree::input_blocked() {
-        if let Some(code)=&mut self.join_code {
+        if !crate::uitree::input_blocked()
+        && let Some(code)=&mut self.join_code {
             if input.pressed {code.focused=self.node.rect(JOIN_INPUT).is_some_and(|r|r.contains(input.pointer));}
             if code.focused {
                 let cmd=crate::text_input::command_down();
                 while let Some(c)=get_char_pressed(){if !cmd && !c.is_control() && code.text.chars().count()<code.limit {code.text.push(c);}}
                 if crate::text_input::backspace_repeat(){code.text.pop();}
-                if cmd&&is_key_pressed(KeyCode::V){
-                    if let Some(text)=macroquad::miniquad::window::clipboard_get(){code.text=text.trim().chars().filter(|c|!c.is_control()).take(code.limit).collect();}
-                }
+                if cmd&&is_key_pressed(KeyCode::V)
+                    && let Some(text)=macroquad::miniquad::window::clipboard_get(){code.text=text.trim().chars().filter(|c|!c.is_control()).take(code.limit).collect();}
                 if is_key_pressed(KeyCode::Enter){code.focused=false;code.submit=true;}
                 self.node.set_text(&format!("{JOIN_INPUT}/Text Area/Text"),&code.text);
             }
-        }
         }
         if input.pressed {self.pointer_start=Some(input.pointer);self.pointer_dragged=false;}
         if self.pointer_start.is_some_and(|p|p.distance(input.pointer)>5.0) {self.pointer_dragged=true;}
@@ -299,9 +290,8 @@ impl Page {
             }
             // (Screenshots: RRBTD6_PAGE_SCROLL=<view path part>:<units> scrolls that list down.)
             if let Some((part,units))=std::env::var_os("RRBTD6_AUTOTEST").and(std::env::var("RRBTD6_PAGE_SCROLL").ok())
-                .and_then(|v|{let (p,u)=v.split_once(':')?;Some((p.to_owned(),u.parse::<f32>().ok()?))}){
-                if scroll.view.contains(&part){scroll.offset.y=units;scroll.velocity=Vec2::ZERO;}
-            }
+                .and_then(|v|{let (p,u)=v.split_once(':')?;Some((p.to_owned(),u.parse::<f32>().ok()?))})
+                && scroll.view.contains(&part){scroll.offset.y=units;scroll.velocity=Vec2::ZERO;}
             let bounded=scroll.offset.clamp(Vec2::ZERO,limit)*scroll.axes;
             if bounded.x!=scroll.offset.x { scroll.velocity.x=0.0; }
             if bounded.y!=scroll.offset.y { scroll.velocity.y=0.0; }
@@ -327,15 +317,14 @@ impl Page {
                 return;
             }
             if clicked && !self.trophy_items.is_empty() {self.click_trophies(input.pointer);}
-            if clicked {if let Some(coop)=&mut self.coop{coop.click(&mut self.node,input.pointer);}}
+            if clicked&& let Some(coop)=&mut self.coop{coop.click(&mut self.node,input.pointer);}
             if clicked && self.powers.is_some() {
                 if let Some((true, _)) = self.powers.as_ref().and_then(|b| b.info_popup) {
                     let popup = "Canvas/PowersSelectScreen/PowersInfoPopup";
                     let ok = self.node.rect(&format!("{popup}/Panel/OKButton")).is_some_and(|r| r.contains(input.pointer));
                     let on_panel = self.node.rect(&format!("{popup}/Panel")).is_some_and(|r| r.contains(input.pointer));
-                    if ok || !on_panel {
-                        if let Some(b) = &mut self.powers { b.info_popup = Some((false, get_time())); }
-                    }
+                    if (ok || !on_panel)
+                        && let Some(b) = &mut self.powers { b.info_popup = Some((false, get_time())); }
                     return;
                 }
                 if self.node.rect("Canvas/PowersSelectScreen/SafeArea/TopInfo/InfoBtn").is_some_and(|r| r.contains(input.pointer)) {
@@ -349,11 +338,10 @@ impl Page {
                 }
                 let count=self.powers.as_ref().unwrap().items.len();
                 let in_viewport=self.node.in_view("Canvas/PowersSelectScreen/SafeArea/Selections/LayoutGroup/ScrollGroup/Viewport",input.pointer);
-                if in_viewport {
-                    if let Some(index)=(0..count).find(|i|self.node.rect(&format!("{POWER_GRID}/Power{i}")).is_some_and(|r|r.contains(input.pointer))) {
+                if in_viewport
+                    && let Some(index)=(0..count).find(|i|self.node.rect(&format!("{POWER_GRID}/Power{i}")).is_some_and(|r|r.contains(input.pointer))) {
                         self.select_power(index);
                     }
-                }
             }
             if clicked && self.buy_selected_knowledge(input.pointer) {return;}
             if clicked && self.toggle_selected_knowledge(input.pointer) {return;}
@@ -766,9 +754,8 @@ impl Page {
             }
             let (inventory,tab)=(state.inventory,state.tab);
             self.show_trophy_tab(inventory,tab);
-            if let Some(i)=self.trophy_reselect.take() {
-                if self.node.find(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|n|n.active) {self.select_trophy(i);}
-            }
+            if let Some(i)=self.trophy_reselect.take()
+                && self.node.find(&format!("{TROPHY_GRID}/Trophy{i}")).is_some_and(|n|n.active) {self.select_trophy(i);}
         }
         let Some(state)=&self.trophy else {return};
         let (day,days)=(state.day.clone(),state.days.clone());
@@ -990,7 +977,7 @@ fn social_edits(node:&mut Node){
         let mut action=Node::from_json(&serde_json::json!({"name":"RejoinMatch","active":false,
             "rect":{"anchor_min":[0.5,0.0],"anchor_max":[0.5,0.0],"pivot":[0.5,1.0],"size":[840,190],"scale":[1,1]},
             "comps":[{"type":"Image","enabled":true,"sprite":"GreenBtnLong","m_Type":1,"color":[1,1,1,1]}]}));
-        action.rt.pos.y=-36.0;
+        action.rt.pos.y= -36.0;
         action.button=true;
         label.rt.amin=Vec2::ZERO;label.rt.amax=Vec2::ONE;label.rt.pivot=Vec2::splat(0.5);
         label.rt.size=vec2(-76.0,-44.0);label.rt.pos=vec2(0.0,7.0);label.rt.scale=Vec2::ONE;
@@ -1098,8 +1085,8 @@ impl MenuPage {
                         if let (Some(path),Some(text))=(label["path"].as_str(),label["text"].as_str()){node.set_text(path,text);}
                     }
                     const CONTENT:&str="Canvas/StoreScreen/Products/Viewport/Content";
-                    if let Some(template)=Node::load(&dir.join("StoreProductSmall.json")) {
-                        if let Some(container)=node.find_mut(&format!("{CONTENT}/ContentSmallTemplate")) {
+                    if let Some(template)=Node::load(&dir.join("StoreProductSmall.json"))
+                        && let Some(container)=node.find_mut(&format!("{CONTENT}/ContentSmallTemplate")) {
                             container.fit[0]=2;
                             container.children=catalog["items"].as_array().into_iter().flatten()
                                 .filter(|p|p["visible"]==true && p["product_type"]==0).enumerate().map(|(i,item)| {
@@ -1111,7 +1098,6 @@ impl MenuPage {
                                     card
                                 }).collect();
                         }
-                    }
                     if let Some(content)=node.find_mut(CONTENT){content.fit[0]=2;}
                     node.set_active(&format!("{CONTENT}/ContentLargeTemplate"),false);
                 }
@@ -1170,8 +1156,8 @@ impl MenuPage {
                 let grid=format!("{base}/Selections/LayoutGroup/ScrollGroup/Viewport/Powers");
                 if let Some(powers)=std::fs::read_to_string(root.join("ui/runtime/powers.json")).ok()
                     .and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()) {
-                    if let Some(container)=node.find_mut(&grid) {
-                        if let Some(template)=container.children.first().cloned() {
+                    if let Some(container)=node.find_mut(&grid)
+                        && let Some(template)=container.children.first().cloned() {
                             container.children=powers.as_array().into_iter().flatten().enumerate().map(|(i,p)| {
                                 // Shown by bind_powers (SkuSettings.CanShowPower).
                                 let mut button=template.clone();button.name=format!("Power{i}");button.active=false;
@@ -1190,7 +1176,6 @@ impl MenuPage {
                                 button
                             }).collect();
                         }
-                    }
                     power_items=powers.as_array().cloned().unwrap_or_default();
                 }
             }
@@ -1306,6 +1291,118 @@ impl MenuPage {
 
 fn read_catalog(root: &Path, name: &str) -> Option<Vec<serde_json::Value>> {
     serde_json::from_str(&std::fs::read_to_string(root.join(format!("ui/runtime/{name}.json"))).ok()?).ok()
+}
+
+fn knowledge_learnt(browser:&KnowledgeBrowser,id:&str)->bool {browser.owned.contains(id)||browser.disabled.contains(id)}
+
+/// KnowledgeHelper.GetCategoryLearntTotal: owned or disabled knowledge in a category.
+fn knowledge_category_learnt(browser:&KnowledgeBrowser,category:&serde_json::Value)->i64 {
+    browser.items.iter().filter(|k|&k["category"]==category&&k["id"].as_str().is_some_and(|id|knowledge_learnt(browser,id))).count() as i64
+}
+
+/// KnowledgeSkillTree.UpdateButtonStates: purchased, disabled, available
+/// (KnowledgeHelper.IsKnowledgePurchasable) or locked.
+fn knowledge_state(browser:&KnowledgeBrowser,i:usize)->u8 {
+    let item=&browser.items[i];
+    let id=item["id"].as_str().unwrap_or("");
+    if browser.owned.contains(id) {return 3;}
+    if browser.disabled.contains(id) {return 4;}
+    let prerequisites=item["prerequisites"].as_array().into_iter().flatten().all(|p|p.as_str().is_some_and(|p|knowledge_learnt(browser,p)));
+    let invested=knowledge_category_learnt(browser,&item["category"])>=item["required"].as_i64().unwrap_or(0);
+    // Learnable when its prerequisites are; the point (and any price) is checked on buying.
+    if prerequisites&&invested {1} else {2}
+}
+
+/// No mail yet (DEVIATIONS.md): the letter templates go and the inbox shows its empty state, as
+/// MailboxScreen does with no messages. No code redeeming or deleting.
+fn empty_mailbox(node:&mut Node) {
+    let base="Canvas/Mailbox/Container";
+    if let Some(content)=node.find_mut(&format!("{base}/ScrollGroup/Viewport/Content")){content.children.clear();}
+    node.set_active(&format!("{base}/ScrollGroup/Viewport/NoMailItem"),true);
+    for path in ["CodeRedeemButton","BinToggle","ShowDeleteBtn","HideDeleteBtn","BinToggleInfoPopup"] {
+        node.set_active(&format!("{base}/{path}"),false);
+    }
+    node.set_active("Canvas/Mailbox/JewelBar",false);
+}
+
+/// KnowledgeSkillBtn.SetSelected: the selected glow, and the pulse only while available and not selected.
+fn set_knowledge_selected(node:&mut Node,item:&serde_json::Value,selected:bool,state:u8) {
+    let Some(path)=item["path"].as_str() else {return};
+    node.set_active(&format!("{path}/Highlight"),selected);
+    node.set_active(&format!("{path}/Highlight Pulse"),!selected&&state==1);
+}
+
+fn set_arrow_color(node:&mut Node,item:&serde_json::Value,color:Color) {
+    for path in item["arrows"].as_array().into_iter().flatten().filter_map(|p|p.as_str()) {
+        if let Some(img)=node.find_mut(path).and_then(|n|n.img.as_mut()){img.color=color;}
+    }
+}
+
+/// KnowledgeSkillTree.UpdateSelectedSkill for the selected node's state.
+fn fill_knowledge_panel(node:&mut Node,browser:&KnowledgeBrowser,i:usize) {
+    let item=&browser.items[i];
+    let state=browser.states[i];
+    let id=item["id"].as_str().unwrap_or("");
+    let panel=format!("{KNOWLEDGE_PANEL}/Panel");
+    node.set_sprite(&format!("{panel}/SkillIcon"),item["icon"].as_str());
+    node.set_text(&format!("{panel}/TitleTxt"),item["title"].as_str().unwrap_or(""));
+    node.set_text(&format!("{panel}/LayoutGroup/DescTxt"),item["description"].as_str().unwrap_or(""));
+    node.set_active(&format!("{panel}/LayoutGroup/EnableCheck"),state==3||state==4);
+    node.set_active(&format!("{panel}/LayoutGroup/EnableCheck/Tick"),!browser.disabled.contains(id));
+    node.set_active(&format!("{panel}/LayoutGroup/AddPointButton"),state==1);
+    let cost=item["cost"].as_i64().unwrap_or(0);
+    if state==1 {
+        let button=format!("{panel}/LayoutGroup/AddPointButton");
+        // UpdateSelectedSkill leaves AddPointTxt as the prefab's "Assign+1"; the Monkey Money
+        // price shows only where it has one (selectedPanelMMObj.SetActive(cost > 0)).
+        node.set_active(&format!("{button}/MonkeyMoney"),cost>0);
+        node.set_text(&format!("{button}/MonkeyMoney/TextCount"),&crate::local_profile::knowledge_price(cost).to_string());
+    }
+    // KnowledgeHelper.IsKnowledgePurchasableReason: missing prerequisites, then investment.
+    let reason=if state==2 {
+        let missing:Vec<&str>=item["prerequisites"].as_array().into_iter().flatten().filter_map(|p|p.as_str())
+            .filter(|p|!knowledge_learnt(browser,p)).collect();
+        let learnt=knowledge_category_learnt(browser,&item["category"]);
+        let required=item["required"].as_i64().unwrap_or(0);
+        if !missing.is_empty() {
+            let mut text=item["needsText"].as_str().unwrap_or("Needs").to_owned();
+            for p in missing {
+                let name=browser.items.iter().find(|k|k["id"]==p).and_then(|k|k["title"].as_str()).unwrap_or(p);
+                text.push(' ');text.push_str(name);text.push(',');
+            }
+            text.pop();text
+        } else if learnt<required {
+            item["requirementText"].as_str().unwrap_or("").replace("{0}",&(required-learnt).to_string())
+                .replace("{1}",item["categoryName"].as_str().unwrap_or(""))
+        } else {String::new()}
+    } else {String::new()};
+    node.set_active(&format!("{panel}/PrereqTxt"),true);
+    node.set_text(&format!("{panel}/PrereqTxt"),&reason);
+}
+
+/// An item description without its "Limited Time Collector's Item!" sentence or "Limited Time"
+/// wording (DEVIATIONS.md: nothing in the Trophy Store is limited).
+fn without_limited_time(text:&str)->String {
+    let mut out=String::new();let mut sentence=String::new();
+    for c in text.chars() {
+        sentence.push(c);
+        if matches!(c,'.'|'!'|'?') {
+            let t=sentence.trim_start().trim_start_matches("\n").trim_start();
+            if !(t.starts_with("Limited Time Collector")||t.starts_with("Extremely Limited Time Collector")) {out.push_str(&sentence);}
+            sentence.clear();
+        }
+    }
+    out.push_str(&sentence);
+    out.replace("Limited Time, ","").replace("Limited Time ","").trim().to_owned()
+}
+
+/// The cached Trophy Store bank's prices (local_extracted/online/events.json), read once.
+pub(super) fn cached_trophy_prices(root:&std::path::Path)->&'static HashMap<String,i64> {
+    static PRICES:std::sync::OnceLock<HashMap<String,i64>>=std::sync::OnceLock::new();
+    PRICES.get_or_init(||std::fs::read(root.join("online/events.json")).ok()
+        .and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v|v["trophyBank"]["prices"].as_object().map(|m|m.iter().filter_map(|(k,v)|Some((k.clone(),v.as_i64()?))).collect()))
+        .unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -1443,116 +1540,4 @@ mod catalog_tests {
         page.click_trophies(vec2(50.0,180.0));
         assert_eq!(page.trophy_selected,Some(other_active));
     }
-}
-
-fn knowledge_learnt(browser:&KnowledgeBrowser,id:&str)->bool {browser.owned.contains(id)||browser.disabled.contains(id)}
-
-/// KnowledgeHelper.GetCategoryLearntTotal: owned or disabled knowledge in a category.
-fn knowledge_category_learnt(browser:&KnowledgeBrowser,category:&serde_json::Value)->i64 {
-    browser.items.iter().filter(|k|&k["category"]==category&&k["id"].as_str().is_some_and(|id|knowledge_learnt(browser,id))).count() as i64
-}
-
-/// KnowledgeSkillTree.UpdateButtonStates: purchased, disabled, available
-/// (KnowledgeHelper.IsKnowledgePurchasable) or locked.
-fn knowledge_state(browser:&KnowledgeBrowser,i:usize)->u8 {
-    let item=&browser.items[i];
-    let id=item["id"].as_str().unwrap_or("");
-    if browser.owned.contains(id) {return 3;}
-    if browser.disabled.contains(id) {return 4;}
-    let prerequisites=item["prerequisites"].as_array().into_iter().flatten().all(|p|p.as_str().is_some_and(|p|knowledge_learnt(browser,p)));
-    let invested=knowledge_category_learnt(browser,&item["category"])>=item["required"].as_i64().unwrap_or(0);
-    // Learnable when its prerequisites are; the point (and any price) is checked on buying.
-    if prerequisites&&invested {1} else {2}
-}
-
-/// No mail yet (DEVIATIONS.md): the letter templates go and the inbox shows its empty state, as
-/// MailboxScreen does with no messages. No code redeeming or deleting.
-fn empty_mailbox(node:&mut Node) {
-    let base="Canvas/Mailbox/Container";
-    if let Some(content)=node.find_mut(&format!("{base}/ScrollGroup/Viewport/Content")){content.children.clear();}
-    node.set_active(&format!("{base}/ScrollGroup/Viewport/NoMailItem"),true);
-    for path in ["CodeRedeemButton","BinToggle","ShowDeleteBtn","HideDeleteBtn","BinToggleInfoPopup"] {
-        node.set_active(&format!("{base}/{path}"),false);
-    }
-    node.set_active("Canvas/Mailbox/JewelBar",false);
-}
-
-/// KnowledgeSkillBtn.SetSelected: the selected glow, and the pulse only while available and not selected.
-fn set_knowledge_selected(node:&mut Node,item:&serde_json::Value,selected:bool,state:u8) {
-    let Some(path)=item["path"].as_str() else {return};
-    node.set_active(&format!("{path}/Highlight"),selected);
-    node.set_active(&format!("{path}/Highlight Pulse"),!selected&&state==1);
-}
-
-fn set_arrow_color(node:&mut Node,item:&serde_json::Value,color:Color) {
-    for path in item["arrows"].as_array().into_iter().flatten().filter_map(|p|p.as_str()) {
-        if let Some(img)=node.find_mut(path).and_then(|n|n.img.as_mut()){img.color=color;}
-    }
-}
-
-/// KnowledgeSkillTree.UpdateSelectedSkill for the selected node's state.
-fn fill_knowledge_panel(node:&mut Node,browser:&KnowledgeBrowser,i:usize) {
-    let item=&browser.items[i];
-    let state=browser.states[i];
-    let id=item["id"].as_str().unwrap_or("");
-    let panel=format!("{KNOWLEDGE_PANEL}/Panel");
-    node.set_sprite(&format!("{panel}/SkillIcon"),item["icon"].as_str());
-    node.set_text(&format!("{panel}/TitleTxt"),item["title"].as_str().unwrap_or(""));
-    node.set_text(&format!("{panel}/LayoutGroup/DescTxt"),item["description"].as_str().unwrap_or(""));
-    node.set_active(&format!("{panel}/LayoutGroup/EnableCheck"),state==3||state==4);
-    node.set_active(&format!("{panel}/LayoutGroup/EnableCheck/Tick"),!browser.disabled.contains(id));
-    node.set_active(&format!("{panel}/LayoutGroup/AddPointButton"),state==1);
-    let cost=item["cost"].as_i64().unwrap_or(0);
-    if state==1 {
-        let button=format!("{panel}/LayoutGroup/AddPointButton");
-        // UpdateSelectedSkill leaves AddPointTxt as the prefab's "Assign+1"; the Monkey Money
-        // price shows only where it has one (selectedPanelMMObj.SetActive(cost > 0)).
-        node.set_active(&format!("{button}/MonkeyMoney"),cost>0);
-        node.set_text(&format!("{button}/MonkeyMoney/TextCount"),&crate::local_profile::knowledge_price(cost).to_string());
-    }
-    // KnowledgeHelper.IsKnowledgePurchasableReason: missing prerequisites, then investment.
-    let reason=if state==2 {
-        let missing:Vec<&str>=item["prerequisites"].as_array().into_iter().flatten().filter_map(|p|p.as_str())
-            .filter(|p|!knowledge_learnt(browser,p)).collect();
-        let learnt=knowledge_category_learnt(browser,&item["category"]);
-        let required=item["required"].as_i64().unwrap_or(0);
-        if !missing.is_empty() {
-            let mut text=item["needsText"].as_str().unwrap_or("Needs").to_owned();
-            for p in missing {
-                let name=browser.items.iter().find(|k|k["id"]==p).and_then(|k|k["title"].as_str()).unwrap_or(p);
-                text.push(' ');text.push_str(name);text.push(',');
-            }
-            text.pop();text
-        } else if learnt<required {
-            item["requirementText"].as_str().unwrap_or("").replace("{0}",&(required-learnt).to_string())
-                .replace("{1}",item["categoryName"].as_str().unwrap_or(""))
-        } else {String::new()}
-    } else {String::new()};
-    node.set_active(&format!("{panel}/PrereqTxt"),true);
-    node.set_text(&format!("{panel}/PrereqTxt"),&reason);
-}
-
-/// An item description without its "Limited Time Collector's Item!" sentence or "Limited Time"
-/// wording (DEVIATIONS.md: nothing in the Trophy Store is limited).
-fn without_limited_time(text:&str)->String {
-    let mut out=String::new();let mut sentence=String::new();
-    for c in text.chars() {
-        sentence.push(c);
-        if matches!(c,'.'|'!'|'?') {
-            let t=sentence.trim_start().trim_start_matches("\n").trim_start();
-            if !(t.starts_with("Limited Time Collector")||t.starts_with("Extremely Limited Time Collector")) {out.push_str(&sentence);}
-            sentence.clear();
-        }
-    }
-    out.push_str(&sentence);
-    out.replace("Limited Time, ","").replace("Limited Time ","").trim().to_owned()
-}
-
-/// The cached Trophy Store bank's prices (local_extracted/online/events.json), read once.
-pub(super) fn cached_trophy_prices(root:&std::path::Path)->&'static HashMap<String,i64> {
-    static PRICES:std::sync::OnceLock<HashMap<String,i64>>=std::sync::OnceLock::new();
-    PRICES.get_or_init(||std::fs::read(root.join("online/events.json")).ok()
-        .and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v|v["trophyBank"]["prices"].as_object().map(|m|m.iter().filter_map(|(k,v)|Some((k.clone(),v.as_i64()?))).collect()))
-        .unwrap_or_default())
 }

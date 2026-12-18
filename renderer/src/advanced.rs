@@ -258,8 +258,8 @@ impl Advanced {
             4 => self.sharpen = !self.sharpen,
             6 => self.hide_boss = !self.hide_boss,
             7 => self.skip_startup = !self.skip_startup,
-            8 => self.hide_double_cash=!self.hide_double_cash,
-            9 => self.hide_fast_track=!self.hide_fast_track,
+            8 => self.hide_double_cash= !self.hide_double_cash,
+            9 => self.hide_fast_track= !self.hide_fast_track,
             10 => self.fullscreen = !self.fullscreen,
             11 => self.show_mods = !self.show_mods,
             12 => self.hide_mailbox = !self.hide_mailbox,
@@ -317,11 +317,10 @@ impl Advanced {
 
     /// Dropdown row `i`: option `k` picked.
     pub fn pick(&mut self, i: usize, k: usize) {
-        if i + ROW_OFFSET == 13 {
-            if let Some(c) = window_choices(monitor_size()).get(k) {
+        if i + ROW_OFFSET == 13
+            && let Some(c) = window_choices(monitor_size()).get(k) {
                 self.window_size = *c;
             }
-        }
     }
 }
 
