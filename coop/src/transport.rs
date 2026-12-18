@@ -168,11 +168,20 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
             };
         }
     };
-    let cancelled=async{while !stop.load(Ordering::Relaxed){tokio::time::sleep(Duration::from_millis(50)).await;}};
+    // A dropped Client sets `stop` and also sends Leave. Give the worker a moment to act on the Leave
+    // (a host tells its guests the room closed, then waits 300 ms for that to go out) before cutting it
+    // off; otherwise the guests sometimes saw only a lost connection.
+    let cancelled=async{
+        while !stop.load(Ordering::Relaxed){tokio::time::sleep(Duration::from_millis(50)).await;}
+        tokio::time::sleep(LEAVE_GRACE).await;
+    };
     let result=tokio::select!{result=work=>result,_=cancelled=>Ok(())};
     let _=tokio::time::timeout(Duration::from_secs(2),endpoint.close()).await;
     result
 }
+
+/// How long a stopped worker may go on to finish leaving (see `run`).
+const LEAVE_GRACE:Duration=Duration::from_millis(500);
 
 /// What a client goes on to do.
 enum Next{Done,Host(Box<Hosting>,channel::Receiver<Command>),Guest(Box<GuestRun>)}
