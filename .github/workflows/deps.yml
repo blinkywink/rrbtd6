@@ -1,0 +1,56 @@
+# Dependency check: RustSec advisories (what `cargo audit` reports), yanked crates, licenses and
+# crate sources, with cargo-deny and the settings in deny.toml. Warn only for now: findings show as
+# warnings and in the job summary, and the job never fails a pull request. It runs on pull requests
+# that change dependencies, and weekly on main, because new advisories appear without any change
+# here. Don't bump a crate the simulation uses (renderer/src/game*, engine) just to clear one:
+# determinism risk. docs/dev/CLOUD_PROGRESS.md lists the advisories found when this was added.
+name: deps
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '*/Cargo.toml'
+      - 'vendor/**'
+      - 'deny.toml'
+      - '.github/workflows/deps.yml'
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deps-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DENY_VERSION: '0.22.3'
+      DENY_SHA256: 'f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get cargo-deny
+        run: |
+          name="cargo-deny-$DENY_VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/deny.tgz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY_VERSION/$name.tar.gz"
+          echo "$DENY_SHA256  $RUNNER_TEMP/deny.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/deny.tgz" -C "$RUNNER_TEMP" "$name/cargo-deny"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: cargo deny check (warn only)
+        run: |
+          set +e
+          cargo deny --locked check --show-stats
+          status=$?
+          cargo deny --locked --format json check 2> "$RUNNER_TEMP/deny.json" > /dev/null
+          set -e
+          python3 tools/deny_summary.py "$RUNNER_TEMP/deny.json" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=cargo deny::Dependency findings (warn only); see this job's summary."
+          fi

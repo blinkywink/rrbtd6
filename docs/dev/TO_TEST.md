@@ -21,6 +21,15 @@ it exits within seconds with its crash log; not run on Windows or macOS:
 - [ ] Same crash with `RRBTD6_NO_DIALOG=1`, or started over ssh: no dialog, the text on the console, the game exits.
 - [ ] A recording run (`compare.sh`) that panics doesn't sit waiting.
 
+## Dependency check (Claude, 2026-12-18)
+
+- [ ] On GitHub, Actions > deps > Run workflow on main: the job is green and its summary lists the
+  advisories as a table (14 RustSec advisories and 4 yanked crates on 2026-12-18; the list is in
+  docs/dev/CLOUD_PROGRESS.md on the cloud/progress branch).
+- [ ] Decide when to make it fail the build (drop `set +e` in .github/workflows/deps.yml), and what
+  to do about `zip` 2.x (fixed only in a new major version; the launcher extracts its own release
+  zips with it).
+
 ## Co-op hardening (Claude, 2026-12-17)
 
 Tested in the cloud with in-process pipes, paused clocks and loopback connections on one Linux machine; never between
