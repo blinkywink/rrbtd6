@@ -29,12 +29,21 @@ InGameData.Editable's map) -> PopupScreen.ShowPopup -> OverrideSavedGame @0x180c
 Saved: round, health, shield, cash, debt, freeplay flag/seed, per tower id/kind/position/tiers/
 target/worth/damage/cash earned/pops/lives gained/hero XP in level/ability cooldowns. Towers are
 rebuilt by place + upgrade (cash restored after). Account Monkey XP is not match state.
-Files: `<profile root>/saved-games/<map key>.json`, temp + rename. Invalidation: `fingerprint`
-(build version, game.json, mods/mod settings/switches, Monkey Knowledge).
+Files: `<profile root>/saved-games/<map key>.json`, written through `save_file::write` (temp file,
+flushed, renamed over the old save: a crash or full disk mid-save keeps the previous one).
+Invalidation: `fingerprint` (game.json, Monkey Knowledge). Not the RustTD6 version: since format 2
+the save names its build in `version`, and a newer build loads an older one's saves.
+
+Format: `format` (saved_games::FORMAT, now 2). A save of an older format is converted on load
+(`upgrade`, one step per format; 1 -> 2 drops the old fingerprint, which mixed the build in, so a
+format 1 save loads and `restore` still refuses towers or bloons the game data lacks). A file that
+can't be read (damaged, or a newer format) shows its Continue anyway; Continue says "This save
+couldn't be loaded (it may be from a different version or damaged)" and offers Start Fresh, which
+moves it to `<map key>.damaged.json` (a new game over it does the same). Tests: saved_games.rs.
 
 Mods: the save keeps the mod setup (settings "mods", "mod_switches", "mod_settings") and
-`mod_history` (first round, setup) for each stretch of the match. The fingerprint holds only the
-build, game.json and Monkey Knowledge; a different mod setup opens the choice popup on the
+`mod_history` (first round, setup) for each stretch of the match. The fingerprint holds only
+game.json and Monkey Knowledge; a different mod setup opens the choice popup on the
 map screen's Continue only (`mod_choice`, tests in saved_games.rs): the save's mods (missing ones
 downloaded from the catalogue index, greyed out if not listed) or the current ones. The defeat
 screen never asks.

@@ -488,10 +488,11 @@ fn hero_skin_of(root: &std::path::Path, hero: Option<&str>) -> Option<String> {
     read_settings(root)["hero_skins"][hero?].as_str().map(str::to_owned)
 }
 
-/// A map save's fingerprint for this build, game data, mods and Monkey Knowledge.
+/// A map save's fingerprint for this game data and Monkey Knowledge (not the build: a newer RustTD6
+/// keeps an older one's saves).
 fn saved_fingerprint(root: &std::path::Path, json: &str) -> String {
     let knowledge: Vec<String> = local_profile::playing_knowledge(root).into_iter().collect();
-    saved_games::fingerprint(env!("RRBTD6_VERSION"), json, &knowledge)
+    saved_games::fingerprint(json, &knowledge)
 }
 fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,local_mods:bool) -> data::GameData {
     game_data_with(root,json,hero,map,local_mods,local_mods)
@@ -2426,11 +2427,11 @@ const VINE_END_FRAMES: i32 = 23;
                 Some(frontend::FrontAction::ContinueCustom) => {
                     // The Custom match's save: its whole setup (rules, map, mods) comes back with
                     // it, whatever the player's mods are; no mod choice.
-                    match saved_games::load_custom(&root){
-                        None=>front.saved_game_note("This saved game can't be read."),
-                        Some(s) if s.fingerprint!=saved_fingerprint(&root,&json)=>front.saved_game_note(
-                            "This saved game was made with another version, game data or Monkey Knowledge, so it can't be continued."),
-                        Some(s)=>{
+                    match saved_games::open_custom(&root){
+                        Err(e)=>{eprintln!("saved game: the Custom match's save: {e}");front.saved_game_unreadable(saved_games::CUSTOM_KEY.into(),&saved_games::unreadable_body());}
+                        Ok(None)=>front.saved_game_note("This saved game is gone."),
+                        Ok(Some(s)) if !saved_games::same_game(&s,&saved_fingerprint(&root,&json))=>front.saved_game_note(saved_games::OTHER_GAME),
+                        Ok(Some(s))=>{
                             let setup=s.custom.clone().unwrap_or_else(||unreachable!("load_custom keeps saves with a setup"));
                             let mut rules=setup.rules.clone();
                             if s.hero.is_some(){hero=s.hero.clone();}
@@ -2448,11 +2449,11 @@ const VINE_END_FRAMES: i32 = 23;
                     // (Our own map save. One that another build, game data or Monkey Knowledge
                     // made is refused, never loaded into a different game; another mod setup is
                     // the player's choice, saved_games::mod_choice.)
-                    match saved_games::load(&root,&map){
-                        None=>front.saved_game_note("This saved game can't be read."),
-                        Some(s) if s.fingerprint!=saved_fingerprint(&root,&json)=>front.saved_game_note(
-                            "This saved game was made with another version, game data or Monkey Knowledge, so it can't be continued."),
-                        Some(s)=>'cont:{
+                    match saved_games::open(&root,&map){
+                        Err(e)=>{eprintln!("saved game: {map}: {e}");front.saved_game_unreadable(map.clone(),&saved_games::unreadable_body());}
+                        Ok(None)=>front.saved_game_note("This saved game is gone."),
+                        Ok(Some(s)) if !saved_games::same_game(&s,&saved_fingerprint(&root,&json))=>front.saved_game_note(saved_games::OTHER_GAME),
+                        Ok(Some(s))=>'cont:{
                             let current=saved_games::ModSetup::of(&read_settings(&root));
                             let installed:Vec<String>=modding::Catalog::scan(&modding::directory(&root)).entries.iter().filter_map(|e|e.manifest.as_ref().ok().map(|m|m.id.clone())).collect();
                             let missing_any=s.mods.mods.iter().any(|m|!installed.contains(m));

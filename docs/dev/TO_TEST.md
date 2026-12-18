@@ -21,6 +21,18 @@ it exits within seconds with its crash log; not run on Windows or macOS:
 - [ ] Same crash with `RRBTD6_NO_DIALOG=1`, or started over ssh: no dialog, the text on the console, the game exits.
 - [ ] A recording run (`compare.sh`) that panics doesn't sit waiting.
 
+## Saved games across versions (Claude, 2026-12-18)
+
+- [ ] With a save made by 0.873 (or older) on a map, update to this build: the map's Continue loads it
+      (round, cash, towers as they were). Before, it said "made with another version".
+- [ ] Damage a save by hand (`saved-games/<map>.json`: cut it in half): the map still shows Continue;
+      Continue shows "This save couldn't be loaded (it may be from a different version or damaged)"
+      with Start Fresh and Cancel. Cancel leaves it; Start Fresh hides Continue and leaves
+      `<map>.damaged.json` beside the saves; a new game on that map then saves normally.
+- [ ] Same with the Custom match's slot (`_custom_match.json`).
+- [ ] The damaged save's Continue panel text (mode, difficulty, round) looks acceptable when nothing
+      can be made out of the file.
+
 ## Co-op hardening (Claude, 2026-12-17)
 
 Tested in the cloud with in-process pipes, paused clocks and loopback connections on one Linux machine; never between

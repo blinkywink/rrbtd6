@@ -6,11 +6,15 @@ const BASE:&str="AnimatedObject/Layout";
 #[derive(Default)]
 pub(super) struct Warning {node:Option<Node>,pending:Option<(String,String)>,began:f64,backdrop:Option<crate::menus::Backdrop>,
     /// A saved game's mod choice (saved_games::mod_choice): Some(whether the save's mods can be used).
-    mods_choice:Option<bool>}
+    mods_choice:Option<bool>,
+    /// A saved game that can't be read: Confirm starts fresh in its slot.
+    fresh:bool}
 /// What a popup's buttons ask for.
 pub(super) enum Outcome{Play(String,String),
     /// Continue `map`'s save with its own mods (true) or the current ones.
-    ContinueMods(String,bool)}
+    ContinueMods(String,bool),
+    /// Start fresh in the slot of a save that can't be read (saved_games::set_aside keeps the file).
+    StartFresh(String)}
 impl Warning {
     pub fn is_open(&self)->bool{self.pending.is_some()}
     pub fn open(&mut self,root:&Path,map:String,mode:String,saved:&serde_json::Value)->bool{
@@ -23,7 +27,7 @@ impl Warning {
             saved["mapDifficulty"].as_str().unwrap_or(""),saved["modeName"].as_str().unwrap_or(""),saved["round"].as_u64().unwrap_or(0)));
         node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),"Start New");
         node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),"Cancel");
-        self.pending=Some((map,mode));self.mods_choice=None;self.began=get_time();self.backdrop=None;true
+        self.pending=Some((map,mode));self.mods_choice=None;self.fresh=false;self.began=get_time();self.backdrop=None;true
     }
     /// The "Overwrite save?" popup (ModeButton.ButtonClicked's PopupScreen.ShowPopup): confirm
     /// starts the new game.
@@ -36,7 +40,20 @@ impl Warning {
         node.set_text(&format!("{BASE}/Body"),body);
         node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),ok);
         node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),cancel);
-        self.pending=Some((map,mode));self.mods_choice=None;self.began=get_time();self.backdrop=None;true
+        self.pending=Some((map,mode));self.mods_choice=None;self.fresh=false;self.began=get_time();self.backdrop=None;true
+    }
+    /// A save that can't be read (saved_games::UNREADABLE): Start Fresh moves it aside so the slot
+    /// takes a new game; Cancel leaves it where it is.
+    pub fn open_unreadable(&mut self,root:&Path,key:String,body:&str){
+        if self.node.is_none(){self.node=Node::load(&root.join("ui/prefabs/CommonPopup.json"));}
+        let Some(node)=self.node.as_mut()else{return;};
+        node.hide_named(&["Jewel","UserId","GameVersion","Cross","Tick","Spinner","CashInfo"]);
+        node.set_active(&format!("{BASE}/Buttons/CancelButton"),true);
+        node.set_text(&format!("{BASE}/Banner/Title"),"Saved Game");
+        node.set_text(&format!("{BASE}/Body"),body);
+        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),"Start Fresh");
+        node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),"Cancel");
+        self.pending=Some((key,String::new()));self.mods_choice=None;self.fresh=true;self.began=get_time();self.backdrop=None;
     }
     /// A note with one button (a save that can't be continued).
     pub fn open_note(&mut self,root:&Path,title:&str,body:&str){
@@ -46,7 +63,7 @@ impl Warning {
         node.set_text(&format!("{BASE}/Banner/Title"),title);
         node.set_text(&format!("{BASE}/Body"),body);
         node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),"Ok");
-        self.pending=Some((String::new(),String::new()));self.mods_choice=None;self.began=get_time();self.backdrop=None;
+        self.pending=Some((String::new(),String::new()));self.mods_choice=None;self.fresh=false;self.began=get_time();self.backdrop=None;
     }
     /// Continue with a save made with another mod setup: the save's mods (Confirm; greyed when
     /// they can't be had) or the current ones (Cancel); the cross closes.
@@ -60,7 +77,7 @@ impl Warning {
         node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),if saved_available{"Save's Mods"}else{"Unavailable"});
         node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),"My Mods");
         if let Some(b)=node.find_mut(&format!("{BASE}/Buttons/ConfirmButton")){b.alpha=if saved_available{1.0}else{0.45};}
-        self.pending=Some((map,String::new()));self.mods_choice=Some(saved_available);self.began=get_time();self.backdrop=None;
+        self.pending=Some((map,String::new()));self.mods_choice=Some(saved_available);self.fresh=false;self.began=get_time();self.backdrop=None;
     }
     pub fn draw(&mut self,full:R,ctx:&mut Ctx)->Option<Outcome>{
         if !self.is_open(){return None;}
@@ -83,6 +100,10 @@ impl Warning {
                 return if close{None}else{pending.map(|(map,_)|Outcome::ContinueMods(map,confirm))};
             }
             return None;
+        }
+        if self.fresh&&(confirm||cancel){
+            self.backdrop=None;self.fresh=false;let pending=self.pending.take();
+            return if confirm{pending.map(|(key,_)|Outcome::StartFresh(key))}else{None};
         }
         if confirm||cancel{self.backdrop=None;let pending=self.pending.take().filter(|p|!p.0.is_empty());return if confirm{pending.map(|(m,d)|Outcome::Play(m,d))}else{None};}
         None
