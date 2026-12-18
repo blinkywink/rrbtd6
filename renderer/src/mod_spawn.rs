@@ -91,3 +91,72 @@ pub struct Room {
     /// How many it may queue.
     pub left: u32,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn t(name: &str, from: &str, projectile: Value) -> Template { Template { name: name.into(), from: from.into(), projectile } }
+    fn err(list: &[Template]) -> String { validate(list, 2).unwrap_err() }
+
+    #[test]
+    fn templates_need_api_2_and_a_bounded_list() {
+        assert_eq!(validate(&[], 1), Ok(()));
+        let one = [t("spike", "RoadSpikes", Value::Null)];
+        assert_eq!(validate(&one, 1).unwrap_err(), "projectiles need api_version 2");
+        assert_eq!(validate(&one, 2), Ok(()));
+        let many: Vec<_> = (0..=MAX_TEMPLATES).map(|i| t(&format!("p{i}"), "RoadSpikes", Value::Null)).collect();
+        assert!(validate(&many[..MAX_TEMPLATES], 2).is_ok());
+        assert!(err(&many).contains("at most 64"));
+    }
+
+    #[test]
+    fn names_are_plain_and_unique() {
+        for bad in ["", "has space", "slash/", "ünicode", &"x".repeat(65)] {
+            assert!(err(&[t(bad, "RoadSpikes", Value::Null)]).starts_with("Invalid projectile template name"), "{bad:?}");
+        }
+        assert!(validate(&[t("a-b_c.1", "RoadSpikes", Value::Null)], 2).is_ok());
+        let twice = [t("spike", "RoadSpikes", Value::Null), t("spike", "GlueTrap", Value::Null)];
+        assert_eq!(err(&twice), "Duplicate projectile template spike");
+    }
+
+    #[test]
+    fn from_is_a_power_or_a_pointer_into_projectile_data() {
+        for ok in ["/tower_tiers/BombShooter/tiers/000/attacks/0", "/power_projectiles/RoadSpikes", "/heroes/Quincy/x", "MoabMine"] {
+            assert!(validate(&[t("p", ok, Value::Null)], 2).is_ok(), "{ok}");
+        }
+        for bad in ["/bloons/Red", "/start", "/towers/DartMonkey"] {
+            assert!(err(&[t("p", bad, Value::Null)]).contains("must point into tower_tiers"), "{bad}");
+        }
+        let long = format!("/tower_tiers/{}", "a".repeat(512));
+        assert!(err(&[t("p", &long, Value::Null)]).contains("must point into"));
+        assert!(err(&[t("p", "Road Spikes", Value::Null)]).contains("is a Power's name"));
+        assert!(err(&[t("p", "RoadSpikes", json!([1]))]).ends_with("`projectile` must be an object"));
+    }
+
+    #[test]
+    fn resolve_finds_the_projectile_and_merges_the_overrides() {
+        let game = json!({
+            "power_projectiles": {"RoadSpikes": {"pierce": 10, "damage": 1}},
+            "tower_tiers": {"BombShooter": {"tiers": {"000": {"proj": {"pierce": 2}, "not_a_projectile": {"damage": 1}}}}}
+        });
+        let merge = |p: &mut Value, o: &Value| {
+            for (k, v) in o.as_object().into_iter().flatten() {
+                if p.get(k).is_none() { return Err(format!("no field {k}")); }
+                p[k] = v.clone();
+            }
+            Ok(())
+        };
+        let spikes = resolve(&game, &t("s", "RoadSpikes", json!({"pierce": 20})), merge).unwrap();
+        assert_eq!(spikes, json!({"pierce": 20, "damage": 1}));
+        let bomb = resolve(&game, &t("b", "/tower_tiers/BombShooter/tiers/000/proj", Value::Null), merge).unwrap();
+        assert_eq!(bomb, json!({"pierce": 2}));
+        // Something there that isn't a projectile, or nothing there: refused with where it looked.
+        let e = resolve(&game, &t("x", "/tower_tiers/BombShooter/tiers/000/not_a_projectile", Value::Null), merge).unwrap_err();
+        assert_eq!(e, "Projectile template x: no projectile at /tower_tiers/BombShooter/tiers/000/not_a_projectile");
+        assert!(resolve(&game, &t("x", "GlueTrap", Value::Null), merge).unwrap_err().ends_with("no projectile at GlueTrap"));
+        // A bad override says which template.
+        assert_eq!(resolve(&game, &t("s", "RoadSpikes", json!({"speed": 1})), merge).unwrap_err(), "Projectile template s: no field speed");
+    }
+}
