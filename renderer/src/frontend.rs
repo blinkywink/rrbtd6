@@ -900,6 +900,8 @@ impl FrontEnd {
     /// A map save that can't be continued: the note, over the front end.
     /// A saved game made with another mod setup: the player picks (FrontAction::Continue's mods).
     pub fn saved_game_mod_choice(&mut self,map:String,body:&str,saved_available:bool){let root=self.root.clone();self.save_warning.open_mod_choice(&root,map,body,saved_available);}
+    /// A saved game that can't be read (`key`: its slot): the player can start fresh there.
+    pub fn saved_game_unreadable(&mut self,key:String,body:&str){let root=self.root.clone();self.save_warning.open_unreadable(&root,key,body);}
     pub fn saved_game_note(&mut self,body:&str){let root=self.root.clone();self.save_warning.open_note(&root,"Saved Game",body);}
     pub fn coop_poll(&mut self){self.net.poll();}
     pub fn coop_send(&mut self,command:rrbtd6_coop::Command){self.net.send(command);}
@@ -2996,6 +2998,7 @@ impl Hud {
             Some(save_warning::Outcome::Play(map,_)) if map==CUSTOM_OVERWRITE=>out=fe.solo_pending.take().map(FrontAction::PlayCustom),
             Some(save_warning::Outcome::Play(map,mode))=>out=Some(FrontAction::Play{map,mode}),
             Some(save_warning::Outcome::ContinueMods(map,saved))=>out=Some(FrontAction::Continue{map,mods:Some(saved)}),
+            Some(save_warning::Outcome::StartFresh(key))=>{crate::saved_games::set_aside(&fe.root,&key);}
             None=>{}
         }
         // Our first-run welcome (DEVIATIONS.md), on the home screen.

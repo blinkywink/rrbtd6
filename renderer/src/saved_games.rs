@@ -26,7 +26,38 @@ use crate::game::Game;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const FORMAT: u32 = 1;
+/// The save file's format. Each change gets the next number and a step in `upgrade`, so a save
+/// written by any older RustTD6 still loads (converted on load, never refused for its version).
+/// 1: the first saves (the fingerprint mixed the build's version in with the game data).
+/// 2: `version` names the build that wrote it; the fingerprint covers the game data and Monkey
+///    Knowledge only, so a new RustTD6 version keeps the saves of the one before.
+pub const FORMAT: u32 = 2;
+
+/// What `open` says about a save file that is there but can't be used.
+#[derive(Debug, PartialEq)]
+pub enum Unreadable {
+    /// Not a save at all: empty, cut short by a crash, not JSON, or missing what a save needs.
+    Damaged(String),
+    /// Written by a newer RustTD6 whose format this build doesn't know.
+    Newer(u32),
+}
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unreadable::Damaged(why) => write!(f, "damaged ({why})"),
+            Unreadable::Newer(format) => write!(f, "format {format}, from a newer RustTD6 (this one reads up to {FORMAT})"),
+        }
+    }
+}
+
+/// The message for a save that `open` couldn't read (the popup offers a new game in its place).
+pub const UNREADABLE: &str = "This save couldn't be loaded (it may be from a different version or damaged).";
+/// The unreadable save popup's body: the message, then what Start Fresh does.
+pub fn unreadable_body() -> String {
+    format!("{UNREADABLE}\n\nStart fresh? The old file is kept beside your saves as a .damaged.json copy.")
+}
+/// A save of other game data or Monkey Knowledge (`same_game`), which isn't continued.
+pub const OTHER_GAME: &str = "This saved game was made with other game data or Monkey Knowledge, so it can't be continued.";
 
 /// The single-player Custom match's one save slot: its own file, apart from the per-map saves.
 pub const CUSTOM_KEY: &str = "_custom_match";
@@ -119,7 +150,11 @@ pub struct BloonSave {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Save {
     pub format: u32,
-    /// The build and game data the save was made with (`fingerprint`); another is refused.
+    /// The RustTD6 version that wrote it (empty: a format 1 save, from before versions were kept).
+    #[serde(default)]
+    pub version: String,
+    /// The game data and Monkey Knowledge the save was made with (`fingerprint`); other ones are
+    /// refused (`same_game`). Empty: a format 1 save, whose fingerprint can't be checked any more.
     pub fingerprint: String,
     /// Map directory key (mapName), the game.json mode, and BTD6's mapDifficulty / modeName.
     pub map: String,
@@ -311,6 +346,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         .collect();
     Save {
         format: FORMAT,
+        version: env!("RRBTD6_VERSION").into(),
         fingerprint: fingerprint.into(),
         map: map.into(),
         mode: mode.into(),
@@ -461,23 +497,16 @@ fn file(root: &Path, map: &str) -> PathBuf {
     let safe: String = map.chars().map(|c| if c.is_ascii_alphanumeric() || "-_".contains(c) { c } else { '_' }).collect();
     dir(root).join(format!("{safe}.json"))
 }
-/// Writes atomically (a temporary file, then a rename) under the RustTD6 profile folder.
+/// Writes atomically under the RustTD6 profile folder (save_file::write: a temporary file flushed to
+/// the disk, then renamed over the old save), so a crash or a full disk mid-save leaves the previous
+/// save as it was.
 #[cfg(test)]
 pub fn write(root: &Path, save: &Save) -> std::io::Result<()> {
     write_as(root, &save.map, save)
 }
 /// `write` into the slot `key` (a map's, or `CUSTOM_KEY`).
 pub fn write_as(root: &Path, key: &str, save: &Save) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir(root))?;
-    let path = file(root, key);
-    let tmp = path.with_extension("tmp");
-    {
-        use std::io::Write;
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(&serde_json::to_vec(save)?)?;
-        f.sync_all()?;
-    }
-    std::fs::rename(tmp, path)?;
+    crate::save_file::write_json(&file(root, key), save)?;
     set_summary(key, Some(summary_of(save)));
     Ok(())
 }
@@ -487,39 +516,116 @@ static SUMMARIES: std::sync::Mutex<Option<std::collections::HashMap<String, Opti
 fn summary_of(s: &Save) -> serde_json::Value {
     serde_json::json!({"map": s.map, "round": s.round, "mapDifficulty": s.map_difficulty, "modeName": s.mode_name, "own": true})
 }
+/// A save that can't be read still has a summary (marked "unreadable", with what can be made out of
+/// it), so its Continue button shows and the player hears why it can't be continued.
 pub fn summary(root: &Path, map: &str) -> Option<serde_json::Value> {
     let mut cache = SUMMARIES.lock().unwrap_or_else(|e| e.into_inner());
-    cache.get_or_insert_with(Default::default).entry(map.to_owned()).or_insert_with(|| load(root, map).map(|s| summary_of(&s))).clone()
+    cache.get_or_insert_with(Default::default).entry(map.to_owned()).or_insert_with(|| match open(root, map) {
+        Ok(save) => save.map(|s| summary_of(&s)),
+        Err(_) => Some(unreadable_summary(root, map)),
+    }).clone()
+}
+fn unreadable_summary(root: &Path, map: &str) -> serde_json::Value {
+    let v: serde_json::Value = std::fs::read(file(root, map)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    serde_json::json!({"map": v["map"].as_str().unwrap_or(map), "round": v["round"].as_u64().unwrap_or(0),
+        "mapDifficulty": v["map_difficulty"].as_str().unwrap_or(""), "modeName": v["mode_name"].as_str().unwrap_or(""),
+        "own": true, "unreadable": true})
 }
 fn set_summary(map: &str, v: Option<serde_json::Value>) {
     let mut cache = SUMMARIES.lock().unwrap_or_else(|e| e.into_inner());
     cache.get_or_insert_with(Default::default).insert(map.to_owned(), v);
 }
+/// The save in slot `map`: Ok(None) when there is none, Err when the file is there but can't be
+/// used. An older format is converted (`upgrade`); nothing here panics on a bad file.
+pub fn open(root: &Path, map: &str) -> Result<Option<Save>, Unreadable> {
+    let Ok(bytes) = std::fs::read(file(root, map)) else { return Ok(None) };
+    parse(&bytes).map(Some)
+}
+/// `open`, with an unreadable save counted as none.
+#[cfg(test)]
 pub fn load(root: &Path, map: &str) -> Option<Save> {
-    let s: Save = serde_json::from_slice(&std::fs::read(file(root, map)).ok()?).ok()?;
-    (s.format == FORMAT).then_some(s)
+    open(root, map).ok().flatten()
+}
+/// A save file's bytes, converted to the current format.
+pub fn parse(bytes: &[u8]) -> Result<Save, Unreadable> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| Unreadable::Damaged(e.to_string()))?;
+    let value = upgrade(value)?;
+    serde_json::from_value(value).map_err(|e| Unreadable::Damaged(e.to_string()))
+}
+/// Converts a save of any older format, one step at a time, to `FORMAT`. A save from a newer
+/// RustTD6 is refused (`Unreadable::Newer`), never guessed at.
+pub fn upgrade(mut value: serde_json::Value) -> Result<serde_json::Value, Unreadable> {
+    let Some(object) = value.as_object_mut() else { return Err(Unreadable::Damaged("not a JSON object".into())) };
+    let format = match object.get("format") {
+        Some(f) => f.as_u64().and_then(|f| u32::try_from(f).ok()).ok_or_else(|| Unreadable::Damaged("format is not a number".into()))?,
+        None => return Err(Unreadable::Damaged("no format".into())),
+    };
+    if format == 0 {
+        return Err(Unreadable::Damaged("format 0".into()));
+    }
+    if format > FORMAT {
+        return Err(Unreadable::Newer(format));
+    }
+    if format < 2 {
+        // 1 -> 2: the old fingerprint hashed the build's version in with the game data, so it can't
+        // be checked against this build's; it is dropped (the save loads, and restore still refuses
+        // towers or bloons the game data doesn't have). The writing build isn't known.
+        object.insert("fingerprint".into(), "".into());
+        object.insert("version".into(), "".into());
+    }
+    object.insert("format".into(), FORMAT.into());
+    Ok(value)
+}
+/// Whether the save was made with this game data and Monkey Knowledge (`fingerprint` now). A
+/// converted format 1 save has no fingerprint left to compare, and counts as the same.
+pub fn same_game(save: &Save, fingerprint: &str) -> bool {
+    save.fingerprint.is_empty() || save.fingerprint == fingerprint
 }
 /// The Custom match's save (its slot holds only saves that carry a setup).
+#[cfg(test)]
 pub fn load_custom(root: &Path) -> Option<Save> {
     load(root, CUSTOM_KEY).filter(|s| s.custom.is_some())
+}
+/// `open` for the Custom match's slot; a save there without a setup counts as unreadable.
+pub fn open_custom(root: &Path) -> Result<Option<Save>, Unreadable> {
+    match open(root, CUSTOM_KEY)? {
+        Some(s) if s.custom.is_none() => Err(Unreadable::Damaged("a Custom match save without its setup".into())),
+        other => Ok(other),
+    }
+}
+/// Moves an unreadable save out of its slot, to `<slot>.damaged.json` beside it (replacing an older
+/// such copy), so a new game can start there without throwing away what the player had. Returns
+/// the copy's file name.
+pub fn set_aside(root: &Path, map: &str) -> Option<String> {
+    let path = file(root, map);
+    let kept = crate::save_file::damaged_copy(&path);
+    let _ = std::fs::remove_file(&kept);
+    let moved = std::fs::rename(&path, &kept).is_ok();
+    set_summary(map, None);
+    moved.then(|| kept.file_name().unwrap_or_default().to_string_lossy().into_owned())
 }
 /// Whether starting a new Custom match would replace a saved one (the overwrite popup).
 pub fn custom_saved(root: &Path) -> bool {
     summary(root, CUSTOM_KEY).is_some()
 }
+/// Removes the save in slot `map` (lost, won, or a new game over it). One that can't be read is set
+/// aside instead (`set_aside`), so a file this build couldn't read isn't thrown away.
 pub fn remove(root: &Path, map: &str) {
+    if open(root, map).is_err() {
+        set_aside(root, map);
+        return;
+    }
     let _ = std::fs::remove_file(file(root, map));
     set_summary(map, None);
 }
 
-/// What must match for a save to load: the build, the game data and the profile's Monkey
-/// Knowledge (the mods are the player's choice, `mod_choice`).
-pub fn fingerprint(version: &str, game_json: &str, knowledge: &[String]) -> String {
+/// What must match for a save to load: the game data and the profile's Monkey Knowledge (the mods
+/// are the player's choice, `mod_choice`; the RustTD6 version isn't part of it: a newer build loads
+/// an older one's saves).
+pub fn fingerprint(game_json: &str, knowledge: &[String]) -> String {
     let mut h = blake3::Hasher::new();
-    for part in [version.as_bytes(), game_json.as_bytes()] {
-        h.update(&(part.len() as u64).to_le_bytes());
-        h.update(part);
-    }
+    h.update(&(game_json.len() as u64).to_le_bytes());
+    h.update(game_json.as_bytes());
     let mut k = knowledge.to_vec();
     k.sort();
     h.update(k.join(",").as_bytes());
@@ -693,6 +799,163 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A save as RustTD6 0.873 wrote it (format 1: the build's version hashed into the fingerprint,
+    /// no `version`), with a tower, a bloon on screen and a mod setup.
+    const FORMAT_1_SAVE: &str = r#"{"format":1,"fingerprint":"5f1c0b7e4a9d2c3b8e6f0a1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7980f1e2d3","map":"MonkeyMeadow","mode":"Medium","map_difficulty":"Medium","mode_name":"Standard","hero":"Quincy","mods":{"mods":["mod-a"],"switches":{},"settings":{}},"mod_history":[[0,{"mods":["mod-a"],"switches":{},"settings":{}}]],"custom":null,"round":12,"health":150.0,"shield":0.0,"cash":845.5,"debt":0.0,"freeplay":false,"freeplay_seed":0,"towers":[{"id":3,"kind":"DartMonkey","position":[120.0,88.5],"tiers":[2,0,3],"target":0,"worth":615.0,"damage":420,"cash_earned":0.0,"pops":420,"lives_gained":0.0,"hero_xp":0.0,"cooldowns":[["Ability",4.5]],"bank":0.0,"point":null,"camo_prio":false,"left_hand":false,"left_target":0,"submerged":false,"focus":false,"mutators":[],"patrol":null,"hover_deploy":null,"regrow_link":null,"tech_manual":false,"tech_spawn":null}],"removeables_sold":[1],"bloons":[{"model":"Red","path":0,"dist":35.5,"hp":1,"decamo":false,"camo_mut":false,"grow_t":0,"grow_ceiling":0}]}"#;
+
+    /// An early format 1 save, from before mods, Custom matches, sold removeables and bloons on
+    /// screen were kept.
+    const EARLY_FORMAT_1_SAVE: &str = r#"{"format":1,"fingerprint":"abc","map":"Logs","mode":"Easy","map_difficulty":"Easy","mode_name":"Standard","hero":null,"round":3,"health":200.0,"shield":0.0,"cash":120.0,"debt":0.0,"freeplay":false,"freeplay_seed":0,"towers":[]}"#;
+
+    /// A save without game data: what `snapshot` makes, filled in by hand.
+    fn plain_save(map: &str) -> Save {
+        let mut s = parse(EARLY_FORMAT_1_SAVE.as_bytes()).unwrap();
+        s.map = map.into();
+        s.version = env!("RRBTD6_VERSION").into();
+        s.fingerprint = "fp".into();
+        s
+    }
+
+    fn slot_bytes(root: &Path, key: &str) -> Option<Vec<u8>> {
+        std::fs::read(file(root, key)).ok()
+    }
+
+    #[test]
+    fn a_format_1_save_is_converted_and_keeps_everything() {
+        let s = parse(FORMAT_1_SAVE.as_bytes()).expect("an older save loads");
+        assert_eq!((s.format, s.version.as_str(), s.fingerprint.as_str()), (FORMAT, "", ""));
+        assert!(same_game(&s, &fingerprint("{}", &[])), "an older build's save isn't refused for its version");
+        assert_eq!((s.map.as_str(), s.mode.as_str(), s.hero.as_deref(), s.round), ("MonkeyMeadow", "Medium", Some("Quincy"), 12));
+        assert_eq!((s.health, s.cash), (150.0, 845.5));
+        assert_eq!(s.mods.mods, vec!["mod-a".to_owned()]);
+        let t = &s.towers[0];
+        assert_eq!((t.kind.as_str(), t.tiers, t.position, t.worth), ("DartMonkey", [2, 0, 3], [120.0, 88.5], 615.0));
+        assert_eq!(t.cooldowns, vec![("Ability".to_owned(), 4.5)]);
+        assert_eq!((s.removeables_sold.clone(), s.bloons[0].model.as_str()), (vec![1], "Red"));
+        // Written back, it is a current save.
+        let again = parse(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(again, s);
+        let early = parse(EARLY_FORMAT_1_SAVE.as_bytes()).expect("the earliest saves load too");
+        assert!(early.mods.mods.is_empty() && early.custom.is_none() && early.bloons.is_empty() && early.removeables_sold.is_empty());
+    }
+
+    #[test]
+    fn the_fingerprint_is_the_game_data_and_knowledge_only() {
+        let a = fingerprint("{\"towers\":1}", &["b".into(), "a".into()]);
+        assert_eq!(a, fingerprint("{\"towers\":1}", &["a".into(), "b".into()]));
+        assert_ne!(a, fingerprint("{\"towers\":2}", &["a".into(), "b".into()]));
+        assert_ne!(a, fingerprint("{\"towers\":1}", &["a".into()]));
+        let mut s = plain_save("x");
+        s.fingerprint = a.clone();
+        assert!(same_game(&s, &a) && !same_game(&s, "other"));
+    }
+
+    #[test]
+    fn saves_that_cant_be_read_are_errors_never_panics() {
+        for bytes in crate::save_file::tests::DAMAGE {
+            assert!(matches!(parse(bytes), Err(Unreadable::Damaged(_))), "{bytes:?}");
+        }
+        for bad in ["[]", "1", "{}", r#"{"format":"two"}"#, r#"{"format":0}"#, r#"{"format":-1}"#, r#"{"format":1}"#,
+            r#"{"format":2,"map":"x"}"#] {
+            assert!(matches!(parse(bad.as_bytes()), Err(Unreadable::Damaged(_))), "{bad}");
+        }
+        let newer = FORMAT_1_SAVE.replace("\"format\":1", "\"format\":99");
+        assert_eq!(parse(newer.as_bytes()), Err(Unreadable::Newer(99)));
+        assert!(Unreadable::Newer(99).to_string().contains("newer RustTD6"));
+    }
+
+    #[test]
+    fn an_unreadable_save_shows_and_starting_fresh_keeps_a_copy() {
+        let root = crate::save_file::tests::folder("unreadable-save");
+        let key = "UnreadableMap";
+        assert_eq!(open(&root, key), Ok(None), "no save yet");
+        std::fs::create_dir_all(dir(&root)).unwrap();
+        let newer = FORMAT_1_SAVE.replace("\"format\":1", "\"format\":7");
+        std::fs::write(file(&root, key), &newer).unwrap();
+        assert_eq!(open(&root, key), Err(Unreadable::Newer(7)));
+        // Its Continue shows, with what can be made out of it, so the player is told.
+        let shown = summary(&root, key).expect("an unreadable save still shows");
+        assert_eq!((shown["unreadable"].as_bool(), shown["round"].as_u64(), shown["modeName"].as_str()), (Some(true), Some(12), Some("Standard")));
+        // Start Fresh: the slot is empty and the file is kept beside it, as it was.
+        assert_eq!(set_aside(&root, key).as_deref(), Some("UnreadableMap.damaged.json"));
+        assert_eq!(open(&root, key), Ok(None));
+        assert!(summary(&root, key).is_none());
+        assert_eq!(std::fs::read_to_string(dir(&root).join("UnreadableMap.damaged.json")).unwrap(), newer);
+        // A new game over an unreadable save (remove) sets it aside too, never deletes it.
+        std::fs::write(file(&root, key), b"{\"format\":1,\"map\":").unwrap();
+        remove(&root, key);
+        assert_eq!(open(&root, key), Ok(None));
+        assert_eq!(std::fs::read(dir(&root).join("UnreadableMap.damaged.json")).unwrap(), b"{\"format\":1,\"map\":");
+        // Garbage that isn't JSON still shows, with nothing made out of it.
+        std::fs::write(file(&root, key), b"\xff\xfe").unwrap();
+        SUMMARIES.lock().unwrap().as_mut().unwrap().remove(key); // (as at the next start)
+        let shown = summary(&root, key).unwrap();
+        assert_eq!((shown["unreadable"].as_bool(), shown["round"].as_u64()), (Some(true), Some(0)));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_custom_slot_save_without_its_setup_is_unreadable() {
+        let root = crate::save_file::tests::folder("custom-slot");
+        assert_eq!(open_custom(&root), Ok(None));
+        let s = plain_save("Logs");
+        write_as(&root, CUSTOM_KEY, &s).unwrap();
+        assert!(matches!(open_custom(&root), Err(Unreadable::Damaged(_))));
+        let mut with = s.clone();
+        with.custom = Some(custom_setup());
+        write_as(&root, CUSTOM_KEY, &with).unwrap();
+        assert_eq!(open_custom(&root), Ok(Some(with)));
+        remove(&root, CUSTOM_KEY);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_save_that_fails_midway_leaves_the_previous_one() {
+        let root = crate::save_file::tests::folder("save-fails");
+        let key = "SaveFailsMap";
+        let first = plain_save(key);
+        write_as(&root, key, &first).unwrap();
+        assert_eq!(open(&root, key), Ok(Some(first.clone())));
+        assert_eq!(first.format, FORMAT);
+        let before = slot_bytes(&root, key).unwrap();
+        // The temporary file's name is taken (as when the disk is full or the game is killed while
+        // writing it): the new save fails, and the old one is still there, whole.
+        let mut tmp = file(&root, key).into_os_string();
+        tmp.push(".tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let mut second = first.clone();
+        second.round += 5;
+        assert!(write_as(&root, key, &second).is_err());
+        assert_eq!(slot_bytes(&root, key).unwrap(), before);
+        assert_eq!(open(&root, key), Ok(Some(first)));
+        std::fs::remove_dir(&tmp).unwrap();
+        write_as(&root, key, &second).unwrap();
+        assert_eq!(open(&root, key), Ok(Some(second)));
+        assert_eq!(std::fs::read_dir(dir(&root)).unwrap().count(), 1, "no temporary file left");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_leaves_the_previous_save() {
+        // /dev/full takes nothing: writing a save into it fails like a full disk.
+        let Ok(full) = std::fs::OpenOptions::new().write(true).open("/dev/full") else { return };
+        drop(full);
+        let root = crate::save_file::tests::folder("save-full");
+        let key = "FullDiskMap";
+        let first = plain_save(key);
+        write_as(&root, key, &first).unwrap();
+        let before = slot_bytes(&root, key).unwrap();
+        let mut tmp = file(&root, key).into_os_string();
+        tmp.push(".tmp");
+        std::os::unix::fs::symlink("/dev/full", &tmp).unwrap();
+        let mut second = first.clone();
+        second.round += 1;
+        assert!(write_as(&root, key, &second).is_err());
+        assert_eq!(slot_bytes(&root, key).unwrap(), before);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn files_are_written_atomically_and_removed() {
@@ -702,7 +965,7 @@ mod tests {
         let s = snapshot(&g, "MonkeyMeadow", "CHIMPS", Some("Quincy"), "fp");
         assert_eq!((s.map_difficulty.as_str(), s.mode_name.as_str()), ("Hard", "Clicks"));
         write(&root, &s).unwrap();
-        assert!(!file(&root, "MonkeyMeadow").with_extension("tmp").exists());
+        assert_eq!(std::fs::read_dir(dir(&root)).unwrap().count(), 1, "no temporary file left");
         assert_eq!(load(&root, "MonkeyMeadow"), Some(s));
         remove(&root, "MonkeyMeadow");
         assert_eq!(load(&root, "MonkeyMeadow"), None);
