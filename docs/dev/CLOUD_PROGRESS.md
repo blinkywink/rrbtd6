@@ -1,0 +1,31 @@
+# Cloud overnight run: progress
+
+Started 2026-12-18 10:02 UTC by a cloud Claude session. One PR per task, each from fresh origin/main.
+Status: todo / in progress / PR #n / merged / done on main / blocked: reason.
+
+Note: GitHub main is 0.873. The work from PRs 52-65 (crash reports, settings migrations, graphics fallback,
+UI translations, launcher scaling...) was applied by hand on the owner's local main and isn't on GitHub yet, so
+these PRs are based on GitHub main and name the overlap in their bodies.
+
+| # | Task | Status | Notes |
+|---|------|--------|-------|
+| 1 | Log redaction | PR #66 | coop/src/redact.rs; setup.log, crash log, mod logs. crash_report.rs (#61, local only) needs a 1-line call, in the PR body. |
+| 2 | Crash dialog never blocks non-interactive runs | todo | |
+| 3 | Presets / Custom Match store tests | todo | |
+| 4 | Co-op decode fuzz + VERSION handshake message | todo | |
+| 5 | Settings robustness (backups, partial writes) | todo | |
+| 6 | Clippy: launcher, coop, non-sim renderer | todo | |
+| 7 | Cross-platform setup edge cases | todo | |
+| 8 | Translations for RustTD6-only strings | todo | |
+| 9 | Mod API docs check | todo | |
+| 10 | Website progress page: speed, mobile, layout | todo | |
+| 11 | CI guard for recording scripts | todo | |
+| 12 | Saved games versioning (owner's new wording, 10:07 UTC: versioned saves, convert old ones on load, a clear "couldn't be loaded" message with start fresh, temp file + swap) | todo | |
+| 13 | cargo audit / deny in CI (warn only) | todo | |
+| 14 | Mods catalogue CI (rusttd6-mods) | todo | |
+| 15 | Co-op lobby logic tests | todo | |
+| 16 | DEVIATIONS.md check | todo | |
+
+## Extra tasks (added after the list)
+
+## Summary
