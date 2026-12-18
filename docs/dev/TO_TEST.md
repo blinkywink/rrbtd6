@@ -10,6 +10,8 @@ next frame.
 
 - [ ] Run a fresh install or update with the setup window open: the progress bar and tips still move, and Stop setup
       still asks first and then closes.
+- [ ] Co-op on two machines: the host leaves the room before the match starts. The guest should see "The host closed
+  the room.", not "Host disconnected" (a race fixed in this PR; quitting co-op now takes up to half a second longer).
 
 ## Co-op hardening (Claude, 2026-12-17)
 
