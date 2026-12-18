@@ -60,3 +60,17 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 | E4 | Mod projectile templates (mod_spawn.rs) | PR #89 | Mod projectile templates (mod_spawn.rs): 4 tests for the load-time checks and resolving |
 
 ## Summary
+
+1. All 16 tasks have a PR: rrbtd6 #66-#86 (6 took three PRs, 13 took four) and rusttd6-mods #1 (task 14).
+2. Merged so far: #66, #67, #68, #74, #78, #80, #81. The rest are open with CI green or a rerun queued.
+3. Extra: #87 fixes the flaky co-op test (the host's goodbye was cut off, so guests saw "Host disconnected").
+4. Extra: #88 hotkeys tests, and a newer action's default key no longer fires next to a key the player saved.
+5. Extra: #89 tests for mod projectile template checks. E1 (#74) merged earlier.
+6. Blocked in task 15: the OdysseyNoHeroIcon path, mod-settings sync and Double Cash / Fast Track flags don't exist on main yet.
+7. Owner decision: zip 2.6 advisories only fixed in zip 9 (a major bump in the launcher's extract code).
+8. Not bumped on purpose: serde, serde_json (sim uses them), zstd (fix needs libzstd 1.6; our use isn't affected).
+9. DEVIATIONS.md: entries I couldn't confirm are listed above (in-game details, planned sections 5 and 6, numbering).
+10. Hand tests for every PR are in docs/dev/TO_TEST.md, one section per PR, dated 2026-12-18.
+11. Rebased today onto main (TO_TEST.md / pr.yml conflicts): #69, #70, #75, #76, #77, #79.
+12. macOS runners sometimes cancel the 15-minute tools job while queued; a rerun fixes it.
+13. Nothing here touches renderer/src/game.rs, game/*, maps, bosses, visuals or the recorder.
