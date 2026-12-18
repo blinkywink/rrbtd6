@@ -270,26 +270,33 @@ pub mod bloon_ref {
     pub fn layer(r: Ref) -> Option<f64> { get(r, super::id::BLOON_LAYER) }
     /// Health of the current layer: integer 1 to 1e9.
     pub fn hp(r: Ref) -> Option<f64> { get(r, super::id::BLOON_HP) }
+    /// Writes `hp` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_hp(r: Ref, v: f64) -> u32 { set(r, super::id::BLOON_HP, v) }
     /// Position: -2000 to 2000.
     pub fn x(r: Ref) -> Option<f64> { get(r, super::id::BLOON_X) }
+    /// Writes `x` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_x(r: Ref, v: f64) -> u32 { set(r, super::id::BLOON_X, v) }
     /// Position: -2000 to 2000.
     pub fn y(r: Ref) -> Option<f64> { get(r, super::id::BLOON_Y) }
+    /// Writes `y` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_y(r: Ref, v: f64) -> u32 { set(r, super::id::BLOON_Y, v) }
     /// Distance along its track: 0 to 1e6.
     pub fn distance(r: Ref) -> Option<f64> { get(r, super::id::BLOON_DISTANCE) }
+    /// Writes `distance` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_distance(r: Ref, v: f64) -> u32 { set(r, super::id::BLOON_DISTANCE, v) }
     /// Track index: integer 0 to 255.
     pub fn path(r: Ref) -> Option<f64> { get(r, super::id::BLOON_PATH) }
+    /// Writes `path` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_path(r: Ref, v: f64) -> u32 { set(r, super::id::BLOON_PATH, v) }
     /// 1 for a MOAB-class bloon.
     pub fn is_moab(r: Ref) -> Option<f64> { get(r, super::id::BLOON_IS_MOAB) }
     /// 1 holds it in place: 0 or 1.
     pub fn hold(r: Ref) -> Option<f64> { get(r, super::id::BLOON_HOLD) }
+    /// Writes `hold` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_hold(r: Ref, v: f64) -> u32 { set(r, super::id::BLOON_HOLD, v) }
     /// 1 while camo; write 0 to remove it (children too).
     pub fn camo(r: Ref) -> Option<f64> { get(r, super::id::BLOON_CAMO) }
+    /// Writes `camo` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_camo(r: Ref, v: f64) -> u32 { set(r, super::id::BLOON_CAMO, v) }
     /// 1 if fortified.
     pub fn fortified(r: Ref) -> Option<f64> { get(r, super::id::BLOON_FORTIFIED) }
@@ -323,12 +330,15 @@ pub mod tower_ref {
     pub fn y(r: Ref) -> Option<f64> { get(r, super::id::TOWER_Y) }
     /// 0 First, 1 Last, 2 Close, 3 Strong, 4 Point; -1 another mode.
     pub fn target(r: Ref) -> Option<f64> { get(r, super::id::TOWER_TARGET) }
+    /// Writes `target` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_target(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_TARGET, v) }
     /// Its target point (its position if none): -1000 to 1000.
     pub fn point_x(r: Ref) -> Option<f64> { get(r, super::id::TOWER_POINT_X) }
+    /// Writes `point_x` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_point_x(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_POINT_X, v) }
     /// Its target point (its position if none): -1000 to 1000.
     pub fn point_y(r: Ref) -> Option<f64> { get(r, super::id::TOWER_POINT_Y) }
+    /// Writes `point_y` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_point_y(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_POINT_Y, v) }
     /// Upgrade tier (a hero's level).
     pub fn tier_top(r: Ref) -> Option<f64> { get(r, super::id::TOWER_TIER_TOP) }
@@ -348,15 +358,19 @@ pub mod tower_ref {
     pub fn hero_xp_scale(r: Ref) -> Option<f64> { get(r, super::id::TOWER_HERO_XP_SCALE) }
     /// A mod's multiplier on the xp a hero gains: 0 to 100 (1 normally; other towers keep it but gain none).
     pub fn hero_xp_rate(r: Ref) -> Option<f64> { get(r, super::id::TOWER_HERO_XP_RATE) }
+    /// Writes `hero_xp_rate` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_hero_xp_rate(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_HERO_XP_RATE, v) }
     /// Its crosspath rule: paths it may use, 1 to 3 (the game's: 2). A combination also needs a state (`crosspath` content edit).
     pub fn crosspath_paths(r: Ref) -> Option<f64> { get(r, super::id::TOWER_CROSSPATH_PATHS) }
+    /// Writes `crosspath_paths` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_crosspath_paths(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_CROSSPATH_PATHS, v) }
     /// Its crosspath rule: paths that may go above `tower.crosspath.above`, 0 to 3 (the game's: 1).
     pub fn crosspath_high(r: Ref) -> Option<f64> { get(r, super::id::TOWER_CROSSPATH_HIGH) }
+    /// Writes `crosspath_high` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_crosspath_high(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_CROSSPATH_HIGH, v) }
     /// Its crosspath rule: the tier `tower.crosspath.high` counts paths above, 0 to 5 (the game's: 2).
     pub fn crosspath_above(r: Ref) -> Option<f64> { get(r, super::id::TOWER_CROSSPATH_ABOVE) }
+    /// Writes `crosspath_above` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_crosspath_above(r: Ref, v: f64) -> u32 { set(r, super::id::TOWER_CROSSPATH_ABOVE, v) }
     /// How many abilities it has now (`ability` helper: index 0 up).
     pub fn abilities(r: Ref) -> Option<f64> { get(r, super::id::TOWER_ABILITIES) }
@@ -376,17 +390,22 @@ pub mod projectile_ref {
     pub fn y(r: Ref) -> Option<f64> { get(r, super::id::PROJECTILE_Y) }
     /// Velocity: -1e5 to 1e5.
     pub fn velocity_x(r: Ref) -> Option<f64> { get(r, super::id::PROJECTILE_VELOCITY_X) }
+    /// Writes `velocity_x` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_velocity_x(r: Ref, v: f64) -> u32 { set(r, super::id::PROJECTILE_VELOCITY_X, v) }
     /// Velocity: -1e5 to 1e5.
     pub fn velocity_y(r: Ref) -> Option<f64> { get(r, super::id::PROJECTILE_VELOCITY_Y) }
+    /// Writes `velocity_y` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_velocity_y(r: Ref, v: f64) -> u32 { set(r, super::id::PROJECTILE_VELOCITY_Y, v) }
     /// Damage: 0 to 1e9.
     pub fn damage(r: Ref) -> Option<f64> { get(r, super::id::PROJECTILE_DAMAGE) }
+    /// Writes `damage` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_damage(r: Ref, v: f64) -> u32 { set(r, super::id::PROJECTILE_DAMAGE, v) }
     /// Pierce left: 0 to 1e9.
     pub fn pierce(r: Ref) -> Option<f64> { get(r, super::id::PROJECTILE_PIERCE) }
+    /// Writes `pierce` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_pierce(r: Ref, v: f64) -> u32 { set(r, super::id::PROJECTILE_PIERCE, v) }
     /// Seconds left: 0 to 3600.
     pub fn remaining(r: Ref) -> Option<f64> { get(r, super::id::PROJECTILE_REMAINING) }
+    /// Writes `remaining` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.
     pub fn set_remaining(r: Ref, v: f64) -> u32 { set(r, super::id::PROJECTILE_REMAINING, v) }
 }

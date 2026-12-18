@@ -11,6 +11,8 @@ from doc_snippets import *
 import os
 import re
 
+import sdk_api
+
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public", "docs")
 GH = "https://github.com/blinkywink/rrbtd6"
 DISCORD = "https://discord.gg/GBah4crmpC"
@@ -3114,6 +3116,306 @@ def fields_body():
             flush()
     flush()
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------- Rust SDK reference
+
+SDK_EXAMPLES = [
+("The match, the hit bloon and the shot", "ctx, bloon, event, decide, root functions", r'''
+use rtd6_mod::{bloon, bloon_has_tag, ctx, decide, entity, event, log, sqrt, text};
+
+// Looks a field's id up once, on first use.
+rtd6_mod::fields! { BLOON_HP = "bloon.hp" }
+
+// Halve the damage to bloons far down the track while bloons outnumber towers two to one (MOABs
+// and bloons tagged "shielded" take full damage).
+#[unsafe(no_mangle)]
+pub extern "C" fn before_damage() {
+    let crowded = ctx::bloon_count() > 2.0 * ctx::tower_count();
+    if crowded && bloon::distance() > 500.0 && bloon::is_moab() == 0.0 && !bloon_has_tag("shielded") {
+        decide::damage((event::damage() / 2.0).max(1.0));
+    }
+    // A debug line: the bloon's id, layer, track, health and distance from the map's centre.
+    let r = entity::bloon(bloon::id() as u64);
+    let hp = entity::get(r, BLOON_HP()).unwrap_or(bloon::hp());
+    let from_centre = sqrt(bloon::x() * bloon::x() + bloon::y() * bloon::y());
+    log(text::<128>(format_args!("bloon {} layer {} track {} hp {} {} from the centre, {} popped",
+        bloon::id() as i64, bloon::layer() as i64, bloon::path() as i64, hp as i64, from_centre as i64,
+        ctx::popped() as i64)).as_str());
+}
+
+// One more projectile per shot, faster, with more pierce and turned a little; aimed at a camo bloon
+// near the tower when there is one.
+#[unsafe(no_mangle)]
+pub extern "C" fn before_fire() {
+    decide::count(event::count() as u32 + 1);
+    decide::speed(event::speed() * 1.5);
+    decide::pierce(event::pierce() + 1.0);
+    decide::direction(event::direction() + 0.1); // radians
+    let tower = entity::tower(event::owner() as u64);
+    let mut camo = [0; 1];
+    let found = entity::Query::bloons().circle(event::x(), event::y(), 60.0).has(entity::CAMO).exclude(tower).limit(1).run(&mut camo);
+    if matches!(found, Some(n) if n > 0) { decide::target(camo[0]); }
+}
+'''),
+("Sources, players and tracks", "events, players, track, projectile", r'''
+use rtd6_mod::{cmd, events, log, players, projectile, text, track};
+
+// A hit by a tier 5 tower or a paragon pays the tower's owner 1 cash.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_hit() {
+    if events::status_only() || events::cause() != events::ATTACK { return; }
+    let owner = events::source_player();
+    if owner >= 0 && (events::paragon() || events::tiers().contains(&5)) {
+        cmd::cash(1.0).player(owner as u8).send();
+    }
+    log(text::<96>(format_args!("tower {} projectile {} attacker {}", events::tower(), events::projectile(),
+        events::attacker())).as_str());
+}
+
+// In co-op, the poorest player gets 100 cash at the end of each round.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_end() {
+    if players::count() < 2 { return; }
+    let poorest = (0..4u8).filter_map(|s| players::cash_of(s).map(|c| (s, c))).min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((slot, _)) = poorest { cmd::cash(100.0).player(slot).send(); }
+}
+
+// A popped bloon drops this mod's "Shard" projectile on the track point nearest the map's centre,
+// facing along the track, its pops credited to the tower that popped it.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_bloon_gone() {
+    if events::reason() != events::POPPED || track::count() == 0 { return; }
+    if let Some(at) = track::closest(0.0, 0.0) {
+        projectile::spawn_for("Shard", at.x, at.y, at.heading, events::tower());
+    }
+}
+'''),
+("Keys, mouse and the look", "input", r'''
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use rtd6_mod::{input, log, text};
+
+static ZOOM: AtomicU32 = AtomicU32::new(100);
+
+// T (with any modifier) logs which modifiers were held.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_key() {
+    if input::action() != input::DOWN || input::key() != input::KEY_T { return; }
+    log(text::<64>(format_args!("mods {:#x}: shift {} ctrl {} alt {} meta {}", input::mods(), input::shift(),
+        input::ctrl(), input::alt(), input::meta())).as_str());
+}
+
+// The wheel zooms, a right click logs where it landed, moves log the pointer's movement.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_mouse() {
+    match input::action() {
+        input::WHEEL => {
+            let step = (input::wheel_y() - input::wheel_x()) as i32 * 5;
+            let z = (ZOOM.load(Relaxed) as i32 + step).clamp(50, 200);
+            ZOOM.store(z as u32, Relaxed);
+        }
+        input::MOVE => log(text::<64>(format_args!("moved {} {}", input::dx(), input::dy())).as_str()),
+        _ if input::button() == Some(input::RIGHT) && input::over_map() => {
+            log(text::<96>(format_args!("right click at {} {} (window {} {})", input::mouse_x(), input::mouse_y(),
+                input::screen_x(), input::screen_y())).as_str());
+        }
+        _ => {}
+    }
+    if input::dropped() > 0 { log("some input events were dropped"); }
+}
+
+// Every step: player 0's look, from the event and from the table of all players.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_tick() {
+    let (yaw, pitch) = input::look(0);
+    if yaw != input::look_yaw() || pitch != input::look_pitch() { log("look changed during the step"); }
+}
+'''),
+("Commands and specs by number", "Op, Value, Spec, Text", r'''
+use rtd6_mod::{cmd, log, text, Op, Spec};
+
+const FX: &str = "YourEffect"; // the name of a particle effect the game has
+
+// The same commands `cmd` builds, written by number (ids from the field reference): what a mod does
+// for a command its SDK is too old to have a builder for.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_end() {
+    // spawn (13): 10 camo Reds, half a second apart.
+    Op::new(13).str(1, "Red").int(2, 10).num(3, 0.5).bool(5, true).send();
+    // spawn_effect (10) at (0, 0), and end_match (15) won by players 0 and 1.
+    Op::new(10).nums(1, &[0.0, 0.0]).str(2, FX).send();
+    if false { Op::new(15).u8s(2, &[0, 1]).send(); }
+    // ui (18): a widget, a nested value built in a closure.
+    Op::new(18).value(1, |w| w.str("id", "note").map("tree").str("name", "Note")
+        .map("rect").ints("size", &[520, 150]).nums("pos", &[-60.0, 40.0]).end()
+        .list("children").map("").str("name", "Label").end().end()
+        .end()).send();
+    // A query spec by hand, as `entity::Query` writes it.
+    let mut spec = Spec::new(cmd::spec::QUERY).str(cmd::spec::query::KIND, "bloon")
+        .nums(cmd::spec::query::CIRCLE, &[0.0, 0.0, 50.0]).int(cmd::spec::query::LIMIT, 8);
+    if spec.bytes().is_none() { log("the query did not fit"); }
+    let _look = Spec::new(cmd::spec::LOOK).num(cmd::spec::look::SECONDS, 2.0);
+    // Text that may not fit its buffer.
+    let line = text::<16>(format_args!("round {} is over", rtd6_mod::ctx::round() as i64));
+    if line.cut() { log("cut short:"); }
+    log(line.as_str());
+}
+'''),
+("References, data, looks and statuses", "entity, visual, status, camera", r'''
+use rtd6_mod::{camera, entity::{self, Query, Ref}, field, status, visual::{self, Look}};
+
+// Every bloon this mod hits more than twice gets a status, a look and some text.
+#[unsafe(no_mangle)]
+pub extern "C" fn before_damage() {
+    let r: Ref = entity::event_ref();
+    if entity::kind(r) != entity::BLOON || entity::make(entity::BLOON, entity::id(r)) != r { return; }
+    let mut hits = [0u8; 1];
+    let n = entity::data(r, &mut hits).unwrap_or(0);
+    let count = if n == 1 { hits[0].saturating_add(1) } else { 1 };
+    entity::set_data(r, &[count]);
+    if count > 2 && entity::properties(r).is_some_and(|p| p & entity::LEAD == 0) {
+        status::apply(r, "marked", 1, 0.0, 0);
+        Look::new().tint(0x80ff80).color(0xff4040).icon("icons/marked.png").bar(count as f64 / 10.0)
+            .effect("ring").seconds(2.0).show(r);
+        visual::float_text(r, "Marked!", 0xffff00);
+    }
+    // Slow the bloon down, but only on the layer it is on now.
+    if let Some(layer) = entity::get(r, field("bloon.layer")) {
+        entity::set_on_layer(r, field("bloon.distance"), entity::get(r, field("bloon.distance")).unwrap_or(0.0) - 5.0, layer as u64);
+        entity::damage_on_layer(r, 1, "mark", 0, layer as u64);
+    }
+    entity::set(r, field("bloon.hp"), 1.0);
+}
+
+// While "marked" ticks: more stacks, more damage; when it ends, take the look off.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_status_tick() {
+    if !status::event_is("marked") { return; }
+    let r = entity::event_ref();
+    let credit = status::source(r, "marked").unwrap_or(0);
+    entity::damage(r, status::event_stacks(), "mark", credit);
+    if status::time_left(r, "marked").is_some_and(|t| t < 0.5) && status::stacks(r, "marked") == Some(1) {
+        status::remove(r, "marked");
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_status_end() {
+    if status::event_removed() { visual::hide(entity::event_ref()); }
+}
+
+// Queries: projectiles near the centre; bloons in the first 500 units of track 0 tagged "shielded",
+// without camo.
+#[unsafe(no_mangle)]
+pub extern "C" fn on_round_start() {
+    let mut out = [0 as Ref; 16];
+    let _ = Query::projectiles().circle(0.0, 0.0, 100.0).run(&mut out);
+    let _ = Query::bloons().path(0, 0.0, 500.0).lacks(entity::CAMO).tag("shielded").run(&mut out);
+    let _ = entity::projectile(1);
+    camera::Camera::new([0.0, 400.0, -300.0]).pitch(-50.0).near(2.0).far(3000.0).send();
+}
+'''),
+("The presentation module", "present::frame, shader", r'''
+use rtd6_mod::{entity::{Query, Ref}, present::frame, shader};
+
+static mut TRAIL: shader::Data<256> = shader::Data::new();
+const FX: &str = "YourEffect"; // the name of a particle effect the game has
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_frame(_dt: f64) {
+    let (w, h) = frame::screen();
+    let fps_note = if frame::dt() > 0.05 { "slow frame" } else { "" };
+    frame::overlay_text(8.0, h - 24.0, fps_note, 0xffffff, 14.0);
+    if frame::slot() == 0 && frame::time() < 3.0 { frame::log("presentation module running"); }
+    // The sim's published buffer: how old, how big; copy it out if it fits.
+    let mut copy = [0u8; 64];
+    if let (Some(step), Some(len)) = (frame::published_tick(), frame::published_len()) {
+        if len <= copy.len() { frame::published(&mut copy); }
+        let _behind = step as f64 / frame::steps_per_second();
+    }
+    // Messages from the sim, one at a time; a message back to it.
+    let mut msg = [0u8; 256];
+    while let Some(n) = frame::recv(&mut msg) { if n > msg.len() { break; } }
+    if frame::dropped() == 0 { frame::send_with(4, |m| m.copy_from_slice(&(w as u32).to_le_bytes())); }
+    // Camera: follow the local look in look mode, else a fixed eye.
+    if frame::look().is_none() { frame::eye(0.0, 300.0, -200.0); }
+    // Read the game here: field values, rows, read helpers.
+    let hp = frame::field("bloon.hp");
+    let mut rows = [0.0; 32];
+    let n = frame::query_rows(&Query::bloons().limit(8), &[hp], &mut rows).unwrap_or(0);
+    for row in rows.chunks(2).take(n.min(16)) {
+        let r = row[0] as Ref;
+        if frame::entity_get(r, hp).is_some_and(|v| v < 2.0) { frame::float_text(r, "low", 0xff0000); } else { frame::hide(r); }
+    }
+    let mut out = [0.0; 1];
+    if frame::helper(3, &[], &mut out).is_some() && out[0] > 1.0 { frame::spawn_effect([0.0, 0.0], FX, 1.0); }
+    // A prop of our own, and one taken away.
+    frame::prop("marker", "mod:my-mod/flag", [0.0, 0.0, 0.0]).rot(45.0).scale(2.0).anim("Wave").visible(true).send();
+    frame::remove_prop("old-marker");
+    // Shader data: two texels packed by hand, then all of it rewritten.
+    unsafe {
+        let trail = &mut *core::ptr::addr_of_mut!(TRAIL);
+        let [a, b] = shader::pack_u16(1234);
+        let [c, d] = shader::pack_unorm16(0.5);
+        trail.texel(0, [a, b, c, d]);
+        trail.bytes_mut()[4..8].copy_from_slice(&[255, 0, 0, 255]);
+        trail.flush("trail");
+    }
+}
+'''),
+]
+
+
+def sdk_body():
+    """The Rust SDK's public API (tools/modsdk-rs/src/lib.rs, read by website/sdk_api.py) as tables, one per module,
+    under compiled examples that call every function at least once (tools/tests/test_sdk_reference.py checks both)."""
+    out = ["<h2 id=\"examples\">Examples</h2>",
+           "<p>Each example is a whole <code>src/lib.rs</code>; together they call every SDK function on this page "
+           "(the guides above have fuller, commented mods). Names like <code>\"YourEffect\"</code> and "
+           "<code>\"Shard\"</code> stand for your own effect and projectile template.</p>"]
+    for title, covers, src in SDK_EXAMPLES:
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        out.append(f'<h3 id="ex-{slug}">{html.escape(title)}</h3>\n<p>Uses: {html.escape(covers)}.</p>\n' + code(src, "rust"))
+    groups = {}
+    for it in sdk_api.items():
+        groups.setdefault(it["module"], []).append(it)
+    mods = {(it["module"] + "::" if it["module"] else "") + it["name"]: it for it in sdk_api.items() if it["kind"] == "mod"}
+    for module, its in groups.items():
+        name = "rtd6_mod" + ("::" + module if module else "")
+        slug = "mod-" + (module.replace("::", "-") or "root")
+        intro = mods.get(module, {}).get("doc", "") if module else "The crate root: commands by number, text, logging and a few reads."
+        out.append(f'<h2 id="{slug}"><code>{name}</code></h2>')
+        if intro:
+            out.append("<p>" + md_inline(intro) + "</p>")
+        rows, keys = [], []
+        for it in its:
+            if it["kind"] == "mod":
+                continue
+            if it["kind"] == "const" and re.fullmatch(r"The .+ key\.", it["doc"]):
+                keys.append(it["name"])
+                continue
+            if it["kind"] in ("fn", "method"):
+                head = (it["owner"] + "::" if it["owner"] else "") + it["sig"][3:]
+            else:
+                head = {"const": "const ", "struct": "struct ", "type": "type ", "enum": "enum ", "macro": ""}[it["kind"]] + it["name"]
+            rows.append(["<code>" + html.escape(head) + "</code>", md_inline(it["doc"])])
+        if keys:
+            rows.append(["<code>" + html.escape(", ".join(keys)) + "</code>", "Key codes, for <code>key()</code> and <code>frame::key_held</code>."])
+        if rows:
+            out.append(table(["Item", "What it does"], rows))
+    return "\n".join(out)
+
+
+page("sdk-reference", "Reference", "Rust SDK reference",
+     "Every function, type and constant of the rtd6-mod crate, with compiled examples.",
+     f"""
+<p class="lead">This page is built from the Rust SDK's own source (<code>tools/modsdk-rs/src/lib.rs</code>), so it lists
+exactly what your copy of <code>rtd6-mod</code> has. The commands (<code>cmd</code>), read helpers (<code>helpers</code>) and
+field ids (<code>fields</code>) are generated from the engine and listed on the <a href="/docs/fields/">Field reference</a>.</p>
+<p>Every item has a doc comment (the crate refuses to build without one), and every function is called in one of the
+examples below, which are compiled against the SDK.</p>
+{sdk_body()}
+""")
 
 
 page("fields", "Reference", "Field reference",
