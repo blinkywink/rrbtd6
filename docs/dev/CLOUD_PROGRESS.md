@@ -57,5 +57,6 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 - Heading numbering: no "## 12" and two "## 16"; left alone so "see section N" references keep working.
 | E2 | Flaky co-op test | PR #87 | Flaky co-op test: stop flag cut off the host's goodbye; Leave now gets 1.5 s grace |
 | E3 | Hotkeys | PR #88 | Hotkeys: 6 tests for keybinds.rs; a newer action's default no longer doubles up with a saved key |
+| E4 | Mod projectile templates (mod_spawn.rs) | in progress | Mod projectile templates (mod_spawn.rs): tests for the load-time checks and resolving |
 
 ## Summary
