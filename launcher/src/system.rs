@@ -74,13 +74,19 @@ fn is_btd6(p: &Path) -> bool {
 }
 
 /// Steam library folders (`steamapps/libraryfolders.vdf`'s "path" entries), the Steam folder first.
+/// Steam before 2021 wrote each library as a numbered entry instead (`"1" "D:\\SteamLibrary"`);
+/// a file Steam hasn't rewritten since still reads.
 fn steam_libraries(steam: &Path) -> Vec<PathBuf> {
     let mut out = vec![steam.to_path_buf()];
-    if let Ok(text) = std::fs::read_to_string(steam.join("steamapps").join("libraryfolders.vdf")) {
+    if let Ok(bytes) = std::fs::read(steam.join("steamapps").join("libraryfolders.vdf")) {
+        let text = String::from_utf8_lossy(&bytes);
         for line in text.lines() {
             let parts: Vec<&str> = line.split('"').collect();
-            // \t"path"\t\t"D:\\SteamLibrary"
-            if parts.len() >= 4 && parts[1].eq_ignore_ascii_case("path") {
+            // \t"path"\t\t"D:\\SteamLibrary"   (or, older, \t"1"\t\t"D:\\SteamLibrary")
+            // (Numbered entries also list apps and their sizes in today's file: only a folder counts.)
+            let numbered = !parts.get(1).is_none_or(|k| k.is_empty()) && parts[1].bytes().all(|b| b.is_ascii_digit())
+                && parts.get(3).is_some_and(|v| looks_absolute(v));
+            if parts.len() >= 4 && (parts[1].eq_ignore_ascii_case("path") || numbered) && !parts[3].is_empty() {
                 let p = PathBuf::from(parts[3].replace("\\\\", "\\"));
                 if !out.contains(&p) {
                     out.push(p);
@@ -89,6 +95,12 @@ fn steam_libraries(steam: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// A folder path from any system: `/x`, `\\server\x` or `D:\x`.
+fn looks_absolute(path: &str) -> bool {
+    let b = path.as_bytes();
+    path.starts_with('/') || path.starts_with('\\') || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
 }
 
 /// Epic install locations (its launcher's `.item` manifests) named Bloons TD 6.
@@ -344,12 +356,35 @@ mod tests {
         std::fs::create_dir_all(dir.join("steamapps")).unwrap();
         std::fs::write(
             dir.join("steamapps").join("libraryfolders.vdf"),
-            "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\SteamLibrary\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"E:\\\\Games\\\\Steam\"\n\t}\n}\n",
+            "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\SteamLibrary\"\n\t\t\"apps\"\n\t\t{\n\t\t\t\"960090\"\t\t\"40000000000\"\n\t\t}\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"E:\\\\Games\\\\Steam\"\n\t}\n}\n",
         )
         .unwrap();
         let libs = steam_libraries(&dir);
         assert_eq!(libs[1], PathBuf::from("D:\\SteamLibrary"));
         assert_eq!(libs[2], PathBuf::from("E:\\Games\\Steam"));
+        assert_eq!(libs.len(), 3, "an app's size is not a library: {libs:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn steam_library_files_from_older_steam_and_odd_paths_still_read() {
+        let dir = std::env::temp_dir().join(format!("rrbtd6-vdf-old-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("steamapps")).unwrap();
+        // Before 2021: numbered entries, beside numbers that aren't libraries. Windows line ends.
+        std::fs::write(
+            dir.join("steamapps").join("libraryfolders.vdf"),
+            "\"LibraryFolders\"\r\n{\r\n\t\"TimeNextStatsReport\"\t\t\"1700000000\"\r\n\t\"ContentStatsID\"\t\t\"-123\"\r\n\t\"1\"\t\t\"D:\\\\Steam Library\"\r\n\t\"2\"\t\t\"/home/jos\u{e9}/Jeux \u{65e5}\u{672c}\"\r\n\t\"3\"\t\t\"\"\r\n}\r\n",
+        )
+        .unwrap();
+        let libs = steam_libraries(&dir);
+        assert_eq!(libs[1..], [PathBuf::from("D:\\Steam Library"), PathBuf::from("/home/jos\u{e9}/Jeux \u{65e5}\u{672c}")]);
+        // A file that isn't UTF-8 (written by another tool) gives what it can, not nothing.
+        std::fs::write(dir.join("steamapps").join("libraryfolders.vdf"), b"\t\"path\"\t\t\"/mnt/\xff games\"\n\t\"path\"\t\t\"/mnt/ok\"\n").unwrap();
+        let libs = steam_libraries(&dir);
+        assert!(libs.contains(&PathBuf::from("/mnt/ok")), "{libs:?}");
+        // No file, or a library on a drive that isn't plugged in: just the Steam folder, no error.
+        std::fs::remove_file(dir.join("steamapps").join("libraryfolders.vdf")).unwrap();
+        assert_eq!(steam_libraries(&dir), vec![dir.clone()]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
