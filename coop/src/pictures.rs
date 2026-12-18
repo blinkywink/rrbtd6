@@ -11,6 +11,8 @@ pub const CHUNK:usize=crate::mods::ASSET_CHUNK;
 /// Pictures kept in the cache folder: the oldest others go beyond this.
 pub const CACHE_LIMIT:usize=64;
 const PNG:&[u8]=b"\x89PNG\r\n\x1a\n";
+/// A picture fetch with no answer this long is given up (and may be asked for again).
+pub const STALE:std::time::Duration=std::time::Duration::from_secs(10);
 
 /// A picture's hash: 64 lowercase hex digits (blake3 of its bytes).
 pub fn valid_digest(s:&str)->bool{s.len()==64&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
@@ -38,6 +40,8 @@ pub enum Step{
     Done(Vec<u8>),
     /// The other side doesn't have it (yet); ask again later.
     Missing,
+    /// A chunk it already has (an answer to a request sent twice): nothing to do.
+    Duplicate,
 }
 /// One picture download at a time from one peer. Its size isn't known up front: chunks go on
 /// while they are full, and the total may never pass MAX_PICTURE.
@@ -52,11 +56,14 @@ impl Fetch{
     }
     pub fn cancel(&mut self){self.active=None;}
     /// Asked long ago and never answered (an older client ignores the request, or the peer left).
-    pub fn stale(&self)->bool{self.active.is_some()&&self.since.is_some_and(|t|t.elapsed()>std::time::Duration::from_secs(10))}
+    pub fn stale(&self)->bool{self.stale_at(std::time::Instant::now())}
+    pub fn stale_at(&self,now:std::time::Instant)->bool{self.active.is_some()&&self.since.is_some_and(|t|now.saturating_duration_since(t)>STALE)}
     pub fn chunk(&mut self,digest:&str,offset:u64,data:&[u8])->Result<Step,String>{
         let Some((wanted,bytes))=&mut self.active else{return Ok(Step::Foreign)};
         if wanted!=digest{return Ok(Step::Foreign);}
-        if offset!=bytes.len() as u64{self.active=None;return Err("Picture chunks arrived out of order".into());}
+        // Sent twice: ignored. Past what it has (one lost on the way): asked for again.
+        if offset<bytes.len() as u64{return Ok(Step::Duplicate);}
+        if offset>bytes.len() as u64{return Ok(Step::Ask(bytes.len() as u64));}
         if data.is_empty()&&offset==0{self.active=None;return Ok(Step::Missing);}
         if bytes.len()+data.len()>MAX_PICTURE{self.active=None;return Err("A picture is larger than 64 KiB".into());}
         bytes.extend_from_slice(data);
@@ -134,7 +141,12 @@ pub fn cache_prune(root:&Path,keep:&[String]){
         // Wrong bytes for the hash, not a PNG, a chunk out of order.
         let a=png(100);let d=digest(&a);f.start(&d);assert!(f.chunk(&d,0,&png(101)).is_err());
         let junk=vec![1u8;100];let d=digest(&junk);f.start(&d);assert!(f.chunk(&d,0,&junk).is_err());
-        let d=digest(&a);f.start(&d);assert!(f.chunk(&d,5,&a).is_err());
+        // A chunk past what it has (one lost): asked for again; one it has: ignored.
+        let d=digest(&a);f.start(&d);assert_eq!(f.chunk(&d,5,&a).unwrap(),Step::Ask(0));
+        let b=png(CHUNK+10);let d=digest(&b);f.cancel();f.start(&d);
+        assert_eq!(f.chunk(&d,0,&b[..CHUNK]).unwrap(),Step::Ask(CHUNK as u64));
+        assert_eq!(f.chunk(&d,0,&b[..CHUNK]).unwrap(),Step::Duplicate);
+        assert_eq!(f.chunk(&d,CHUNK as u64,&b[CHUNK..]).unwrap(),Step::Done(b));
     }
     #[test] fn fetch_ignores_other_files_and_reports_missing(){
         let mut f=Fetch::default();assert_eq!(f.chunk(&digest(b"a"),0,b"zz").unwrap(),Step::Foreign);

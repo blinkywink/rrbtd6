@@ -17,6 +17,20 @@ Tested in the cloud on Linux with made-up files; not run in the game, on Windows
 - [ ] First start (welcome popup): pick choices, close, start again: the choices are kept and settings.json is intact.
 - [ ] Windows: all of the above work while an antivirus is scanning (the rename over the old file).
 
+## Co-op hardening (Claude, 2026-12-17)
+
+Tested in the cloud with in-process pipes, paused clocks and loopback connections on one Linux machine; never between
+two real machines, on Windows or on macOS:
+
+- [ ] Two machines (Windows and macOS if you can): host, join, play a few rounds; nothing new looks different.
+- [ ] Host closes the room from the lobby: the guest sees "The host closed the room." right away.
+- [ ] A guest on an older and one on a newer build try to join: the guest sees which side should update, and the host's
+      lobby says a player on another version was turned away.
+- [ ] Pull the network cable on either side in the lobby: after about 15 s the guest sees "The host stopped answering…"
+      and the host's lobby frees the seat.
+- [ ] A room with a large mod (several MiB of files): the guest downloads it and the match starts.
+- [ ] Mid-match: a guest drops and rejoins, a guest leaves, the host leaves; the match goes on each time.
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file
