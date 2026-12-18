@@ -26,8 +26,8 @@ places the clone is meant to differ, by the owner's request.
 ## 2. FPS counter in the window title bar
 
 - The "show FPS" setting shows the frame rate in the window's title bar (e.g.
-  `RustTD6 - 144 FPS`), not drawn inside the game.
-- **Show Performance Stats** (Advanced > UI, off by default, 2026-12-08): in game, a translucent
+  `RustTD6 58.2.873 - 144 FPS`: the window title is `RustTD6` and the client version), not drawn inside the game.
+- **Show Performance Stats** (Advanced > Interface, off by default, 2026-12-08): in game, a translucent
   panel under the lives and cash (BTD6 has no such overlay) with the frame rate now / 5 s average /
   high, the 1% and 0.1% lows, frame time min / avg / max, the main thread's and the simulation's
   ms per frame, the process's CPU use (share of all cores) and memory (working set; peak resident
@@ -35,7 +35,7 @@ places the clone is meant to differ, by the owner's request.
   25 ms, sim share in blue, lines at 60 and 30 FPS). Numbers refresh 4 times a second; hidden
   under full-screen menus.
 
-- **Scroll Maps with Mouse Wheel** (Advanced > UI, off by default, 2026-12-16, owner's request): on
+- **Scroll Maps with Mouse Wheel** (Advanced > Interface, off by default, 2026-12-16, owner's request): on
   the map select screen the wheel turns the pages, one page per 2 notches. BTD6 ignores the wheel
   there; with the setting off, so do we.
 - **Advanced Options icon** (2026-12-16, owner's request): the Settings screen's Advanced Options
@@ -46,7 +46,7 @@ places the clone is meant to differ, by the owner's request.
   owner's request): the first silences the game while its window is unfocused or minimized (the saved
   volumes are not touched); the second opens the pause menu when the window loses focus or is
   minimized in a single-player match (never in co-op, never under a test or recording harness).
-- **Show Hotkeys On Shop** (Advanced > UI, off by default, 2026-12-09, owner's request): in game, each
+- **Show Hotkeys On Shop** (Advanced > Interface, off by default, 2026-12-09, owner's request): in game, each
   tower's shop button shows its bound key (Settings > Hotkeys; the hero uses the Heroes key) in its
   top-right corner, in the cost text's style. BTD6 58.2 has no such setting (SettingsScreen,
   HotkeysScreen, Extra Settings, AccessibilitySettings and TowerPurchaseButton checked); unbound
@@ -74,7 +74,7 @@ places the clone is meant to differ, by the owner's request.
   for it; an old settings.json "memory_opt" key is ignored.
 - **Hide Boss Button** (off by default) hides the boss event button on the right of the main
   menu. The Legends, Shop and Odyssey buttons no longer exist (see 10), so they have
-  no toggles; the Trophy Store sits in the Shop's slot.
+  no toggles; the Trophy Store sits in the former Achievements slot.
 - **Hide Double Cash / Fast Track Button** switches the respective client preference
   off before hiding its control; unhiding does not switch it back on.
 - The Bloons TV and its hit volume are removed from the home island at the user's request.
@@ -87,9 +87,9 @@ places the clone is meant to differ, by the owner's request.
   mod setup asks (our CommonPopup: the save's mods, downloaded from the mod catalogue if needed,
   or the current ones, with a warning that this can break the game). Choosing the save's mods
   switches the enabled mods (they stay switched after the match).
-- **Skip Startup Screen** (off by default) — go straight to the main menu instead of the Ninja
-  Kiwi splash, loading screen and title screen.
-- **Window Size** (Graphics, 2026-11-30): Default (the window as it is) or a 16:9 preset (1280 x 720,
+- **Skip Startup Screen** (off by default): no splash, loading screen or opening animation; once
+  the data has loaded the game goes straight to the title screen, finished, with its Start button.
+- **Window Size** (Display, 2026-11-30): Default (the window as it is) or a 16:9 preset (1280 x 720,
   1600 x 900, 1920 x 1080, 2560 x 1440, 3840 x 2160) up to the monitor's resolution, plus the
   monitor's own size, picked from a dropdown (the co-op lobby's TMP dropdown; its list grows to
   show every size, opening upward when it would leave the rows' view). Applied when a size is
@@ -118,22 +118,23 @@ places the clone is meant to differ, by the owner's request.
 
 ## 6. Co-op codes and servers (planned)
 
-- Co-op games hosted by this client use peer-to-peer (iroh) connections, with join codes that
-  look like the official BTD6 codes.
+- Co-op games hosted by this client use peer-to-peer (iroh) connections, with 8-character room
+  codes (letters and digits without 0 / O and 1 / I lookalikes) from RustTD6's room code service,
+  or the long invite when the service can't be reached (coop/src/codes.rs).
 - Entering a code first looks for an iroh game hosted by this client, then the official BTD6
   co-op servers, so it can play with both official and RustTD6 clients.
 - Not built yet: connecting to the official co-op servers needs Ninja Kiwi's network protocol.
 
 ## 7. Mods
 
-- Show Mods Button in Advanced > UI is on by default (2026-11-30; the FPS limit starts at 60). The manager installs/selects/toggles
+- Show Mods Button in Advanced > Mods is on by default (2026-11-30; the FPS limit starts at 60). The manager installs/selects/toggles
   file-authored mods and optional settings.
 - Mods can also be made in RustTD6 with 58.0's own Mod Editor screens (docs/dev/MOD_EDITOR.md),
   opened from 58.0's Creator Hub (below; no 2,500 Monkey Money unlock) or **Edit Mod** on a mod
   made there. It saves BTD6's own package format into `<install>/mods_btd6_created`, which
   the BTD6 mod import reads, so a mod lists, switches on and goes to co-op as any other. Phase 1
-  differs from the game's editor: towers, bloons, Powers and Monkey Knowledge only (no round sets,
-  quests or Advanced editor); Powers and Knowledge use the tower view's layout (portrait
+  differs from the game's editor: towers, bloons, Powers and Monkey Knowledge only (round sets show
+  read-only on the Rounds rail; no quests or Advanced editor); Powers and Knowledge use the tower view's layout (portrait
   and parameters) rather than their own views; bloons use 58.0's bloon view (ComponentBloonView:
   name, variant label, icon, variant chips) without its cash-per-pop, camo / regrow / fortified
   and immunity fields, children and visual states, and the browser lists each variant as its own
@@ -149,7 +150,8 @@ places the clone is meant to differ, by the owner's request.
 - API 1 supports cloned towers/bloons/modes, weapon/projectile/stat/round data edits,
   changes to all existing modes, and load-time text/visibility edits on frontend nodes.
 - Authors can use tools/modsdk.py (Python SDK) or emit the manifest from another language.
-  No author scripts or injected native DLLs run in the game. See mods/README.md and /mods/
+  Mods can also carry Rhai or WebAssembly scripts (renderer/src/mod_runtime.rs, mod_wasm.rs) with
+  counted, deterministic limits (section 15); no injected native DLLs run in the game. See mods/README.md and /mods/
   on the website. Existing Practice Start is only an optional Sandbox example.
 - Reload applies to new/restarted games without restarting the client. Already running
   entities retain their definitions. Unsupported arbitrary behavior hooks, new scripted
@@ -176,7 +178,7 @@ places the clone is meant to differ, by the owner's request.
   rows have no like heart, cosmetic slot or expandable parts list (no NK account or per-part
   switches); a mod RustTD6 can't apply shows the game's notice pip and a
   greyed toggle (its reasons in plain words come with the pip's popup; pressing a row does nothing: the
-  game's page behind a row is a Content Browser page, and RustTD6's own Mods screen is gone, below); while the import runs a status strip with
+  game's page behind a row is a Content Browser page); while the import runs a status strip with
   a spinner, the seconds so far, the importer's last progress line and the mods waiting tops the
   list, and if the import failed it says why and to press Reload Mods. Messages show on the
   sub-header strip. 58.0's all-mods switch in the extra settings (next to Double Cash / Fast
@@ -217,20 +219,19 @@ places the clone is meant to differ, by the owner's request.
   game has no matching toast); the page's version shows the new one. Off: pips and Update only.
   58.0's Perks button there is Social Season Perks, removed with Social Seasons (section 10).
 - **Owner decision 2026-12-09, three places for mods:** (1) the **Mod Manager** popup (map / difficulty / mode select)
-- **Content Browser Maps tab (2026-12-09):** lists NK community maps (from the community maps index, else NK's public newest / trending / mostLiked lists: names and codes only, no like or play counts). A card downloads the map and opens the difficulty and mode choice on it, as MapPanel.OpenPlayScene does. Each visible card's plays, win rate, upvotes, creator and preview come from NK's public map API per card (bounded parallel downloads and a disk cache). The cards are the game's map card (ContentBrowserMapPanel; the challenge card when setup hasn't extracted it). Maps play on a plain background until the custom map renderer exists (docs/dev custom maps notes).
   is the one place to enable mods and lists both kinds in one list, BTD6 mods first, then RustTD6's own, with a plain
   "BTD6 mods" / "RustTD6 mods" line above each group when both exist (our addition; up / down moves only within a group;
   All Mods covers both); (2) the **Content Browser** (Social > Browse + Play) is only for Ninja Kiwi's community content,
   with an Odysseys tab that says "RustTD6 does not support Odysseys yet."; (3) the home screen's **Mods** button opens RustTD6's
   own Mods screen, only for RustTD6 mods (its Manager and Browse tabs are not shown there; pressing a row in the popup does
   nothing).
-  RustTD6's own Mods screen (RustTD6 Mods) has three sections: **Mod Manager** (back to the
-  popup; a mod's page with its description, settings, why it can't apply, Edit Mod, and Remove for
-  a community download), **Browse Mods** (the game's Content Browser, below) and
-  **RustTD6 Mods** (mods in RustTD6's own format: content, UI and visual mods and the RustTD6
-  Utility with its switches and settings, All Mods, and the online catalogue's mods with Install /
-  Update under them), plus Open Mods Folder, Create Mod and Reload Mods. The Enabled / Disabled
+  RustTD6's own Mods screen shows no tabs: its list (mods in RustTD6's own format: content, UI
+  and visual mods and the RustTD6 Utility with its switches and settings, All Mods, and the online
+  catalogue's mods with Install / Update under them) starts right under the search box, plus Open
+  Mods Folder, Create Mod and Reload Mods. (The Mod Manager / Browse Mods / RustTD6 Mods tabs of
+  earlier versions still exist in the code but are hidden there.) The Enabled / Disabled
   filters of earlier versions are gone (search remains).
+- **Content Browser Maps tab (2026-12-09):** lists NK community maps (from the community maps index, else NK's public newest / trending / mostLiked lists: names and codes only, no like or play counts). A card downloads the map and opens the difficulty and mode choice on it, as MapPanel.OpenPlayScene does. Each visible card's plays, win rate, upvotes, creator and preview come from NK's public map API per card (bounded parallel downloads and a disk cache). The cards are the game's map card (ContentBrowserMapPanel; the challenge card when setup hasn't extracted it). Maps play on RustTD6's own picture of the map (renderer/src/custom_map_render.rs: base terrain, areas, paths and stamps; corner sprites and props not drawn yet).
 - **Browse Mods** (now Social's Custom Content > Play, see 14) opens 58.0's own **Content Browser** (ContentBrowserUI and its mod card
   ContentBrowserModPanel, exported by setup) on its Mods tab: Content Browser / Library tabs
   (Library: installed and favourited mods), the "Code / Search..." field (a 7-letter code or Mod
@@ -238,8 +239,10 @@ places the clone is meant to differ, by the owner's request.
   upvoted / Most played / Newest: the published lists' orders, not NK's flavors), Refresh,
   Create (the Creator Hub, below), pages of 8 cards with the Icon Studio icon, name, maker and
   upvote count and the installed tick, and Page X of Y. The list loads in chunks of 96 as the
-  player pages (the searching spinner while a page's chunk comes). The Odysseys / Maps filter
-  tabs show dimmed and don't switch; **Challenges** is the Challenges tab below. Left out (no NK
+  player pages (the searching spinner while a page's chunk comes). The **Maps** tab is the Maps
+  tab above and **Challenges** the Challenges tab below (both dimmed and inert only when setup
+  hasn't extracted the challenge card); **Odysseys** shows an empty list that says "RustTD6 does not
+  support Odysseys yet." Left out (no NK
   account): advanced search, the mod type filter, voting, mod avatars and banners,
   accolades, Nexus, curation and Continue. Pressing a card opens the game's own mod page over the
   browser (ModPackageView, as ModPanel.OnOpenClicked shows a published mod): the name, Icon
@@ -283,7 +286,8 @@ places the clone is meant to differ, by the owner's request.
   own wording and age steps. The drafts are the mods made in RustTD6's Mod Editor (their files'
   save times), an asset is an entity the mod changes; Edit Mod, a draft or New opens RustTD6's
   Mod Editor and closing it comes back to the hub; Back closes it. Differences: Challenges /
-  Odyssey / Maps show dimmed with no drafts and don't switch; More pages on through the drafts
+  Odyssey / Maps show dimmed with no drafts; choosing one shows a line saying RustTD6 doesn't save
+  challenges / support Odysseys / the Map Maker yet; More pages on through the drafts
   instead of opening the full library list; thumbnails are the game's loading image (no Icon
   Studio yet); Play Mod, sharing state, deleting a draft, accolades, Nexus and the info popup
   are left out.
@@ -313,14 +317,15 @@ places the clone is meant to differ, by the owner's request.
 
 ## 8. RustTD6 branding
 
-- The window title is **RustTD6**. RustTD6 has its own icon (two grey gears over a blue bloon on a
-  rounded dark-blue square; master assets/icon/rusttd6.png, every size made by
+- The window title is **RustTD6** and the client version. RustTD6 has its own icon (a white gear
+  with a balloon cut out of it, on a rounded blue square; master assets/icon/rusttd6.png, every size made by
   tools/assets/make_icon.py): the game and launcher executables, the game window and taskbar, the
   Desktop / Start menu shortcuts and the installed-apps entry, RustTD6.app on macOS, the iOS app,
   the Linux app-menu entry, and the website's logo and favicon. Nothing of BTD6's own icon is read.
-- The title screen shows the original BTD6 logo, from the player's own game files.
+- The title screen shows our RustTD6 wordmark on a rounded blue panel where the BTD6 logo was.
 - The settings screen's bottom line (BTD6: "© Ninja Kiwi Version …") shows only "Version" and the
-  installed BTD6's version (game_version.json, e.g. 58.0), without the copyright text.
+  client version (the installed BTD6's major.minor and RustTD6's release number, e.g. 58.2.873),
+  without the copyright text.
 
 ## 9. User requirements: mod platform, co-op and updates (2026-10-28)
 
@@ -379,7 +384,7 @@ entirely: no buttons, screens, settings, network fetches or game code.
   Patch (quests), the tower gift box and the events and co-op event monkeys, along with the Daily Reward,
   Quests pages they opened. Their Advanced toggles (Hide Legends / Shop / Odyssey
   Button) are gone; Hide Boss Button and Show Mods Button remain.
-- **Mailbox**: kept (Advanced > UI's Hide Mailbox Button, off by default, hides it), but empty for now (RustTD6's patch notes will go there for 1.0, as the game
+- **Mailbox**: kept (Advanced > Main Menu's Hide Mailbox Button, off by default, hides it), but empty for now (RustTD6's patch notes will go there for 1.0, as the game
   shows its own). It shows "Mailbox Empty", with no new-mail glow or pip on its Home button and no
   code redeeming or delete toggle.
 - **Twitch**: the pause menu's Twitch button. Hotkeys and Advanced move up a slot in its
@@ -418,7 +423,8 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
 ## 13. General-purpose mod platform direction (2026-10-28)
 
 - Mods should eventually author custom maps, interactive menus/UI and whole gameplay
-  rules, not just Sandbox settings or numerical tweaks. No in-game authoring editor.
+  rules, not just Sandbox settings or numerical tweaks. (An in-game editor came later: RustTD6's
+  Mod Editor, section 7.)
 - Replace the native three-path storage/UI assumption with extensible upgrade graphs
   before advertising fourth paths. Support per-upgrade prices, names, descriptions,
   icons, stats, attacks/behaviors, projectile changes and model/animation changes.
@@ -470,7 +476,8 @@ the Create lock.
 - Add optional embedded Rhai callbacks and persistent per-match state, native UI trees,
   native modal popups and validated game commands. Python remains a build tool only.
 - Allow new/existing towers to choose shop position/category/visibility and manipulate
-  native attack/weapon/ability arrays at load time. No in-game mod authoring editor.
+  native attack/weapon/ability arrays at load time. (In-game authoring came later: the Mod Editor,
+  section 7.)
 - Unmodified matches allocate no script engine. Event subscriptions and bounded execution
   keep ordinary simulation native. In co-op scripts run in the lockstep simulation on every
   player (no wall clock); widget buttons are co-op inputs, never unsynchronized callbacks.
@@ -489,8 +496,8 @@ the Create lock.
   interception returns decisions rather than arbitrary collision-time commands.
 - Preserve native hot paths without subscribers, exclude recursive child damage from a
   second interception, and bypass vetoes during forced dependent-sale cleanup.
-- Runtime scripts remain local-only. Add shared per-tick operation limits and remove failed
-  subscriptions from hot paths.
+- (Planned then; scripts now also run in co-op's lockstep simulation, section 15.) Add shared
+  per-tick operation limits and remove failed subscriptions from hot paths.
 
 Mod runtime subscriptions: ordinary callbacks may return owner-scoped `listen` commands; interception decisions may `unsubscribe` their current hook after applying the final decision. State and UI survive manual unsubscribe; failure still removes owner UI.
 
@@ -516,7 +523,8 @@ with the same mod icon as the home screen. No per-frame file scanning or image d
   top, clicked through with arrows and dots. Authors can label, describe and group their
   settings (`label`, `description`, `section`). The bundled RustTD6 Utility (1.2.0) has an
   original icon and three gallery images.
-- (2026-12-01) The Mods screen's Online tab is the RustTD6 mod catalogue
+- (2026-12-01; the Online tab is gone since, the catalogue's mods now sit in RustTD6's own Mods
+  list) The Mods screen's Online tab is the RustTD6 mod catalogue
   (github.com/blinkywink/rusttd6-mods): icons, authors, installed / update / not installed,
   galleries; Install / Update downloads a mod's zip checked against the catalogue's size and
   SHA-256, unpacks only its folder and validates it before swapping it in. Not in BTD6.
@@ -571,7 +579,7 @@ Numeric fields use a complete, thin blue frame and darker rounded fill, with a g
 focus frame. They are text fields rather than press-scaling buttons. Native square
 blue +/- buttons replace compressed long-button sprites and align with field height.
 
-### Mods selection, search and status filters (2026-10-29)
+### Mods selection, search and status filters (2026-10-29; the status filters are gone since, see section 7)
 
 Use the native gold panel card for the currently inspected mod instead of a narrow
 selection stripe. This selection is separate from the mod's enabled switch. Add a
@@ -672,14 +680,14 @@ claimed from the single final capture (concurrent asset work affects timings).
 ## Our own startup branding (2026-10-31)
 
 - The Ninja Kiwi splash (its logo and the NZ On Air "Game Sector" logo) is replaced by our own
-  screen: **RUST TD6** in white Comic Sans (the system's font; the default font where it is
-  missing) on the website's blue (#2f80f5), and under it "Unofficial client." and "BTD6 and all
+  screen: the white RustTD6 wordmark (assets/brand/rusttd6-wordmark-640.png) on the website's
+  blue (#2f80f5), and under it "Unofficial client." and "BTD6 and all
   of its assets are owned by Ninja Kiwi. Ninja Kiwi does not endorse this project." It fades in,
   shows for 3 seconds and fades out.
-- The title screen draws **RUST TD6** on a rounded panel of the same blue where the BTD6 logo
+- The title screen draws the same wordmark on a rounded panel of the same blue where the BTD6 logo
   was (it moves and fades as the logo did); the Arcade+ / Kids+ marks are not drawn.
-- The window, taskbar and EXE icon (BTD6.exe and the launcher) is ours: a white Comic Sans "R"
-  on a rounded square of the same blue (renderer/assets/icon, tools/assets/make_icon.py).
+- The window, taskbar and EXE icon (BTD6.exe and the launcher) is ours: a white gear with a
+  balloon cut out of it on a rounded blue square (section 8, tools/assets/make_icon.py).
 
 ## Jukebox: your own music (2026-10-31)
 
@@ -704,15 +712,15 @@ claimed from the single final capture (concurrent asset work affects timings).
 - The first time the game is opened (also once for players from before the pages), the home
   screen shows a popup (the game's CommonPopup, widened to 2700) with a carousel of four cards:
   BTD6's carousel arrows either side (the featured-events banner's) and its page pips under the
-  card (clickable; Left / Right keys too), a Next / Let's Go! button below. **What's your
-  name?** has a text field (LinkAccountUI's input box) prefilled with the profile name, 1 to 24
-  characters, needed to go on; **Welcome to RUSTTD6!** (everything is owned; the tutorial
+  card (clickable; Left / Right keys too), a Next / Let's Go! button below. **Welcome to RustTD6!** asks the name in a text field (LinkAccountUI's input box) prefilled with the profile name, 1 to 24
+  characters, needed to go on; **What is RustTD6?** (faster and more customizable; the tutorial
   monkey), **What's different** (Monkey Money, XP and Knowledge are earned as in BTD6; mods
   change single-player games only; Monkey Money, Knowledge and Mods pictures), and **Choose how
   you play**: a row per switch with its icon for All Monkey Knowledge, Infinite Monkey Money
   and Infinite Powers, all ON to start with, and where to change them later (Mods > RustTD6
   Utility). **Let's Go!** saves them as RustTD6 Utility's switches (enabling that mod when any
-  is on) and the name to the profile; Escape keeps the choices as they are.
+  is on) and the name to the profile. It can't be closed early: Escape does nothing, only
+  Let's Go! on the last card finishes it.
   settings.json `welcome_v2_seen` remembers it was finished.
 
 ## Owned upgrade description: hold, then release (2026-11-01)
@@ -852,9 +860,9 @@ claimed from the single final capture (concurrent asset work affects timings).
 ## Co-op lobby player info (2026-10-31)
 
 - Each player in the co-op lobby shows their hero, rank and banner (sent between clients; the
-  protocol version is now 9). Their info button opens a small popup with their name, rank, hero,
-  avatar and banner, rather than the game's full profile screen (other players' stats aren't
-  shared).
+  protocol version is now 31, coop/src/lib.rs). Their info button opens the game's profile screen
+  with the public profile they send (name, artwork, rank, medals, top towers and heroes, Named
+  Monkeys and only the stats they chose to share; renderer/src/account_preview.rs).
 - Trophy Store avatars and banners are owned like every Trophy Store item, so the picker never
   shows a price.
 
@@ -936,7 +944,7 @@ claimed from the single final capture (concurrent asset work affects timings).
 
 - Settings > Extras holds the game's own size switches as BTD6 shows them (Big Bloons x2, Small
   Bloons x0.5, Big Monkeys x2, Small Monkeys x0.5, Small Bosses x0.4), all unlocked.
-- Ours: Advanced Options > Graphics has three sliders (0.25x to 3.00x, default 1x), one for each
+- Ours: Advanced Options > Visuals has three sliders (0.25x to 3.00x, default 1x), one for each
   scale the game keeps apart: **Bloon Size** (`GameModel.globalBloonScale`: every bloon but
   bosses, MOAB-class included), **Boss Size** (`globalBossBloonScale`: `isBoss` or Miniboss-tagged
   bloons) and **Monkey Size** (`globalTowerScale`: towers and heroes, also the one being placed).
