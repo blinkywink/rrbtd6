@@ -57,6 +57,13 @@ Open https://rusttd6.com/progress/ (or `website/public/progress/index.html` from
 - [ ] Decide when to make it fail the build (drop `set +e` in .github/workflows/deps.yml), and what
   to do about `zip` 2.x (fixed only in a new major version; the launcher extracts its own release
   zips with it).
+## Co-op: pasted invites, room codes and saved tickets (Claude, 2026-12-18)
+
+Fuzz tests only; nothing typed into a real game:
+
+- [ ] Paste a host's invite with spaces or a line break around it, and as an `rrbtd6://join/` link: it joins.
+- [ ] Type a room code in lower case, with or without the dash: it finds the room.
+- [ ] Rejoin a match after closing the game mid-match: the saved ticket still works (its secret is read more strictly now).
 
 ## Co-op hardening (Claude, 2026-12-17)
 
