@@ -81,3 +81,4 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 - 13:19 UTC: #79 merged. Open: #90 (test fix, green), 71-73 held.
 - 13:45 UTC: owner asked on #71 to rebase now the release is out: rebased (kept main's control_button), clippy --fix rerun on its 19 files, 670 tests pass / same 9 data tests fail. 72, 73 still waiting.
 - 14:03 UTC: rebased #72 (clean, no new fixes needed) and rebuilt #73 on main (frontend.rs/hud.rs conflicted, so reset to main, reran clippy --fix on its 15 files plus the spacing fixes). Both 670 pass / same 9 data tests fail. Open now: 71, 72, 73, 90; game-mods red on 71-73 until #90 merges.
+- 14:51 UTC: #90 merged; merged main into #71, #72, #73 so game-mods picks up the fixed crash test.
