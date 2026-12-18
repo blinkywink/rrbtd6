@@ -1075,6 +1075,9 @@ impl FixCtx<'_> {
             }) {
                 let mut converted = later.clone();
                 let mut weapon = ground["weapons"][0].clone();
+                // (Attacks a mod edit left without weapons, or with a non-object one: left as they are.)
+                if !(weapon.is_object() || weapon.is_null()) || !converted.is_object()
+                    || !converted["weapons"].as_array().is_some_and(|w| w.first().is_some_and(|w| w.is_object() || w.is_null())) { return }
                 for field in ["emission", "from_air"] {
                     weapon[field] = later["weapons"][0][field].clone();
                 }
@@ -1656,6 +1659,30 @@ pub(crate) mod tests {
             a.apply(&mut s, &ctx);
         }
         assert_eq!(s, json!({"cap": 60, "theme": "Scrap", "mode": true}));
+    }
+
+    #[test]
+    fn rebase_attack_leaves_attacks_without_usable_weapons_alone() {
+        // The target attack first appears at 3-0-0; a mod edit left it, or the source, with no
+        // weapons list, an empty one, or a number for a weapon. Nothing changes and nothing crashes.
+        let rebase: FixAction = serde_json::from_value(json!({"do": "rebase_attack", "source": "Ground", "target": "Air", "base_path": 0, "cross_limit": 5})).unwrap();
+        rebase.validate().unwrap();
+        let ground = |weapons: Value| json!({"attacks": [{"model_name": "Ground", "range": 30, "weapons": weapons}]});
+        for (later, source) in [(json!(null), json!([{}])), (json!([]), json!([{}])), (json!([4]), json!([{}])), (json!("x"), json!([{}])), (json!([{}]), json!([7]))] {
+            let mut states = Map::new();
+            states.insert("300".into(), json!({"attacks": [{"model_name": "Air", "weapons": later}]}));
+            let ctx = FixCtx { tiers: [2, 0, 0], states: &states, rules: &Compiled::new(&MergeRules::default()) };
+            let mut s = ground(source.clone());
+            rebase.apply(&mut s, &ctx);
+            assert_eq!(s, ground(source), "{later}");
+        }
+        // A usable one is still converted: the source's weapon with the later attack's emission.
+        let mut states = Map::new();
+        states.insert("300".into(), json!({"attacks": [{"model_name": "Air", "range": 99, "weapons": [{"emission": "arc", "from_air": true}]}]}));
+        let ctx = FixCtx { tiers: [2, 0, 0], states: &states, rules: &Compiled::new(&MergeRules::default()) };
+        let mut s = ground(json!([{"rate": 1}]));
+        rebase.apply(&mut s, &ctx);
+        assert_eq!(s["attacks"], json!([{"model_name": "Air", "range": 30, "weapons": [{"rate": 1, "emission": "arc", "from_air": true}]}]));
     }
 
     #[test]

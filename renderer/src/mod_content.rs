@@ -66,6 +66,14 @@ fn merge(target:&mut Value,patch:&Value)->Result<(),String>{
     }
     Ok(())
 }
+/// `v[key]` for writing, as an error where `v[key] = ...` would panic: `v` is an object (null
+/// becomes one, as indexing does), else the edit fails. Mod `set`/`copy` edits can leave any
+/// value where a later edit expects an object.
+fn slot<'a>(v:&'a mut Value,key:&str)->Result<&'a mut Value,String>{
+    if v.is_null(){*v=json!({});}
+    let what=key.to_owned();
+    v.as_object_mut().map(|o|o.entry(what).or_insert(Value::Null)).ok_or_else(||format!("Expected an object to hold \"{key}\""))
+}
 /// Clone each state on the previous tier, including its existing crosspaths and art.
 fn extend_path(definitions: &mut Value, path: usize, tier: u8) -> Result<(), String> {
     if !definitions["hero"].is_null() {
@@ -100,12 +108,12 @@ fn extend_path(definitions: &mut Value, path: usize, tier: u8) -> Result<(), Str
         let look = definitions["look_like"][&key].as_str().unwrap_or(&key).to_owned();
         let visual = definitions["visuals"].get(&key).cloned();
         let attack_looks = definitions["attack_looks"].get(&key).cloned();
-        definitions["tiers"][&next] = state;
-        definitions["look_like"][&next] = json!(look);
-        if let Some(visual) = visual { definitions["visuals"][&next] = visual; }
-        if let Some(attacks) = attack_looks { definitions["attack_looks"][&next] = attacks; }
+        *slot(slot(definitions, "tiers")?, &next)? = state;
+        *slot(slot(definitions, "look_like")?, &next)? = json!(look);
+        if let Some(visual) = visual { *slot(slot(definitions, "visuals")?, &next)? = visual; }
+        if let Some(attacks) = attack_looks { *slot(slot(definitions, "attack_looks")?, &next)? = attacks; }
     }
-    definitions["upgrades"].as_array_mut().unwrap().push(json!({
+    definitions["upgrades"].as_array_mut().ok_or("Tower has no upgrades")?.push(json!({
         "name": "", "path": path, "tier": previous, "cost": 0
     }));
     Ok(())
@@ -203,7 +211,7 @@ impl Edit {
                 if tt["hero"].is_object(){return Err("A hero has one path".into());}
                 let was=tt.get("crosspath").and_then(|c|serde_json::from_value::<crate::data::Crosspath>(c.clone()).ok()).unwrap_or(crate::data::Crosspath::GAME);
                 let rule=crate::data::Crosspath{paths:paths.unwrap_or(was.paths),high:high.unwrap_or(was.high),above:above.unwrap_or(was.above)};
-                tt["crosspath"]=json!({"paths":rule.paths,"high":rule.high,"above":rule.above});
+                *slot(tt,"crosspath")?=json!({"paths":rule.paths,"high":rule.high,"above":rule.above});
                 let tiers=tt["tiers"].as_object_mut().ok_or("Tower has no tier states")?;
                 let mut made:Vec<(String,String)>=Vec::new();
                 for (new,from) in states{
@@ -221,8 +229,8 @@ impl Edit {
                 }
                 for (new,from) in made{
                     let model=tt.get("model_from").and_then(|m|m.get(&from)).and_then(Value::as_str).unwrap_or(&from).to_owned();
-                    tt["model_from"][&new]=json!(model);
-                    if let Some(v)=tt.get("visuals").and_then(|v|v.get(&from)).cloned(){tt["visuals"][&new]=v;}
+                    *slot(slot(tt,"model_from")?,&new)?=json!(model);
+                    if let Some(v)=tt.get("visuals").and_then(|v|v.get(&from)).cloned(){*slot(slot(tt,"visuals")?,&new)?=v;}
                 }
             },
             Self::Ability{tower,path,tier,name,from,patch,remove}=>{
@@ -249,7 +257,7 @@ impl Edit {
                 let mut touched=0;
                 for (key,state) in definitions["tiers"].as_object_mut().ok_or("Tower has no tier states")?{
                     if !includes(hero,key,*path,*tier){continue;}
-                    if state.get("abilities").is_none(){state["abilities"]=json!([]);}
+                    if state.get("abilities").is_none(){*slot(state,"abilities")?=json!([]);}
                     let list=state["abilities"].as_array_mut().ok_or("Tier state abilities must be a list")?;
                     let at=list.iter().position(|a|a["name"]==*name);
                     let ability=match (at,*remove) {
@@ -280,17 +288,17 @@ impl Edit {
                 let list=game["shop"].as_array_mut().ok_or("Missing shop")?;
                 let at=list.iter().position(|v|v["id"]==*tower).ok_or("Shop tower does not exist")?;
                 let mut item=list.remove(at);
-                if let Some(category)=category{item["set"]=json!(category);}
+                if let Some(category)=category{*slot(&mut item,"set")?=json!(category);}
                 let target=if let Some(before)=before{list.iter().position(|v|v["id"]==*before).ok_or("Unknown shop anchor")?}
                     else if let Some(after)=after{list.iter().position(|v|v["id"]==*after).ok_or("Unknown shop anchor")?+1}
                     else{index.unwrap_or(at).min(list.len())};
                 if *visible!=Some(false){list.insert(target,item);}
                 if let Some(category)=category
-                    && let Some(states)=game["tower_tiers"][tower]["tiers"].as_object_mut(){for state in states.values_mut(){state["set"]=json!(category);}}
+                    && let Some(states)=game["tower_tiers"][tower]["tiers"].as_object_mut(){for state in states.values_mut(){*slot(state,"set")?=json!(category);}}
             },
             Self::Map{id,definition}=>{
                 if !game["mod_maps"][id].is_null(){return Err(format!("Duplicate map ID {id}"));}
-                game["mod_maps"][id]=serde_json::to_value(definition).map_err(|e|e.to_string())?;
+                *slot(slot(game,"mod_maps")?,id)?=serde_json::to_value(definition).map_err(|e|e.to_string())?;
             },
             Self::UpgradePatch{tower,path,tier,create,name,icon,cost,xp,stats,weapon,projectile,projectile_from,model,muzzle,release}=>{
                 let copied=projectile_from.as_ref().map(|from|game.pointer(from).cloned().ok_or("Unknown projectile template")).transpose()?;
@@ -327,6 +335,7 @@ impl Edit {
                     merge(state,stats)?;
                     if !weapon.is_null()||!projectile.is_null()||copied.is_some()||muzzle.is_some()||release.is_some(){
                         let primary=state.pointer_mut("/attacks/0/weapons/0").ok_or("Upgrade state has no primary weapon")?;
+                        if !primary.is_object()&&!primary.is_null(){return Err("Upgrade state's primary weapon must be an object".into());}
                         merge(primary,weapon)?;
                         if let Some(template)=&copied{primary["projectile"]=template.clone();}
                         if !projectile.is_null(){
@@ -340,15 +349,15 @@ impl Edit {
                     }
                     if model.is_some(){visual_keys.push(key.clone());}
                 }
-                for key in visual_keys{definitions["visuals"][key]=json!(model);}
+                for key in visual_keys{*slot(slot(definitions,"visuals")?,&key)?=json!(model);}
             },
             Self::TowerModel{tower,asset,muzzle,release}=>{
                 let definition=game["towers"].get_mut(tower).ok_or("Unknown custom model tower")?;
-                definition["model"]=json!(asset);
+                *slot(definition,"model")?=json!(asset);
                 for tier in game["tower_tiers"][tower]["tiers"].as_object_mut().ok_or("Tower has no tiers")?.values_mut(){
                     // The starter replaces the primary weapon; secondary weapons retain their sockets.
                     if let Some(weapon)=tier.pointer_mut("/attacks/0/weapons/0"){
-                        weapon["eject"]=json!([-muzzle[0],muzzle[2],muzzle[1]]);weapon["animation_offset"]=json!(release);
+                        *slot(weapon,"eject")?=json!([-muzzle[0],muzzle[2],muzzle[1]]);*slot(weapon,"animation_offset")?=json!(release);
                     }
                 }
             },
@@ -396,7 +405,7 @@ impl Edit {
                 if !game["towers"][id].is_null(){return Err(format!("Tower {id} already exists"));}
                 let mut tower=game["towers"].get(base).ok_or_else(||format!("Unknown base tower {base}"))?.clone();
                 merge(&mut tower,patch)?;
-                let model=tower["model"].as_str().unwrap_or(base).to_owned();tower["model"]=json!(model);
+                let model=tower["model"].as_str().unwrap_or(base).to_owned();*slot(&mut tower,"model")?=json!(model);
                 let tiers=game["tower_tiers"].get(base).ok_or("Base tower has no tiers")?.clone();
                 // The shop holds only the chosen hero; every hero's entry is in `heroes`. A hero copy joins
                 // `heroes` (the F4 / profile hero choice puts it into the shop's hero slot), not the shop.
@@ -412,7 +421,7 @@ impl Edit {
                 let group=if matches!(self,Self::Bloon{..}){"bloons"}else{"modes"};
                 if !game[group][id].is_null(){return Err(format!("{group} ID {id} already exists"));}
                 let mut item=game[group].get(base).ok_or_else(||format!("Unknown {group} base {base}"))?.clone();
-                merge(&mut item,patch)?;if group=="bloons"{item["modded"]=json!(true);}
+                merge(&mut item,patch)?;if group=="bloons"{*slot(&mut item,"modded")?=json!(true);}
                 game[group][id]=item;
             },
         }
@@ -596,6 +605,48 @@ mod tests{
             assert_eq!(game["tower_tiers"]["robot"]["visuals"][key],"mod:example/robot2");
         }
         for key in ["000","010"]{assert_eq!(game["tower_tiers"]["robot"]["tiers"][key],state);}
+    }
+    /// An earlier `set`/`copy` edit (or another mod) can leave a number, text or list where an edit
+    /// writes into an object: the edit fails with a message instead of crashing the game.
+    #[test]
+    fn content_of_the_wrong_shape_is_an_error_not_a_crash(){
+        let weapon=json!({"eject":[0,0,0],"animation_offset":0});
+        let tower=|tiers:Value|json!({"towers":{"robot":{"model":"r"}},"shop":[{"id":"robot","set":1}],
+            "tower_tiers":{"robot":{"upgrades":[{"path":0,"tier":0,"cost":1}],"tiers":tiers}}});
+        let good=||tower(json!({"000":{"attacks":[{"weapons":[weapon.clone()]}]},"100":{"attacks":[{"weapons":[weapon.clone()]}]}}));
+        let patch=|v:Value|serde_json::from_value::<Edit>(json!({"op":"upgrade_patch","tower":"robot","path":0,"tier":1}).as_object().unwrap().clone().into_iter().chain(v.as_object().unwrap().clone()).collect::<serde_json::Map<_,_>>().into()).unwrap();
+        let fails=|edit:&Edit,mut game:Value,why:&str|{let r=edit.apply(&mut game);assert!(r.is_err(),"{why}: {r:?}");};
+        // Upgrade patch: stats that swap the primary weapon for a number, then a muzzle / release /
+        // projectile template for it.
+        for extra in [json!({"muzzle":[1,2,3]}),json!({"release":0.1}),json!({"projectile_from":"/towers/robot"})]{
+            let mut v=json!({"stats":{"attacks":[{"weapons":[0]}]}});v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            fails(&patch(v),good(),"primary weapon replaced by a number");
+        }
+        let mut g=good();g["tower_tiers"]["robot"]["visuals"]=json!(5);
+        fails(&patch(json!({"model":"mod:example/r2"})),g,"visuals not a map");
+        let mut g=good();g["tower_tiers"]["robot"]["look_like"]=json!("text");
+        fails(&patch(json!({"create":true,"tier":6})),{g["tower_tiers"]["robot"]["tiers"]=json!({"500":{}});g["tower_tiers"]["robot"]["upgrades"]=json!([{"path":0,"tier":4}]);g},"look_like not a map");
+        // Custom model: the tower or its primary weapon not an object.
+        let model=Edit::TowerModel{tower:"robot".into(),asset:"mod:example/r".into(),muzzle:[1.,2.,3.],release:0.1};
+        let mut g=good();g["towers"]["robot"]=json!(5);fails(&model,g,"tower a number");
+        let mut g=good();g["tower_tiers"]["robot"]["tiers"]["100"]["attacks"][0]["weapons"][0]=json!([1]);fails(&model,g,"weapon a list");
+        // Crosspath: its model and visual maps not objects.
+        let cross=Edit::Crosspath{tower:"robot".into(),paths:Some(3),high:None,above:None,states:[("010".to_owned(),"000".to_owned())].into()};
+        let mut g=good();g["tower_tiers"]["robot"]["model_from"]=json!(1);fails(&cross,g,"model_from a number");
+        // Ability and shop category: a tier state that is a number.
+        let ability=serde_json::from_value::<Edit>(json!({"op":"ability","tower":"robot","tier":0,"name":"Boost"})).unwrap();
+        fails(&ability,tower(json!({"000":7})),"ability on a number state");
+        let shop=Edit::Shop{tower:"robot".into(),before:None,after:None,index:None,visible:None,category:Some(2)};
+        fails(&shop,tower(json!({"000":7})),"category on a number state");
+        // Copies of a base that isn't an object.
+        let copy=Edit::Tower{id:"robot2".into(),base:"robot".into(),patch:Value::Null};
+        let mut g=good();g["towers"]["robot"]=json!("text");fails(&copy,g,"tower copy of text");
+        let bloon=Edit::Bloon{id:"Red2".into(),base:"Red".into(),patch:Value::Null};
+        fails(&bloon,json!({"bloons":{"Red":3}}),"bloon copy of a number");
+        // The right shapes still apply.
+        let mut g=good();patch(json!({"muzzle":[1,2,3],"model":"mod:example/r2"})).apply(&mut g).unwrap();
+        assert_eq!(g["tower_tiers"]["robot"]["tiers"]["100"]["attacks"][0]["weapons"][0]["eject"],json!([-1.,3.,2.]));
+        let mut g=good();cross.apply(&mut g).unwrap();assert!(g["tower_tiers"]["robot"]["model_from"].is_object());
     }
     #[test]
     fn patches_reject_typos_and_unsupported_roots(){
