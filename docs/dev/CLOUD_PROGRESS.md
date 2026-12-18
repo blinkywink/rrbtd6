@@ -28,4 +28,8 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 
 ## Extra tasks (added after the list)
 
+| # | Task | Status | Notes |
+|---|---|---|---|
+| E1 | Flaky mod_updates stop test | PR #74 | Race on the shared update state between tests (15/60 runs failed); tests now take turns. Turned #70's CI red |
+
 ## Summary
