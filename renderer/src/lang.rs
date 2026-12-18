@@ -498,4 +498,38 @@ mod tests {
             }
         }
     }
+
+    /// Every text literal given to `lang::ours` in the renderer sources has a row in lang_ours.rs, and
+    /// every row has all 19 columns filled, so a new text can't silently stay English.
+    #[test]
+    fn every_ours_literal_is_in_the_table() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(&src).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).unwrap();
+            for part in code.split("lang::ours(\"").skip(1) {
+                let Some(end) = part.find("\")") else { continue };
+                let english = part[..end].replace("\\n", "\n").replace("\\\"", "\"");
+                if !crate::lang_ours::OURS.iter().any(|(e, _)| *e == english) {
+                    missing.push(format!("{}: {english:?}", path.file_name().unwrap().to_string_lossy()));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "not in lang_ours.rs: {missing:#?}");
+        for (english, t) in crate::lang_ours::OURS {
+            assert!(t.iter().all(|t| !t.is_empty()), "{english:?} has an empty translation");
+        }
+    }
+
+    #[test]
+    fn profile_texts_are_translated() {
+        let german = by_id(15).unwrap();
+        assert_eq!(ours_in("Name saved.", german), "Name gespeichert.");
+        assert_eq!(ours_in("No such text", german), "No such text");
+        assert!(ours_in("Reset Profile", by_id(1).unwrap()).chars().all(|c| !c.is_ascii_alphabetic()));
+    }
 }

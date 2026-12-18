@@ -1072,7 +1072,7 @@ impl MenuPage {
                 for path in ["Stats/Others","Stats/FollowerCount","Stats/Own/OnlineStatus","SettingsMenu","LoadingWheel"] {
                     node.set_active(&format!("{base}/{path}"),false);
                 }
-                node.set_text(&format!("{base}/Stats/TopInfo/PlayerName"),"Loading account...");
+                node.set_text(&format!("{base}/Stats/TopInfo/PlayerName"),&crate::lang::ours("Loading account..."));
                 for path in ["TopInfo/PlayerRank","TopInfo/VeteranPlayerRank","OverallStats/PublicStats",
                     "Medals/MedalScroll/Viewport/MedalContainer/MedalPrefab","Medals/MedalScroll/Viewport/MedalContainer/SPMedals",
                     "Medals/MedalScroll/Viewport/MedalContainer/CoopMedals","Medals/MedalScroll/Viewport/MedalContainer/SpecialMedals"] {

@@ -47,7 +47,7 @@ impl ModsPopup {
             if let Some(b) = n.find_mut(&format!("{LAYOUT}/Body")).and_then(|b| b.txt.as_mut()) {
                 b.size = 60.0;
             }
-            n.set_text(&format!("{LAYOUT}/Banner/Title"), "This match uses mods");
+            n.set_text(&format!("{LAYOUT}/Banner/Title"), &crate::lang::ours("This match uses mods"));
             n.set_text(&format!("{LAYOUT}/Buttons/ConfirmButton/ConfirmText"), "Download");
             n.set_text(&format!("{LAYOUT}/Buttons/CancelButton/CancelText"), "Leave");
             n
