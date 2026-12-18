@@ -429,6 +429,46 @@ mod tests{
         assert_eq!(match_label(true,lobby.mods.len()),"Custom Rules + 2 Mods");
         assert_eq!(match_label(true,0),"Custom Rules");
     }
+    /// The host's room, as a guest's lobby receives it: every rule comes through (Custom rules,
+    /// mods, a mod's game mode, Powers, Knowledge, closed slots), and what the lobby would send
+    /// back is the room's settings unchanged.
+    #[test]
+    fn the_hosts_rules_reach_the_lobby_and_go_back_unchanged(){
+        let mut node=Node::from_json(&json!({"name":"Scene","active":true}));
+        let mut lobby=Lobby::new(&mut node);
+        let manifest=|id:&str,modes:&[&str]|json!({"id":id,"content":modes.iter().map(|m|json!({"op":"mode","id":m})).collect::<Vec<_>>()}).to_string();
+        let package=|id:&str,modes:&[&str]|rrbtd6_coop::mods::ModPackage{id:id.into(),version:"1.0.0".into(),digest:String::new(),manifest:manifest(id,modes),assets:Vec::new(),images:Vec::new()};
+        let rules=rrbtd6_coop::Challenge{towers:vec![rrbtd6_coop::ChallengeTower{tower:"DartMonkey".into(),max:2,blocked:[0,1,5]}],
+            lives:7,cash:900,all_camo:true,disable_powers:true,round_sets:vec!["AlternateRoundSet".into()],..Default::default()};
+        let room=|settings:rrbtd6_coop::Settings,revision:u64|rrbtd6_coop::Room{revision,settings,players:Vec::new(),
+            mods:vec![package("versus",&["lanes","duel"]),package("plain",&[])]};
+        let custom=rrbtd6_coop::Settings{map:"Logs".into(),difficulty:2,mode:3,division:2,closed:[false,true,false,true],
+            powers:rrbtd6_coop::POWERS_UTILITY,knowledge:rrbtd6_coop::KNOWLEDGE_OFF,challenge:Some(rules.clone()),custom_mode:None};
+        let mut session=super::super::coop_session::Session::default();
+        session.room=Some(room(custom.clone(),3));session.revision=3;
+        lobby.bind_session(&mut node,&session);
+        assert_eq!(lobby.challenge.as_ref(),Some(&rules));
+        assert_eq!(lobby.mods,["versus","plain"]);
+        assert_eq!(lobby.custom_modes,["duel","lanes"],"the mods' game modes, sorted");
+        assert_eq!(lobby.settings("Logs".into()),custom);
+        // A mod's game mode, picked by id: shown after the built-in modes and sent back by id.
+        let modded=rrbtd6_coop::Settings{custom_mode:Some("lanes".into()),mode:0,challenge:None,difficulty:1,..custom.clone()};
+        session.room=Some(room(modded.clone(),4));session.revision=4;
+        lobby.bind_session(&mut node,&session);
+        assert_eq!(lobby.mode,MODES[1].len()+1);
+        assert!(lobby.challenge.is_none(),"Standard again: the Custom rules are gone");
+        assert_eq!(lobby.settings("Logs".into()),modded);
+        // Nothing is read again until the room changes.
+        lobby.powers=0;
+        lobby.bind_session(&mut node,&session);
+        assert_eq!(lobby.powers,rrbtd6_coop::POWERS_ON as usize);
+        // A newer host's rule this build doesn't know is read as the nearest one it does.
+        let newer=rrbtd6_coop::Settings{powers:9,knowledge:9,..modded};
+        session.room=Some(room(newer,5));session.revision=5;
+        lobby.bind_session(&mut node,&session);
+        assert_eq!((lobby.powers,lobby.knowledge),(POWERS.len()-1,KNOWLEDGE.len()-1));
+        assert!(lobby.settings("Logs".into()).valid());
+    }
     #[test]
     fn dropdown_release_changes_difficulty_and_discards_incompatible_mode(){
         let dropdown=|name:&str|json!({"name":name,"children":[{"name":"Text"},{"name":"Template","children":[
