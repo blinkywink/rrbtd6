@@ -1309,6 +1309,36 @@ mod tests{
         }
     }
 
+    /// A player one protocol version behind (VERSION 33 here means a 32 peer), on an older release:
+    /// joining, rejoining or checking for a rejoin during a running match gets the "update your
+    /// game" message, never "in progress" or an out-of-sync stop, and the match goes on untouched.
+    #[test]
+    fn an_older_protocol_peer_is_told_to_update_not_desynced(){
+        let older=VERSION-1;
+        let old=||{let mut o=options("Old");o.protocol=older;o.build.app="0.001".into();o};
+        let update=|said:&str|{
+            assert!(said.contains(crate::identity::UPDATE_HINT),"{said}");
+            assert!(!said.contains("out of sync")&&said!=IN_PROGRESS&&said!=YOU_WERE_REMOVED,"{said}");
+        };
+        let mut seats=table(2);
+        play(&mut seats,2,40,"the match running",|s|s.iter().all(|p|p.frames>=5&&p.ticket.is_some()));
+        // Seat 1's ticket under a fresh network identity (its own stays with the running seat).
+        let ticket=Ticket{secret:String::new(),..seats[1].ticket.clone().unwrap()};
+        let invite=Invite::parse(&ticket.invite).unwrap();
+        // A fresh join, and a rejoin with a real seat's ticket (the version is checked before the key).
+        update(&rejected(Seat::new(Client::join(old(),invite),false)));
+        let mut back=Seat::new(Client::rejoin(old(),ticket.clone()).unwrap(),false);back.rejoined=true;
+        update(&rejected(back));
+        // Checking for a rejoin: not offered (a "Rejoin" button would only fail).
+        let (_check,answer)=Client::check_rejoin(old(),ticket).unwrap();
+        assert_ne!(answer.recv_timeout(Duration::from_secs(20)),Ok(true));
+        // The match goes on for both players.
+        let at=seats.iter().map(|s|s.frames).max().unwrap();
+        play(&mut seats,2,40,"the match going on",|s|s.iter().all(|p|p.frames>=at+10));
+        // (A differing frame digest would have stopped them with "out of sync".)
+        assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|&s.ended).collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_player_joining_a_running_match_is_turned_away_and_the_match_goes_on(){
         let (host,invite)=Seat::host();
