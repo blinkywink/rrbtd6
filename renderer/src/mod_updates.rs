@@ -481,6 +481,13 @@ mod tests {
     fn preview(id: &str, version: &str, game: &str) -> Preview {
         Preview { id: id.into(), version: version.into(), game_version: game.into(), ..Default::default() }
     }
+    /// The update state is one per process (`STATE`, keyed by the mods folder), as the game has
+    /// one install. Tests that use it take turns, or one test's note can be dropped when another
+    /// loads its own folder in between (the stop test then never reached its stop check).
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rrbtd6-mod-updates-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -491,6 +498,7 @@ mod tests {
 
     #[test]
     fn mod_newer_versions_are_noted_like_note_live_version() {
+        let _turn = one_at_a_time();
         let root = temp("note");
         let downloads = vec![info("AAAAAAA", "abc", "2")];
         // (Another mod, an older or equal version, and one needing a newer BTD6 are not newer.)
@@ -563,6 +571,7 @@ mod tests {
 
     #[test]
     fn mod_auto_update_takes_the_newest_version_one_request_at_a_time() {
+        let _turn = one_at_a_time();
         use std::sync::Arc;
         let root = auto_setup("auto");
         let clock = Arc::new(AtomicU64::new(1_000_000));
@@ -585,6 +594,7 @@ mod tests {
 
     #[test]
     fn mod_auto_update_stops_between_files_when_a_match_starts() {
+        let _turn = one_at_a_time();
         use std::sync::Arc;
         let root = auto_setup("stop");
         let clock = Arc::new(AtomicU64::new(1_000_000));
@@ -598,6 +608,7 @@ mod tests {
 
     #[test]
     fn a_damaged_mod_updates_file_starts_over_and_is_kept_aside() {
+        let _turn = one_at_a_time();
         for (n, damage) in crate::save_file::tests::DAMAGE.iter().enumerate() {
             let root = temp(&format!("damaged-{n}"));
             let file = crate::modding::directory(&root).join(FILE);
