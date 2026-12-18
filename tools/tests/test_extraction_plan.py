@@ -200,7 +200,7 @@ class PlanTests(unittest.TestCase):
             ("tools/assets/compress_audio.py", str(ctx.out / "audio")),
         ])
         # (8: every bundle with sounds, by the container index.)
-        self.assertEqual(driver.STEP_VERSIONS["audio"], 8)
+        self.assertEqual(driver.STEP_VERSIONS["audio"], 9)
 
     def test_sprite_atlases_are_exported_once_and_late_animations_are_compacted(self):
         ctx = Context(Path("fixture"))

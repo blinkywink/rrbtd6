@@ -491,6 +491,33 @@ vcolors = []
 # Odyssey props): not exported.
 SKIP = ("MainMenuWorld/Seasonal/",)
 
+# Scene mode: inactive GameObjects a removeable's PlayAnimationOnRemoveableSold shows when it is
+# sold (its animationPrefab: Cracked's RemovablePickAxe worker), by (scene file, path id). Their
+# renderers are exported with "inactive": hidden until that sale (map_motion.rs).
+SOLD_ROOTS = set()
+
+
+def sold_roots(env):
+    """PlayAnimationOnRemoveableSold.animationPrefab of every such script in the scene (found by its
+    fields: animationPrefab, clipLength, useGameObjectPosition) that is inactive in the scene (an
+    active one is instantiated: PerformAction @0x181829630, not handled)."""
+    roots = set()
+    for o in env.objects:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
+            continue
+        try:
+            s = o.read_typetree()
+        except Exception:
+            continue
+        if not all(k in s for k in ("animationPrefab", "clipLength", "useGameObjectPosition")):
+            continue
+        pid = s["animationPrefab"]["m_PathID"]
+        if s["animationPrefab"]["m_FileID"] or pid not in o.assets_file.objects:
+            continue
+        if not o.assets_file.objects[pid].read_typetree().get("m_IsActive", 1):
+            roots.add((o.assets_file.name, pid))
+    return roots
+
 
 def add_renderer(r_obj, root_tr=None):
     af = r_obj.assets_file
@@ -498,8 +525,6 @@ def add_renderer(r_obj, root_tr=None):
     if not r.get("m_Enabled", 1):
         return
     go = af.objects[r["m_GameObject"]["m_PathID"]].read_typetree()
-    if not go.get("m_IsActive", 1):
-        return
     # Text and UI meshes placed in a scene have a RectTransform.
     tr_pid = next(c["component"]["m_PathID"] for c in go["m_Component"]
                   if af.objects[c["component"]["m_PathID"]].type.name in ("Transform", "RectTransform"))
@@ -512,13 +537,31 @@ def add_renderer(r_obj, root_tr=None):
     hierarchy = "/".join(reversed(hierarchy))
     if hierarchy.startswith(SKIP):
         return
-    # Inactive ancestors (e.g. seasonal decoration groups) hide the whole subtree.
-    t = af.objects[tr_pid].read_typetree()["m_Father"]["m_PathID"]
+    # Inactive ancestors (e.g. seasonal decoration groups) hide the whole subtree, except at or
+    # below a sold-animation root (SOLD_ROOTS): exported "inactive".
+    inactive_below, t = False, tr_pid
     while t and t != root_tr:
         tt = af.objects[t].read_typetree()
-        if not af.objects[tt["m_GameObject"]["m_PathID"]].read_typetree().get("m_IsActive", 1):
+        g_pid = tt["m_GameObject"]["m_PathID"]
+        if not af.objects[g_pid].read_typetree().get("m_IsActive", 1):
+            inactive_below = True
+        if (af.name, g_pid) in SOLD_ROOTS:
+            # (Its own ancestors must still be active.)
+            sold, inactive_below = inactive_below, False
+            t = tt["m_Father"]["m_PathID"]
+            while t and t != root_tr:
+                tt = af.objects[t].read_typetree()
+                if not af.objects[tt["m_GameObject"]["m_PathID"]].read_typetree().get("m_IsActive", 1):
+                    return
+                t = tt["m_Father"]["m_PathID"]
+            inactive_below = sold
+            break
+        if inactive_below and not SOLD_ROOTS:
             return
         t = tt["m_Father"]["m_PathID"]
+    else:
+        if inactive_below:
+            return
     skinned = r_obj.type.name == "SkinnedMeshRenderer"
     if skinned:
         mesh_obj = resolve(af, r["m_Mesh"])
@@ -640,7 +683,7 @@ def add_renderer(r_obj, root_tr=None):
                 vnormals.append(nrm[used].astype(np.float32))
         parts.append({"name": go["m_Name"], "path": hierarchy, "material": mt["m_Name"], "texture": tex, "tint": tint, **extra,
                       "vcount": int(len(used)), "icount": int(len(ind)), "voff": voff, "ioff": ioff,
-                      "skinned": skinned})
+                      "skinned": skinned, **({"inactive": True} if inactive_below else {})})
 
 
 def _prefab_index(env):
@@ -720,6 +763,8 @@ def main(env=None):
     else:
         # Optional 5th argument "cab:<CAB-name>": only that scene file of a multi-scene bundle.
         only = sys.argv[5][4:].lower() if len(sys.argv) > 5 and sys.argv[5].startswith("cab:") else None
+        SOLD_ROOTS.clear()
+        SOLD_ROOTS.update(sold_roots(env))
         for o in env.objects:
             if only and o.assets_file.name.lower() != only:
                 continue

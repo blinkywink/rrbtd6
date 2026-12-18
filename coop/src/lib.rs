@@ -28,7 +28,8 @@ use serde::{Deserialize,Serialize};
 /// player.
 /// 31: `ModInput` carries presentation messages (`ModMessage`) from a mod's presentation module to the
 /// script's `on_message`, ordered with the other inputs; an older build can't decode it.
-pub const VERSION:u32=31;
+/// 32: a Custom match's `Challenge` carries `mod_settings` (the match's own mod setting values).
+pub const VERSION:u32=32;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -71,6 +72,11 @@ pub struct Challenge{
     /// roundSets (DailyChallengeModel +0x68, round set names; PreApplyDC turns each into a
     /// RoundSetModModel). Empty: the mode's own round set.
     pub round_sets:Vec<String>,
+    /// The match's own values of the added mods' RustTD6 settings (not in BTD6; DEVIATIONS.md):
+    /// mod id -> setting key -> value. They apply to this match only (on top of the player's
+    /// own settings for any key not here) and never change the player's own mod settings.
+    #[serde(skip_serializing_if="std::collections::BTreeMap::is_empty")]
+    pub mod_settings:std::collections::BTreeMap<String,std::collections::BTreeMap<String,f64>>,
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub struct ChallengeTower{
@@ -86,7 +92,8 @@ pub const REMOVABLE_DISABLED:u32=1200;
 impl Default for Challenge{fn default()->Self{Self{towers:Vec::new(),max_towers:-1,max_paragons:-1,
     bloon_speed:100,moab_speed:100,bloon_health:100,moab_health:100,regrow_rate:100,ability_cooldown:100,removable_cost:100,
     all_camo:false,all_regen:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,
-    cash:-1,lives:-1,max_lives:-1,start_round:-1,end_round:-1,special:0,special_amount:-1,round_sets:Vec::new()}}}
+    cash:-1,lives:-1,max_lives:-1,start_round:-1,end_round:-1,special:0,special_amount:-1,round_sets:Vec::new(),
+    mod_settings:std::collections::BTreeMap::new()}}}
 impl Challenge{
     /// The editor's ranges (ChallengeEditor sliders: server editor settings; text fields).
     pub fn valid(&self)->bool{
@@ -97,7 +104,29 @@ impl Challenge{
             &&self.start_round>=-1&&self.start_round<=300&&self.end_round>=-1&&self.end_round<=300
             &&self.max_towers>=-1&&self.max_towers<=99&&self.max_paragons>=-1&&self.special<3
             &&self.round_sets.len()<=16&&self.round_sets.iter().all(|n|!n.is_empty()&&n.len()<=64&&n.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'))
+            &&self.mod_settings.len()<=32&&self.mod_settings.iter().all(|(id,v)|!id.is_empty()&&id.len()<=64&&v.len()<=64
+                &&v.iter().all(|(k,x)|!k.is_empty()&&k.len()<=64&&x.is_finite()))
             &&self.towers.len()<=128&&self.towers.iter().all(|t|t.tower.len()<=64&&t.tower.chars().all(|c|c.is_ascii_alphanumeric())&&t.max>=-1&&t.blocked.iter().all(|&b|b<=5))
+    }
+}
+/// The Challenge Editor's entry for "the player's own hero" (DailyChallengeExtensions.IsChosenHero).
+pub const CHOSEN_HERO:&str="ChosenPrimaryHero";
+impl Challenge{
+    /// Whether these rules leave `hero` out: the towers list names neither it nor the player's
+    /// own hero (CHOSEN_HERO) with a count above 0. Such a hero can't be placed (TowerInventory
+    /// SetTowerMaxes; renderer game::challenge::challenge_entry). No hero picked: not excluded.
+    pub fn excludes_hero(&self,hero:&str)->bool{
+        !hero.is_empty()&&!self.towers.is_empty()&&!self.towers.iter().any(|t|t.max!=0&&(t.tower==hero||t.tower==CHOSEN_HERO))
+    }
+}
+impl Room{
+    /// The lobby's mark on a player whose hero the room's Custom rules leave out (ours; the
+    /// owner's choice, not confirmed in the decompile). Worked out by every peer alike from the
+    /// room's rules and the hero in the player's profile, both part of the room state each
+    /// receives, so nothing extra is sent.
+    pub fn hero_blocked(&self,slot:u8)->bool{
+        let Some(c)=self.settings.challenge.as_ref() else{return false};
+        self.players.iter().find(|p|p.slot==slot).is_some_and(|p|c.excludes_hero(&p.profile.hero))
     }
 }
 pub const KNOWLEDGE_ALL:u8=0;
@@ -366,6 +395,23 @@ impl State{
 
 #[cfg(test)] mod tests{
     use super::*;
+    #[test]fn a_hero_the_rules_leave_out_is_marked_alike_on_every_peer(){
+        let tower=|t:&str,max:i32|ChallengeTower{tower:t.into(),max,blocked:[0;3]};
+        let c=Challenge{towers:vec![tower("DartMonkey",-1),tower("Adora",1),tower("Quincy",0)],..Default::default()};
+        assert!(c.excludes_hero("Quincy"),"max 0: out");assert!(c.excludes_hero("Obyn"),"not listed: out");
+        assert!(!c.excludes_hero("Adora"));assert!(!c.excludes_hero(""),"no hero picked");
+        assert!(!Challenge::default().excludes_hero("Obyn"),"no towers list: every tower");
+        let chosen=Challenge{towers:vec![tower(CHOSEN_HERO,1)],..Default::default()};
+        assert!(!chosen.excludes_hero("Obyn"),"the player's own hero");
+        let mut room=Room{revision:1,settings:Settings{challenge:Some(c),..Default::default()},players:Vec::new(),mods:Vec::new()};
+        for (slot,hero) in [(0,"Quincy"),(1,"Adora")]{
+            room.players.push(Player{slot,name:format!("P{slot}"),ready:false,connected:true,profile:PlayerProfile{hero:hero.into(),..Default::default()},endpoint:String::new(),key_hash:String::new()});
+        }
+        // (Each peer has the room as the host sent it.)
+        let peer:Room=serde_json::from_str(&serde_json::to_string(&room).unwrap()).unwrap();
+        for r in [&room,&peer]{assert!(r.hero_blocked(0));assert!(!r.hero_blocked(1));assert!(!r.hero_blocked(3));}
+        room.settings.challenge=None;assert!(!room.hero_blocked(0),"not a Custom match");
+    }
     /// Whatever another player sends decodes to an error, not a panic (deep nesting included:
     /// serde_json's recursion limit).
     #[test]fn malformed_messages_are_errors(){

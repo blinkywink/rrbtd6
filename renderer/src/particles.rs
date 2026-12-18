@@ -2034,6 +2034,16 @@ impl Particles {
         true
     }
 
+    /// A map scene's own effect played once (PlayEffectOnRemoveableSold: Cracked's rock burst), at
+    /// Unity position `at`: a scene object, not a display (no DisplayCategory, never scaled).
+    pub fn spawn_scene(&mut self, name: &str, at: [f32; 3]) -> bool {
+        if !self.spawn(name, at, 1.0) {
+            return false;
+        }
+        if let Some(inst) = self.live.last_mut() { inst.cat = CAT_NONE; }
+        true
+    }
+
     /// The map's ambient effects (effects/map_<key>.json from export_particles.py scene:<key>),
     /// replacing the previous map's. Prewarmed systems start a full cycle in, as Unity does.
     /// With Ambient Map Effects off, those under a GameObject tagged AmbientMapFxToggle ("toggle")

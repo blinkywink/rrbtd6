@@ -284,9 +284,21 @@ fn wav_secs(b: &[u8]) -> f64 {
     0.0
 }
 
+/// audio/map_sounds.json (export_audio.py): "<map key>/<removeable id>" -> [[clip, delay s], ...], the
+/// map scene's PlaySoundOnRemoveableSold clips.
+static MAP_SOUNDS: std::sync::OnceLock<std::collections::HashMap<String, Vec<(String, f32)>>> = std::sync::OnceLock::new();
+
+/// Queues a sold removeable's sounds (PlayInteractableAudio: each clip `delay` s after the sale, at
+/// the SFX volume).
+pub fn queue_removeable_sold(map_key: &str, removeable: i64) {
+    let Some(list) = MAP_SOUNDS.get().and_then(|m| m.get(&format!("{map_key}/{removeable}"))) else { return };
+    for (clip, delay) in list { queue_ui_sound(clip, 1.0, *delay); }
+}
+
 impl Audio {
     pub fn new(root: &std::path::Path) -> Self {
         crate::ui_sound::init(root);
+        let _ = MAP_SOUNDS.set(std::fs::read(root.join("audio/map_sounds.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
         Self {
             dir: root.join("audio"),
             context: Rc::new(AudioContext::new()),

@@ -110,3 +110,58 @@ as a solo challenge (`FrontAction::PlayCustom`) but, unlike challenges, saves: `
 (`FrontAction::ContinueCustom`, main.rs) reads the setup from the save: rules, map and mods are
 reapplied, the player's own mods are not used, no mod-choice popup. A new one over a saved one asks
 through the overwrite popup (`custom_saved`). Tests: saved_games.rs `the_custom_match_has_one_slot...`.
+
+## Save/load against the game's Continue (2026-12-17, recordings save_*, pubsync ce50b23a6 + efc927ee6)
+
+compare_recording replays a `# save_continue` recording to the frame the game's time goes back, makes
+our save at the last round end before it (saved_games::snapshot), restores it into a fresh match
+(saved_games::restore, plus the save's clocks) and goes on (`RRBTD6_SAVECMP=1` prints the restore).
+With `# save_start_round` the round starts as the load opens, as SimRecorder did.
+
+- Fixed: P-SAVELOADDIRECT (towers made at their spot and tiered model, no placement test or
+  upgrade purchases: farms placed overlapping by CreateTowerAt and BeastHandler-200 failed to
+  restore); P-SAVEROTATION (TowerSaveDataModel.rotation, put back by Tower.SetSaveData @0x180d14270).
+- The game's load starts weapons fresh: W lines' last-fire frame becomes int.MinValue and AT's
+  field goes 0 -> -1 after Continue; ours (new towers) do the same.
+- Results: save_hero_mid matches; save_hero_between differs only by 7 projectile-position frames
+  (~0.01). save_basic_exitonly matches. Others diverge later (basic rt 852, farm rt 1427) or
+  before the save (abilities rt 282: not save/load).
+- Not restored yet: sub-towers (TowerSaveDataModel.parentTowerId; LoadMapSaveData recreates
+  them): Engineer sentries (save_engineer_*: 44 vs 37 throws from rt 1333) and the Beast Handler's
+  beast (save_beast_*: 25 vs 6 throws); the patrol tower's current hover spot (save_patrol_*: first
+  projectile from the tower's base spot at rt 822). Bloon/projectile save data not checked (the
+  scenarios save between rounds).
+- The first save_* recordings' `# save_loaded` was written before the load (round 2, cash 650);
+  SimRecorder 63a13852b waits for the save's health and adds `# save_clock`.
+- Modded saves (save_mod_*, _nopkg too: "# save_mods save 1 ... keep 0", "the game never loaded", no
+  exception): the save keeps mod stamps (CreateMapSaveData: RunMods.StampsForSave -> mods +0x1a8);
+  the load resolves them (RuntimeModService.ResolveRunMods @0x18061b6f0 -> FromStamps @0x180619c90:
+  ModRegistry.FindById or a fetched PublishedVersion, else LeaveOut, or a RunBlock ->
+  ShowBlockedRun popup). SimRecorder's btd6_mods package is only put in InGameData.modPackage, never
+  installed in ModRegistry, so the Continue most likely stops at a blocked-run popup. The game's
+  own Continue doesn't refuse modded saves; it needs the mod installed. SimRecorder now writes
+  `# save_popup <texts>` on that timeout. Recording a modded continue needs the mod installed
+  (ModRegistry) first: not done.
+- 2026-12-17 (rerecorded with 63a13852b): P-SAVESUBS (sub-towers saved with their parent id and
+  made again under it, model from the parent tier's pets / weapon CreateTower / ability
+  CreateTower): save_beast_* now match bloons, positions, weapons and state (path-list order only);
+  save_engineer_* throws equal (45 vs 45), first difference rt 1333 projectile ~0.1 off, sentry
+  pierce at rt 1396. P-SAVEHOVER (HoverMovement.GetSaveMetaData @0x181055730 / SetSaveMetaData
+  @0x1810568d0: hover x/y, rotation, currentSpeed, currentChargeCooldown; not pathIndex):
+  save_patrol_* first projectile 0.0004 off (was 53 units). P-SAVESYNCID (syncedObjectId).
+- Path-list order (L lines) differs after Continue in save_hero_mid / save_beast_* with all the
+  save switches off too (game Blue 228, 203, 181; clone 181 first at rt 406): not save data.
+- Bloons in a save: the save is made at RoundEnd, which in Standard waits for the round's bloons
+  to be gone (ours too: round_active until none hold the round), so only Apopalypse's
+  overlapping rounds put bloons in it. Scenarios save_apop_{many,fortified,camo_regrow}_{between,mid}
+  (Hard Apopalypse from rounds 45 / 63 / 76; Glue Gunner 200 for slow, Mortar 002 for burn, Dart
+  020); SimRecorder writes `# <tag>_bloon id model dist health behaviors spawnRound` with each
+  state snapshot. Our BloonSave has no status effects (glue, burn) yet.
+- save_apop_* (16e72e0e9; the exit was blocked by the Apopalypse intro hint): the game saves NO
+  bloons (`# save_clock ... bloons 0` with 20 to 323 on screen; none after Continue).
+  CreateMapSaveData @0x1807b1170 adds a bloon only when GameModel.subGameType is 4/10/11/12/13
+  (boss events: BOSSES.md 11/12) and BloonModel.isSaved. P-SAVENOBLOONS: our snapshot keeps
+  bloons only in a boss game (RRBTD6_NO_SAVENOBLOONS: all). Result: fortified/camo_regrow
+  between/mid match after Continue (bloons, lists, weapons, state; a projectile 1e-5 off);
+  many_* diverge before the save (cash at rt 2184: not save/load). Glue/burn on saved bloons
+  matters only for boss games' isSaved bloons: not covered by a recording.

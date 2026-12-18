@@ -1,0 +1,1 @@
+{"name": "obstacle_ui_buy_late", "map": "Cracked", "difficulty": "Easy", "mode": "Standard", "round": 1, "frames": 460, "seed": 777123, "quit": true, "fast": false, "cash": 5000, "towers": [], "map_actions": [{"frame": 120, "kind": "select", "point": [-22.2, 1.2]}, {"frame": 180, "kind": "panel", "name": "confirm"}], "shots": [330, 345, 355, 362, 370, 385, 400, 430]}

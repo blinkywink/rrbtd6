@@ -862,9 +862,57 @@ impl Draft {
         std::fs::rename(&tmp, &path)?;
         Ok(path)
     }
+    /// A package file (read_package), or None; why it couldn't be read goes to the log.
     pub fn load(path: &Path) -> Option<Draft> {
-        Draft::from_package(&serde_json::from_slice(&std::fs::read(path).ok()?).ok()?)
+        Draft::read(path).map_err(|e| eprintln!("Mod Editor: {e}")).ok()
     }
+    /// A package file as a draft, or a plain-words reason it can't be read.
+    pub fn read(path: &Path) -> Result<Draft, String> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let v = read_package(path).map_err(|e| format!("{name}: {e}"))?;
+        Draft::from_package(&v).ok_or_else(|| format!("{name}: {NO_MANIFEST}"))
+    }
+}
+
+/// The biggest package file read (as community_mods.rs's share codes): far over a real one.
+pub const MAX_PACKAGE: u64 = 16 * 1024 * 1024;
+pub const NO_MANIFEST: &str = "this isn't a BTD6 mod package (it has no \"manifest\" object)";
+
+/// A package file's JSON: at most MAX_PACKAGE bytes (a byte order mark allowed), or a reason.
+/// serde_json stops at 128 levels of nesting, so a deeply nested file is an error, not a crash.
+pub fn read_package(path: &Path) -> Result<Value, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| format!("can't be opened ({})", e.kind()))?;
+    if file.metadata().is_ok_and(|m| m.len() > MAX_PACKAGE) {
+        return Err(too_big());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_PACKAGE + 1).read_to_end(&mut bytes).map_err(|e| format!("can't be read ({})", e.kind()))?;
+    if bytes.len() as u64 > MAX_PACKAGE {
+        return Err(too_big());
+    }
+    parse_package(&bytes)
+}
+
+fn too_big() -> String {
+    format!("the file is over {} MiB, far bigger than a mod package", MAX_PACKAGE / (1024 * 1024))
+}
+
+/// A package's JSON from bytes, with the reason in plain words when it isn't one.
+pub fn parse_package(bytes: &[u8]) -> Result<Value, String> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Err("the file is empty".into());
+    }
+    serde_json::from_slice(bytes).map_err(|e| {
+        let at = format!("line {}, column {}", e.line(), e.column());
+        match e.classify() {
+            serde_json::error::Category::Eof => format!("the file is cut short (it ends at {at})"),
+            _ if e.to_string().starts_with("recursion limit exceeded") => format!("the file is nested too deeply (at {at})"),
+            serde_json::error::Category::Io => format!("can't be read ({e})"),
+            _ => format!("the file isn't valid JSON (at {at})"),
+        }
+    })
 }
 
 fn file_safe(id: &str) -> String {
@@ -943,6 +991,10 @@ pub fn show_value(v: &Value) -> String {
         Value::Object(_) => "changed".into(),
     }
 }
+
+#[cfg(test)]
+#[path = "mod_package_fuzz.rs"]
+mod fuzz;
 
 #[cfg(test)]
 mod tests {

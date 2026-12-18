@@ -546,6 +546,87 @@ fn native_theme(node:&mut Node){
         if let Some(t)=node.find_mut(&format!("{BASE}/{part}")).and_then(|n|n.txt.as_mut()){t.color=GOOD;t.size=66.0;}
     }
 }
+/// The prototypes the Mod Manager's details are built from: its title and body text and its
+/// button (the Jukebox page's). The Custom Rules editor builds its per-match settings page with
+/// the same rows (`setting_rows`).
+pub struct RowProtos<'a>{pub title:&'a Node,pub body:&'a Node,pub button:&'a Node}
+/// The details' width.
+pub const SETTINGS_W:f32=DW;
+impl RowProtos<'_>{
+    pub fn text(&self,name:&str,value:&str,height:f32,title:bool)->Node{
+        let mut n=if title{self.title.clone()}else{self.body.clone()};n.name=name.into();n.active=true;
+        place(&mut n,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,vec2(DW,height));
+        n.le_pref=vec2(DW,height);n.le_min=vec2(-1.0,height);n.le_flex=vec2(-1.0,-1.0);
+        if let Some(t)=&mut n.txt{t.text=value.into();t.h=1;t.v=512;t.wrap=true;t.auto=false;t.size=if title{66.0}else{55.0};t.color=if title{GOOD}else{MUTED};if !title{t.style=Default::default();}}
+        n
+    }
+    pub fn para(&self,name:&str,value:&str,size:f32,width:f32)->Node{
+        let width=if width>0.0{width}else{DW};
+        let height=text_height(value,width,size);
+        let mut n=self.text(name,value,height,false);
+        n.rt.size.x=width;n.le_pref.x=width;
+        if let Some(t)=&mut n.txt{t.size=size;t.max=size;t.min=(size*0.7).round();t.auto=true;t.v=256;}
+        n
+    }
+    pub fn button(&self,name:&str,text:&str,size:Vec2)->Node {
+        let mut button=self.button.clone();button.name=name.into();button.active=true;
+        place(&mut button,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,size);
+        text_all(&mut button,text);
+        native_button(&mut button);
+        if matches!(name,"Minus"|"Plus"){if let Some(img)=&mut button.img{img.sprite=Some("BlueBtnSquareSmall".into());}}
+        if let Some(label)=button.find_mut("Text") {
+            label.rt.size=vec2(size.x-40.0,size.y-20.0);
+            if let Some(t)=&mut label.txt{t.size=64.0;t.min=42.0;t.max=64.0;t.auto=true;}
+        }
+        button
+    }
+    /// A mod's settings as the Mod Manager shows them: the author's section headings, then per
+    /// control a row `{key}` (its label, the number field, `{key}/Minus` and `{key}/Plus`) and the
+    /// author's line under it. `value_of`: each control's current value (none: no row).
+    pub fn setting_rows(&self,controls:&[(String,String,&modding::NumberSetting)],value_of:&dyn Fn(&str)->Option<f64>,accent:Color)->Vec<Node>{
+        let mut children=Vec::new();
+        let mut section:Option<&str>=None;
+        for (key,label,control) in controls {
+            let Some(value)=value_of(key) else{continue;};
+            let (key,label)=(key.as_str(),label.as_str());
+            // The author's section heading, label and line under it (manifest).
+            if control.section.is_some()&&control.section.as_deref()!=section{
+                section=control.section.as_deref();
+                let mut head=self.text(&format!("Section_{key}"),section.unwrap_or_default(),100.0,true);
+                if let Some(t)=&mut head.txt{t.color=accent;t.size=56.0;t.auto=true;t.min=40.0;t.max=56.0;}
+                children.push(head);
+            }
+            // The label, the number field and - / + at the right end.
+            let mut row=block();row.name=key.into();row.rt.size=vec2(DW,170.0);row.le_pref=row.rt.size;
+            let input_x=DW-710.0;
+            let mut label=self.text("Value",label,160.0,false);
+            place(&mut label,vec2(0.0,0.5),vec2(0.0,0.5),Vec2::ZERO,vec2(input_x-300.0-40.0,160.0));
+            if let Some(t)=&mut label.txt{t.auto=true;t.min=38.0;t.max=55.0;}row.children.push(label);
+            let mut input=panel("Input",vec2(600.0,140.0),Color::from_rgba(118,172,230,255));
+            if let Some(img)=&mut input.img{img.ppum=3.0;}
+            place(&mut input,vec2(0.0,0.5),vec2(0.5,0.5),vec2(input_x,0.0),vec2(600.0,140.0));
+            let mut backing=panel("Backing",Vec2::ZERO,Color::from_rgba(42,76,120,255));
+            backing.rt.amin=Vec2::ZERO;backing.rt.amax=Vec2::ONE;backing.rt.size=vec2(-10.0,-10.0);
+            if let Some(img)=&mut backing.img{img.ppum=3.0;}input.children.push(backing);
+            let mut number=self.text("Text",&super::account_preview::number(value),120.0,false);
+            place(&mut number,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(550.0,120.0));
+            if let Some(t)=&mut number.txt{t.h=2;t.auto=true;t.min=36.0;t.max=60.0;}
+            input.children.push(number);row.children.push(input);
+            for (name,text,x,allowed) in [("Minus","-",DW-260.0,value>control.min),("Plus","+",DW-90.0,value<control.max)] {
+                let mut button=self.button(name,text,vec2(140.0,140.0));
+                place(&mut button,vec2(0.0,0.5),vec2(0.5,0.5),vec2(x,0.0),vec2(140.0,140.0));
+                if !allowed{button.alpha=0.45;}row.children.push(button);
+            }
+            children.push(row);
+            if let Some(about)=&control.description{
+                let mut line=self.para(&format!("About_{key}"),about,42.0,0.0);
+                if let Some(t)=&mut line.txt{t.color=Color::from_rgba(212,230,250,255);}
+                children.push(line);
+            }
+        }
+        children
+    }
+}
 impl Browser {
     pub fn load(root:&Path,node:&mut Node)->Option<Self>{
         let template=Node::load(&root.join("ui/prefabs/JukeboxTrack.json"))?;
@@ -1759,23 +1840,11 @@ impl Browser {
     /// A community challenge's Play: the game to start (map, mode, rules).
     pub fn take_play_request(&mut self)->Option<crate::community_index::Planned>{self.extra.play.take()}
     fn editable(&self)->bool{self.room.as_ref().is_none_or(|(host,_)|*host)}
-    fn text(&self,name:&str,value:&str,height:f32,title:bool)->Node{
-        let mut n=if title{self.title.clone()}else{self.body.clone()};n.name=name.into();n.active=true;
-        place(&mut n,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,vec2(DW,height));
-        n.le_pref=vec2(DW,height);n.le_min=vec2(-1.0,height);n.le_flex=vec2(-1.0,-1.0);
-        if let Some(t)=&mut n.txt{t.text=value.into();t.h=1;t.v=512;t.wrap=true;t.auto=false;t.size=if title{66.0}else{55.0};t.color=if title{GOOD}else{MUTED};if !title{t.style=Default::default();}}
-        n
-    }
+    fn text(&self,name:&str,value:&str,height:f32,title:bool)->Node{self.protos().text(name,value,height,title)}
     /// A paragraph of the details, `width` across (DW when 0) and as tall as its text needs at
     /// `size` (shrinking a little rather than overflowing if the estimate is short).
-    fn para(&self,name:&str,value:&str,size:f32,width:f32)->Node{
-        let width=if width>0.0{width}else{DW};
-        let height=text_height(value,width,size);
-        let mut n=self.text(name,value,height,false);
-        n.rt.size.x=width;n.le_pref.x=width;
-        if let Some(t)=&mut n.txt{t.size=size;t.max=size;t.min=(size*0.7).round();t.auto=true;t.v=256;}
-        n
-    }
+    fn para(&self,name:&str,value:&str,size:f32,width:f32)->Node{self.protos().para(name,value,size,width)}
+    fn protos(&self)->RowProtos<'_>{RowProtos{title:&self.title,body:&self.body,button:&self.button}}
     /// A list row (the Jukebox track item, rethemed): the icon, the name on top and a two-line
     /// summary under it (`summary`: its node name, text, colour), and a switch at the right end.
     /// A list row in the Mod Manager's SubscribedModItem look: the teal EditorTabBlue strip (a glow
@@ -2188,45 +2257,7 @@ impl Browser {
                         let mut warning=self.para("SettingsError",&error,52.0,0.0);
                         if let Some(t)=&mut warning.txt{t.color=BAD;}children.push(warning);
                     }
-                    let mut section:Option<&str>=None;
-                    for (key,label,control) in &controls {
-                        let Some(value)=card.rules.get(key) else{continue;};
-                        let (key,label)=(key.as_str(),label.as_str());
-                        // The author's section heading, label and line under it (manifest).
-                        if control.section.is_some()&&control.section.as_deref()!=section{
-                            section=control.section.as_deref();
-                            let mut head=self.text(&format!("Section_{key}"),section.unwrap_or_default(),100.0,true);
-                            if let Some(t)=&mut head.txt{t.color=accent(card.accent.as_deref());t.size=56.0;t.auto=true;t.min=40.0;t.max=56.0;}
-                            children.push(head);
-                        }
-                        // The label, the number field and - / + at the right end.
-                        let mut row=block();row.name=key.into();row.rt.size=vec2(DW,170.0);row.le_pref=row.rt.size;
-                        let input_x=DW-710.0;
-                        let mut label=self.text("Value",label,160.0,false);
-                        place(&mut label,vec2(0.0,0.5),vec2(0.0,0.5),Vec2::ZERO,vec2(input_x-300.0-40.0,160.0));
-                        if let Some(t)=&mut label.txt{t.auto=true;t.min=38.0;t.max=55.0;}row.children.push(label);
-                        let mut input=panel("Input",vec2(600.0,140.0),Color::from_rgba(118,172,230,255));
-                        if let Some(img)=&mut input.img{img.ppum=3.0;}
-                        place(&mut input,vec2(0.0,0.5),vec2(0.5,0.5),vec2(input_x,0.0),vec2(600.0,140.0));
-                        let mut backing=panel("Backing",Vec2::ZERO,Color::from_rgba(42,76,120,255));
-                        backing.rt.amin=Vec2::ZERO;backing.rt.amax=Vec2::ONE;backing.rt.size=vec2(-10.0,-10.0);
-                        if let Some(img)=&mut backing.img{img.ppum=3.0;}input.children.push(backing);
-                        let mut number=self.text("Text",&super::account_preview::number(value),120.0,false);
-                        place(&mut number,vec2(0.5,0.5),vec2(0.5,0.5),Vec2::ZERO,vec2(550.0,120.0));
-                        if let Some(t)=&mut number.txt{t.h=2;t.auto=true;t.min=36.0;t.max=60.0;}
-                        input.children.push(number);row.children.push(input);
-                        for (name,text,x,allowed) in [("Minus","-",DW-260.0,value>control.min),("Plus","+",DW-90.0,value<control.max)] {
-                            let mut button=self.control_button(name,text,vec2(140.0,140.0));
-                            place(&mut button,vec2(0.0,0.5),vec2(0.5,0.5),vec2(x,0.0),vec2(140.0,140.0));
-                            if !allowed{button.alpha=0.45;}row.children.push(button);
-                        }
-                        children.push(row);
-                        if let Some(about)=&control.description{
-                            let mut line=self.para(&format!("About_{key}"),about,42.0,0.0);
-                            if let Some(t)=&mut line.txt{t.color=Color::from_rgba(212,230,250,255);}
-                            children.push(line);
-                        }
-                    }
+                    children.extend(self.protos().setting_rows(&controls,&|k|card.rules.get(k),accent(card.accent.as_deref())));
                 }
                 // Utility switches: each a row with its icon, name and what it does, and the
                 // Extras-style switch (RustTD6 Utility). Local choices, so not shown while viewing a
@@ -2270,18 +2301,7 @@ impl Browser {
         row.children.push(toggle);
         row
     }
-    fn control_button(&self,name:&str,text:&str,size:Vec2)->Node {
-        let mut button=self.button.clone();button.name=name.into();button.active=true;
-        place(&mut button,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,size);
-        text_all(&mut button,text);
-        native_button(&mut button);
-        if matches!(name,"Minus"|"Plus"){if let Some(img)=&mut button.img{img.sprite=Some("BlueBtnSquareSmall".into());}}
-        if let Some(label)=button.find_mut("Text") {
-            label.rt.size=vec2(size.x-40.0,size.y-20.0);
-            if let Some(t)=&mut label.txt{t.size=64.0;t.min=42.0;t.max=64.0;t.auto=true;}
-        }
-        button
-    }
+    fn control_button(&self,name:&str,text:&str,size:Vec2)->Node{self.protos().button(name,text,size)}
     fn footer(&self,node:&mut Node){
         let issue=self.notice.clone().or_else(||if self.room.is_none(){self.catalog.compile_with(&self.selected,&self.overrides).err()}else{None});
         // (Left of where Create Match's Continue sits, at the strip's right end.)

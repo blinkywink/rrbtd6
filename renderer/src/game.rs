@@ -9870,7 +9870,14 @@ impl Game {
                 .shop
                 .iter()
                 .filter(|it| it.hero || (!mode.locked_sets.contains(&it.set) && !mode.locked.contains(&it.id)))
-                .cloned()
+                // A Custom match: only the towers its rules make available (ShopMenu.RebuildTowerSet);
+                // the hero slot holds the hero the rules name when they don't take the player's own.
+                .filter_map(|it| match challenge_rules.as_ref() {
+                    Some(c) if it.hero && !challenge::challenge_shop_allows(c, &it.id, true) => d.heroes.iter()
+                        .find(|h| c.towers.iter().any(|t| t.tower == h.id && t.max != 0)).cloned(),
+                    Some(c) if !challenge::challenge_shop_allows(c, &it.id, it.hero) => None,
+                    _ => Some(it.clone()),
+                })
                 .collect(),
             heroes: (d.heroes).into(),
             round_scale: d.round_scale,
@@ -18308,7 +18315,20 @@ impl Game {
 
     /// A sub-tower (sentry) made by tower `parent` at `p`. It counts as the parent's tower type
     /// for buffs (STAND-IN).
-    fn spawn_sub(&mut self, spec: std::sync::Arc<crate::data::SubTowerSpec>, p: [f32; 2], parent: u64, pet: bool) {
+    /// A saved sub-tower's model from its parent's tier (saved_games::restore): a pet, a weapon's
+    /// projectile CreateTower (Engineer sentries) or an ability's AbilityCreateTower (Phoenix).
+    pub(crate) fn sub_spec_for(&self, parent: usize, name: &str, id: &str) -> Option<std::sync::Arc<crate::data::SubTowerSpec>> {
+        let tr = self.tier(parent)?;
+        let hit = |s: &&std::sync::Arc<crate::data::SubTowerSpec>| s.name == name && s.id == id;
+        tr.pets
+            .iter()
+            .find(hit)
+            .or_else(|| tr.attacks.iter().flat_map(|a| a.weapons.iter()).flat_map(|w| w.projectile.create_tower.iter()).find(hit))
+            .or_else(|| tr.abilities.iter().flat_map(|a| a.create_tower.iter()).find(hit))
+            .cloned()
+    }
+
+    pub(crate) fn spawn_sub(&mut self, spec: std::sync::Arc<crate::data::SubTowerSpec>, p: [f32; 2], parent: u64, pet: bool) {
         let Some(def) = self.towers.iter().find(|t| t.id == parent).map(|t| t.def) else { return };
         let id = self.next_id;
         self.next_id += 1;
@@ -37316,6 +37336,18 @@ impl Game {
     /// tower's turn after the attacks listed ahead of its AirUnitModel (recording
     /// _canary582/scrapper_005: rt 16's first shot from the hover before its move, the MOAB
     /// attack's 0.25 further on, turned 1 degree more). RRBTD6_NO_HOVER: none (the 58.0 clone).
+    /// HoverMovement.SetSaveMetaData (VERIFIED-DECOMP 58.2 @0x1810568d0; GetSaveMetaData
+    /// @0x181055730 saves the hover transform's position x/y and rotation, currentSpeed and
+    /// currentChargeCooldown; not pathIndex): the restored hover (saved_games, P-SAVEHOVER), made as
+    /// Initialise does, then those fields.
+    pub(crate) fn restore_hover(&mut self, t: usize, pos: [f32; 2], heading: f32, speed: f32, charge_cd: i32) {
+        if self.tier(t).and_then(|tr| tr.hover.as_ref()).is_none() {
+            return;
+        }
+        let z = self.tower_height(t);
+        self.towers[t].hover = Some(HoverState { pos, z, heading, speed, terrain: 1.0, charge_cd, shred_mult: 1.0, moved: u64::MAX, ..Default::default() });
+    }
+
     fn hover_process(&mut self, t: usize) {
         let Some(h) = self.tier(t).and_then(|tr| tr.hover.clone()) else { return };
         if env_flag!("RRBTD6_NO_HOVER") {
@@ -43953,6 +43985,10 @@ mod tests {
         let mut ability_auto = false;
         // `# seed`: GameModel.randomSeed (freeplay rounds, the end screens' callout pick).
         let mut seed: Option<i32> = None;
+        // SimRecorder save_exit + save_continue (saved_games.rs check): the game left at a frame and
+        // came back from its map save; the frame the loaded game's F lines start at (its time goes back).
+        let mut save_continue = false;
+        let mut save_start_round = false;
         // SimRecorder's `# golden` (GameModel.goldenBloonActive), or, in older recordings, its
         // buffered GoldenBloonManager.Init draws (`RES r 20 30 ...`).
         let mut golden = false;
@@ -44113,6 +44149,8 @@ mod tests {
                 Some("#") if f.get(1) == Some(&"geraldo") => geraldo_at.push((f[2].parse().unwrap(), f[3].to_string(), f[4].parse().unwrap(), f[5].parse().unwrap())),
                 Some("#") if f.get(1) == Some(&"ability_auto") => ability_auto = true,
                 Some("#") if f.get(1) == Some(&"seed") => seed = f[2].parse().ok(),
+                Some("#") if f.get(1) == Some(&"save_continue") => save_continue = true,
+                Some("#") if f.get(1) == Some(&"save_start_round") => save_start_round = true,
                 Some("#") if f.get(1) == Some(&"golden") => golden = true,
                 Some("#") if f.get(1) == Some(&"boss") => {
                     boss = Some(BossGame {
@@ -44342,6 +44380,10 @@ mod tests {
             g.lives_max = Some(1e6);
         }
         g.simulate_after_loss = !env_flag!("RRBTD6_NO_SIMAFTERLOSS");
+        // (save_continue: the match as Continue builds it, before any tower; saved_games::restore.)
+        let g_fresh = save_continue.then(|| g.clone());
+        let cont_fi = if save_continue { (1..times.len()).find(|&i| times[i] < times[i - 1]) } else { None };
+        let mut last_save: Option<(crate::saved_games::Save, u64, i64)> = None;
         // "DartMonkey-205": base tower and tiers.
         // Where the game's first W lines have the towers (in placement order), when that isn't the
         // scenario's spot: map logic moved it before the recording opened (recording
@@ -44644,6 +44686,32 @@ mod tests {
         let (mut places_diff, mut first_place): (usize, Option<(i64, Vec<(u8, u32, u32)>, Vec<(u8, u32, u32)>)>) = (0, None);
         let (mut state_diff, mut first_state): (usize, Option<(i64, String)>) = (0, None);
         for (fi, (rt, bloons, weapons)) in frames.iter().enumerate() {
+            if cont_fi == Some(fi) {
+                match (&g_fresh, &last_save) {
+                    (Some(f0), Some((s, t, rc))) => {
+                        let mut ng = f0.clone();
+                        if let Err(e) = crate::saved_games::restore(&mut ng, s) {
+                            eprintln!("    save_continue: restore failed: {e}");
+                        }
+                        // MapSaveDataModel.timeStep / roundTimeStep (the save's clocks): RRBTD6_NO_SAVECLOCK
+                        // leaves the new match's own (0).
+                        if !env_flag!("RRBTD6_NO_SAVECLOCK") {
+                            ng.sim_elapsed = *t;
+                            ng.round_clock = *rc;
+                        }
+                        if verbose || std::env::var("RRBTD6_SAVECMP").is_ok() {
+                            eprintln!("    save_continue at frame {fi}: restored round {} cash {} lives {} towers {} (saved at time {t} rt {rc}); game F time {} rt {rt}", ng.round, ng.cash, ng.lives, ng.towers.iter().filter(|t| t.sub.is_none()).count(), times[fi]);
+                        }
+                        g = ng;
+                        // (SimRecorder's `# save_start_round`: StartRound as the loaded game opens.)
+                        if save_start_round {
+                            g.start_round();
+                            idled = false;
+                        }
+                    }
+                    _ => eprintln!("    save_continue at frame {fi}: no clone save to load"),
+                }
+            }
             for &(k, at) in &late {
                 // (A checked placement the game refused: "# refused k", no tower.)
                 if at == fi && !refused.contains(&k) {
@@ -44772,8 +44840,12 @@ mod tests {
                         idled = true;
                     }
                 }
+                let r0 = g.round;
                 g.step();
                 guard += 1;
+                if save_continue && g.round != r0 && crate::saved_games::saves_now(&g) && cont_fi.is_none_or(|c| fi < c) {
+                    last_save = Some((crate::saved_games::snapshot(&g, "rec", "", None, "rec"), g.sim_elapsed, g.round_clock));
+                }
             }
             // P-STARTWROTAFTER (harness): the first W line's rotation is the tower's after the game's
             // first frame, which has turned it already, so the clone takes it after its own first

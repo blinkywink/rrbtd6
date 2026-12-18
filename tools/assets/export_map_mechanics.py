@@ -86,6 +86,23 @@ def under(go, root, nodes):
     return False
 
 
+def scene_path(go, nodes):
+    """A GameObject's scene path ("Map/Environment/..."), as export_map_motion.py's rigs name theirs."""
+    names = []
+    while go in nodes:
+        names.append(nodes[go]["name"])
+        go = nodes[go]["parent"]
+    return "/".join(reversed(names))
+
+
+def active_in_hierarchy(go, nodes):
+    while go in nodes:
+        if not nodes[go].get("active", True):
+            return False
+        go = nodes[go]["parent"]
+    return True
+
+
 def world_pos(nodes, go):
     """A scene object's world position: its local position through its parents' scale and rotation
     (quaternion x, y, z, w)."""
@@ -108,6 +125,69 @@ def world_pos(nodes, go):
     return p
 
 
+def euler_quat(e):
+    """Quaternion.Euler (degrees; Unity's Z, then X, then Y): [x, y, z, w]."""
+    import math
+    def axis(i, deg):
+        q = [0.0, 0.0, 0.0, math.cos(math.radians(deg) / 2)]
+        q[i] = math.sin(math.radians(deg) / 2)
+        return q
+    def mul(a, b):
+        ax, ay, az, aw = a
+        bx, by_, bz, bw = b
+        return [aw * bx + ax * bw + ay * bz - az * by_, aw * by_ - ax * bz + ay * bw + az * bx,
+                aw * bz + ax * by_ - ay * bx + az * bw, aw * bw - ax * bx - ay * by_ - az * bz]
+    return mul(mul(axis(1, e["y"]), axis(0, e["x"])), axis(2, e["z"]))
+
+
+def sold_display(c, display, components, nodes, key):
+    """The removeable's display-side sale scripts on its removeableObject (OnRemoveableSold, Unity
+    map scripts; the sim has already destroyed it): "sold_anims" (PlayAnimationOnRemoveableSold:
+    PerformAction @0x181829630 activates its animationPrefab in place, sets the world position and
+    Euler rotation, plays its PlayableAnimatorSimple from 0; Update @0x181829ad0 deactivates it once
+    clipLength has passed) and "sold_fx" (PlayEffectOnRemoveableSold: its effectPrefab, exported by
+    export_particles.py's scene job as map_<key>_fx<component id>, after its delay). Only the
+    authored placement (useGameObjectPosition 0) and an animationPrefab inactive in the scene (used
+    in place, not instantiated) are exported."""
+    def path(go):
+        names = []
+        while go is not None and go in nodes:
+            names.append(nodes[go]["name"])
+            go = nodes[go].get("parent")
+        return "/".join(reversed(names))
+    anims, fx = [], []
+    for s in components:
+        if s["go"] != display or display is None:
+            continue
+        f, k = s["fields"], short(s)
+        if f.get("useGameObjectPosition"):
+            continue
+        pos = [f["position"][a] for a in "xyz"] if f.get("position") else None
+        rot = euler_quat(f["rotation"]) if f.get("rotation") else None
+        if k == "PlayAnimationOnRemoveableSold":
+            go = (f.get("animationPrefab") or {}).get("go")
+            if go in nodes and not nodes[go].get("active", True):
+                anims.append({"path": path(go), "pos": pos, "rot": rot, "length": f.get("clipLength", 0.0)})
+        elif k == "PlayEffectOnRemoveableSold" and f.get("effectPrefab"):
+            fx.append({"effect": f"map_{key}_fx{s['id']}", "pos": pos, "rot": rot, "delay": f.get("delay", 0.0)})
+    # PlaySoundOnRemoveableSold -> its PlayInteractableAudio: audioClips[i] plays audioDelays[i] s
+    # after the sale (clips as {"file", "id"}; export_audio.py names them into audio/map_sounds.json).
+    by_id = {x["id"]: x for x in components}
+    sounds = []
+    for s in components:
+        if s["go"] != display or display is None or short(s) != "PlaySoundOnRemoveableSold":
+            continue
+        a = by_id.get(((s["fields"].get("playInteractableAudio") or {}).get("comp")))
+        if a is None:
+            continue
+        clips, delays = a["fields"].get("audioClips") or [], a["fields"].get("audioDelays") or []
+        for i, clip in enumerate(clips):
+            if clip and "file" in clip:
+                sounds.append({"file": clip["file"], "id": clip["id"], "delay": delays[i] if i < len(delays) else 0.0})
+    return {**({"sold_anims": anims} if anims else {}), **({"sold_fx": fx} if fx else {}),
+            **({"sold_sounds": sounds} if sounds else {})}
+
+
 def map_logic(by, components, nodes, parts, key=""):
     """map.json's "logic": removeables and map events (renderer/src/map_logic.rs). A trigger or action
     the runtime doesn't have is left out, so an event with only such triggers never fires."""
@@ -118,8 +198,8 @@ def map_logic(by, components, nodes, parts, key=""):
             continue
         f = c["fields"]
         display = (f.get("removeableObject") or {}).get("go")
-        hide = [(h["fields"].get("obj") or {}).get("go") for h in components
-                if short(h) == "HideObjectOnRemoveableSold" and h["go"] == display]
+        hiders = [h for h in components if short(h) == "HideObjectOnRemoveableSold" and h["go"] == display]
+        hide = [(h["fields"].get("obj") or {}).get("go") for h in hiders]
         roots = [g for g in hide if g] or ([display] if display else [])
         # No display of its own: what its sold event animates away. STAND-IN until prop clips play:
         # it just goes.
@@ -134,7 +214,11 @@ def map_logic(by, components, nodes, parts, key=""):
         removeables.append({"id": c["id"], "name": f.get("menuName") or nodes[c["go"]]["name"], "cost": f.get("removealCost", 0),
                             "active": bool(f.get("isActive")), "destroy_area": bool(f.get("destroyArea")),
                             "areas": [a["id"] for a in areas if under(a["go"], c["go"], nodes)],
-                            "hide": [i for i, g in enumerate(parts) if g and any(under(g, r, nodes) for r in roots)]})
+                            "hide": [i for i, g in enumerate(parts) if g and any(under(g, r, nodes) for r in roots)],
+                            # HideObjectOnRemoveableSold.delay: a display-side wait (WaitUntilHide; the
+                            # sim's Map.SellRemoveable @0x180f5e810 destroys the removeable at once).
+                            "hide_delay": max([h["fields"].get("delay") or 0.0 for h in hiders] or [0.0]),
+                            **sold_display(c, display, components, nodes, key)})
 
     def trigger(t):
         k, f = short(t), t["fields"]
@@ -293,6 +377,36 @@ def map_logic(by, components, nodes, parts, key=""):
         for u in ids(f.get("unityActions")):
             for name in gated_on.get(u, []):
                 acts.append({"kind": "ClickActive", "name": name, "active": True})
+        # PlayAnimationAction (VERIFIED-DECOMP 58.2): PerformAction (@0x181829480, from
+        # MapEvent.Trigger -> MapEventModel.PerformActions) is anim.SetTrigger(triggerLabel);
+        # GotoPostAction (@0x1818293f0, from MapEvent.PostTrigger -> GotoPostActions: CheckIfTriggered
+        # at UnityToSimulation.MatchReady) is SetTrigger(postTriggerLabel); empty labels do nothing.
+        # Only the renderer reads it (map_motion.rs Driver); the simulation does nothing with it.
+        for u in ids(f.get("unityActions")):
+            a = by.get(u)
+            if a is None or short(a) != "PlayAnimationAction":
+                continue
+            af = a["fields"]
+            go = (af.get("anim") or {}).get("go")
+            if go is None or go not in nodes or not (af.get("triggerLabel") or af.get("postTriggerLabel")):
+                continue
+            acts.append({"kind": "Anim", "id": a["id"], "path": scene_path(go, nodes),
+                         "trigger": af.get("triggerLabel") or "", "post": af.get("postTriggerLabel") or ""})
+        # CycleAnimationsAction (VERIFIED-DECOMP 58.2 PerformAction @0x181823450 / GotoPostAction
+        # @0x181823330): index (currentRound [- startRound] - 1) / Max(1, roundsPerRotate); a new
+        # index SetTriggers triggerLabels[i % n] (post: postTriggerLabels) on animations[i % m];
+        # currentRound from MapLoader.UpdateRound (map_logic.rs Action::CycleAnim). A null Animator
+        # stays null (the game throws there: nothing plays).
+        for u in ids(f.get("unityActions")):
+            a = by.get(u)
+            if a is None or short(a) != "CycleAnimationsAction":
+                continue
+            af = a["fields"]
+            paths = [scene_path(x["go"], nodes) if isinstance(x, dict) and x.get("go") in nodes else None
+                     for x in af.get("animations") or []]
+            acts.append({"kind": "CycleAnim", "id": a["id"], "paths": paths, "triggers": af.get("triggerLabels") or [],
+                         "posts": af.get("postTriggerLabels") or [], "from_start": bool(af.get("fromStartingRound")),
+                         "per": int(af.get("roundsPerRotate") or 0)})
         if triggers and acts:
             events.append({"id": c["id"], "once": bool(f["oneTimeEvent"]), "all": bool(f["allTriggersRequired"]),
                            "active": not f["inactiveByDefault"], "triggers": triggers, "actions": acts})
@@ -364,9 +478,18 @@ def map_logic(by, components, nodes, parts, key=""):
         if h is None:
             return None
         f, w = h["fields"], world_pos(nodes, h["go"])
-        return {"id": h["id"], "go": h["go"], "at": [w[0], w[2] + w[1] / t60], "clicks": f.get("clicksBeforeActivate", 1),
-                "till": f.get("activationsTillDestroy", -1), "lock": f.get("activationLockTime", -1.0),
-                "interval": f.get("clickInterval", -1.0)}
+        hd = {"id": h["id"], "go": h["go"], "at": [w[0], w[2] + w[1] / t60], "clicks": f.get("clicksBeforeActivate", 1),
+               "till": f.get("activationsTillDestroy", -1), "lock": f.get("activationLockTime", -1.0),
+               "interval": f.get("clickInterval", -1.0)}
+        # PlayAnimationOnClick.OnActivate (VERIFIED-DECOMP 58.2 @0x180525090): after the wired
+        # callback, outside the map editor, SetTrigger(trigger) on every Animator of
+        # GetComponentsInChildren<Animator>() (active ones: the scene's initial state here).
+        if short(h) == "PlayAnimationOnClick" and f.get("trigger"):
+            paths = [scene_path(g, nodes) for g in nodes if "Animator" in (nodes[g].get("unity") or [])
+                     and under(g, h["go"], nodes) and active_in_hierarchy(g, nodes)]
+            if paths:
+                hd["anim"] = {"trigger": f["trigger"], "paths": paths}
+        return hd
     clicks = []
     for c in components:
         if short(c) == "InteractableClick":
@@ -804,7 +927,8 @@ def export(key, scripts):
     parts = []
     meta = os.path.normpath(os.path.join(OUT, "..", "models", f"map_{key}", "meta.json"))
     if os.path.exists(meta):
-        names = [q["name"] for q in json.load(open(meta, encoding="utf-8"))["parts"]]
+        metas = json.load(open(meta, encoding="utf-8"))["parts"]
+        names = [q["name"] for q in metas]
         i = 0
         for o in env.objects:
             if o.type.name in ("MeshRenderer", "SkinnedMeshRenderer"):
@@ -814,7 +938,9 @@ def export(key, scripts):
                 ref = renderer["m_GameObject"]["m_PathID"]
                 go = o.assets_file.objects[ref].read_typetree() if in_shared else tt(ref)
                 # export_model.py's add_renderer drops these; inactive copies share names (FallingPalmTrees).
-                if not in_shared and (not renderer.get("m_Enabled", 1) or not active_chain(ref)):
+                # (Except the inactive ones it keeps, "inactive": a sold removeable's animationPrefab.)
+                kept_inactive = i < len(names) and metas[i].get("inactive") and names[i] == go["m_Name"]
+                if not in_shared and (not renderer.get("m_Enabled", 1) or not (active_chain(ref) or kept_inactive)):
                     continue
                 if i < len(names) and names[i] == go["m_Name"] and not in_shared:
                     node(ref)

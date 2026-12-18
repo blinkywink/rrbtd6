@@ -653,6 +653,22 @@ impl Runtime{
         assert!(act(&mut ga,&mut gb,&mut ra,&mut rb,1,Action::StartRound));
         for _ in 0..60{act(&mut ga,&mut gb,&mut ra,&mut rb,0,Action::Speed{value:1});}
     }
+    /// A Custom room whose rules leave a player's hero out: that player can't place it (the
+    /// challenge's SetTowerMaxes, Game::challenge_room), while the hero the rules list can be.
+    /// Their hero isn't switched for them (the hero selection's decompile isn't dumped).
+    #[test] #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]fn a_hero_the_room_rules_leave_out_cant_be_placed(){
+        let mut g=tests_support::game();g.freeplay_seed=1234567;
+        let tower=|t:&str|rrbtd6_coop::ChallengeTower{tower:t.into(),max:-1,blocked:[0;3]};
+        let rules=rrbtd6_coop::Challenge{towers:vec![tower("DartMonkey"),tower("Adora")],..Default::default()};
+        assert!(rules.excludes_hero("Quincy")&&!rules.excludes_hero("Adora"));
+        g.challenge=Some(std::sync::Arc::new(rules));
+        let mut r=Replica::new(vec![0,1]).unwrap();r.heroes[0]=Some("Quincy".into());r.heroes[1]=Some("Adora".into());r.prepare(&mut g).unwrap();
+        let place=|g:&mut Game,r:&mut Replica,frame:u64,slot:u8,kind:&str,d:f32|{let at=free_spot(g,kind,d);
+            r.apply(g,&Frame{number:frame,actions:vec![input(slot,1,Action::Place{kind:kind.into(),at})]}).unwrap()[0]};
+        assert!(!place(&mut g,&mut r,1,0,"Quincy",150.0),"an excluded hero can't be placed");
+        assert!(g.towers.is_empty());
+        assert!(place(&mut g,&mut r,2,1,"Adora",300.0),"the hero the rules list can");
+    }
     /// DistributeXpToHeroes (VERIFIED-DECOMP @0x180b45920): each Hero gets the round's XP divided
     /// by the number of Heroes in the game, every player's counted. Two players' Quincys each get
     /// half of what one Quincy (the other player heroless) does for the same round.

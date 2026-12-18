@@ -119,57 +119,31 @@ pub fn verify(bytes: &[u8], size: u64, sha256: &str) -> Result<(), String> {
 }
 
 /// A zip entry name inside `<folder>/`: relative, no `..`, no backslashes or drive letters,
-/// plain segments.
+/// plain segments, nothing Windows treats specially (mod_unpack::entry_name_ok).
 pub fn zip_path_ok(name: &str, folder: &str) -> bool {
-    let Some(rest) = name.strip_prefix(&format!("{folder}/")) else { return false };
-    !name.contains('\\') && !name.contains(':') && !name.starts_with('/')
-        && rest.split('/').all(|seg| seg != ".." && seg != "." && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b"._- ".contains(&b)))
+    crate::mod_unpack::entry_name_ok(name, folder)
 }
+
+/// What a catalogue zip may unpack to (mod_unpack.rs checks it entry by entry).
+const LIMITS: crate::mod_unpack::Limits = crate::mod_unpack::Limits {
+    files: MAX_FILES,
+    total: MAX_UNPACKED,
+    // (One file may use the whole budget, as in a local mod; mod.json and pictures less.)
+    per_file: MAX_UNPACKED,
+    manifest: crate::modding::MAX_MANIFEST,
+    picture: rrbtd6_coop::mods::IMAGE_BYTES,
+};
 
 /// Unpacks a verified zip into `mods_dir/<id>` (replacing the installed copy of that id, wherever
 /// its folder is). Returns the installed version.
 pub fn install_bytes(mods_dir: &Path, entry: &CatalogMod, bytes: &[u8]) -> Result<String, String> {
+    // The listed size and SHA-256 first: nothing of an unexpected file is looked at.
     verify(bytes, entry.size, &entry.sha256)?;
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| "The mod's zip can't be read".to_owned())?;
-    if zip.len() > MAX_FILES {
-        return Err("The mod's zip has too many files".into());
-    }
-    let mut total = 0u64;
-    for i in 0..zip.len() {
-        let f = zip.by_index_raw(i).map_err(|_| "The mod's zip can't be read".to_owned())?;
-        if !zip_path_ok(f.name(), &entry.folder) {
-            return Err(format!("The mod's zip has a file outside its folder: {}", f.name()));
-        }
-        total = total.saturating_add(f.size());
-        if total >= MAX_UNPACKED {
-            return Err(MOD_TOO_BIG.into());
-        }
-    }
     std::fs::create_dir_all(mods_dir).map_err(|e| e.to_string())?;
     let stage = mods_dir.join(format!(".installing-{}-{}", entry.id, std::process::id()));
     let _ = std::fs::remove_dir_all(&stage);
     let result = (|| -> Result<(), String> {
-        let mut written = 0u64;
-        for i in 0..zip.len() {
-            let mut f = zip.by_index(i).map_err(|_| "The mod's zip can't be read".to_owned())?;
-            let rest = &f.name()[entry.folder.len() + 1..];
-            let out = stage.join(rest);
-            if f.is_dir() || rest.is_empty() {
-                std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-                continue;
-            }
-            if let Some(p) = out.parent() {
-                std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
-            }
-            let mut buf = Vec::with_capacity(f.size().min(MAX_UNPACKED) as usize);
-            std::io::copy(&mut (&mut f).take(MAX_UNPACKED), &mut buf).map_err(|_| "The mod's zip can't be unpacked".to_owned())?;
-            // (The sizes the zip declares can lie; what is written counts.)
-            written += buf.len() as u64;
-            if written >= MAX_UNPACKED {
-                return Err(MOD_TOO_BIG.into());
-            }
-            std::fs::write(&out, buf).map_err(|e| e.to_string())?;
-        }
+        crate::mod_unpack::unpack(bytes, &entry.folder, &stage, &LIMITS, MOD_TOO_BIG)?;
         let manifest = std::fs::read(stage.join("mod.json")).map_err(|_| "The mod has no mod.json".to_owned())?;
         let m = crate::modding::Manifest::parse(&manifest)?;
         if m.id != entry.id || m.version != entry.version {
@@ -218,8 +192,6 @@ pub fn from_catalog(mods_dir: &Path) -> Vec<(String, String)> {
         (marker["id"].as_str() == Some(m.id.as_str())).then(|| (m.id.clone(), m.version.clone()))
     }).collect()
 }
-
-use std::io::Read;
 
 /// A catalogue image in the verified cache (`<root>/cache/mod_catalog/<sha256>.png`): downloaded
 /// once, kept only if its size and hash match and it's a PNG within the gallery limits.

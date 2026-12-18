@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Apopalypse", "quit": true, "cash": 10000000, "seed": 699336078, "frames": 3600, "towers": [{"id": "GlueGunner-200", "x": -112.815414, "y": -30.9}, {"id": "MortarMonkey-002", "x": -96.815414, "y": -46.9}, {"id": "DartMonkey-020", "x": 18, "y": 12.2}], "round": 63, "save_exit_round": 63, "name": "save_apop_fortified_between"}

@@ -88,6 +88,8 @@ pub enum Action {
     Upgrade(usize),
     Sell,
     SellRemoveable,
+    /// RemovablePanel's Cancel: the removeable is deselected.
+    CancelRemoveable,
     /// The selected map machine's button.
     BuyGizmo,
     /// The advanced stats' eye button: the panel shows Pops (true) or Damage (false); saved.
@@ -165,10 +167,12 @@ pub struct Hud {
     right_runtime: serde_json::Value,
     sandbox_flip: Option<(bool, f64)>,
     pub(crate) tsm: Node,
-    /// TowerSelectionMenu with only its RemoveBtn: a selected removeable's "Remove for $n".
+    /// TowerSelectionMenu with only its RemoveBtn: a selected map machine's button.
     remove_menu: Node,
-    /// The removeable's cost and whether the player can pay, while one is selected.
-    pub removeable: Option<(i32, bool)>,
+    /// The selected removeable's popup (RemovablePanel).
+    pub(crate) removable_panel: crate::removable_panel::RemovablePanel,
+    /// The removeable's cost, whether the player can pay and its screen point, while one is selected.
+    pub removeable: Option<(i32, bool, Vec2)>,
     /// A selected map machine's button (MapGizmoToSimulation: GetButtonText, IsConfirmable): the
     /// same TowerSelectionMenu RemoveBtn as a removeable's.
     pub gizmo_button: Option<(String, bool)>,
@@ -552,7 +556,11 @@ impl Hud {
             challenge_done: None,
             coop_map_request: None,
             insta_collection: Default::default(),
-            challenge_towers: game.shop.iter().map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
+            // (The Challenge Editor's towers: the shop's towers, the player's chosen hero
+            // (ChosenPrimaryHero, SelectedHeroPrefab) and every hero.)
+            challenge_towers: game.shop.iter().filter(|s| !s.hero).map(|s| (s.id.clone(), s.icon.clone(), false))
+                .chain(std::iter::once((crate::community_index::CHOSEN_HERO.to_owned(), None, true)))
+                .chain(game.heroes.iter().map(|s| (s.id.clone(), s.icon.clone(), true))).collect(),
             insta_towers: game.shop.iter().filter(|s| !s.modded).map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
             powers: crate::powers_menu::PowersMenu::load(&dir, root),
             helper: crate::helper_message::HelperMessage::load(&dir),
@@ -577,6 +585,7 @@ impl Hud {
                 menu
             },
             removeable: None,
+            removable_panel: crate::removable_panel::RemovablePanel::load(root),
             gizmo_button: None,
             tsm,
             sprites,
@@ -680,7 +689,10 @@ impl Hud {
 
     /// True if the point is over a HUD panel or button (map input should ignore it).
     pub fn blocks(&self, p: Vec2) -> bool {
-        if (self.removeable.is_some() || self.gizmo_button.is_some()) && self.remove_menu.rect("Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn").is_some_and(|r| r.contains(p)) {
+        if self.removable_panel.blocks(p) {
+            return true;
+        }
+        if self.gizmo_button.is_some() && self.remove_menu.rect("Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn").is_some_and(|r| r.contains(p)) {
             return true;
         }
         let l = Self::layout();
@@ -1910,7 +1922,22 @@ impl Hud {
                     self.tsm.set_active(&n, true);
                     self.tsm.set_active(&format!("{u}/ClosedPath"), false);
                 }
-                if let Some((nm, c)) = &next {
+                // UpgradeButton.GetUpgradeStatus -> CheckDcLocked (@0x180b99790): a Custom match's
+                // blocked tier is UpgradeStatus.DcLocked; UpdateVisuals (@0x180ef3210) clears the
+                // upgrade icon, shows restrictedIcon and lockedText "UpgradeRestricted".
+                let dc_locked = block.is_none() && !is_paragon && game.challenge_path_locked(t, path);
+                self.tsm.set_active(&format!("{n}/RestrictedIcon"), dc_locked);
+                if dc_locked {
+                    self.tsm.set_active(&n, true);
+                    self.tsm.set_active(&format!("{u}/ClosedPath"), false);
+                    for p in ["UpgradeIcon", "UpgradeName", "Cost"] {
+                        self.tsm.set_active(&format!("{n}/{p}"), false);
+                    }
+                    self.tsm.set_active(&format!("{n}/LockedText"), true);
+                    let restricted = self.menus.loc.get("UpgradeRestricted").map(String::as_str).unwrap_or("Upgrade Restricted");
+                    self.tsm.set_text(&format!("{n}/LockedText"), restricted);
+                }
+                if let Some((nm, c)) = next.as_ref().filter(|_| !dc_locked) {
                     // Paragon icons are named after the Paragon ("Apex Plasma Master").
                     let paragon_icon = pdef.as_ref().filter(|p| p.name == *nm && !p.icon.is_empty()).map(|p| p.icon.clone());
                     let next_up_icon = tt.and_then(|tt| tt.upgrades.iter().find(|u| u.path == path && u.tier == cur)).and_then(|u| u.icon.clone());
@@ -2097,18 +2124,7 @@ impl Hud {
         if self.tsm.active {
             draw_tree(&mut self.tsm, map, &mut ctx);
         }
-        if let Some((cost, afford)) = self.removeable {
-            const BTN: &str = "Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn";
-            let label = self.menus.loc.get("Removable Cost")
-                .map(|s| s.replace("{0}", &cost.to_string()))
-                .unwrap_or_else(|| format!("Remove for ${cost}"));
-            self.remove_menu.set_text(&format!("{BTN}/Text"), &label);
-            self.remove_menu.set_text_color(&format!("{BTN}/Text"), if afford { WHITE } else { Color::new(1.0, 0.4, 0.4, 1.0) });
-            draw_tree(&mut self.remove_menu, map, &mut ctx);
-            if afford && self.remove_menu.clicked(BTN) {
-                out.push(Action::SellRemoveable);
-            }
-        } else if let Some((label, ok)) = self.gizmo_button.clone() {
+        if let Some((label, ok)) = self.gizmo_button.clone() {
             const BTN: &str = "Ratio/Scaler/TowerElements/RemoveTower/RemoveBtn";
             self.remove_menu.set_text(&format!("{BTN}/Text"), &label);
             self.remove_menu.set_text_color(&format!("{BTN}/Text"), if ok { WHITE } else { Color::new(1.0, 0.4, 0.4, 1.0) });
@@ -2160,6 +2176,21 @@ impl Hud {
                     bold: false,
                     spacing: 0.0,
                 });
+            }
+        }
+        // The selected removeable's RemovablePanel over the HUD (its Background tints the whole UIRect).
+        {
+            let want = self.removeable.map(|(cost, afford, at)| crate::removable_panel::Shown { cost, afford, at });
+            // costTxt: the localized "Removable Cost" ("Remove for ${0}"), the cost as N0.
+            let cost = want.map(|w| w.cost).or(self.removable_panel.cost()).map(|c| money(c as f64)).unwrap_or_default();
+            let label = self.menus.loc.get("Removable Cost")
+                .map(|t| t.replace("${0}", &cost).replace("{0}", cost.trim_start_matches('$')))
+                .unwrap_or_else(|| format!("Remove for {cost}"));
+            let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
+            match self.removable_panel.draw(want, &label, full, &mut ctx) {
+                Some(crate::removable_panel::Press::Confirm) => out.push(Action::SellRemoveable),
+                Some(crate::removable_panel::Press::Cancel) => out.push(Action::CancelRemoveable),
+                None => {}
             }
         }
         self.draw_mod_ui(game,selected,full,canvas.y,s,&mut out);

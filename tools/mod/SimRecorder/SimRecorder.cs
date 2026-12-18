@@ -143,6 +143,17 @@ public class AbilitySpec
 /// kind "theme" / "sell": the `index`-th live tower whose baseId is `name` (a map-made tower: Dark
 /// Dungeons' DungeonStatue): its TSM theme button (PerformTsmThemeAction) / its sell button
 /// (InGame.SellTower); see MapActions.TowerAction.
+/// kind "select": the player's tap at `point` without buying: InputManager.CursorUp (@0x180db73c0)
+/// takes UnityToSimulation.GetSelection(cursorPositionWorld, 20) and InputManager.SetSelected(it),
+/// which opens the selection menu (a removeable's purchase popup). "# mapselect frame type".
+/// kind "press": the visible Button whose GameObject is named `name` (the `index`-th), its onClick as
+/// a click; "# mappress name frame found interactable" (not found: the button list as list_buttons).
+/// kind "panel": the obstacle purchase popup, RemovablePanel (UI_New.InGame.Removables, shown by
+/// OnSelectionChanged @0x180e57c70 for the selected MapInteractable): `name` "confirm" / "cancel"
+/// presses its confirmBtn / cancelBtn (onClick -> OnConfirmClicked @0x180e575f0: the interactable's
+/// purchase with the player's input id, then the selection cleared; OnCancelClicked @0x180e57420).
+/// "# mappanel name frame shown costTxt interactable path".
+/// kind "list_buttons": every active Button, "# button frame interactable path x y w h" (screen rect).
 public class MapActionSpec
 {
     public int frame { get; set; } = 0;
@@ -254,6 +265,16 @@ public class Scenario
     /// games: RunsNoMods). One mod only (modPackage holds one). The header gets " btd6_mods=<CODE>".
     public List<string> btd6_mods { get; set; } = new();
     public bool boss_elite { get; set; } = false;
+    /// Double Cash / Fast Track for the run (docs/dev/research/double-cash-fast-track.md): the
+    /// profile's ProfileModel.inGameSettings.doubleCash / fastTrackActive set before the game
+    /// loads (LoadGameEnumerator builds the PlayerInfo from them), put back once it has loaded.
+    /// "# double_cash" / "# fast_track" give what the match has.
+    public bool double_cash { get; set; } = false;
+    public bool fast_track { get; set; } = false;
+    /// "<doubleCash 0|1> <fastTrack 0|1>": the owner's own profile values, written to
+    /// UserData/SimRecorder/profile_extras_owner.txt before the run (the values every run puts back).
+    /// Normally empty (a missing file means both off).
+    public string owner_profile_extras { get; set; } = "";
     /// After this many recorded frames every ability is activated (Ability.Activate(true): cooldown
     /// ignored); -1 never.
     public int ability { get; set; } = -1;
@@ -379,6 +400,11 @@ public class Scenario
     public bool save_continue { get; set; } = true;
     /// With save_continue: after the snapshot, start the next round (the save is between rounds).
     public bool save_start_round { get; set; } = true;
+    /// With btd6_mods and save_continue: false leaves the package out of InGameData.modPackage on
+    /// the continue (as the game's own Continue, which sets only map/mode/difficulty/gameType:
+    /// ContinueGamePanel.ContinueClicked @0x180f783d0), true puts it back (ModLoadGamePatch).
+    /// save_mod_between/mid (true) never loaded, 2026-12-17; the _nopkg variants try false.
+    public bool save_mod_package { get; set; } = true;
     /// "continue" / "restart": once lives reach 0, InGame.Lose runs (only in these scenarios; it
     /// removes the map's save and opens the DefeatScreen), then that screen's button is pressed as
     /// its confirmation popup's OK does: DefeatScreen.RunContinue (VERIFIED-DECOMP 58.2 @0x180b73400:
@@ -601,6 +627,9 @@ public class Recorder : MelonMod
     static bool saveExited, defeatSeen;
     /// save_exit: the pause menu is opened on purpose (NoPauseMenuPatch lets it through).
     internal static bool AllowPause;
+    static IntPtr loadSim;
+    static int loadWait;
+    static double loadHealth;
     static int saveExitAt = -1;
     static IntPtr defeatSim;
     /// Setting up or recording a scenario (phases 1 and 2): no pause menu then (NoPauseMenuPatch).
@@ -711,6 +740,7 @@ public class Recorder : MelonMod
         PropsCreated = false;
         saveExited = false;
         AllowPause = false;
+        loadSim = IntPtr.Zero;
         saveExitAt = -1;
         defeatSeen = false;
         defeatSim = IntPtr.Zero;
@@ -893,6 +923,8 @@ public class Recorder : MelonMod
                         if (items[k] != null && string.Equals(items[k].id, Sc.map, StringComparison.OrdinalIgnoreCase)) { Sc.map = items[k].id; break; }
                 }
                 catch (Exception e) { LoggerInstance.Msg("map id lookup: " + e.Message); }
+                // Before any load (mods, custom maps, bosses too): the scenario's Double Cash / Fast Track.
+                SetProfileExtras();
                 if (Sc.btd6_mods != null && Sc.btd6_mods.Count > 0 && ModPackage == null)
                 {
                     if (Sc.btd6_mods.Count > 1) { Done("error: btd6_mods: one mod per recording (InGameData.modPackage holds one package)"); return; }
@@ -951,30 +983,7 @@ public class Recorder : MelonMod
                     // scenario's map, difficulty and mode.
                     try
                     {
-                        InGameData.CreateNewInstance();
-                        var dc = Il2CppAssets.Scripts.Models.ServerEvents.DailyChallengeModel.CreateDefaultEditorModel();
-                        dc.map = Sc.map;
-                        dc.difficulty = Sc.difficulty;
-                        dc.mode = Sc.mode;
-                        var bt = (Il2CppAssets.Scripts.Data.Boss.BossType)Enum.Parse(typeof(Il2CppAssets.Scripts.Data.Boss.BossType), Sc.boss, true);
-                        var setup = typeof(InGameData).GetMethod("SetupBoss");
-                        var ps = setup.GetParameters();
-                        LoggerInstance.Msg("SetupBoss(" + string.Join(", ", ps.Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
-                        var args = new object[ps.Length];
-                        int bools = 0;
-                        for (int k = 0; k < ps.Length; k++)
-                        {
-                            var t = ps[k].ParameterType;
-                            if (t == typeof(string)) args[k] = "rrbtd6";
-                            else if (t == typeof(Il2CppAssets.Scripts.Data.Boss.BossType)) args[k] = bt;
-                            // (elite first, then ranked: BossGameData +0x14 / +0x15.)
-                            else if (t == typeof(bool)) args[k] = bools++ == 0 ? Sc.boss_elite : false;
-                            else if (t == dc.GetType()) args[k] = dc;
-                            else if (t.Name.Contains("Int32") || t.Name.Contains("StructArray")) args[k] = Il2CppAssets.Scripts.Unity.UI_New.InGame.BossGameData.DefaultSpawnRounds;
-                            else if (t.IsEnum) args[k] = Enum.ToObject(t, 0);
-                            else args[k] = t.IsValueType ? Activator.CreateInstance(t) : null;
-                        }
-                        setup.Invoke(InGameData.Editable, args);
+                        var bt = SetupBossGame(Sc.map, Sc.difficulty, Sc.mode);
                         var load = typeof(UI).GetMethod("LoadGame");
                         var lps = load.GetParameters();
                         LoggerInstance.Msg("LoadGame(" + string.Join(", ", lps.Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
@@ -1006,6 +1015,7 @@ public class Recorder : MelonMod
                 var d = InGameData.Editable;
                 d.selectedMap = Sc.map;
                 d.selectedDifficulty = Sc.difficulty;
+                if (Sc.save_exit > 0 || Sc.save_exit_round > 0) ClearMapSaves();
                 LoggerInstance.Msg("opening ModeSelectUI for " + Sc.map + " " + Sc.difficulty);
                 mm.OpenMenu("ModeSelectUI", null, false);
                 phase = 5;
@@ -1271,6 +1281,17 @@ public class Recorder : MelonMod
                 // (Simulation.Initialise: two BufferedRandom(seed)).
                 Out.WriteLine($"# seed {sim.model.randomSeed}");
                 if (sim.model.goldenBloonActive) Out.WriteLine("# golden");
+                // "# double_cash <0|1> allowed <0|1>" (Simulation.WasDoubleCashUsed: DistributeCash doubled
+                // the start; GameModel.doubleCashAllowed) and "# fast_track <0|1> startRound <n> cash <c>"
+                // (GameModel.wasFastTrackApplied, the start round and cash it left).
+                try
+                {
+                    if (Sc.double_cash) Out.WriteLine($"# double_cash {(sim.WasDoubleCashUsed ? 1 : 0)} allowed {(sim.model.doubleCashAllowed ? 1 : 0)}");
+                    if (Sc.fast_track) Out.WriteLine($"# fast_track {(sim.model.wasFastTrackApplied ? 1 : 0)} startRound {sim.model.startRound} cash {F((float)sim.model.cash)}");
+                }
+                catch (Exception e) { Out.WriteLine("# extras_error " + e.Message); }
+                if (extrasLine != null) Out.WriteLine(extrasLine);
+                RestoreProfileExtras();
                 // A boss game: "# boss type elite spawnRounds" (InGameData.bossData as the match has it).
                 try
                 {
@@ -1390,8 +1411,25 @@ public class Recorder : MelonMod
                 break;
             case 13: // save_exit: the pause menu's Home (PauseScreen.QuitToMenu)
             {
-                if (++wait > 60 * 60) { Done("error: save_exit: no pause screen"); return; }
+                if (++wait > 60 * 60) { Out?.WriteLine($"# save_popup {PopupTexts()}"); Done("error: save_exit: no pause screen"); return; }
                 var pz = UnityEngine.Object.FindObjectOfType<Il2CppAssets.Scripts.Unity.UI_New.Pause.PauseScreen>();
+                // (MenuManager.OpenPauseMenu @0x181814c60 opens nothing while a menu or popup shows
+                // (IsAnyMenuOrPopupShowing) or InGame.CanPause / OverrideOpenPauseMenu refuse: all 6
+                // save_apop_* first recordings, "no pause screen". The open popup is logged, hints and
+                // popups dismissed (as InGame.QuitToMainMenu: PopupScreen.DismissAllHints /
+                // HideAllPopups) and the menu asked for again each second.)
+                if ((pz == null || !pz.gameObject.activeInHierarchy) && wait % 60 == 0)
+                {
+                    if (wait == 60) Out?.WriteLine($"# save_exit_blocked {Recorded} {PopupTexts()}");
+                    try
+                    {
+                        var ps = Il2CppAssets.Scripts.Unity.UI_New.Popups.PopupScreen.instance;
+                        if (ps != null) { ps.DismissAllHints(); ps.HideAllPopups(); }
+                    }
+                    catch (Exception e) { LoggerInstance.Msg("SimRecorder: save_exit popups: " + e.Message); }
+                    Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.OpenPauseMenu();
+                    return;
+                }
                 if (pz == null || !pz.gameObject.activeInHierarchy || Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.IsTransitioning || wait < 60) return;
                 Out?.WriteLine($"# save_exit_home {Recorded}");
                 LoggerInstance.Msg($"SimRecorder: save_exit: PauseScreen.QuitToMenu");
@@ -1418,9 +1456,27 @@ public class Recorder : MelonMod
             }
             case 11: // the continued game's first frame: its loaded state
             {
-                if (++wait > 60 * 180) { Done("error: save_continue: the game never loaded"); return; }
+                if (++wait > 60 * 180)
+                {
+                    // (A modded save's mods come back from its stamps: RuntimeModService.ResolveRunMods ->
+                    // FromStamps @0x180619c90 looks each up in ModRegistry / the fetched published versions
+                    // and leaves out or blocks (RunBlock, ShowBlockedRun) what it can't find; the recorder's
+                    // btd6_mods package is never installed. The open popup's text, if any.)
+                    Out?.WriteLine($"# save_popup {PopupTexts()}");
+                    Done("error: save_continue: the game never loaded");
+                    return;
+                }
                 var b2 = InGame.instance?.bridge;
                 if (b2?.simulation == null) return;
+                // (The new match's sim exists a few frames before the save is put in it: the first
+                // recordings' save_loaded read round 2, cash 650, no towers. Wait until its health is
+                // the save's (the recorder's lives are never the mode's 100 there), at most 10 s.)
+                {
+                    var s2 = b2.simulation;
+                    if (loadSim != s2.Pointer) { loadSim = s2.Pointer; loadWait = 0; }
+                    if (Math.Abs(s2.Health - loadHealth) > 0.5 && ++loadWait < 600) return;
+                    Out?.WriteLine($"# save_loaded_after {loadWait}");
+                }
                 WriteState("save_loaded");
                 if (Sc.save_start_round)
                 {
@@ -2031,11 +2087,44 @@ public class Recorder : MelonMod
         wait = 0;
     }
 
+    /// Every profile save of the scenario's map (any key: a boss event's save is filed under its own
+    /// savedMapsId, Game.CheckMapDataAndSave VERIFIED-DECOMP 58.2 @0x1816e5cb0 -> SetSavedMap(
+    /// save.savedMapsId +0x60, save)), as (key, save).
+    static List<(string, Il2CppAssets.Scripts.Models.Profile.MapSaveDataModel)> MapSaves()
+    {
+        var all = new List<(string, Il2CppAssets.Scripts.Models.Profile.MapSaveDataModel)>();
+        try
+        {
+            foreach (var kv in Il2CppAssets.Scripts.Unity.Game.Player.Data.AllSavedMaps)
+                if (kv.Value != null && (kv.Key == Sc.map || kv.Value.mapName == Sc.map)) all.Add((kv.Key, kv.Value));
+        }
+        catch (Exception) { }
+        return all;
+    }
+
+    /// A save scenario starts with no save of its map (ProfileModel.RemoveSavedMap each), so a
+    /// Continue can't pick up an earlier run's: "# save_cleared <keys>".
+    void ClearMapSaves()
+    {
+        var keys = MapSaves().Select(x => x.Item1).ToList();
+        foreach (var k in keys)
+        {
+            try { Il2CppAssets.Scripts.Unity.Game.Player.Data.RemoveSavedMap(k); } catch (Exception e) { LoggerInstance.Msg("RemoveSavedMap " + k + ": " + e.Message); }
+        }
+        Out?.WriteLine($"# save_cleared {string.Join(",", keys)}");
+    }
+
     /// ProfileModel.GetSavedMap(map, out save) (as ContinueGamePanel.Initialise); `found` the key
-    /// that answered (the scenario's map id).
+    /// that answered (the scenario's map id), else the map's save under another key (a boss event's).
     static Il2CppAssets.Scripts.Models.Profile.MapSaveDataModel SavedMap(out string found)
     {
         found = null;
+        var other = MapSaves().Where(x => x.Item1 != Sc.map).ToList();
+        if (other.Count > 0)
+        {
+            found = other[0].Item1;
+            return other[0].Item2;
+        }
         var prof = Il2CppAssets.Scripts.Unity.Game.Player.Data;
         var get = prof.GetType().GetMethod("GetSavedMap");
         foreach (var key in new[] { InGameData.Editable?.selectedMap, Sc.map })
@@ -2050,6 +2139,112 @@ public class Recorder : MelonMod
     }
 
     /// Scenario.save_continue: ContinueGamePanel.ContinueClicked's steps for the map's save.
+    /// The texts of what's showing under a "Popup" object (hints, popups), " | " joined.
+    static string PopupTexts()
+    {
+        var texts = new List<string>();
+        try
+        {
+            foreach (var tx in UnityEngine.Object.FindObjectsOfType<Il2CppTMPro.TextMeshProUGUI>())
+            {
+                if (tx == null || !tx.gameObject.activeInHierarchy || string.IsNullOrWhiteSpace(tx.text)) continue;
+                var tr = tx.transform; bool pop = false;
+                for (int k = 0; k < 12 && tr != null && !pop; k++, tr = tr.parent) pop = tr.name.IndexOf("Popup", StringComparison.OrdinalIgnoreCase) >= 0 || tr.name.IndexOf("Hint", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (pop) texts.Add(tx.text.Replace("\n", " ").Replace("\r", " "));
+            }
+        }
+        catch (Exception e) { texts.Add("error_" + e.GetType().Name); }
+        try { texts.Add("menu_or_popup " + (Il2CppAssets.Scripts.Unity.UI_New.Popups.PopupScreen.instance?.IsPopupActive() ?? false)); } catch (Exception) { }
+        return string.Join(" | ", texts.Take(12));
+    }
+
+    /// The profile's Double Cash / Fast Track (ProfileModel.inGameSettings.doubleCash,
+    /// ProfileModel.fastTrackActive). Every run sets the scenario's (off unless it asks) before the
+    /// game loads, and saves the profile (Btd6Player.SaveNow @0x1817ae110: the game itself saves
+    /// during a run, so values only put back in memory never reached the disk, 2026-12-18). Whatever
+    /// ends the run (Done, header, quit) puts back the owner's values from profile_extras_owner.txt
+    /// (both off when missing; Scenario.owner_profile_extras sets it) and
+    /// saves again.
+    static bool? ownerDouble, ownerFast;
+    static bool extrasChanged;
+    static string OwnerExtrasFile => Path.Combine(dir, "profile_extras_owner.txt");
+    static string extrasLine;
+    void SetProfileExtras()
+    {
+        if (extrasChanged) return;
+        try
+        {
+            var player = Il2CppAssets.Scripts.Unity.Game.Player;
+            var prof = player.Data;
+            if (!string.IsNullOrWhiteSpace(Sc.owner_profile_extras))
+                File.WriteAllText(OwnerExtrasFile, Sc.owner_profile_extras.Trim());
+            // (No file: both off. The profile itself can't be trusted here: the extras_* runs of
+            // 2026-12-17 left it with both on, and every recording before them matched the clone's
+            // undoubled cash at the round they asked for, so the owner had both off.)
+            if (!File.Exists(OwnerExtrasFile))
+                File.WriteAllText(OwnerExtrasFile, "0 0");
+            var f = File.ReadAllText(OwnerExtrasFile).Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            ownerDouble = f.Length > 0 && f[0] == "1";
+            ownerFast = f.Length > 1 && f[1] == "1";
+            bool wasD = prof.inGameSettings.doubleCash, wasF = prof.fastTrackActive;
+            prof.inGameSettings.doubleCash = Sc.double_cash;
+            prof.fastTrackActive = Sc.fast_track;
+            extrasChanged = true;
+            player.SaveNow();
+            LoggerInstance.Msg($"profile extras: doubleCash {Sc.double_cash} fastTrack {Sc.fast_track} (were {wasD} {wasF}; owner {ownerDouble} {ownerFast})");
+            extrasLine = ($"# profile_extras double_cash {(Sc.double_cash ? 1 : 0)} fast_track {(Sc.fast_track ? 1 : 0)} were {(wasD ? 1 : 0)} {(wasF ? 1 : 0)} owner {(ownerDouble == true ? 1 : 0)} {(ownerFast == true ? 1 : 0)}");
+        }
+        catch (Exception e) { LoggerInstance.Msg("profile extras: " + e.Message); }
+    }
+    static void RestoreProfileExtras()
+    {
+        if (!extrasChanged || !ownerDouble.HasValue) return;
+        try
+        {
+            var player = Il2CppAssets.Scripts.Unity.Game.Player;
+            var prof = player.Data;
+            prof.inGameSettings.doubleCash = ownerDouble.Value;
+            prof.fastTrackActive = ownerFast ?? false;
+            player.SaveNow();
+            MelonLoader.MelonLogger.Msg($"profile extras: put back doubleCash {ownerDouble} fastTrack {ownerFast} (saved)");
+        }
+        catch (Exception e) { MelonLoader.MelonLogger.Msg("profile extras restore: " + e.Message); }
+        extrasChanged = false;
+        extrasLine = null;
+    }
+    public override void OnApplicationQuit() => RestoreProfileExtras();
+
+    /// InGameData.CreateNewInstance + SetupBoss for the scenario's boss (see phase 0's boss game); the
+    /// boss type.
+    Il2CppAssets.Scripts.Data.Boss.BossType SetupBossGame(string map, string difficulty, string mode)
+    {
+        InGameData.CreateNewInstance();
+        var dc = Il2CppAssets.Scripts.Models.ServerEvents.DailyChallengeModel.CreateDefaultEditorModel();
+        dc.map = map;
+        dc.difficulty = difficulty;
+        dc.mode = mode;
+        var bt = (Il2CppAssets.Scripts.Data.Boss.BossType)Enum.Parse(typeof(Il2CppAssets.Scripts.Data.Boss.BossType), Sc.boss, true);
+        var setup = typeof(InGameData).GetMethod("SetupBoss");
+        var ps = setup.GetParameters();
+        LoggerInstance.Msg("SetupBoss(" + string.Join(", ", ps.Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
+        var args = new object[ps.Length];
+        int bools = 0;
+        for (int k = 0; k < ps.Length; k++)
+        {
+            var t = ps[k].ParameterType;
+            if (t == typeof(string)) args[k] = "rrbtd6";
+            else if (t == typeof(Il2CppAssets.Scripts.Data.Boss.BossType)) args[k] = bt;
+            // (elite first, then ranked: BossGameData +0x14 / +0x15.)
+            else if (t == typeof(bool)) args[k] = bools++ == 0 ? Sc.boss_elite : false;
+            else if (t == dc.GetType()) args[k] = dc;
+            else if (t.Name.Contains("Int32") || t.Name.Contains("StructArray")) args[k] = Il2CppAssets.Scripts.Unity.UI_New.InGame.BossGameData.DefaultSpawnRounds;
+            else if (t.IsEnum) args[k] = Enum.ToObject(t, 0);
+            else args[k] = t.IsValueType ? Activator.CreateInstance(t) : null;
+        }
+        setup.Invoke(InGameData.Editable, args);
+        return bt;
+    }
+
     void SaveContinue()
     {
         var d = InGameData.Editable;
@@ -2064,8 +2259,20 @@ public class Recorder : MelonMod
         }
         bool compatible = true;
         try { compatible = save.IsCompatible(); } catch (Exception) { }
+        loadHealth = save.health;
+        Out?.WriteLine($"# save_clock timeStep {save.timeStep} roundTimeStep {save.roundTimeStep} syncedObjectId {save.syncedObjectId} towers {save.placedTowers?.Count ?? -1} bloons {save.bloons?.Count ?? -1} projectiles {save.placedProjectiles?.Count ?? -1}");
         Out?.WriteLine($"# save_found {key} round {save.round} health {F(save.health)} shield {F(save.shield)} mode {save.modeName} difficulty {save.mapDifficulty} gameType {save.gameType} compatible {(compatible ? 1 : 0)} gameVersion {save.gameVersion}");
         if (!compatible) { Done("error: save_continue: save not compatible"); return; }
+        // A boss event's save continues into a boss game: InGameData.SetupBoss (VERIFIED-DECOMP 58.2
+        // @0x180dff980: gameType 4, bossData, subGameType, checkpointRounds, dcModel, map / mode /
+        // difficulty from the DailyChallengeModel) before UI.LoadGame with the save, as the event's
+        // play panel does; Editable alone never loaded (save_boss_* "the game never loaded").
+        if (!string.IsNullOrEmpty(Sc.boss))
+        {
+            try { SetupBossGame(Sc.map, save.mapDifficulty, save.modeName); d = InGameData.Editable; d.selectedMap = Sc.map; }
+            catch (Exception e) { Done("error: save_continue: boss setup: " + e.Message); return; }
+            Out?.WriteLine($"# save_boss {Sc.boss} subGameType {d.subGameType}");
+        }
         d.selectedDifficulty = save.mapDifficulty;
         d.selectedMode = save.modeName;
         d.gameType = save.gameType;
@@ -2078,6 +2285,12 @@ public class Recorder : MelonMod
             largs[k] = t == save.GetType() || t.IsAssignableFrom(save.GetType()) ? save : t == typeof(bool) ? false : (t.IsValueType ? Activator.CreateInstance(t) : null);
         }
         LoggerInstance.Msg("SimRecorder: save_continue: LoadGame(" + string.Join(", ", lps.Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
+        string mods = "?";
+        try { mods = save.mods == null ? "none" : save.mods.Count.ToString(); } catch (Exception e) { mods = "error_" + e.GetType().Name; }
+        string pkg = "?";
+        try { pkg = d.modPackage == null ? "none" : "set"; } catch (Exception) { }
+        Out?.WriteLine($"# save_mods save {mods} editable_package {pkg} recorder_package {(ModPackage == null ? "none" : "set")} keep {(Sc.save_mod_package ? 1 : 0)}");
+        if (!Sc.save_mod_package) ModPackage = null;
         Out?.WriteLine($"# save_continue {Recorded}");
         MkArmed = Sc.mk;
         settleSim = IntPtr.Zero;
@@ -2102,6 +2315,20 @@ public class Recorder : MelonMod
         string has = "?";
         try { has = SavedMap(out _) != null ? "1" : "0"; } catch (Exception e) { has = "error_" + e.GetType().Name; }
         Out.WriteLine($"# {tag} frame {Recorded} round {sim.GetCurrentRound()} cash {sim.GetCash(-1).ToString("R", inv)} lives {F(sim.Health)} towers {towers.Count} bloons {nb} projectiles {np} has_save {has}");
+        // (Bloons on screen as the save was made: Apopalypse's overlapping rounds, save_apop_*.)
+        try
+        {
+            int k = 0;
+            foreach (var bl in sim.factory.GetFactory<Il2CppAssets.Scripts.Simulation.Bloons.Bloon>().up.list)
+            {
+                if (bl == null) continue;
+                if (++k > 400) { Out.WriteLine($"# {tag}_bloon ..."); break; }
+                string beh = "?";
+                try { beh = bl.bloonBehaviors.Count.ToString(); } catch (Exception) { }
+                Out.WriteLine($"# {tag}_bloon {bl.Id.Id} {bl.bloonModel.id} dist {F(bl.distanceTraveled)} health {bl.health} behaviors {beh} spawnRound {bl.spawnRound}");
+            }
+        }
+        catch (Exception e) { Out.WriteLine($"# {tag}_bloon error {e.Message.Split('\n')[0]}"); }
         foreach (var tw in towers)
         {
             try { Out.WriteLine($"# {tag}_tower {tw.Id.Id} {tw.towerModel.name} {F(tw.Position.X)} {F(tw.Position.Y)} worth {F(tw.worth)} damage {tw.damageDealt} cashEarned {F((float)tw.cashEarned)}"); }
@@ -2434,6 +2661,8 @@ public class Recorder : MelonMod
 
     internal void Done(string why)
     {
+        // (The profile's Double Cash / Fast Track back as they were, whatever ended the run.)
+        RestoreProfileExtras();
         PerfClose(why);
         BakeSnapshotPatch.Flush();
         Out?.WriteLine("# end " + why);
@@ -4724,6 +4953,35 @@ static class MapActions
 
     internal static void Do(Simulation sim, MapActionSpec a, int f) => Do(sim, a, f, f);
 
+    static string PathOf(Transform t)
+    {
+        var s = t.gameObject.name;
+        for (var p = t.parent; p != null; p = p.parent) s = p.gameObject.name + "/" + s;
+        return s.Replace(' ', '_');
+    }
+
+    /// Every active Button: "# button frame interactable path x y w h" (its screen rect).
+    static void ListButtons(int f)
+    {
+        var corners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+        foreach (var x in UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Button>())
+        {
+            if (!x.gameObject.activeInHierarchy) continue;
+            float rx = 0, ry = 0, rw = 0, rh = 0;
+            var rt = x.GetComponent<RectTransform>();
+            if (rt != null)
+            {
+                rt.GetWorldCorners(corners);
+                var cv = x.GetComponentInParent<Canvas>();
+                var cam = cv == null || cv.renderMode == RenderMode.ScreenSpaceOverlay ? null : cv.worldCamera;
+                var a0 = RectTransformUtility.WorldToScreenPoint(cam, corners[0]);
+                var a2 = RectTransformUtility.WorldToScreenPoint(cam, corners[2]);
+                rx = a0.x; ry = a0.y; rw = a2.x - a0.x; rh = a2.y - a0.y;
+            }
+            Recorder.Out?.WriteLine($"# button {f} {(x.interactable ? 1 : 0)} {PathOf(x.transform)} {rx:0} {ry:0} {rw:0} {rh:0}");
+        }
+    }
+
     /// kind "theme" / "sell": the `index`-th live tower whose TowerModel.baseId is `name` (factory
     /// order). "theme": its TSM theme button, as TSMThemeSmallUpgradeable.OnButtonPress
     /// (@0x180eebf70) sends it: UnityToSimulation.PerformTsmThemeAction(inputId, towerId, buttonId,
@@ -4853,6 +5111,46 @@ static class MapActions
             return;
         }
         if (a.kind == "theme" || a.kind == "sell") { TowerAction(sim, a, f, input, cash0); return; }
+        if (a.kind == "select")
+        {
+            float px = a.point.Count == 2 ? a.point[0] : 0, py = a.point.Count == 2 ? a.point[1] : 0;
+            var sel = bridge.GetSelection(new UnityEngine.Vector2(px, py), 20f);
+            var tn = sel == null ? "nothing" : (sel.TryCast<Il2CppSystem.Object>()?.GetIl2CppType()?.Name ?? "?");
+            if (sel != null)
+            {
+                // (InGame.InputManagers: the local player's first.)
+                var en = InGame.instance.InputManagers.GetEnumerator().Cast<Il2CppSystem.Collections.IEnumerator>();
+                if (en.MoveNext()) en.Current.Cast<Il2CppAssets.Scripts.Unity.UI_New.InGame.InputManager>().SetSelected(sel);
+            }
+            Recorder.Out?.WriteLine($"# mapselect {f} {tn} at {px} {py}");
+            MelonLogger.Msg($"SimRecorder map select at {px},{py} frame {f}: {tn}");
+            return;
+        }
+        if (a.kind == "list_buttons") { ListButtons(f); return; }
+        if (a.kind == "panel")
+        {
+            var panel = UnityEngine.Object.FindObjectsOfType<Il2CppAssets.Scripts.Unity.UI_New.InGame.Removables.RemovablePanel>().FirstOrDefault();
+            var pb = panel == null ? null : (a.name == "cancel" ? panel.cancelBtn : panel.confirmBtn);
+            string cost = "-";
+            try { cost = panel?.costTxt?.text?.Replace(' ', '_') ?? "-"; } catch (Exception) { }
+            bool shown = panel != null && panel.panelRect != null && panel.panelRect.gameObject.activeInHierarchy;
+            Recorder.Out?.WriteLine($"# mappanel {a.name} {f} shown {(shown ? 1 : 0)} cost {cost} interactable {(pb != null && pb.interactable ? 1 : 0)} {(pb == null ? "-" : PathOf(pb.transform))}");
+            MelonLogger.Msg($"SimRecorder map panel {a.name} frame {f}: panel {(panel != null)} shown {shown} cost {cost} button {(pb == null ? "none" : PathOf(pb.transform))}");
+            if (pb == null) { ListButtons(f); return; }
+            try { pb.onClick.Invoke(); } catch (Exception e) { MelonLogger.Msg("map panel: " + e.Message); }
+            Recorder.Later.Add((f + 1, () => Recorder.Out?.WriteLine($"# mappanel_result {a.name} {f} cash {cash0} {sim.GetCash(-1)} at {Recorder.Recorded}")));
+            return;
+        }
+        if (a.kind == "press")
+        {
+            var btns = UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Button>().Where(x => x.gameObject.activeInHierarchy && x.gameObject.name == a.name).ToList();
+            var btn = btns.Skip(a.index).FirstOrDefault();
+            Recorder.Out?.WriteLine($"# mappress {N(a.name)} {f} found {btns.Count} interactable {(btn != null && btn.interactable ? 1 : 0)}");
+            if (btn == null) { ListButtons(f); return; }
+            try { btn.onClick.Invoke(); } catch (Exception e) { MelonLogger.Msg("map press: " + e.Message); }
+            Recorder.Later.Add((f + 1, () => Recorder.Out?.WriteLine($"# mappress_result {N(a.name)} {f} cash {cash0} {sim.GetCash(-1)} at {Recorder.Recorded}")));
+            return;
+        }
         if (a.kind != "buy") { MelonLogger.Msg($"SimRecorder map action kind {a.kind}: unknown"); return; }
         // "gizmo#i" / "removeable#i" / "regen#i": by index in Map.gizmos / MapModel.removeables /
         // regenRemovables (the "# mapitem" order), for names that can't be known before a run.

@@ -16,8 +16,8 @@ const LABELS:[&str;4]=["DiffLbl","GameModeLbl","PowersLbl","KnowledgeLbl"];
 /// The game type banner's text: Standard or Custom Rules (the host set rules in the editor), and
 /// the match's mods when it has any.
 fn match_label(custom:bool,mods:usize)->String{
-    let kind=if custom{"Custom Rules"}else{"Standard"};
-    match mods{0=>kind.to_owned(),1=>format!("{kind} + 1 Mod"),n=>format!("{kind} + {n} Mods")}
+    let kind=if custom{crate::lang::ours("Custom Rules")}else{"Standard".to_owned()};
+    match mods{0=>kind,1=>crate::lang::ours_fmt("{0} + 1 Mod",&[&kind]),n=>crate::lang::ours_fmt("{0} + {1} Mods",&[&kind,&n])}
 }
 /// The Monkey Knowledge dropdown (not in BTD6): rrbtd6_coop::KNOWLEDGE_* order.
 const KNOWLEDGE:[&str;2]=["All Knowledge","No Knowledge"];
@@ -92,7 +92,7 @@ impl Lobby{
         // (UpdateButtonStates: two or more valid types); its caption GetCoopGameTypeLocKey's.
         node.set_text(&format!("{BASE}/BgPanel/CoopGameTypeBg/Text"),"Standard");
         node.set_interactable(&format!("{BASE}/BgPanel/CoopGameTypeBg/CoopGameTypeDropdown"),false);
-        node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),"Not connected");
+        node.set_text(&format!("{BASE}/SelectionButton/ReadyButton/ConfirmText"),&crate::lang::ours("Not connected"));
         if let Some(banner)=node.find_mut(&format!("{SETTINGS}/Banner")){banner.rt.size.x=2950.0;}
         Self::layout(node);
         let mut lobby=Self{custom_modes:Vec::new(),difficulty:1,mode:0,powers:0,knowledge:0,challenge:None,mods:Vec::new(),edit_request:None,open:None,closed:[false;4],division:4,editable:true,changed:false,net_revision:u64::MAX,network_room:None,update_offer:false,loc:Default::default(),template_h:[None;4]};
@@ -133,8 +133,8 @@ impl Lobby{
         }
         // The code clears the eye toggle at its left.
         if let Some(n)=node.find_mut(&format!("{PANEL}/Code/Insert/CodeInfo")){n.rt.pos.x+=60.0;n.rt.size.x-=120.0;}
-        node.set_text(&format!("{SETTINGS}/PowersLbl"), "Powers:");
-        node.set_text(&format!("{SETTINGS}/KnowledgeLbl"), "Monkey Knowledge:");
+        node.set_text(&format!("{SETTINGS}/PowersLbl"), &crate::lang::ours("Powers:"));
+        node.set_text(&format!("{SETTINGS}/KnowledgeLbl"), &crate::lang::ours("Monkey Knowledge:"));
         // The settings panel's background, banner and code insert are drawn first (they were
         // StandardMatchUI's: the same rects, as it stretches over BgPanel), so the rows' lists
         // (StandardMatchUI, drawn after the map, code and buttons) open over everything.
@@ -178,7 +178,7 @@ impl Lobby{
         for which in 0..DROPS.len(){
             let path=drop_path(which);let choices=self.choices(which);
             let selected=[self.difficulty,self.mode,self.powers,self.knowledge][which];
-            node.set_text(&format!("{path}/Text"),&choices[selected]);
+            node.set_text(&format!("{path}/Text"),&crate::lang::ours(&choices[selected]));
             let content=format!("{path}/Template/Viewport/Content");
             let template=node.find(&content).and_then(|n|n.children.first()).cloned();
             if let (Some(template),Some(group))=(template,node.find_mut(&content)){
@@ -192,7 +192,7 @@ impl Lobby{
                 let Some(group)=node.find_mut(&content) else{continue};
                 group.children=choices.iter().enumerate().map(|(i,label)|{
                     let mut row=template.clone();row.name=format!("Option{i}");row.active=true;
-                    row.rt.pos.y=-(i as f32)*h;row.set_text("Item Label",label);
+                    row.rt.pos.y=-(i as f32)*h;row.set_text("Item Label",&crate::lang::ours(label));
                     row.set_active("Item Selected",i==selected);row
                 }).collect();
             }
@@ -267,8 +267,8 @@ impl Lobby{
         node.set_active(&format!("{BASE}/LoadingObject"),waiting||failed||starting);
         self.update_offer=failed&&version_mismatch(&session.status);
         // (The host's reason, then the offer.)
-        let status=if self.update_offer{format!("{} Click here to update RustTD6 (it restarts).",session.status)}
-            else if starting{self.text("CoopPublicGameStart","Game starting soon ...").to_owned()}else{session.status.clone()};
+        let status=if self.update_offer{format!("{} {}",crate::lang::ours(&session.status),crate::lang::ours("Click here to update RustTD6 (it restarts)."))}
+            else if starting{self.text("CoopPublicGameStart","Game starting soon ...").to_owned()}else{crate::lang::ours(&session.status)};
         node.set_text(&format!("{BASE}/LoadingObject/LoadingGame/Text"),&status);
         let preview=preview();
         node.set_active(&format!("{BASE}/BgPanel/Code"),preview||session.invite.is_some()||session.room_code.is_some());
@@ -317,8 +317,8 @@ impl Lobby{
     pub(super) fn set_loc(&mut self, node: &mut Node, loc: std::collections::HashMap<String, String>) {
         self.loc = loc;
         node.set_text(&format!("{BASE}/BgPanel/CoopGameTypeBg/Text"), self.text("Mode Standard", "Standard"));
-        node.set_text(&format!("{SETTINGS}/PowersLbl"), "Powers:");
-        node.set_text(&format!("{SETTINGS}/KnowledgeLbl"), "Monkey Knowledge:");
+        node.set_text(&format!("{SETTINGS}/PowersLbl"), &crate::lang::ours("Powers:"));
+        node.set_text(&format!("{SETTINGS}/KnowledgeLbl"), &crate::lang::ours("Monkey Knowledge:"));
     }
     fn text<'a>(&'a self, key: &str, fallback: &'a str) -> &'a str {
         self.loc.get(key).map(String::as_str).unwrap_or(fallback)
@@ -428,6 +428,46 @@ mod tests{
         assert!(lobby.challenge.is_some());assert_eq!(lobby.mode,0);
         assert_eq!(match_label(true,lobby.mods.len()),"Custom Rules + 2 Mods");
         assert_eq!(match_label(true,0),"Custom Rules");
+    }
+    /// The host's room, as a guest's lobby receives it: every rule comes through (Custom rules,
+    /// mods, a mod's game mode, Powers, Knowledge, closed slots), and what the lobby would send
+    /// back is the room's settings unchanged.
+    #[test]
+    fn the_hosts_rules_reach_the_lobby_and_go_back_unchanged(){
+        let mut node=Node::from_json(&json!({"name":"Scene","active":true}));
+        let mut lobby=Lobby::new(&mut node);
+        let manifest=|id:&str,modes:&[&str]|json!({"id":id,"content":modes.iter().map(|m|json!({"op":"mode","id":m})).collect::<Vec<_>>()}).to_string();
+        let package=|id:&str,modes:&[&str]|rrbtd6_coop::mods::ModPackage{id:id.into(),version:"1.0.0".into(),digest:String::new(),manifest:manifest(id,modes),assets:Vec::new(),images:Vec::new()};
+        let rules=rrbtd6_coop::Challenge{towers:vec![rrbtd6_coop::ChallengeTower{tower:"DartMonkey".into(),max:2,blocked:[0,1,5]}],
+            lives:7,cash:900,all_camo:true,disable_powers:true,round_sets:vec!["AlternateRoundSet".into()],..Default::default()};
+        let room=|settings:rrbtd6_coop::Settings,revision:u64|rrbtd6_coop::Room{revision,settings,players:Vec::new(),
+            mods:vec![package("versus",&["lanes","duel"]),package("plain",&[])]};
+        let custom=rrbtd6_coop::Settings{map:"Logs".into(),difficulty:2,mode:3,division:2,closed:[false,true,false,true],
+            powers:rrbtd6_coop::POWERS_UTILITY,knowledge:rrbtd6_coop::KNOWLEDGE_OFF,challenge:Some(rules.clone()),custom_mode:None};
+        let mut session=super::super::coop_session::Session::default();
+        session.room=Some(room(custom.clone(),3));session.revision=3;
+        lobby.bind_session(&mut node,&session);
+        assert_eq!(lobby.challenge.as_ref(),Some(&rules));
+        assert_eq!(lobby.mods,["versus","plain"]);
+        assert_eq!(lobby.custom_modes,["duel","lanes"],"the mods' game modes, sorted");
+        assert_eq!(lobby.settings("Logs".into()),custom);
+        // A mod's game mode, picked by id: shown after the built-in modes and sent back by id.
+        let modded=rrbtd6_coop::Settings{custom_mode:Some("lanes".into()),mode:0,challenge:None,difficulty:1,..custom.clone()};
+        session.room=Some(room(modded.clone(),4));session.revision=4;
+        lobby.bind_session(&mut node,&session);
+        assert_eq!(lobby.mode,MODES[1].len()+1);
+        assert!(lobby.challenge.is_none(),"Standard again: the Custom rules are gone");
+        assert_eq!(lobby.settings("Logs".into()),modded);
+        // Nothing is read again until the room changes.
+        lobby.powers=0;
+        lobby.bind_session(&mut node,&session);
+        assert_eq!(lobby.powers,rrbtd6_coop::POWERS_ON as usize);
+        // A newer host's rule this build doesn't know is read as the nearest one it does.
+        let newer=rrbtd6_coop::Settings{powers:9,knowledge:9,..modded};
+        session.room=Some(room(newer,5));session.revision=5;
+        lobby.bind_session(&mut node,&session);
+        assert_eq!((lobby.powers,lobby.knowledge),(POWERS.len()-1,KNOWLEDGE.len()-1));
+        assert!(lobby.settings("Logs".into()).valid());
     }
     #[test]
     fn dropdown_release_changes_difficulty_and_discards_incompatible_mode(){

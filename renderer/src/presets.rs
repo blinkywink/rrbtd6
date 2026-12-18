@@ -203,6 +203,25 @@ mod tests {
     }
 
     #[test]
+    fn a_presets_mod_settings_survive_the_file() {
+        // (A Custom match's own mod setting values: Challenge::mod_settings.)
+        let root = std::env::temp_dir().join(format!("rrbtd6-presets-mods-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut rules = Challenge::default();
+        rules.mod_settings.insert("ultimate-crosspathing".into(), [("max_tiers".to_owned(), 9.0)].into_iter().collect());
+        let mut p = Presets::default();
+        p.save_new(Preset { name: "Cross".into(), rules: rules.clone(), map: String::new(), mods: vec!["ultimate-crosspathing".into()] }).unwrap();
+        p.save(&root).unwrap();
+        let mut back = Presets::load(&root);
+        assert_eq!(back.apply("Cross").unwrap().rules.mod_settings, rules.mod_settings);
+        assert!(rules.valid());
+        // (None: the field isn't written, so older files and rooms read the same.)
+        assert!(!serde_json::to_string(&Challenge::default()).unwrap().contains("mod_settings"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn names_overwrite_rename_and_delete() {
         let mut p = Presets::default();
         assert_eq!(p.save_new(setup("  ", 1, &[])), Err(Refused::Empty));

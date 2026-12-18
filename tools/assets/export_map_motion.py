@@ -14,9 +14,16 @@ exported map model's rest pose. A rigid part moves with its own node.
 
 Which clip: a PlayableAnimatorSimple (dontPlayOnInit 0) plays its animationClip at playbackSpeed
 (randomStartTime, randomizeSpeed); otherwise an enabled Animator plays its controller's layer 0
-default state (an AnimatorOverrideController's override of it) at the state's speed. Only the
-transform curves of the clip; GameObject toggles and material curves are left. Covered Garden's
-pond fish and lily pads, every map's swaying trees and bushes. Proprietary data: local use only.
+default state (an AnimatorOverrideController's override of it) at the state's speed. Besides the
+transform curves (attributes 1-4), a node's channels carry the clip's GameObject m_IsActive (5),
+Renderer m_Enabled (6: MeshRenderer, SkinnedMeshRenderer, SpriteRenderer) and material property
+curves (7, with "prop" the property name and "comp" 0-3 a colour component, -1 a float; Unity binds
+them by crc32(name) & 0x0FFFFFFF with the component in the top 4 bits, 4-7 r g b a, 8 a float; a
+SpriteRenderer's m_Color is "prop" "m_Color"). PPtr curves (material / sprite swaps) are left. Covered Garden's
+pond fish and lily pads, every map's swaying trees and bushes. An Animator whose controller has more
+than one state also gets "controller" (controller() below: states, transitions, params and each
+clip's channels per node), its rig exported even when the default state stands still, for the
+triggered clips (map_motion.rs Driver). Proprietary data: local use only.
 """
 import glob
 import json
@@ -38,9 +45,17 @@ sys.argv = [sys.argv[0], GAME, os.path.join(L, "models", "_motion_unused"), "sce
 import export_model as em  # noqa: E402  (reads sys.argv at import)
 
 
+M_ISACTIVE = 2086281974  # crc32("m_IsActive"): a GameObject binding's attribute
+M_ENABLED = zlib.crc32(b"m_Enabled")
+RENDERERS = (23, 137, 212)  # MeshRenderer, SkinnedMeshRenderer, SpriteRenderer
+M_COLOR = {2526845255: 0, 4215373228: 1, 2334886179: 2, 304273561: 3}  # SpriteRenderer m_Color.r g b a
+PROPS = {}  # crc32(material property name) & 0x0FFFFFFF -> name, for the bundle being exported
+
+
 def channels_of(clip_tree):
-    """{(path hash, attribute): [curve keys [t, a, b, c, d] per component]}, the clip's own
-    curves: streamed Hermite segments, dense samples as linear segments, constants."""
+    """{(path hash, key): channel {attribute, curves[, prop, comp]}}, the clip's own curves
+    (curve keys [t, a, b, c, d] per component: streamed Hermite segments, dense samples as linear
+    segments, constants): transforms (key = attribute 1-4) and the generic ones (module doc)."""
     c = Clip(clip_tree)
     curves = [list(map(list, k)) for k in c.keys[:c.n_streamed]]
     if c.n_dense:
@@ -55,8 +70,72 @@ def channels_of(clip_tree):
     curves += [[[0.0, 0.0, 0.0, 0.0, float(v)]] for v in c.const]
     out = {}
     for path, attr, ci, n in c.pose_layout:
-        out[(path, attr)] = curves[ci:ci + n]
+        out[(path, attr)] = {"attribute": attr, "curves": curves[ci:ci + n]}
+    for path, attr, tid, pptr, ci, n in c.generic_layout:
+        if pptr or ci >= len(curves):
+            continue
+        if tid == 1 and attr == M_ISACTIVE:
+            out[(path, 5)] = {"attribute": 5, "curves": [curves[ci]]}
+        elif tid in RENDERERS and attr == M_ENABLED:
+            out[(path, 6)] = {"attribute": 6, "curves": [curves[ci]]}
+        elif tid == 212 and attr in M_COLOR:
+            out[(path, ("m_Color", M_COLOR[attr]))] = {"attribute": 7, "prop": "m_Color", "comp": M_COLOR[attr], "curves": [curves[ci]]}
+        elif tid in RENDERERS and (attr >> 28) in (4, 5, 6, 7, 8) and (attr & 0x0FFFFFFF) in PROPS:
+            prop, comp = PROPS[attr & 0x0FFFFFFF], (attr >> 28) - 4 if (attr >> 28) < 8 else -1
+            out[(path, (prop, comp))] = {"attribute": 7, "prop": prop, "comp": comp, "curves": [curves[ci]]}
     return c, out
+
+
+def shows(ch):
+    """A generic channel the renderer must apply: a toggle that ever turns off, any material curve."""
+    if ch["attribute"] in (5, 6):
+        return any(k[4] < 0.5 or abs(k[3]) > 1e-9 for cv in ch["curves"] for k in cv)
+    return ch["attribute"] == 7
+
+
+def controller(ct, sm, clip_objs):
+    """An AnimatorController's layer-0 state machine (the same fields as export_map_clips.py's
+    controllers, plus the flags the driver needs): params [name, type, default]; states [name,
+    clip (index into clip_objs, None without one), speed, write defaults, transitions]; transitions
+    {to, exit (normalized exit time, None without one), duration, fixed (duration in seconds, else
+    normalized), offset, self (an any-state one may restart its own state), conditions [param,
+    mode, threshold]}."""
+    names = {h: n for h, n in ct["m_TOS"]}
+    values = ct["m_Controller"]["m_DefaultValues"]["data"] if "m_DefaultValues" in ct["m_Controller"] else {}
+
+    def default(v):
+        t, i = v["m_Type"], v["m_Index"]
+        arr = {1: "m_FloatValues", 3: "m_IntValues", 4: "m_BoolValues", 9: "m_BoolValues"}.get(t)
+        try:
+            return float(values[arr][i])
+        except (KeyError, IndexError, TypeError):
+            return 0.0
+
+    def transition(t):
+        return {"to": t["m_DestinationState"], "exit": t["m_ExitTime"] if t["m_HasExitTime"] else None,
+                "duration": t["m_TransitionDuration"], "fixed": bool(t.get("m_HasFixedDuration", True)),
+                "offset": t.get("m_TransitionOffset", 0.0), "self": bool(t.get("m_CanTransitionToSelf", True)),
+                "conditions": [[names.get(c["data"]["m_EventID"], str(c["data"]["m_EventID"])), c["data"]["m_ConditionMode"],
+                                c["data"]["m_EventThreshold"]] for c in t["m_ConditionConstantArray"]]}
+    out = {"default": sm.get("m_DefaultState", 0),
+           "params": [[names.get(v["m_ID"], str(v["m_ID"])), v["m_Type"], default(v)]
+                      for v in ct["m_Controller"]["m_Values"]["data"]["m_ValueArray"]],
+           "states": [], "any": [transition(t["data"]) for t in sm.get("m_AnyStateTransitionConstantArray", [])],
+           "clip_objs": []}
+    for s, clip in zip(sm["m_StateConstantArray"], clip_objs):
+        st = s["data"]
+        index = None
+        if clip is not None:
+            keys = [(c.assets_file.name, c.path_id) for c in out["clip_objs"]]
+            k = (clip.assets_file.name, clip.path_id)
+            if k not in keys:
+                out["clip_objs"].append(clip)
+                keys.append(k)
+            index = keys.index(k)
+        out["states"].append({"name": names.get(st["m_NameID"], str(st["m_NameID"])), "clip": index, "speed": st.get("m_Speed", 1.0),
+                              "wd": bool(st.get("m_WriteDefaultValues", True)),
+                              "transitions": [transition(t["data"]) for t in st["m_TransitionConstantArray"]]})
+    return out
 
 
 def moves(chs):
@@ -99,6 +178,16 @@ def export(key, env, out_dir):
     objs = [o for o in env.objects if not o.assets_file.name.endswith(".sharedAssets")]
     if not objs:
         return
+    PROPS.clear()
+    for o in env.objects:
+        if o.type.name == "Material":
+            try:
+                sp = o.read_typetree()["m_SavedProperties"]
+            except Exception:
+                continue
+            for sec in ("m_Colors", "m_Floats"):
+                for n, _ in sp.get(sec, []):
+                    PROPS[zlib.crc32(n.encode()) & 0x0FFFFFFF] = n
     tree = {}
 
     def tt(o):
@@ -116,6 +205,21 @@ def export(key, env, out_dir):
     def name(tid):
         return tt(gos[tt(transforms[tid])["m_GameObject"]["m_PathID"]])["m_Name"]
 
+    sold = em.sold_roots(env)
+
+    def sold_root(tid):
+        """The sold-animation root (export_model.SOLD_ROOTS: a removeable's inactive
+        PlayAnimationOnRemoveableSold.animationPrefab) at or above transform `tid`, when every
+        object above it is active: (its transform id, its path); else None."""
+        while tid:
+            t = tt(transforms[tid])
+            g = t["m_GameObject"]["m_PathID"]
+            if (af.name, g) in sold:
+                path, active = info(t["m_Father"]["m_PathID"]) if t["m_Father"]["m_PathID"] else ("", True)
+                return (tid, info(tid)[0]) if active else None
+            tid = t["m_Father"]["m_PathID"]
+        return None
+
     def info(tid):
         names, active = [], True
         while tid:
@@ -128,6 +232,7 @@ def export(key, env, out_dir):
 
     # What plays: (GameObject, clip object, speed, random start, speed range).
     plays = {}
+    controllers = {}
     for o in objs:
         if o.type.name != "MonoBehaviour":
             continue
@@ -171,25 +276,33 @@ def export(key, env, out_dir):
         d = sm.get("m_DefaultState", 0)
         if d >= len(states):
             continue
+
+        def state_clip(st):
+            """The state's one clip object (an override's), or None (no motion, or a blend tree)."""
+            bt = st.get("m_BlendTreeConstantArray") or []
+            nodes = bt[0]["data"]["m_NodeArray"] if bt else []
+            if len(nodes) != 1:
+                return None
+            ci = nodes[0]["data"]["m_ClipID"]
+            if ci >= len(ct["m_AnimationClips"]):
+                return None
+            pp = ct["m_AnimationClips"][ci]
+            clip = None
+            if owner is not None:
+                # The override's original clip PPtr is relative to the override controller's file.
+                for (fid, pid), ov in over.items():
+                    orig = em.resolve(owner.assets_file, {"m_FileID": fid, "m_PathID": pid})
+                    base = em.resolve(ctl.assets_file, pp)
+                    if orig is not None and base is not None and orig.path_id == base.path_id:
+                        clip = em.resolve(owner.assets_file, ov)
+            return clip or em.resolve(ctl.assets_file, pp)
         st = states[d]["data"]
-        bt = st.get("m_BlendTreeConstantArray") or []
-        nodes = bt[0]["data"]["m_NodeArray"] if bt else []
-        if len(nodes) != 1:
-            continue  # no motion, or a blend tree
-        ci = nodes[0]["data"]["m_ClipID"]
-        if ci >= len(ct["m_AnimationClips"]):
-            continue
-        pp = ct["m_AnimationClips"][ci]
-        clip = None
-        if owner is not None:
-            # The override's original clip PPtr is relative to the override controller's file.
-            for (fid, pid), ov in over.items():
-                orig = em.resolve(owner.assets_file, {"m_FileID": fid, "m_PathID": pid})
-                base = em.resolve(ctl.assets_file, pp)
-                if orig is not None and base is not None and orig.path_id == base.path_id:
-                    clip = em.resolve(owner.assets_file, ov)
-        clip = clip or em.resolve(ctl.assets_file, pp)
-        if clip is not None:
+        clip = state_clip(st)
+        # The controller's state machine (layer 0), for triggered clips (map_motion.rs Driver:
+        # PlayAnimationAction / PlayAnimationOnClick call Animator.SetTrigger).
+        if len(states) > 1 or sm.get("m_AnyStateTransitionConstantArray"):
+            controllers[g] = controller(ct, sm, [state_clip(s["data"]) for s in states])
+        if clip is not None or g in controllers:
             plays[g] = (clip, st.get("m_Speed", 1.0), False, None)
 
     smrs = [o for o in objs if o.type.name == "SkinnedMeshRenderer"]
@@ -214,9 +327,11 @@ def export(key, env, out_dir):
         if tid is None:
             continue
         path, active = info(tid)
-        if not active:
+        # (Inactive in the scene but shown by a removeable's sale: exported "inactive".)
+        under_sold = sold_root(tid) if not active else None
+        if not active and under_sold is None:
             continue
-        clip, chans = channels_of(clip_obj.read_typetree())
+        clip, chans = channels_of(clip_obj.read_typetree()) if clip_obj is not None else (None, {})
         nodes, ids, hashes = [], {}, {}
         stack = [(tid, None)]
         while stack:
@@ -232,13 +347,28 @@ def export(key, env, out_dir):
             stack.extend((c["m_PathID"], index) for c in reversed(t["m_Children"]) if c["m_PathID"] in transforms)
         animated = False
         # Every transform channel the clip binds in the subtree (Unity writes constant ones too).
-        for (h, attr), cs in chans.items():
+        for (h, _), ch in chans.items():
             if h in hashes:
                 node = nodes[hashes[h]]
-                node["channels"].append({"attribute": attr, "curves": cs})
-                animated |= moves(cs) or differs(node, attr, cs)
+                node["channels"].append(dict(ch))
+                attr, cs = ch["attribute"], ch["curves"]
+                animated |= shows(ch) if attr > 4 else (moves(cs) or differs(node, attr, cs))
+        # The controller's other clips: per clip, the channels it binds per transform id.
+        ctrl, extra = controllers.get(g), []
+        if ctrl is not None:
+            for obj in ctrl["clip_objs"]:
+                c2, ch2 = channels_of(obj.read_typetree())
+                bound = {}
+                for (h, _), ch in ch2.items():
+                    if h in hashes:
+                        node = nodes[hashes[h]]
+                        bound.setdefault(node["tid"], []).append(dict(ch))
+                        attr, cs = ch["attribute"], ch["curves"]
+                        animated |= shows(ch) if attr > 4 else (moves(cs) or differs(node, attr, cs))
+                extra.append((c2, bound))
         if animated:
-            rigs.append({"tid": tid, "path": path, "nodes": nodes, "ids": ids, "clip": clip, "speed": speed, "rand": rand, "rng": rng})
+            rigs.append({"tid": tid, "path": path, "nodes": nodes, "ids": ids, "clip": clip, "speed": speed, "rand": rand, "rng": rng,
+                         "ctrl": ctrl, "extra": extra, "sold": under_sold})
     # Nested rigs (Trickytracks' grass: an AnimLayer Animator above each Grass@Wave one; Tinkerton's
     # orange tree inside its clickable group): each transform belongs to its innermost rig, which
     # poses it on the world of its enclosing rig's node ("within": [rig, node]). The enclosing
@@ -255,9 +385,9 @@ def export(key, env, out_dir):
             if o == i or not n["channels"]:
                 continue
             inner = rigs[o]["nodes"][rigs[o]["ids"][n["tid"]]]
-            bound = {c["attribute"] for c in inner["channels"]}
+            bound = {(c["attribute"], c.get("prop"), c.get("comp")) for c in inner["channels"]}
             for c in n["channels"]:
-                if c["attribute"] in bound:
+                if (c["attribute"], c.get("prop"), c.get("comp")) in bound:
                     continue  # both bind it: the inner Animator's value
                 if moves(c["curves"]):
                     print("  warning:", n["path"], "animated by", r["path"], "on", rigs[o]["path"], "'s clock", flush=True)
@@ -290,7 +420,7 @@ def export(key, env, out_dir):
                 continue
             rtid = go_tr.get(rr["m_GameObject"]["m_PathID"])
             rpath, ractive = info(rtid) if rtid else (None, False)
-            if not ractive:
+            if not ractive and (r["sold"] is None or sold_root(rtid) != r["sold"]):
                 continue
             mesh_obj = em.resolve(r_obj.assets_file, rr["m_Mesh"])
             if mesh_obj is None:
@@ -356,9 +486,26 @@ def export(key, env, out_dir):
         clip = r["clip"]
         for n in nodes:
             del n["tid"]
-        out.append({"rig": {"nodes": nodes, "parent": em.world_matrix(af, t["m_Father"]["m_PathID"]).T.flatten().tolist(),
-                            "start": clip.start, "stop": clip.stop, "looped": clip.loop, "speed": r["speed"]},
-                    "parts": parts, "random_start": r["rand"], "speed_range": r["rng"], "within": r["within"]})
+        entry = {"rig": {"nodes": nodes, "parent": em.world_matrix(af, t["m_Father"]["m_PathID"]).T.flatten().tolist(),
+                         "start": clip.start if clip else 0.0, "stop": clip.stop if clip else 0.0,
+                         "looped": clip.loop if clip else False, "speed": r["speed"]},
+                 "parts": parts, "random_start": r["rand"], "speed_range": r["rng"], "within": r["within"]}
+        if r["sold"] is not None:
+            # "sold": hidden and still until a sale shows its root (map.json removeables'
+            # sold_anims path) at an authored world pose; "below" is the rig's parent in that root's
+            # space, so the parent becomes placement x below.
+            root_tid, root_path = r["sold"]
+            below = np.linalg.inv(em.world_matrix(af, root_tid)) @ em.world_matrix(af, t["m_Father"]["m_PathID"])
+            entry["sold"] = {"path": root_path, "below": below.T.flatten().tolist()}
+        if r["ctrl"] is not None:
+            # "controller": the state machine with its clips' channels per node of this rig (only
+            # the nodes it owns), for map_motion.rs's Driver.
+            ctrl = {k: v for k, v in r["ctrl"].items() if k != "clip_objs"}
+            ctrl["clips"] = [{"start": c.start, "stop": c.stop, "looped": c.loop,
+                              "nodes": [[i, chs] for tid, chs in bound.items() if (i := r["ids"].get(tid)) is not None]}
+                             for c, bound in r["extra"]]
+            entry["controller"] = ctrl
+        out.append(entry)
     # A skinned mesh with bones in more than one rig (none owns them all) stays static.
     for r_obj in smrs:
         rr = tt(r_obj)

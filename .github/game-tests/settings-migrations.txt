@@ -1,0 +1,3 @@
+# Settings files from older versions (renderer/src/settings_migrations.rs).
+settings_migrations::
+advanced::

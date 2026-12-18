@@ -34,6 +34,9 @@ pub(super) struct Session{
     pub host_slot:u8,public_sent:Option<String>,public_checked:f64,
     /// Mods picked before creating the room (Create Match (Mods)), sent when it opens.
     pub queued_mods:Vec<String>,
+    /// The Custom match's own mod setting values (Challenge::mod_settings): baked into the room's
+    /// mods the host sends (room_packages_with), never saved as the player's own.
+    pub match_mod_settings:std::collections::BTreeMap<String,std::collections::BTreeMap<String,f64>>,
     /// This room's rejoin ticket (saved to TICKET_FILE once its match runs), and the players away.
     ticket:Option<Ticket>,pub away:Vec<u8>,
 }
@@ -226,7 +229,8 @@ impl Session{
         if self.mod_job.is_some(){return;}
         if let Some((root,ids))=self.mod_next.take(){
             let (tx,rx)=std::sync::mpsc::sync_channel(1);self.mod_job=Some(rx);
-            std::thread::spawn(move||{let _=tx.send(crate::modding::room_packages_with_assets(&root,&ids));});
+            let per_match=self.match_mod_settings.clone();
+            std::thread::spawn(move||{let _=tx.send(crate::modding::room_packages_with(&root,&ids,&crate::modding::match_overrides(&crate::modding::overrides(&root),&per_match)));});
         }
     }
     /// Guest: download the room mods' art this player doesn't have yet.
@@ -286,7 +290,7 @@ impl Session{
                 },
                 Event::Latency(ms)=>{self.latency=Some(ms);continue;},
                 // A dropped connection mid-match: rejoining (the match waits), then back.
-                Event::Reconnecting(n)=>{self.status=format!("Reconnecting... ({n})");self.error=false;self.reconnecting=true;},
+                Event::Reconnecting(n)=>{self.status=crate::lang::ours_fmt("Reconnecting... ({0})",&[&n]);self.error=false;self.reconnecting=true;},
                 Event::Reconnected=>{self.status="Private co-op: individual wallets".into();self.error=false;self.reconnecting=false;},
                 Event::Prepare(setup)=>{self.prepared=Some(setup);self.status="Loading private co-op...".into();},
                 Event::Running=>{
@@ -326,7 +330,7 @@ impl Session{
                 },
                 Event::AssetProgress{done,total}=>{
                     self.fetching=(done<total).then_some((done,total));
-                    self.status=if done<total{format!("Downloading mod files... {}%",done.saturating_mul(100)/total.max(1))}else{"Connected".into()};
+                    self.status=if done<total{crate::lang::ours_fmt("Downloading mod files... {0}%",&[&(done.saturating_mul(100)/total.max(1))])}else{"Connected".into()};
                 },
             }
             self.revision+=1;

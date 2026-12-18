@@ -1,0 +1,3 @@
+# RustTD6 own texts in every language (lang.rs, lang_ours.rs)
+lang
+welcome_popup::tests::every_text_is_translated

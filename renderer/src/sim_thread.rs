@@ -130,12 +130,12 @@ impl SimWorker {
             .stack_size(256 << 20)
             .spawn(move || {
                 for (mut game, job) in rx {
-                    // A panic in a step (a bug: the panic hook logs it to RustTD6-crash.log) ends
+                    // A panic in a step (a bug: the panic hook writes a crash report, crash_report.rs) ends
                     // that frame's steps; the game goes on rather than closing.
                     let done = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_steps(&mut game, &job))) {
                         Ok(done) => done,
                         Err(_) => {
-                            eprintln!("simulation: a step panicked (see RustTD6-crash.log); the game goes on");
+                            eprintln!("simulation: a step panicked (see the crash report in the logs folder); the game goes on");
                             StepDone::default()
                         }
                     };

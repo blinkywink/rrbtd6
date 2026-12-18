@@ -154,7 +154,7 @@ jobs:
       # are the save tests: save_file:: and the files it saves, with damaged copies of each.)
       - name: Mod, mod browser and platform tests
         run: |
-          for filter in mod_entities:: mod_runtime::tests modding:: frontend::mod_browser:: platform:: animation_storage:: settings_recovery:: custom_picture:: save_file:: local_profile:: tower_xp:: mod_updates:: community_mods:: welcome_popup:: coop_session::; do
+          for filter in mod_entities:: mod_runtime::tests modding:: frontend::mod_browser:: platform:: animation_storage:: settings_recovery:: custom_picture:: save_file:: local_profile:: tower_xp:: mod_updates:: community_mods:: welcome_popup:: coop_session:: frontend::coop_menu::; do
             echo "::group::$filter"
             cargo test --locked -p btd6-game "$filter"
             echo "::endgroup::"

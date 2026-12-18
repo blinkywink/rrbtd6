@@ -35,6 +35,10 @@ pub struct MapClicks {
     handlers: Vec<(i64, Handler)>,
     /// Per ClickDef: (currSeq, the time its timer runs out, sequenceCompleted).
     seqs: Vec<(usize, f64, bool)>,
+    /// PlayAnimationOnClick activations' Animator.SetTrigger calls, (animator path, trigger), for
+    /// the renderer to take (map_motion.rs). OnActivate (@0x180525090) runs them after the wired
+    /// callback, each client on its own taps.
+    pub anims: Vec<(String, String)>,
 }
 
 impl MapClicks {
@@ -85,6 +89,9 @@ impl MapClicks {
                     st.locked = true;
                 }
                 activated.push(h.id);
+                if let Some(a) = &h.anim {
+                    self.anims.extend(a.paths.iter().map(|p| (p.clone(), a.trigger.clone())));
+                }
             }
         }
         let mut out = Vec::new();
@@ -124,7 +131,7 @@ mod tests {
     use super::*;
 
     fn h(id: i64, go: i64, x: f32, clicks: i32, lock: f32) -> ClickHandlerDef {
-        ClickHandlerDef { id, go, at: [x, 0.0], clicks, till: -1, lock, interval: -1.0 }
+        ClickHandlerDef { id, go, at: [x, 0.0], clicks, till: -1, lock, interval: -1.0, anim: None }
     }
 
     #[test]
