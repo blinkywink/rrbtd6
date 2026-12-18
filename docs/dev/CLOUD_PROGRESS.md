@@ -82,3 +82,12 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 - 14:03 UTC: rebased #72 (clean, no new fixes needed) and rebuilt #73 on main (frontend.rs/hud.rs conflicted, so reset to main, reran clippy --fix on its 15 files plus the spacing fixes). Both 670 pass / same 9 data tests fail. Open now: 71, 72, 73, 90; game-mods red on 71-73 until #90 merges.
 - 14:51 UTC: #90 merged; merged main into #71, #72, #73 so game-mods picks up the fixed crash test.
 - 18:37 UTC: #71, #72, #73 merged. No open PRs of mine left.
+
+## Run 3 (2026-12-18, 18:14 UTC brief), stopped at 19:05 UTC on Evan's "find a stopping point"
+
+1. #71, #72, #73 green (71's macOS job had been cancelled in the queue; re-ran) and merged.
+2. #91 (merged): an older-protocol co-op peer gets the update message, not a desync. GitHub main is still VERSION 32, so the test uses VERSION-1.
+3. #92 (merged): presets round-trip, old files, bad mod settings. Double Cash / Fast Track flags aren't on GitHub main: not covered.
+4. Panics on file input: launcher and coop clean; #93 jukebox (merged); #94 mod content/tiers wrong JSON shape (rebased on main after #73).
+5. Tests for untested modules: #95 startup.rs, #96 event_details.rs, #97 geraldo_shop.rs (plus an odd runtime file no longer crashes).
+Left: the other untested modules are drawing code needing a window or game data (map_gizmos, instanced, coop_end, coop_defeat, level_up, sim_thread). Not started.
