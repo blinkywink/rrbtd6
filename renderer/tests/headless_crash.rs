@@ -1,0 +1,45 @@
+//! A crash with no one to click OK must not wait for a dialog: the game is started the way CI and
+//! an ssh session start it (no display), crashes at once (no window can open), writes its crash
+//! log, and exits. (Named `platform::` so the PR workflow's `platform::` test filter runs it.)
+
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_crash_without_a_display_writes_the_log_and_exits() {
+        let home = std::env::temp_dir().join(format!("rrbtd6-headless-crash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_btd6-game"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .current_dir(&home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if started.elapsed() > Duration::from_secs(60) {
+                let _ = child.kill();
+                panic!("the game waited over 60 s after crashing without a display (a dialog?)");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let mut stderr = String::new();
+        use std::io::Read;
+        child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+        assert!(!status.success(), "{stderr}");
+        assert!(stderr.contains("no dialog: not an interactive run"), "{stderr}");
+        let log = std::fs::read_to_string(home.join("RustTD6-crash.log")).unwrap_or_default();
+        assert!(log.contains("RustTD6"), "no crash log; stderr: {stderr}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

@@ -84,8 +84,39 @@ pub fn tint_title_bar() {
     }
 }
 
-/// A message box (blocking). `error`: the error icon, else the warning one.
+/// Whether a blocking dialog may be shown: someone is there to click OK. Not in a test, an
+/// autotest or recording run, CI, an ssh session, with RRBTD6_NO_DIALOG, or (Linux) without a
+/// display: there the dialog would wait forever (or fail), so the text goes to stderr instead.
+pub fn dialogs_allowed() -> bool {
+    !cfg!(test) && dialogs_allowed_with(&|k: &str| std::env::var_os(k))
+}
+
+/// [`dialogs_allowed`] for a given environment (tests).
+pub fn dialogs_allowed_with(var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    // Set and not "0" / "false": CI=false is how some tools say "not CI".
+    let set = |k: &str| var(k).is_some_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"));
+    const NON_INTERACTIVE: [&str; 12] = [
+        "RRBTD6_NO_DIALOG", "RRBTD6_REC", "RRBTD6_AUTOTEST", "CI", "GITHUB_ACTIONS", "TF_BUILD", "BUILDKITE",
+        "JENKINS_URL", "GITLAB_CI", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY",
+    ];
+    if NON_INTERACTIVE.iter().any(|k| set(k)) {
+        return false;
+    }
+    // X11 or Wayland: without either there's no screen to show a dialog on.
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+    if !set("DISPLAY") && !set("WAYLAND_DISPLAY") {
+        return false;
+    }
+    true
+}
+
+/// A message box (blocking, when [`dialogs_allowed`]; otherwise the text on stderr and no wait).
+/// `error`: the error icon, else the warning one.
 pub fn message_box(title: &str, text: &str, error: bool) {
+    if !dialogs_allowed() {
+        eprintln!("{title} (no dialog: not an interactive run): {text}");
+        return;
+    }
     #[cfg(windows)]
     {
         #[link(name = "user32")]
@@ -127,10 +158,11 @@ pub fn panic_reason(info: &std::panic::PanicHookInfo) -> String {
     }
 }
 
-/// After a crash on the game's main thread: what happened and where the details are (outside
-/// autotests, which have no one to click OK).
+/// After a crash on the game's main thread: what happened and where the details are. The crash
+/// log is written before this; in a run with no one to click OK (see [`dialogs_allowed`]) the
+/// text goes to stderr and the panic goes on to end the process, so nothing waits.
 pub fn crash_dialog(reason: &str, log: Option<&std::path::Path>) {
-    if std::env::var_os("RRBTD6_AUTOTEST").is_some() || std::thread::current().name() != Some("main") {
+    if std::thread::current().name() != Some("main") {
         return;
     }
     let (title, text) = crash_text(reason, log);
@@ -178,6 +210,44 @@ mod tests {
         assert_eq!(t("WGL: ARB_create_context required!\n(vendor\\miniquad\\src\\native\\windows\\wgl.rs:401:13)"), "RustTD6: graphics driver needed");
         assert_eq!(t("called `Option::unwrap()` on a `None` value\n(C:\\x\\vendor\\miniquad\\src\\native\\gl.rs:324:17)"), "RustTD6: graphics driver needed");
         assert_eq!(t("index out of bounds\n(renderer\\src\\game.rs:1:1)"), "RustTD6 crashed");
+    }
+
+    fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> + use<> {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        move |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.into())
+    }
+    // A desktop session on this OS: on Linux with a display.
+    const DESKTOP: (&str, &str) = ("DISPLAY", ":0");
+
+    #[test]
+    fn a_desktop_session_shows_dialogs() {
+        assert!(super::dialogs_allowed_with(&env(&[DESKTOP])));
+        assert!(super::dialogs_allowed_with(&env(&[DESKTOP, ("CI", "false"), ("RRBTD6_NO_DIALOG", "0")])));
+        assert!(super::dialogs_allowed_with(&env(&[("WAYLAND_DISPLAY", "wayland-0")])));
+    }
+
+    #[test]
+    fn non_interactive_runs_never_show_a_dialog() {
+        for k in ["RRBTD6_NO_DIALOG", "RRBTD6_REC", "RRBTD6_AUTOTEST", "CI", "GITHUB_ACTIONS", "SSH_CONNECTION", "SSH_TTY"] {
+            assert!(!super::dialogs_allowed_with(&env(&[DESKTOP, (k, "1")])), "{k}");
+        }
+        // A test binary never shows one, whatever the environment.
+        assert!(!super::dialogs_allowed());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_without_a_display_shows_no_dialog() {
+        assert!(!super::dialogs_allowed_with(&env(&[])));
+        assert!(!super::dialogs_allowed_with(&env(&[("DISPLAY", "")])));
+    }
+
+    #[test]
+    fn a_message_box_in_a_test_returns_at_once() {
+        // (Would block on Windows and macOS if it showed the dialog.)
+        let t = std::time::Instant::now();
+        super::message_box("RustTD6 test", "no one is here to click OK", true);
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]
