@@ -74,3 +74,5 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 11. Rebased today onto main (TO_TEST.md / pr.yml conflicts): #69, #70, #75, #76, #77, #79.
 12. macOS runners sometimes cancel the 15-minute tools job while queued; a rerun fixes it.
 13. Nothing here touches renderer/src/game.rs, game/*, maps, bosses, visuals or the recorder.
+
+- 12:40 UTC follow-up on owner review: #79 reworked (tools/rec/pick_test_exe.py parses cargo JSON; four rec scripts use it). Hand tests moved from docs/dev/TO_TEST.md into PR bodies for #69, #70, #75, #76, #77, #79, #85, #87, #88.
