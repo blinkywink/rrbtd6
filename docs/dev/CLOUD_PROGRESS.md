@@ -10,7 +10,7 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 | # | Task | Status | Notes |
 |---|------|--------|-------|
 | 1 | Log redaction | PR #66 | coop/src/redact.rs; setup.log, crash log, mod logs. crash_report.rs (#61, local only) needs a 1-line call, in the PR body. |
-| 2 | Crash dialog never blocks non-interactive runs | todo | |
+| 2 | Crash dialog never blocks non-interactive runs | PR #67 | message_box guarded by dialogs_allowed() (tests, CI, ssh, no display, RRBTD6_NO_DIALOG/REC/AUTOTEST); headless integration test. Covers #64's zenity once merged. |
 | 3 | Presets / Custom Match store tests | todo | |
 | 4 | Co-op decode fuzz + VERSION handshake message | todo | |
 | 5 | Settings robustness (backups, partial writes) | todo | |
