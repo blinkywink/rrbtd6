@@ -57,15 +57,6 @@ Open https://rusttd6.com/progress/ (or `website/public/progress/index.html` from
 - [ ] Decide when to make it fail the build (drop `set +e` in .github/workflows/deps.yml), and what
   to do about `zip` 2.x (fixed only in a new major version; the launcher extracts its own release
   zips with it).
-## Profile screen and popups translated (Claude, 2026-12-18)
-
-- [ ] Settings > Language > German, then open the profile screen (Profile button): the headings, buttons, intro and the "no backups yet" text are German and fit their buttons.
-- [ ] Same in Japanese, Simplified Chinese and Thai: no empty boxes where a character is missing from the font.
-- [ ] Arabic: the profile texts read right to left.
-- [ ] Reset Profile popup and Restore Backup page: title, text and buttons translated.
-- [ ] A co-op room with mods: the "This match uses mods" title is translated.
-- [ ] Continuing a save made with other mods: the "Save's Mods" and "My Mods" buttons are translated.
-- [ ] With game data present, `cargo test -p btd6-game ui::tests::exported_cjk_fonts_draw_their_tables_and_ours` passes (checks every new text against the fonts).
 
 ## Co-op hardening (Claude, 2026-12-17)
 
