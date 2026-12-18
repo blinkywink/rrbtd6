@@ -57,6 +57,12 @@ Open https://rusttd6.com/progress/ (or `website/public/progress/index.html` from
 - [ ] Decide when to make it fail the build (drop `set +e` in .github/workflows/deps.yml), and what
   to do about `zip` 2.x (fixed only in a new major version; the launcher extracts its own release
   zips with it).
+## Profile and settings saves on a full disk (Claude, 2026-12-18)
+
+Tested on Linux with /dev/full standing in for a full disk; not on Windows or macOS:
+
+- [ ] Play a round and change a setting as usual: local-profile.json, tower-xp.json and settings.json save, and no `.tmp` files are left in the game folder.
+- [ ] Make local-profile.json unreadable (type a few letters into the middle) and start the game: your profile from before the last change comes back.
 
 ## Co-op hardening (Claude, 2026-12-17)
 

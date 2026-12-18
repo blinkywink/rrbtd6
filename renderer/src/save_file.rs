@@ -92,6 +92,36 @@ pub(crate) mod tests {
     /// Every way a save can be found damaged after a crash: empty, cut short, not JSON, not text.
     pub(crate) const DAMAGE: [&[u8]; 5] = [b"", b"{\"mods\":{\"AB", b"<html>", b"\xff\xfe\x00\x01", b"nul\0l"];
 
+    /// Makes `path` behave as a full disk: a link to Linux's /dev/full, which takes no bytes, so a
+    /// write there fails with "no space left on device" as a real full disk would. False where
+    /// that isn't possible (the test then checks nothing).
+    pub(crate) fn full_disk(path: &Path) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            Path::new("/dev/full").exists() && std::os::unix::fs::symlink("/dev/full", path).is_ok()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            false
+        }
+    }
+
+    #[test]
+    fn a_full_disk_keeps_the_old_file() {
+        let dir = folder("full");
+        let path = dir.join("state.json");
+        write(&path, b"{\"kept\":true}").unwrap();
+        if !full_disk(&temporary(&path)) {
+            return;
+        }
+        let error = write(&path, b"{\"lost\":true}").unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(28), "ENOSPC: {error}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"kept\":true}");
+        assert!(std::fs::symlink_metadata(temporary(&path)).is_err(), "the failed temporary file is gone");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn names_of_the_side_files() {
         assert_eq!(temporary(Path::new("a/favourites.json")), Path::new("a/favourites.json.tmp"));
