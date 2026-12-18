@@ -2053,7 +2053,7 @@ mod update_tests{
         if !writable{
             let error=result.unwrap_err();
             assert_eq!(Problem::of(&error).heading,"Couldn't access a file","{error}");
-            assert_eq!(picked.as_deref(),Some("RustTD6 can't write to that folder."));
+            assert_eq!(picked.as_deref(),Some("RustTD6 can't write to that folder: you don't have permission to change files there."));
         }
         fs::remove_dir_all(dir).unwrap();
     }
