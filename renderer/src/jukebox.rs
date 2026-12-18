@@ -27,6 +27,11 @@ fn queue_from_saved(tracks:&[Value],saved:&Value,owned:&HashSet<String>)->Vec<us
         .filter_map(|id|tracks.iter().position(|v|v["id"]==*id&&listed(v,owned))).collect();
     let mut seen=HashSet::new();ids.into_iter().filter(|i|seen.insert(*i)).collect()
 }
+/// settings.json, for the saved playlist. Only an object: the Browser sets `saved["jukebox"]`
+/// when the playlist changes, which panics on any other JSON (`[]`, a number, text).
+fn read_saved(root:&Path)->Value{
+    std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(||Value::Object(Default::default()))
+}
 /// ui/runtime/music.json (export_jukebox.py): the title theme and each boss's music.
 fn music_data(root:&Path)->Value{std::fs::read(root.join("ui/runtime/music.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()}
 /// BossData.musicTrack of a boss family (BossType, by its enum order), for InGameMusicFactory
@@ -94,7 +99,7 @@ pub(crate) fn toggle_use_jukebox(root:&Path){
 }
 pub(crate) fn saved_playlist(root:&Path,owned:&HashSet<String>)->Option<Vec<(String,String)>> {
     let tracks=all_tracks(root)?;
-    let saved:Value=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let saved=read_saved(root);
     Some(queue_from_saved(&tracks,&saved,owned).into_iter().filter(|&i|available(&tracks[i],owned)).filter_map(|i|Some((tracks[i]["id"].as_str()?.to_owned(),tracks[i]["loc"].as_str().unwrap_or("").to_owned()))).collect())
 }
 fn move_track(queue:&mut [usize],selected:usize,delta:isize)->bool {
@@ -138,7 +143,7 @@ fn eq_clips(runtime:&Value,to:&str)->Option<Value>{
 impl Browser {
     pub fn load(root:&Path,node:&mut Node,labels:HashMap<String,String>)->Option<Self>{
         let tracks=all_tracks(root)?;
-        let saved:Value=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let saved=read_saved(root);
         let ownership=super::account_preview::music_ownership(None);
         let (owned,account)=ownership.map(|(ids,key)|(ids,Some(key))).unwrap_or_default();
         let queue=queue_from_saved(&tracks,&saved,&owned);
@@ -318,6 +323,24 @@ mod tests {
         assert!(move_track(&mut queue,3,1));assert!(move_track(&mut queue,3,1));
         assert_eq!(queue,vec![7,9,3]);assert!(!move_track(&mut queue,3,1));
         assert!(!move_track(&mut queue,55,1));assert!(!move_track(&mut [],3,1));
+    }
+    #[test]
+    fn a_settings_file_that_isnt_an_object_doesnt_crash_the_playlist(){
+        let root=std::env::temp_dir().join(format!("rrbtd6-jukebox-{}",std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for text in ["[]","1","\"text\"","true","null","{not json","{\"jukebox\":\"Free\"}"]{
+            std::fs::write(root.join("settings.json"),text).unwrap();
+            let mut saved=read_saved(&root);
+            assert!(queue_from_saved(&tracks(),&saved,&HashSet::new()).is_empty(),"{text}");
+            // What Browser::changed does when the playlist is edited.
+            saved["jukebox"]=json!(["Free"]);
+            assert_eq!(queue_from_saved(&tracks(),&saved,&HashSet::new()),vec![0],"{text}");
+        }
+        // A real file keeps its other settings and its playlist.
+        std::fs::write(root.join("settings.json"),r#"{"volume":0.5,"jukebox":["Owned","Free"]}"#).unwrap();
+        let saved=read_saved(&root);
+        assert_eq!((saved["volume"].as_f64(),queue_from_saved(&tracks(),&saved,&HashSet::new())),(Some(0.5),vec![1,0]));
+        let _=std::fs::remove_dir_all(&root);
     }
     #[test]
     fn trophy_music_uses_exact_wallet_ownership(){
