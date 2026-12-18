@@ -23,7 +23,7 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 | 12 | Saved games versioning (owner's new wording, 10:07 UTC: versioned saves, convert old ones on load, a clear "couldn't be loaded" message with start fresh, temp file + swap) | PR #80 | format 2 + 1->2 conversion, unreadable save -> message + Start Fresh (keeps .damaged.json), atomic writes |
 | 13 | cargo audit / deny in CI (warn only) | PR #81 (+#82-#84 bumps) | cargo deny weekly + on dep PRs, warn only; advisories listed below; sim deps (serde/serde_json) not bumped |
 | 14 | Mods catalogue CI (rusttd6-mods) | rusttd6-mods PR #1 | index.json + release zips (download, sha, unpack, mod_check) + community lists public fields only; daily |
-| 15 | Co-op lobby logic tests | todo | |
+| 15 | Co-op lobby logic tests | PR #85 (part); rest blocked | rules-sync test done; blocked: OdysseyNoHeroIcon, mod-settings and Double Cash/Fast Track sync aren't on GitHub main (likely Evan's local main) |
 | 16 | DEVIATIONS.md check | todo | |
 
 ## Dependency advisories (cargo deny, 2026-12-18)
