@@ -42,4 +42,4 @@ body:
       label: Screenshots or relevant log excerpts
       description: |
         For setup or update errors, look for setup.log in the RustTD6 install folder. On Windows, the launcher error dialog may have an Open setup log button.
-        For crashes, look for RustTD6-crash.log in your home folder (%USERPROFILE% on Windows, ~ on Mac or Linux). Logs can contain usernames and local paths. Remove private details before posting and leave out game files.
+        For crashes, the launcher's Report on GitHub button fills in the version, system and first backtrace lines. The whole report is crash-<number>.txt in the logs folder of the RustTD6 install folder (older versions: RustTD6-crash.log in your home folder). Logs can contain usernames and local paths. Remove private details before posting and leave out game files.

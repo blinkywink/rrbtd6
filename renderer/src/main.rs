@@ -89,6 +89,7 @@ mod keybinds;
 mod menus;
 mod render3d;
 mod startup;
+mod crash_report;
 mod account_ui;
 mod local_profile;
 mod profile_backup;
@@ -932,22 +933,13 @@ fn main() {
     platform::compat_test_env();
     mem_guard::limit_process();
     platform::lock_math();
-    // A crash leaves its reason in ~/RustTD6-crash.log (a Mac app has no console to read), and on
-    // the main thread a dialog says so (the window would otherwise just disappear).
+    // A crash leaves a report in logs/crash-<seconds>.txt (crash_report.rs; the launcher offers it
+    // on the next start), and on the main thread a dialog says so (the window would otherwise just
+    // disappear). A panic off the main thread, in a loader or the simulation worker, gets a report
+    // too and the game goes on where it can.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let mut saved = None;
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            use std::io::Write;
-            let path = PathBuf::from(home).join("RustTD6-crash.log");
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-                // (With the thread: a panic off the main thread, in a loader or the simulation
-                // worker, is logged and the game goes on where it can.)
-                let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
-                let _ = writeln!(f, "RustTD6 {} (thread {thread}): {info}\ndata folder: {}\n{}\n", env!("RRBTD6_VERSION"), root().display(), std::backtrace::Backtrace::force_capture());
-                saved = Some(path);
-            }
-        }
+        let saved = crash_report::save(&root(), info);
         default_hook(info);
         platform::crash_dialog(&platform::panic_reason(info), saved.as_deref());
     }));
@@ -961,6 +953,7 @@ fn main() {
 async fn game_main() {
     if std::env::var_os("RRBTD6_MENU_SNAPSHOT_CHECK").is_some(){menus::verify_menu_snapshot();return;}
     platform::tint_title_bar();      // as early as the window exists, not after the loading
+    crash_report::note_gpu();        // the graphics card, for a crash report
     let load_t0 = std::time::Instant::now();
     let mark = |what: &str| if std::env::var("RRBTD6_TIMING").is_ok() { eprintln!("load: {what} at {:.0} ms, {} MB", load_t0.elapsed().as_secs_f64() * 1e3, private_mb()) };
     let root = root();

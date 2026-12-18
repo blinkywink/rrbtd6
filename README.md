@@ -110,8 +110,8 @@ sh tools/build_macos.sh path/to/local_extracted
 ```
 
 This builds `RustTD6.app` here (git-ignored) with the game's data inside it (about 3 GB);
-add `--link` to link to the data folder instead. A crash leaves its reason in
-`~/RustTD6-crash.log`.
+add `--link` to link to the data folder instead. A crash leaves a report in
+`logs/crash-<number>.txt` beside the data folder.
 
 ### Linux (development builds)
 

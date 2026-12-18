@@ -43,6 +43,22 @@ Tested in the cloud on Linux with made-up files; not run in the game, on Windows
       `settings.json.tmp` is left in the folder.
 - [ ] Delete `settings.json` (leave the backup): the game starts with default settings, as before.
 
+## Crash reports (Claude, 2026-12-18)
+
+Cloud tests cover the report's text, the log tail, file names and pruning, and the issue link (no
+paths, user name or log lines in it). Never seen on a real machine:
+
+- [ ] Start through the launcher and play a little: `logs/game.log` beside the game fills with the
+      game's output; starting again moves it to `game.prev.log`.
+- [ ] Force a crash (for example a debug build with a `panic!` in a menu): the crash dialog names
+      `logs/crash-<number>.txt`, and that file has the version, OS, graphics card, backtrace and the
+      log's last lines.
+- [ ] Start again through the launcher: the "RustTD6 closed unexpectedly" notice shows once.
+      Open folder opens `logs`; Report on GitHub opens the bug report form with the version, system
+      and first backtrace lines filled in, and nothing with your user name or a folder path. The
+      third start shows no notice.
+- [ ] Windows, macOS and Linux each open the folder and the browser.
+
 ## Website: downloads, Progress and What's new pages (Claude, 2026-12-13)
 
 Built and link-checked in the cloud; no page was opened in a browser:
