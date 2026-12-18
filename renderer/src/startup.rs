@@ -759,3 +759,231 @@ impl Startup {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn close(a: f32, b: f32) -> bool { (a - b).abs() < 1e-4 }
+    fn close3(a: Vec3, b: Vec3) -> bool { (a - b).length() < 1e-4 }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("rrbtd6-startup-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/prefabs")).unwrap();
+        dir
+    }
+
+    fn sprite(name: &str) -> Value {
+        json!({"type": "SpriteRenderer", "sprite": name, "ppu": 100.0, "rect": [200.0, 50.0], "color": [1.0, 0.5, 0.25, 0.75],
+            "layer": 3, "order": -2, "pivot": [0.0, 1.0]})
+    }
+
+    #[test]
+    fn title_sprites_lists_the_world_and_title_images_once_each_and_nothing_else() {
+        let dir = scratch("sprites");
+        let prefab = json!({"children": [
+            {"name": "TitleScreenBg", "comps": [sprite("Sky")], "children": [
+                {"name": "Island", "comps": [sprite("Island"), {"type": "Image", "sprite": "NotAWorldImage"}], "children": [
+                    {"name": "Tree", "comps": [sprite("Sky")]}]}]},
+            {"name": "Canvas", "children": [{"name": "ScreenBoxer", "children": [
+                {"name": "TitleScreen", "comps": [{"type": "Image", "sprite": "StartButton"}], "children": [
+                    {"name": "Logo", "comps": [{"type": "Image", "sprite": "Logo"}, {"type": "Image"}]}]},
+                {"name": "OtherPage", "comps": [{"type": "Image", "sprite": "Lazy"}]}]}]},
+            {"name": "Camera", "comps": [sprite("CameraSprite")]}]});
+        std::fs::write(dir.join("ui/prefabs/TitleScreenUI.json"), prefab.to_string()).unwrap();
+        assert_eq!(title_sprites(&dir), ["Island", "Logo", "Sky", "StartButton"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn title_sprites_is_empty_without_a_readable_prefab() {
+        let dir = scratch("missing");
+        assert!(title_sprites(&dir).is_empty());
+        for bad in ["", "not json", "[1, 2]", "{\"children\": 5}", "{\"children\": [7, {\"name\": 3, \"comps\": {}}]}"] {
+            std::fs::write(dir.join("ui/prefabs/TitleScreenUI.json"), bad).unwrap();
+            assert!(title_sprites(&dir).is_empty(), "{bad}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_world_node_reads_its_transform_sprite_and_mover() {
+        let w = World::from_json(&json!({"name": "Balloon", "transform": {"pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0, 1.0], "scale": [2.0, 2.0, 2.0]},
+            "comps": [sprite("Balloon"), {"type": "CustomMoveAnimator", "duration": 2.0, "speedMultiplier": 0.5, "loop": 1,
+                "isPlaying": 1, "startOffset": [0.0, 0.0, 0.0], "endOffset": [0.0, 4.0, 0.0], "curve": {"keys": [[0, 0, 1, 1], [1, 1, 1, 1]]}}],
+            "children": [{"name": "Rope"}, {"name": "Hidden", "active": false}]}));
+        assert_eq!(w.name, "Balloon");
+        assert!(w.active);
+        assert!(close3(w.pos, vec3(1.0, 2.0, 3.0)) && close3(w.scale, Vec3::splat(2.0)));
+        let s = w.sprite.as_ref().unwrap();
+        assert_eq!((s.name.as_str(), s.layer, s.order), ("Balloon", 3, -2));
+        assert_eq!(s.color, [1.0, 0.5, 0.25, 0.75]);
+        assert!(close(s.size.x, 2.0) && close(s.size.y, 0.5) && s.pivot == vec2(0.0, 1.0));
+        let m = w.mover.as_ref().unwrap();
+        assert!(m.looped && m.playing && close(m.duration, 2.0) && close(m.speed, 0.5) && m.keys.len() == 2);
+        assert_eq!(w.children.iter().map(|c| (c.name.as_str(), c.active)).collect::<Vec<_>>(), [("Rope", true), ("Hidden", false)]);
+    }
+
+    #[test]
+    fn missing_or_odd_world_fields_fall_back_instead_of_failing() {
+        let w = World::from_json(&json!({"transform": {"rot": [1.0, 2.0], "scale": "big"},
+            "comps": [{"type": "SpriteRenderer", "sprite": "NoPpu", "rect": [1, 1]},
+                {"type": "SpriteRenderer", "enabled": false, "sprite": "Off", "ppu": 1, "rect": [1, 1]},
+                {"type": "CustomMoveAnimator", "duration": 0.0}],
+            "children": "none"}));
+        assert_eq!(w.name, "");
+        assert!(w.active && w.pos == Vec3::ZERO && w.scale == Vec3::ONE && w.rot == Quat::IDENTITY);
+        assert!(w.sprite.is_none(), "a sprite needs ppu and a rect, and a disabled one is ignored");
+        let m = w.mover.unwrap();
+        assert!(m.duration > 0.0 && close(m.speed, 1.0));
+        // Only an explicit 0 turns loop / isPlaying off (as main reads them today).
+        assert!(m.looped && m.playing);
+        assert!(w.children.is_empty());
+        for odd in [json!(null), json!(5), json!("x"), json!([1, 2])] {
+            let w = World::from_json(&odd);
+            assert!(w.sprite.is_none() && w.mover.is_none() && w.children.is_empty());
+        }
+    }
+
+    fn tree() -> World {
+        World::from_json(&json!({"name": "Root", "transform": {"pos": [10.0, 0.0, 0.0]}, "children": [
+            {"name": "A", "transform": {"pos": [0.0, 1.0, 0.0], "scale": [2.0, 2.0, 2.0]}, "comps": [sprite("A")], "children": [
+                {"name": "B", "transform": {"pos": [0.0, 0.0, 1.0]}, "comps": [sprite("B")]},
+                {"name": "Off", "active": false, "comps": [sprite("Off")], "children": [{"name": "Under", "comps": [sprite("Under")]}]}]}]}))
+    }
+
+    #[test]
+    fn find_mut_follows_names_and_the_empty_path_is_the_root() {
+        let mut w = tree();
+        assert_eq!(w.find_mut("").unwrap().name, "Root");
+        assert_eq!(w.find_mut("/A//B").unwrap().name, "B");
+        assert!(w.find_mut("A/Nope").is_none() && w.find_mut("B").is_none());
+        w.find_mut("A/B").unwrap().pos = vec3(5.0, 5.0, 5.0);
+        assert!(close3(w.children[0].children[0].pos, Vec3::splat(5.0)));
+    }
+
+    #[test]
+    fn actor_matrix_composes_parents_and_stops_at_inactive_nodes() {
+        let w = tree();
+        let m = w.actor_matrix("A/B").unwrap();
+        // Root moves 10 on x, A moves 1 on y and doubles, B moves 1 on z in A's (doubled) space.
+        assert!(close3(m.transform_point3(Vec3::ZERO), vec3(10.0, 1.0, 2.0)));
+        assert!(w.actor_matrix("A/Off").is_none() && w.actor_matrix("A/Off/Under").is_none() && w.actor_matrix("A/X").is_none());
+        let mut hidden = tree();
+        hidden.active = false;
+        assert!(hidden.actor_matrix("A").is_none());
+    }
+
+    #[test]
+    fn collect_skips_inactive_branches_and_carries_the_parent_transform() {
+        let w = tree();
+        let mut out = Vec::new();
+        w.collect(Mat4::IDENTITY, &mut out);
+        let names: Vec<_> = out.iter().map(|(s, _)| s.name.as_str()).collect();
+        assert_eq!(names, ["A", "B"]);
+        assert!(close3(out[1].1.transform_point3(Vec3::ZERO), vec3(10.0, 1.0, 2.0)));
+    }
+
+    #[test]
+    fn hermite_matches_its_keys_clamps_outside_and_is_smooth_between() {
+        assert_eq!(hermite(&[], 0.5), 0.0);
+        let keys = [[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]];
+        assert_eq!(hermite(&keys, -1.0), 0.0);
+        assert_eq!(hermite(&keys, 2.0), 1.0);
+        assert!(close(hermite(&keys, 0.5), 0.5), "flat tangents: smoothstep, halfway at the middle");
+        assert!(hermite(&keys, 0.25) < 0.25 && hermite(&keys, 0.75) > 0.75);
+        let linear = [[0.0, 0.0, 2.0, 2.0], [2.0, 4.0, 2.0, 2.0]];
+        for t in [0.0, 0.3, 1.0, 1.7, 2.0] { assert!(close(hermite(&linear, t), 2.0 * t), "{t}"); }
+        let three = [[0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0]];
+        assert!(close(hermite(&three, 1.0), 1.0) && close(hermite(&three, 1.5), 0.5));
+        assert_eq!(hermite(&[[0.5, 7.0, 0.0, 0.0]], 0.9), 7.0);
+        // Two keys at the same time don't divide by zero.
+        assert!(hermite(&[[1.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [2.0, 2.0, 0.0, 0.0]], 1.5).is_finite());
+    }
+
+    #[test]
+    fn euler_turns_unity_degrees_into_the_same_rotation() {
+        assert!(euler(Vec3::ZERO).abs_diff_eq(Quat::IDENTITY, 1e-6));
+        assert!(close3(euler(vec3(0.0, 90.0, 0.0)) * Vec3::X, vec3(0.0, 0.0, -1.0)));
+        assert!(close3(euler(vec3(0.0, 0.0, 90.0)) * Vec3::X, Vec3::Y));
+        // Unity applies Z, then X, then Y.
+        let v = vec3(1.0, 2.0, 3.0);
+        let expected = Quat::from_rotation_y(30f32.to_radians()) * (Quat::from_rotation_x(20f32.to_radians()) * (Quat::from_rotation_z(10f32.to_radians()) * v));
+        assert!(close3(euler(vec3(20.0, 30.0, 10.0)) * v, expected));
+    }
+
+    fn mover(looped: bool, playing: bool) -> World {
+        World::from_json(&json!({"name": "Root", "children": [{"name": "M", "transform": {"pos": [1.0, 0.0, 0.0]},
+            "comps": [{"type": "CustomMoveAnimator", "duration": 2.0, "speedMultiplier": 1.0, "loop": looped as i32, "isPlaying": playing as i32,
+                "startOffset": [0.0, 0.0, 0.0], "endOffset": [0.0, 10.0, 0.0], "curve": {"keys": [[0, 0, 1, 1], [1, 1, 1, 1]]}}]}]}))
+    }
+
+    #[test]
+    fn a_mover_eases_from_home_and_holds_its_end() {
+        let mut w = mover(false, true);
+        w.tick(1.0, true);
+        assert!(close3(w.children[0].pos, vec3(1.0, 5.0, 0.0)), "halfway after 1 of 2 seconds");
+        w.tick(5.0, true);
+        assert!(close3(w.children[0].pos, vec3(1.0, 10.0, 0.0)));
+        w.tick(5.0, true);
+        assert!(close3(w.children[0].pos, vec3(1.0, 10.0, 0.0)), "stays at the end, not offset again");
+    }
+
+    #[test]
+    fn a_looping_mover_wraps_and_a_hidden_one_starts_over() {
+        let mut w = mover(true, true);
+        w.tick(2.5, true);
+        assert!(close3(w.children[0].pos, vec3(1.0, 2.5, 0.0)));
+        w.tick(1.0, false);
+        assert_eq!(w.children[0].mover.as_ref().unwrap().elapsed, 0.0);
+        w.active = false;
+        w.tick(1.0, true);
+        assert_eq!(w.children[0].mover.as_ref().unwrap().elapsed, 0.0, "a hidden parent hides it too");
+        w.active = true;
+        w.tick(1.0, true);
+        assert!(close3(w.children[0].pos, vec3(1.0, 5.0, 0.0)), "home is kept across the reset");
+        let mut stopped = mover(true, false);
+        stopped.tick(1.0, true);
+        assert!(close3(stopped.children[0].pos, vec3(1.0, 0.0, 0.0)));
+    }
+
+    fn clip(bindings: Value) -> Value {
+        json!({"animators": [{"controller": "Other", "clips": [{"name": "Open", "stop": 9.0, "bindings": []}]},
+            {"controller": "TitleScreenBg", "clips": [{"name": "Open", "stop": 2.0, "bindings": bindings}]}]})
+    }
+
+    #[test]
+    fn animate_world_applies_each_kind_of_binding_and_reports_the_end() {
+        let mut w = tree();
+        let data = clip(json!([
+            {"path": "TitleScreenBgA", "type": 4, "attribute": 1, "curves": [[[0.0, 0.0, 0.0, 1.0, 0.0]], null, null], "end": [0.0, 7.0]},
+            {"path": "A/B", "type": 4, "attribute": 3, "curves": [], "end": [3.0, 3.0, 3.0]},
+            {"path": "A", "type": 4, "attribute": 4, "end": [0.0, 0.0, 90.0]},
+            {"path": "A/Off", "type": 1, "property": "m_IsActive", "end": [1.0]},
+            {"path": "A/B", "type": 2, "property": "m_Color.a", "end": [0.25]},
+            {"path": "A/Missing", "type": 4, "attribute": 1, "end": [9.0, 9.0, 9.0]},
+            {"type": 4, "attribute": 1, "end": [9.0, 9.0, 9.0]}]));
+        assert!(!animate_world(&mut w, &data, "Open", 1.5));
+        let a = &w.children[0];
+        assert!(close3(a.pos, vec3(1.5, 7.0, 0.0)), "curve for x, end value for y, old z kept: {}", a.pos);
+        assert!(close3(a.rot * Vec3::X, Vec3::Y));
+        assert!(close3(a.children[0].scale, Vec3::splat(3.0)));
+        assert!(a.children[1].active);
+        assert_eq!(a.children[0].sprite.as_ref().unwrap().color[3], 0.25);
+        assert!(animate_world(&mut w, &data, "Open", 5.0));
+        assert!(close3(w.children[0].pos, vec3(2.0, 7.0, 0.0)), "time stops at the clip's end");
+    }
+
+    #[test]
+    fn animate_world_ignores_unknown_clips_and_bad_data() {
+        let mut w = tree();
+        let before = w.children[0].pos;
+        assert!(animate_world(&mut w, &clip(json!([])), "Nope", 1.0));
+        for data in [json!(null), json!(3), json!({"animators": "x"}), clip(json!("bindings")), clip(json!([1, "x", {"path": 5}]))] {
+            animate_world(&mut w, &data, "Open", 1.0);
+        }
+        assert_eq!(w.children[0].pos, before);
+    }
+}
