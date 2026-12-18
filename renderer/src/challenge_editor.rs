@@ -1360,9 +1360,9 @@ impl ChallengeEditor {
                     } else if self.view.is_none() && hit(n, &format!("{ROOT}/{PRESETS_SAVE_BTN}")) {
                         // Save: into the applied preset, or a new one named first.
                         self.commit_focus();
-                        if self.presets.selected.is_some() {
-                            let (rules, map, mods) = (self.rules.clone(), self.map_key.clone(), { let mut m = self.picked.clone(); m.sort(); m });
-                            let _ = self.presets.update_selected(rules, map, mods);
+                        let (rules, map, mods) = (self.rules.clone(), self.map_key.clone(), { let mut m = self.picked.clone(); m.sort(); m });
+                        // (A selected preset that's gone is unselected: name a new one instead.)
+                        if self.presets.selected.is_some() && self.presets.update_selected(rules, map, mods).is_ok() {
                             self.save_presets();
                         } else {
                             self.ask = Some(Ask::Name { rename: None, text: String::new() });

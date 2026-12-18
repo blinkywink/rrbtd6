@@ -17,6 +17,8 @@ pub struct Preset {
     /// The map's directory key (a custom map's `custommap:<code>` key); empty: leave the map.
     #[serde(default)]
     pub map: String,
+    /// (Default: a preset written by hand or before mods were saved with it.)
+    #[serde(default)]
     pub mods: Vec<String>,
 }
 
@@ -51,7 +53,51 @@ pub fn path(root: &Path) -> PathBuf {
 
 impl Presets {
     pub fn load(root: &Path) -> Self {
-        crate::save_file::load_json(&path(root)).unwrap_or_default()
+        Self::load_from(&path(root))
+    }
+    /// The presets file at `file`. A file that isn't JSON at all is moved aside (save_file.rs) and
+    /// the list starts empty. A readable file keeps every preset that reads; when some don't (a
+    /// hand edit, a field of the wrong type), the file is also copied to its `.damaged` name
+    /// first, so the next save doesn't lose them for good.
+    pub fn load_from(file: &Path) -> Self {
+        let Some(value) = crate::save_file::load_json::<serde_json::Value>(file) else { return Self::default() };
+        let (presets, dropped) = Self::from_value(value);
+        if dropped > 0 {
+            let kept = crate::save_file::damaged_copy(file);
+            if std::fs::copy(file, &kept).is_ok() {
+                eprintln!("{dropped} custom match preset(s) couldn't be read and were left out; the file is kept as {}.",
+                    kept.file_name().unwrap_or_default().to_string_lossy());
+            }
+        }
+        presets
+    }
+    /// The presets in a file's JSON, and how many entries couldn't be read. Takes the current
+    /// form (`{"list": [...], "selected": ...}`) and a bare list of presets (an older or
+    /// hand-written file). Names are trimmed; an empty or repeated name is left out; a selected
+    /// name that isn't in the list is dropped (Save then asks for a name instead of doing nothing).
+    pub fn from_value(value: serde_json::Value) -> (Self, usize) {
+        let (entries, selected) = match value {
+            serde_json::Value::Array(list) => (list, None),
+            serde_json::Value::Object(mut map) => {
+                let list = match map.remove("list") { Some(serde_json::Value::Array(list)) => list, _ => Vec::new() };
+                let selected = map.remove("selected").and_then(|s| s.as_str().map(|s| s.trim().to_owned()));
+                (list, selected)
+            }
+            _ => return (Self::default(), 1),
+        };
+        let mut out = Self::default();
+        let mut dropped = 0;
+        for entry in entries {
+            match serde_json::from_value::<Preset>(entry) {
+                Ok(mut p) => {
+                    p.name = p.name.trim().to_owned();
+                    if p.name.is_empty() || out.at(&p.name).is_some() { dropped += 1 } else { out.list.push(p) }
+                }
+                Err(_) => dropped += 1,
+            }
+        }
+        out.selected = selected.filter(|s| out.at(s).is_some());
+        (out, dropped)
     }
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
         crate::save_file::write_json(&path(root), self)
@@ -74,9 +120,11 @@ impl Presets {
     /// Writes `setup` over the preset of its name (the overwrite popup's yes, or Save on the
     /// selected preset); it becomes the selected one.
     pub fn overwrite(&mut self, setup: Preset) -> Result<(), Refused> {
-        let at = self.at(&setup.name).ok_or(Refused::Unknown)?;
-        self.selected = Some(setup.name.clone());
-        self.list[at] = setup;
+        // (Trimmed as save_new trims, so the overwrite after its `Exists` finds the preset.)
+        let name = setup.name.trim().to_owned();
+        let at = self.at(&name).ok_or(Refused::Unknown)?;
+        self.selected = Some(name.clone());
+        self.list[at] = Preset { name, ..setup };
         Ok(())
     }
     /// Applies `name`: the preset to load into the editor; it becomes the selected one.
@@ -86,8 +134,14 @@ impl Presets {
         Some(p)
     }
     /// Save on the selected preset: the current setup written into it.
+    /// A selected preset that's gone (deleted elsewhere) is unselected and `Unknown`: the caller
+    /// asks for a name instead.
     pub fn update_selected(&mut self, rules: Challenge, map: String, mods: Vec<String>) -> Result<(), Refused> {
         let name = self.selected.clone().ok_or(Refused::Unknown)?;
+        if self.at(&name).is_none() {
+            self.selected = None;
+            return Err(Refused::Unknown);
+        }
         self.overwrite(Preset { name, rules, map, mods })
     }
     pub fn rename(&mut self, from: &str, to: &str) -> Result<(), Refused> {
@@ -166,6 +220,114 @@ mod tests {
         assert_eq!(p.selected, None);
         assert_eq!(p.delete("C"), Err(Refused::Unknown));
         assert_eq!(p.update_selected(Challenge::default(), String::new(), vec![]), Err(Refused::Unknown));
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("rrbtd6-presets-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn save_on_the_applied_preset_changes_only_that_one() {
+        let mut p = Presets::default();
+        p.save_new(setup("A", 1, &["x"])).unwrap();
+        p.save_new(setup("B", 2, &[])).unwrap();
+        p.save_new(setup("C", 3, &[])).unwrap();
+        p.apply("B").unwrap();
+        p.update_selected(Challenge { cash: 20, ..Default::default() }, "Logs".into(), vec!["y".into()]).unwrap();
+        assert_eq!(p.get("A").unwrap(), &setup("A", 1, &["x"]));
+        assert_eq!(p.get("C").unwrap(), &setup("C", 3, &[]));
+        let b = p.get("B").unwrap();
+        assert_eq!((b.rules.cash, b.map.as_str(), b.mods.as_slice()), (20, "Logs", &["y".to_string()][..]));
+        assert_eq!(p.list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["A", "B", "C"], "order kept");
+    }
+
+    #[test]
+    fn overwrite_after_exists_finds_a_name_with_spaces() {
+        let mut p = Presets::default();
+        p.save_new(setup(" Rush ", 1, &[])).unwrap();
+        assert_eq!(p.save_new(setup("Rush  ", 2, &[])), Err(Refused::Exists));
+        p.overwrite(setup("Rush  ", 2, &[])).unwrap();
+        assert_eq!((p.list.len(), p.list[0].name.as_str(), p.list[0].rules.cash), (1, "Rush", 2));
+    }
+
+    #[test]
+    fn save_on_a_selected_preset_that_is_gone_asks_for_a_name() {
+        let mut p = Presets::default();
+        p.save_new(setup("A", 1, &[])).unwrap();
+        p.selected = Some("Gone".into());
+        assert_eq!(p.update_selected(Challenge::default(), String::new(), vec![]), Err(Refused::Unknown));
+        assert_eq!(p.selected, None);
+        assert_eq!(p.get("A").unwrap(), &setup("A", 1, &[]));
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_aside_and_the_list_starts_empty() {
+        let root = temp("garbage");
+        std::fs::write(path(&root), b"{\"list\": [{\"name\": \"Rush\", ").unwrap();
+        let p = Presets::load(&root);
+        assert_eq!(p, Presets::default());
+        assert!(root.join("custom_presets.damaged.json").is_file(), "the damaged file is kept");
+        assert!(!path(&root).exists());
+        // The next save writes a good file and leaves the damaged copy alone.
+        let mut p = p;
+        p.save_new(setup("New", 1, &[])).unwrap();
+        p.save(&root).unwrap();
+        assert_eq!(Presets::load(&root).list.len(), 1);
+        assert!(root.join("custom_presets.damaged.json").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn one_bad_preset_doesnt_lose_the_others() {
+        let root = temp("one-bad");
+        let good = serde_json::to_value(setup("Good", 5, &["m"])).unwrap();
+        let file = serde_json::json!({"list": [good, {"name": "Bad", "rules": {"cash": "lots"}, "mods": []}, {"name": 7}], "selected": "Bad"});
+        std::fs::write(path(&root), file.to_string()).unwrap();
+        let p = Presets::load(&root);
+        assert_eq!(p.list, vec![setup("Good", 5, &["m"])]);
+        assert_eq!(p.selected, None, "the selected preset didn't read");
+        // The original file is copied aside before a save can overwrite the unread presets.
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("custom_presets.damaged.json")).unwrap()).unwrap();
+        assert_eq!(kept, file);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn older_and_hand_written_files_still_load() {
+        // A bare list, no "mods" (presets written before mods were saved), fields this version
+        // doesn't know, spaces around names, a repeated name.
+        let old = serde_json::json!([
+            {"name": " Rush ", "rules": {"cash": 500}, "map": "MonkeyMeadow"},
+            {"name": "Slow", "rules": {"cash": 100, "from_a_newer_version": true}, "mods": ["a"], "colour": "red"},
+            {"name": "Rush", "rules": {"cash": 1}},
+        ]);
+        let (p, dropped) = Presets::from_value(old);
+        assert_eq!(dropped, 1, "the repeated name");
+        assert_eq!(p.list[0], setup("Rush", 500, &[]));
+        assert_eq!((p.list[1].name.as_str(), p.list[1].rules.cash, p.list[1].mods.len()), ("Slow", 100, 1));
+        assert_eq!(p.selected, None);
+        // The current form with a selected preset, and an empty file object.
+        let (p, dropped) = Presets::from_value(serde_json::json!({"list": [{"name": "A", "rules": {}, "mods": []}], "selected": "A"}));
+        assert_eq!((p.selected.as_deref(), dropped), (Some("A"), 0));
+        assert_eq!(Presets::from_value(serde_json::json!({})), (Presets::default(), 0));
+        assert_eq!(Presets::from_value(serde_json::json!("text")).1, 1);
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_previous_file() {
+        let root = temp("failed-save");
+        let mut p = Presets::default();
+        p.save_new(setup("Kept", 1, &[])).unwrap();
+        p.save(&root).unwrap();
+        // The temporary file's name taken by a folder: the write fails before the swap.
+        std::fs::create_dir_all(root.join("custom_presets.json.tmp")).unwrap();
+        p.save_new(setup("Lost", 2, &[])).unwrap();
+        assert!(p.save(&root).is_err());
+        assert_eq!(Presets::load(&root).list, vec![setup("Kept", 1, &[])]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
