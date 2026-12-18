@@ -36,7 +36,9 @@ fn clean(text: &str) -> String {
     if text.chars().nth(LINE_CHARS).is_some() { s.push('…'); }
     s
 }
-fn formatted(owner: &str, text: &str) -> String { format!("Mod log {owner}: {}", clean(text)) }
+/// (A mod can print anything, paths and addresses too, and the log may be shared: without the
+/// player's name, home folder, addresses or tokens, coop/src/redact.rs.)
+fn formatted(owner: &str, text: &str) -> String { rrbtd6_coop::redact::redact(&format!("Mod log {owner}: {}", clean(text))) }
 
 #[cfg(test)]
 thread_local! { static SEEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
@@ -77,6 +79,11 @@ mod tests {
         assert_eq!(s.chars().count(), LINE_CHARS + 1);
         assert!(s.ends_with('…'));
         assert_eq!(clean(&"a".repeat(LINE_CHARS)), "a".repeat(LINE_CHARS));
+    }
+    #[test]
+    fn a_line_holds_no_address_or_token() {
+        let line = formatted("my-mod", "peer 192.168.1.4:4433 token=abc123 room ABCD-2345");
+        assert_eq!(line, "Mod log my-mod: peer <ip>:4433 token=<redacted> room <room code>");
     }
     #[test]
     fn a_flood_is_cut_and_counted() {

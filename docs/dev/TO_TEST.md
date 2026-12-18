@@ -2,6 +2,17 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Log redaction (Claude, 2026-12-18)
+
+Tested in the cloud with unit tests on Linux (made-up paths, addresses, codes and ids); no real setup.log, crash log
+or mod log read on Windows or macOS:
+
+- [ ] Run setup on Windows: setup.log shows `~\` where `C:\Users\<you>` was, and no account name.
+- [ ] Make a mod print a path, an IP and a room code (`log("C:/Users/x 10.0.0.2 ABCD-2345")`): the mod log line shows
+      `<user>`, `<ip>`, `<room code>`.
+- [ ] After any crash: RustTD6-crash.log's data folder line starts with `~`.
+- [ ] Nothing useful went missing from setup.log (versions, BTD6 build numbers, file hashes, download sizes stay).
+
 ## Co-op hardening (Claude, 2026-12-17)
 
 Tested in the cloud with in-process pipes, paused clocks and loopback connections on one Linux machine; never between

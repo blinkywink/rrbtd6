@@ -15,6 +15,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod transaction;
+// The same log redaction the game uses (no co-op crate here, so the file itself).
+#[path = "../../coop/src/redact.rs"]
+mod redact;
 mod compatibility;
 mod system;
 mod ui;
@@ -59,8 +62,10 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 static LOG: OnceLock<Mutex<Option<fs::File>>> = OnceLock::new();
 static CHILDREN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// A line for setup.log (and the console, when started from one).
+/// A line for setup.log (and the console, when started from one), without the player's name,
+/// home folder, addresses or tokens (redact.rs): setup.log is what people attach to bug reports.
 pub fn log(text: &str) {
+    let text = redact::redact(text);
     println!("{text}");
     if let Some(lock) = LOG.get()
         && let Some(file) = lock.lock().unwrap().as_mut()

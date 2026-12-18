@@ -796,7 +796,7 @@ impl Fetch{
         let Some(d)=&mut self.active else{return Ok(None)};
         if d.file.digest!=digest{return Ok(None);}
         let chunk=mods::ASSET_CHUNK as u64;
-        if offset%chunk!=0||offset>=d.file.size{return Err("A mod file chunk doesn't fit the file".into());}
+        if !offset.is_multiple_of(chunk)||offset>=d.file.size{return Err("A mod file chunk doesn't fit the file".into());}
         let expected=chunk.min(d.file.size-offset) as usize;
         if data.len()<expected{return Err("A mod file is smaller than listed".into());}
         if data.len()>expected{return Err("A mod file is larger than listed".into());}
