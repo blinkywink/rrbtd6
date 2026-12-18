@@ -172,6 +172,18 @@ Built and link-checked from files only; nobody has looked at these in a browser:
 - [ ] Docs: the 13 new pages (WebAssembly mods to Shaders) open from the sidebar, and the longer sidebar scrolls.
 - [ ] Docs: Players & versus, "A whole mod: Versus Lanes": the sends table fits on a phone.
 
+## RustTD6's own texts in every language (Claude, 2026-12-18)
+
+Needs the game data. Set Language in Settings, then restart where the game asks.
+
+- [ ] Welcome popup (`RRBTD6_WELCOME=1`, each page with `RRBTD6_WELCOME_PAGE=0..3`) shows translated titles, rows, choices, buttons and the name error in German, Japanese and Arabic.
+- [ ] Co-op lobby: "Not connected", Powers, Monkey Knowledge, rules dropdown, "+ N Mods" and the room statuses (opening, connecting, reconnecting with its count, downloading with its %) are translated.
+- [ ] Co-op mods popup ("The host is using these mods") is translated; mod names stay as written.
+- [ ] Every Korean, Japanese, Simplified and Traditional Chinese text draws with no missing boxes: run `cargo test -p btd6-game exported_cjk_fonts_draw_their_tables_and_ours` with `local_extracted` present.
+- [ ] Arabic reads right to left, and numbers in statuses (reconnect count, download %) read correctly.
+- [ ] English and Monkey Cipher show the English texts; a language with a missing text falls back to English.
+- [ ] Texts fit their boxes in German and Finnish (the longest languages).
+
 ## Setup and install (Claude, 2026-11-01)
 
 Checked from files and tests, not yet in a real install from a release:

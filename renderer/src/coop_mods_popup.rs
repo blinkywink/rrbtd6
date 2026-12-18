@@ -84,7 +84,7 @@ impl ModsPopup {
                 .and_then(|v| v["name"].as_str().map(str::to_owned)).unwrap_or_else(|| m.id.clone());
             format!("{name} ({})", m.version)
         }).collect();
-        let body = format!("The host is using these mods:\n{}\n\nDownload them to play?", names.join("\n"));
+        let body = format!("{}\n{}\n\n{}", crate::lang::ours("The host is using these mods:"), names.join("\n"), crate::lang::ours("Download them to play?"));
         if let Some(n) = self.node.as_mut() {
             n.set_text(&format!("{LAYOUT}/Body"), &body);
         }

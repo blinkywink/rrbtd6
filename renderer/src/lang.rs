@@ -288,9 +288,28 @@ pub fn ours(english: &str) -> String {
 }
 
 pub fn ours_in(english: &str, lang: &Language) -> String {
-    let t = lang.ours.and_then(|c| crate::lang_ours::OURS.iter().find(|(e, _)| *e == english).map(|(_, t)| t[c]))
-        .filter(|t| !t.is_empty()).unwrap_or(english);
+    let t = ours_raw(english, lang);
     if lang.rtl { shape_rtl(t) } else { t.to_string() }
+}
+
+/// The table's text for `english` (unshaped), else `english`.
+fn ours_raw<'a>(english: &'a str, lang: &Language) -> &'a str {
+    lang.ours.and_then(|c| crate::lang_ours::OURS.iter().find(|(e, _)| *e == english).map(|(_, t)| t[c]))
+        .filter(|t| !t.is_empty()).unwrap_or(english)
+}
+
+/// One of our own texts with places to fill: `template` is the English with {0}, {1}... where
+/// `args` go (a name, a number), translated as a whole, then filled.
+pub fn ours_fmt(template: &str, args: &[&dyn std::fmt::Display]) -> String {
+    ours_fmt_in(template, args, active())
+}
+
+pub fn ours_fmt_in(template: &str, args: &[&dyn std::fmt::Display], lang: &Language) -> String {
+    let mut t = ours_raw(template, lang).to_string();
+    for (i, a) in args.iter().enumerate() {
+        t = t.replace(&format!("{{{i}}}"), &a.to_string());
+    }
+    if lang.rtl { shape_rtl(&t) } else { t }
 }
 
 // ---- ArabicSupport.ArabicFixer (HYPOTHESIS: the open-source ArabicFixer's behaviour, not

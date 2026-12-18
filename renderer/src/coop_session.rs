@@ -286,7 +286,7 @@ impl Session{
                 },
                 Event::Latency(ms)=>{self.latency=Some(ms);continue;},
                 // A dropped connection mid-match: rejoining (the match waits), then back.
-                Event::Reconnecting(n)=>{self.status=format!("Reconnecting... ({n})");self.error=false;self.reconnecting=true;},
+                Event::Reconnecting(n)=>{self.status=crate::lang::ours_fmt("Reconnecting... ({0})",&[&n]);self.error=false;self.reconnecting=true;},
                 Event::Reconnected=>{self.status="Private co-op: individual wallets".into();self.error=false;self.reconnecting=false;},
                 Event::Prepare(setup)=>{self.prepared=Some(setup);self.status="Loading private co-op...".into();},
                 Event::Running=>{
@@ -326,7 +326,7 @@ impl Session{
                 },
                 Event::AssetProgress{done,total}=>{
                     self.fetching=(done<total).then_some((done,total));
-                    self.status=if done<total{format!("Downloading mod files... {}%",done.saturating_mul(100)/total.max(1))}else{"Connected".into()};
+                    self.status=if done<total{crate::lang::ours_fmt("Downloading mod files... {0}%",&[&(done.saturating_mul(100)/total.max(1))])}else{"Connected".into()};
                 },
             }
             self.revision+=1;
