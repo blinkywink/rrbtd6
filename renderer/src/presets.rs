@@ -349,6 +349,98 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A preset with every rule and slider off its default, two mods' settings and a custom map.
+    fn everything() -> Preset {
+        let mut rules = Challenge {
+            towers: vec![rrbtd6_coop::ChallengeTower { tower: "DartMonkey".into(), max: 3, blocked: [1, 0, 5] },
+                rrbtd6_coop::ChallengeTower { tower: rrbtd6_coop::CHOSEN_HERO.into(), max: -1, blocked: [0; 3] }],
+            max_towers: 20, max_paragons: 0, bloon_speed: 150, moab_speed: 75, bloon_health: 2000, moab_health: 5, regrow_rate: 1500,
+            ability_cooldown: 5, removable_cost: rrbtd6_coop::REMOVABLE_DISABLED, all_camo: true, all_regen: true, disable_mk: true,
+            disable_selling: true, disable_powers: true, no_continues: true, cash: 9_999_999, lives: 1, max_lives: 1, start_round: 6,
+            end_round: 300, special: 2, special_amount: 40, round_sets: vec!["AlternateRoundSet".into()], ..Default::default()
+        };
+        rules.mod_settings.insert("ultimate-crosspathing".into(), [("max_tiers".to_owned(), 9.0), ("paths".to_owned(), 3.0)].into_iter().collect());
+        rules.mod_settings.insert("versus-lanes".into(), [("lane_cash".to_owned(), 0.25)].into_iter().collect());
+        assert!(rules.valid());
+        Preset { name: "Everything".into(), rules, map: "custommap:ABC123".into(), mods: vec!["ultimate-crosspathing".into(), "versus-lanes".into()] }
+    }
+
+    #[test]
+    fn every_rule_and_mod_setting_round_trips_unchanged() {
+        let root = temp("everything");
+        let mut p = Presets::default();
+        p.save_new(everything()).unwrap();
+        p.save_new(setup("Plain", 650, &[])).unwrap();
+        p.apply("Everything").unwrap();
+        p.save(&root).unwrap();
+        let first = std::fs::read(path(&root)).unwrap();
+        let mut back = Presets::load(&root);
+        assert_eq!(back, p);
+        assert_eq!(back.apply("Everything").unwrap(), everything());
+        // Saving what was loaded writes the same file again (nothing drifts across saves).
+        back.save(&root).unwrap();
+        assert_eq!(std::fs::read(path(&root)).unwrap(), first);
+        // A preset without mod settings writes none (files stay readable by older versions).
+        let plain: serde_json::Value = serde_json::from_slice(&first).unwrap();
+        assert!(plain["list"][1]["rules"].get("mod_settings").is_none(), "{plain}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn old_files_load_without_mod_settings_and_keep_them_out() {
+        // Before mod settings were saved with presets (and before "mods"): rules with no
+        // "mod_settings" key, in a bare list.
+        let root = temp("old-mod-settings");
+        std::fs::write(path(&root), br#"[{"name": "Old", "rules": {"cash": 800, "all_camo": true}, "map": "Logs"}]"#).unwrap();
+        let mut p = Presets::load(&root);
+        let old = p.apply("Old").unwrap();
+        assert!(old.rules.mod_settings.is_empty() && old.mods.is_empty());
+        assert_eq!((old.rules.cash, old.rules.all_camo, old.rules.bloon_speed), (800, true, 100));
+        // No ".damaged" copy for a file that read fully.
+        assert!(!crate::save_file::damaged_copy(&path(&root)).exists());
+        // Saved again: the current form, still without a mod_settings key.
+        p.save(&root).unwrap();
+        let text = std::fs::read_to_string(path(&root)).unwrap();
+        assert!(text.contains("\"selected\"") && !text.contains("mod_settings"), "{text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_newer_files_match_flags_dont_stop_it_loading() {
+        // A file from a version that saves more per match (Double Cash / Fast Track flags, next to
+        // the rules or in them): this version keeps every preset and the mod settings it knows.
+        let mut newer = serde_json::to_value(everything()).unwrap();
+        newer["double_cash"] = true.into();
+        newer["fast_track"] = true.into();
+        newer["rules"]["double_cash"] = true.into();
+        newer["rules"]["fast_track"] = true.into();
+        newer["rules"]["mod_settings"]["versus-lanes"]["new_key"] = 2.into();
+        let (p, dropped) = Presets::from_value(serde_json::json!({"list": [newer], "selected": "Everything", "version": 9}));
+        assert_eq!(dropped, 0);
+        let mut want = everything();
+        want.rules.mod_settings.get_mut("versus-lanes").unwrap().insert("new_key".into(), 2.0);
+        assert_eq!((p.list.as_slice(), p.selected.as_deref()), (std::slice::from_ref(&want), Some("Everything")));
+    }
+
+    #[test]
+    fn bad_mod_settings_lose_only_that_preset() {
+        // A hand edit that put text where a number goes, or a setting outside a mod's map.
+        let root = temp("bad-mod-settings");
+        let good = serde_json::to_value(everything()).unwrap();
+        let file = serde_json::json!({"list": [
+            {"name": "Text", "rules": {"mod_settings": {"m": {"k": "nine"}}}},
+            good,
+            {"name": "Flat", "rules": {"mod_settings": {"m": 9}}},
+        ]});
+        std::fs::write(path(&root), serde_json::to_vec(&file).unwrap()).unwrap();
+        let p = Presets::load(&root);
+        assert_eq!(p.list, vec![everything()]);
+        // The whole file is kept aside, so the two left out can still be fixed by hand.
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(crate::save_file::damaged_copy(&path(&root))).unwrap()).unwrap();
+        assert_eq!(kept, file);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn missing_mods_are_split_into_downloadable_and_unavailable() {
         let preset = setup("Mods", 1, &["have", "listed", "gone"]);
