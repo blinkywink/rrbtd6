@@ -66,6 +66,10 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
     <p class="summary">Every number a script can read or write on a bloon, tower, projectile or the match, and every command, by name and id.</p>
     <p class="lead">This page is built from the engine's own field list, so it always matches the game you have.
 Rhai uses the names; Rust (Wasm) has a constant for each in <code>fields::id</code> and typed helpers for most.</p>
+<p>The typed helpers are in <code>rtd6_mod::fields::bloon_ref</code>, <code>tower_ref</code> and <code>projectile_ref</code>, named after
+the field with the kind left off and dots turned into underscores: <code>tower_ref::point_x(r)</code> reads
+<code>tower.point.x</code> (<code>None</code> once the tower is gone), and an "rw" field also has a <code>set_</code> one,
+<code>bloon_ref::set_hp(r, 50.0)</code>, queued like <code>entity::set</code>.</p>
 <p>The "API" column says which <a href="/docs/api2/">Mod API version</a> a field needs. "rw" fields can be written; a value
 outside the range shown is refused.</p>
 <p>Read with <code>num(id)</code> in a hook (api 1 for ids below 100), <code>get(r, name)</code> / <code>entity::get</code> on an entity reference (api 2). <code>rw</code> fields can be written with <code>set</code>; values outside the range are refused.</p>

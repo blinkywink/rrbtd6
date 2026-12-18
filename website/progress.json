@@ -49,27 +49,27 @@
       [
         [
           "Dart Monkey",
-          754,
+          760,
           993
         ],
         [
           "Boomerang Monkey",
-          444,
+          448,
           578
         ],
         [
           "Bomb Shooter",
-          533,
+          537,
           567
         ],
         [
           "Tack Shooter",
-          493,
+          501,
           513
         ],
         [
           "Ice Monkey",
-          368,
+          372,
           444
         ],
         [
@@ -99,7 +99,7 @@
         ],
         [
           "Monkey Ace",
-          360,
+          366,
           421
         ],
         [
@@ -109,27 +109,27 @@
         ],
         [
           "Mortar Monkey",
-          440,
+          442,
           594
         ],
         [
           "Dartling Gunner",
-          368,
+          370,
           409
         ],
         [
           "Wizard Monkey",
-          487,
+          492,
           590
         ],
         [
           "Super Monkey",
-          422,
+          428,
           519
         ],
         [
           "Ninja Monkey",
-          521,
+          528,
           571
         ],
         [
@@ -139,7 +139,7 @@
         ],
         [
           "Druid",
-          382,
+          386,
           534
         ],
         [
@@ -149,37 +149,37 @@
         ],
         [
           "Banana Farm",
-          497,
+          508,
           546
         ],
         [
           "Spike Factory",
-          299,
+          307,
           400
         ],
         [
           "Monkey Village",
-          460,
+          466,
           540
         ],
         [
           "Engineer Monkey",
-          396,
+          402,
           461
         ],
         [
           "Beast Handler",
-          394,
+          396,
           417
         ],
         [
           "Skywarden",
-          239,
+          248,
           346
         ],
         [
           "Bloonscrapper",
-          195,
+          199,
           416
         ]
       ]
@@ -309,7 +309,7 @@
         ],
         [
           "Buffed towers vs purple (round 62)",
-          112,
+          198,
           258
         ],
         [
@@ -339,7 +339,7 @@
         ],
         [
           "Every tier vs rainbow (round 42)",
-          249,
+          251,
           288
         ],
         [
@@ -359,7 +359,7 @@
         ],
         [
           "Every tier vs purple (round 62)",
-          233,
+          235,
           288
         ],
         [
@@ -479,7 +479,7 @@
         ],
         [
           "Every boss vs every tier 5 and hero",
-          332,
+          333,
           594
         ],
         [
@@ -801,7 +801,7 @@
     ]
   ],
   "totals": [
-    15649,
+    15741,
     20760
   ]
 }

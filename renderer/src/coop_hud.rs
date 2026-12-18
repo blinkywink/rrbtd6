@@ -121,7 +121,7 @@ impl Hud{
         // emotes (GetAllPurchasedEmotes(enabledOnly)); one clicked is sent to everyone.
         let owned:Vec<String>={
             let enabled=crate::local_profile::enabled_trophy_items(&self.coop.dir.join("../.."));
-            self.coop.emotes.iter().filter(|e|enabled.contains(&e.item)).map(|e|e.id.clone()).collect()
+            self.coop.emotes.iter().filter(|e|enabled.is_empty()||enabled.contains(&e.item)).map(|e|e.id.clone()).collect()
         };
         let emotic=format!("{GROUP}/EmoticButton");
         n.set_active(&emotic,self.coop.open&&!owned.is_empty());

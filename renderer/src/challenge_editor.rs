@@ -43,11 +43,23 @@ const DEFAULT_TEXT: &str = "Default";
 const RESTRICT_GRID: &str = "Canvas/ChallengeEditor/TowerRestrictions/ScrollRect/Content/IncludedTowers";
 const MODIFIERS_HINT: &str = "Click a modifier to move it between Excluded and Included.";
 const MODS_HINT: &str = "Click a mod to move it between Excluded and Included. Mods start off and apply on top of these rules.";
+const MAP_PANEL: &str = "Canvas/ChallengeEditor/Container/ScrollArea/Viewport/Content/Everything/TopArea/MapSelect";
+/// How far the top section moves up: the space of the hidden challenge name and Random button.
+const TOP_BAND: f32 = 330.0;
+const CUSTOM_MAP_BTN: &str = "CustomMapBtn";
+/// Custom Map's icon: a brown-rimmed map button of the main menu atlas.
+const CUSTOM_MAP_ICON: &str = "MapIntermediateBtn";
 const MODS_VIEW_HINT: &str = "The host's mods for this match.";
 /// A mod without its own icon: the Mods page's (mod_browser.rs MODS_BUTTON_SPRITE).
 const MOD_ICON: &str = "MainMenuUiAtlas/EditChallengeIcon";
 /// The modifier grids' row pitch (GridLayoutGroup: 210 tall cells, 35 apart).
 const SLOT_ROW: f32 = 245.0;
+const PRESETS_BTN: &str = "PresetsBtn";
+const PRESETS_SAVE_BTN: &str = "PresetsSaveBtn";
+const PRESETS_SCREEN: &str = "PresetsScreen";
+/// The presets list's rows shown at once, and a row's pitch.
+const PRESET_ROWS: usize = 6;
+const PRESET_PITCH: f32 = 185.0;
 
 /// The editor's sliders: panel name and its (min, max) in percent (server editor settings).
 const SLIDER_RANGES: [(&str, u32, u32); 7] = [
@@ -79,6 +91,8 @@ enum Sub {
     Mods,
     Towers,
     Restrictions,
+    /// The presets list (ours): apply, save, rename and delete setups.
+    Presets,
 }
 
 /// What closing the editor did.
@@ -87,6 +101,9 @@ pub enum Closed {
     Done(Challenge, Vec<String>),
     /// Back without changes.
     Cancel,
+    /// The host's map buttons (Custom setup): keep these rules and mods, then pick the match's
+    /// map: `custom` false opens the game's map picker, true the community custom-map browser.
+    Map { rules: Challenge, mods: Vec<String>, custom: bool },
 }
 
 pub struct ChallengeEditor {
@@ -123,6 +140,41 @@ pub struct ChallengeEditor {
     tower_upgrades: HashMap<String, Vec<RestrictionUpgrade>>,
     upgrade_icons: HashMap<String, String>,
     upgrade_abilities: HashSet<String>,
+    /// The match's map as the lobby shows it (the Map button's label).
+    map_label: String,
+    /// The map's picture (its sprite), none: a custom map's icon.
+    map_sprite: Option<String>,
+    /// Presets (ours; presets.rs): the profile folder, the saved list, the list's first row, the
+    /// match's map key (saved into a preset) and a map a preset applied for the screen to take.
+    root: PathBuf,
+    presets: crate::presets::Presets,
+    presets_scroll: usize,
+    map_key: String,
+    map_change: Option<String>,
+    /// The preset buttons' prototypes (blue, green, red) and the list panel's background.
+    preset_protos: Option<(Node, Node, Node)>,
+    preset_bg: Option<Node>,
+    /// The catalogue's mods (fetched when the editor opens) and its worker; the mods being
+    /// installed for a preset, which are added to the match as they arrive.
+    catalog: crate::mod_catalog::Worker,
+    catalogue: Option<Vec<crate::mod_catalog::CatalogMod>>,
+    installing: Vec<String>,
+    /// The CommonPopup asking something of the player, and its node.
+    ask: Option<Ask>,
+    popup: Option<Node>,
+    /// The mods of the preset last applied (those installed later join the match).
+    wanted: Vec<String>,
+}
+
+/// What the presets' popup is asking.
+enum Ask {
+    /// A name for a new preset, or the new name of one (its old name).
+    Name { rename: Option<String>, text: String },
+    Overwrite(crate::presets::Preset),
+    Delete(String),
+    /// Mods a preset needs that the catalogue has (ids).
+    Download(Vec<String>),
+    Note(String),
 }
 
 #[derive(Clone, Debug)]
@@ -212,6 +264,8 @@ fn place(n: &mut Node, anchor: Vec2, pivot: Vec2, pos: Vec2, size: Vec2) {
 fn mod_sprite(m: &ModEntry) -> String {
     if m.icon.is_some() { format!("coop-mods/{}/icon", m.id) } else { MOD_ICON.to_owned() }
 }
+/// A mod cell's size in the compact strip.
+const MOD_CELL: (f32, f32) = (340.0, 250.0);
 fn mod_cell(row: &Node) -> Option<Node> {
     let mut cell = row.find("Bg/Scroll/Viewport/Content/ChallengeEditorModCell")?.clone();
     let mut remove = cell.find("RemoveBtn")?.clone();
@@ -219,26 +273,53 @@ fn mod_cell(row: &Node) -> Option<Node> {
     let mut name = row.find("Title")?.clone();
     cell.layout = None;
     cell.active = true;
-    cell.le_pref = vec2(670.0, 582.0);
-    cell.rt.size = vec2(670.0, 582.0);
+    cell.le_pref = vec2(MOD_CELL.0, MOD_CELL.1);
+    cell.rt.size = vec2(MOD_CELL.0, MOD_CELL.1);
     let centre = vec2(0.5, 0.5);
     icon.name = "Icon".into();
-    place(&mut icon, centre, centre, vec2(0.0, 60.0), vec2(330.0, 330.0));
+    place(&mut icon, centre, centre, vec2(0.0, 45.0), vec2(140.0, 140.0));
     if let Some(img) = &mut icon.img {
         img.preserve = true;
     }
     name.name = "Name".into();
-    place(&mut name, centre, centre, vec2(0.0, -205.0), vec2(620.0, 120.0));
+    place(&mut name, centre, centre, vec2(0.0, -75.0), vec2(MOD_CELL.0 - 30.0, 80.0));
     if let Some(t) = &mut name.txt {
         t.h = 2;
         t.auto = true;
         t.min = 30.0;
         t.max = t.size.max(60.0);
     }
-    place(&mut remove, vec2(1.0, 1.0), vec2(1.0, 1.0), vec2(-15.0, -15.0), vec2(100.0, 100.0));
+    place(&mut remove, vec2(1.0, 1.0), vec2(1.0, 1.0), vec2(-8.0, -8.0), vec2(70.0, 70.0));
     remove.active = true;
     cell.children = vec![icon, name, remove];
     Some(cell)
+}
+/// The game's Add Mods row at a third of its height: the panel, the strip's scroll area and the
+/// Add button shortened, the Edit button (the same screen as Add) hidden, the title at the corner.
+const MOD_ROW_H: f32 = 380.0;
+fn compact_mod_row(row: &mut Node) {
+    row.rt.size.y = MOD_ROW_H;
+    row.le_pref.y = MOD_ROW_H;
+    // The strip's panel under the title.
+    if let Some(bg) = row.find_mut("Bg") {
+        bg.rt.size.y = 290.0;
+        bg.rt.pos.y = -45.0;
+    }
+    if let Some(scroll) = row.find_mut("Bg/Scroll") {
+        scroll.rt.size.y = 270.0;
+        scroll.rt.pos.y = 0.0;
+    }
+    if let Some(content) = row.find_mut("Bg/Scroll/Viewport/Content") {
+        content.rt.size.y = 270.0;
+    }
+    if let Some(add) = row.find_mut("AddBtn") {
+        add.rt.pos.y = -45.0;
+        add.rt.scale = vec2(0.88, 0.88);
+    }
+    row.set_active("EditBtn", false);
+    if let Some(title) = row.find_mut("Title") {
+        title.rt.pos.y = MOD_ROW_H / 2.0 - 48.0;
+    }
 }
 /// The Mods row's title: the mods added, by name.
 fn mods_title(mods: &[ModEntry], picked: &[String]) -> String {
@@ -291,11 +372,77 @@ fn slider_text(i: usize, v: u32) -> String {
     }
 }
 
+/// A game-styled blue button (the editor's Reset button restyled, MainMenuUiAtlas BlueBtnLong),
+/// its label at `Btn/Label`, with a brown-rimmed icon (a sprite of the atlas) at its left.
+fn blue_button(proto: &Node, name: &str, icon: Option<&str>) -> Node {
+    let mut b = proto.clone();
+    b.name = name.into();
+    if let Some(inner) = b.children.first_mut() {
+        inner.name = "Btn".into();
+        if let Some(img) = inner.img.as_mut() { img.sprite = Some("BlueBtnLong".into()); }
+        if let Some(label) = inner.children.first_mut() {
+            if let Some(t) = label.txt.as_mut() { t.auto = true; t.min = 30.0; t.max = t.size.max(60.0); }
+            if icon.is_some() {
+                label.rt.pos.x += 90.0;
+                label.rt.size.x -= 180.0;
+            }
+        }
+        if let Some(icon) = icon {
+            inner.children.push(Node::from_json(&serde_json::json!({"name":"Icon","active":true,
+                "rect":{"anchor_min":[0.5,0.5],"anchor_max":[0.5,0.5],"pos":[-190.0,0.0],"size":[170.0,170.0],"pivot":[0.5,0.5],"scale":[1.0,1.0]},
+                "comps":[{"type":"Image","enabled":true,"sprite":icon}]})));
+        }
+    }
+    b
+}
+
+/// A button of the presets UI: `proto` (a blue_button, the Play button or the Reset button) at
+/// `pos` with `size`, centre anchored, reading `label`; its hit area is the node itself.
+fn small_button(proto: &Node, name: &str, label: &str, pos: Vec2, size: Vec2) -> Node {
+    let mut b = proto.clone();
+    b.name = name.into();
+    b.active = true;
+    place(&mut b, vec2(0.5, 0.5), vec2(0.5, 0.5), pos, size);
+    if let Some(inner) = b.children.first_mut() {
+        inner.name = "Btn".into();
+        place(inner, vec2(0.5, 0.5), vec2(0.5, 0.5), Vec2::ZERO, size);
+        if let Some(text) = inner.find_mut("Label") {
+            if let Some(t) = text.txt.as_mut() { t.auto = true; t.min = 24.0; t.max = t.size.max(60.0); }
+        }
+        inner.set_text("Label", label);
+    }
+    b
+}
+
+/// The map select screen's Custom buttons, in the Mod Manager button's style (the foreground's
+/// ModManagerButton: brown plate, icon left, text right) with the challenge editor's own icon
+/// (clipboard and pencil), anchored to the bottom right `above` units above the corner.
+pub fn corner_button(mod_manager: &Node, name: &str, label: &str, above: f32) -> Node {
+    let mut btn = mod_manager.clone();
+    btn.name = "Btn".into();
+    btn.set_active("JewelIcon", false);
+    btn.set_active("UpdatePip", false);
+    btn.set_sprite("Icon", Some(MOD_ICON));
+    if let Some(i) = btn.find_mut("Icon").and_then(|x| x.img.as_mut()) { i.preserve = true; }
+    btn.set_text("Text", label);
+    let mut wrapper = Node::from_json(&serde_json::json!({"name": name, "active": true,
+        "rect": {"anchor_min": [1.0, 0.0], "anchor_max": [1.0, 0.0], "pos": [-60.0, above], "size": [520.0, 150.0], "pivot": [1.0, 0.0], "scale": [1.0, 1.0]}, "comps": []}));
+    wrapper.children.push(btn);
+    wrapper
+}
+
 impl ChallengeEditor {
+    /// Done reads Play (a solo Custom match starts when it closes); set after `open`.
+    pub fn set_done_label(&mut self, label: &str) {
+        if let Some(n) = self.node.as_mut() {
+            n.set_text(&format!("{ROOT}/Play/PlayBtn/Label"), label);
+        }
+    }
+
     pub fn load(root: &Path, loc: std::collections::HashMap<String, String>) -> Self {
         let node = crate::menus::scene(&root.join("ui/prefabs/ChallengeEditor.json")).map(|mut n| {
             // No saved challenges or map choice here: the lobby has the map.
-            for p in ["TopArea/Title", "TopArea/RandomBtn", "TopArea/UndoChangesBtn", "TopArea/MapSelect",
+            for p in ["TopArea/Title", "TopArea/RandomBtn", "TopArea/UndoChangesBtn",
                       "TopArea/GameModeRules/SpecialConditionInputGroup/SpecialConditionAutoToggle",
                       "TopArea/GameModeRules/SpecialConditionInputGroup/SpecialConditionAutoLabel",
                       "TopArea/GameModeRules/DifficultyDropdown/Arrow", "TopArea/GameModeRules/GameModeDropdown/Arrow"] {
@@ -323,7 +470,8 @@ impl ChallengeEditor {
             n.set_active(&format!("{ROOT}/Play"), true);
             n.set_text(&format!("{ROOT}/Play/PlayBtn/Label"), "Done");
             n.set_text(&format!("{ROOT}/TopInfo/Title"), "Custom Rules");
-            // Done left of Reset, both sized cleanly so Done clears TopInfo/Banner (-728..+728).
+            // Done left of Reset, both sized cleanly so Done clears TopInfo/Banner (-728..+728) and
+            // Reset (the game's 590 wide ones overlap here).
             if let Some(play) = n.find_mut(&format!("{ROOT}/Play")) {
                 play.rt.pos.x = 1015.0;
                 play.rt.size.x = 540.0;
@@ -339,10 +487,19 @@ impl ChallengeEditor {
             if let Some(btn) = n.find_mut(&format!("{ROOT}/Reset/ClearBtn")) {
                 btn.rt.size.x = 540.0;
             }
-            // The rules centred where the map select was (the map is the lobby's): their labels
-            // start 1220 left of the group's centre, the round inputs end 1180 right of it.
+            // The game's map panel (MapSelect: the map's picture and name over a brown insert, its plus
+            // button) stays; Custom Map hangs under it, in the panel's free space. The rest of the
+            // top section starts higher, where the hidden challenge name and Random button were.
+            let custom_map = n.find(&format!("{ROOT}/Reset")).cloned().map(|r| {
+                let mut b = small_button(&blue_button(&r, "Blue", None), CUSTOM_MAP_BTN, "Custom Map", vec2(-10.0, -925.0), vec2(620.0, 140.0));
+                place(&mut b, vec2(0.5, 1.0), vec2(0.5, 0.5), vec2(-10.0, -925.0), vec2(620.0, 140.0));
+                b
+            });
+            if let (Some(b), Some(map)) = (custom_map, n.find_mut(&format!("{MAIN}/TopArea/MapSelect"))) { map.children.push(b); }
+            for p in ["TopArea", "CollapsibleArea"] {
+                if let Some(x) = n.find_mut(&format!("{MAIN}/{p}")) { x.rt.pos.y += TOP_BAND; }
+            }
             if let Some(rules) = n.find_mut(RULES) {
-                rules.rt.pos.x -= 635.0;
                 // The round set (a mod's): the special condition's dropdown again, in the right
                 // column on that row (its amount input sits left of it); shown only when a mod
                 // added to the match makes round sets. Not in BTD6's editor (DEVIATIONS.md).
@@ -370,6 +527,17 @@ impl ChallengeEditor {
                     row.name = "ModsDisplay".into();
                     area.children.push(row);
                 }
+            }
+            // The Mods row first, above the towers and every slider, as one compact strip: the
+            // game's Add button (its Edit button is the same screen) and the mods added.
+            if let Some(area) = n.find_mut(&format!("{MAIN}/CollapsibleArea")) {
+                if let Some(at) = area.children.iter().position(|c| c.name == "AddModsSettingsDisplay" || c.name == "ModsDisplay") {
+                    let row = area.children.remove(at);
+                    area.children.insert(0, row);
+                }
+            }
+            if let Some(row) = n.find_mut(GAME_MOD_ROW) {
+                compact_mod_row(row);
             }
             if let Some(editor) = n.find_mut(ROOT) {
                 if let Some(at) = editor.children.iter().position(|c| c.name == "ChallengeModifierSettings") {
@@ -402,6 +570,26 @@ impl ChallengeEditor {
                         mod_tile = tiles.into_iter().next();
                     }
                 }
+            }
+        }
+        // Presets: the buttons' prototypes, the list panel's background, the Presets button on the
+        // mods row and the list's screen (filled in bind).
+        let preset_protos = node.as_ref().and_then(|n| {
+            let (reset, play) = (n.find(&format!("{ROOT}/Reset"))?.clone(), n.find(&format!("{ROOT}/Play"))?.clone());
+            Some((blue_button(&reset, "Blue", None), play, reset))
+        });
+        let preset_bg = node.as_ref().and_then(|n| n.find(&format!("{mod_row}/Bg")).cloned()).map(|mut b| { b.children.clear(); b });
+        if let (Some(n), Some((blue, _, _))) = (node.as_mut(), preset_protos.as_ref()) {
+            // Top left, outside the panel (they change the whole setup): Presets and Save.
+            let buttons: Vec<Node> = [(PRESETS_BTN, "Presets", -1595.0), (PRESETS_SAVE_BTN, "Save", -1015.0)].iter().map(|(name, label, x)| {
+                let mut b = small_button(blue, name, label, vec2(*x, -150.0), vec2(540.0, 180.0));
+                place(&mut b, vec2(0.5, 1.0), vec2(0.5, 0.5), vec2(*x, -150.0), vec2(540.0, 180.0));
+                b
+            }).collect();
+            if let Some(root_node) = n.find_mut(ROOT) {
+                root_node.children.extend(buttons);
+                root_node.children.push(Node::from_json(&serde_json::json!({"name":PRESETS_SCREEN,"active":false,
+                    "rect":{"anchor_min":[0.5,0.5],"anchor_max":[0.5,0.5],"pos":[0.0,0.0],"size":[10.0,10.0],"pivot":[0.5,0.5],"scale":[1.0,1.0]},"comps":[]})));
             }
         }
         let mut tower_sets = HashMap::new();
@@ -440,7 +628,19 @@ impl ChallengeEditor {
             .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None, scroll: 0.0, strip_tile,
             mods: Vec::new(), picked: Vec::new(), view_mods: None, mod_tile, mod_cell, mod_row, mods_scroll: 0.0, mod_icons: false,
-            tower_sets, tower_upgrades, upgrade_icons, upgrade_abilities }
+            tower_sets, tower_upgrades, upgrade_icons, upgrade_abilities, map_label: String::new(), map_sprite: None,
+            root: root.to_owned(), presets: crate::presets::Presets::load(root), presets_scroll: 0, map_key: String::new(), map_change: None, preset_protos, preset_bg,
+            catalog: crate::mod_catalog::Worker::new(root), catalogue: None, installing: Vec::new(), ask: None, popup: None, wanted: Vec::new() }
+    }
+
+    /// The map's name for the Map button (set before `open`).
+    pub fn set_map_label(&mut self, name: &str) {
+        self.map_label = name.to_owned();
+    }
+
+    /// The map panel's picture: the map's sprite, none for a custom map.
+    pub fn set_map_sprite(&mut self, sprite: Option<&str>) {
+        self.map_sprite = sprite.map(str::to_owned);
     }
 
     pub fn is_open(&self) -> bool {
@@ -459,6 +659,10 @@ impl ChallengeEditor {
         self.picked = picked;
         self.mods_scroll = 0.0;
         self.mod_icons = false;
+        self.presets = crate::presets::Presets::load(&self.root);
+        self.presets_scroll = 0;
+        self.ask = None;
+        if !view_only && self.catalogue.is_none() { self.catalog.fetch_index(); }
         // (A shop entry without an icon: its MonkeyIcons sprite by id.)
         self.towers = towers.into_iter().map(|(id, icon, hero)| { let icon = icon.or_else(|| Some(format!("{id}Icon"))); (id, icon, hero) }).collect();
         // Heroes have no upgrade paths: the restrictions open on the first tower.
@@ -472,6 +676,7 @@ impl ChallengeEditor {
                 Ok("towers") => Sub::Towers,
                 Ok("restrictions") => Sub::Restrictions,
                 Ok("mods") => Sub::Mods,
+                Ok("presets") => Sub::Presets,
                 _ => Sub::Main,
             };
         }
@@ -586,7 +791,8 @@ impl ChallengeEditor {
         let restricting = self.restricting;
         let tiles = self.node.as_ref().map(|n| (self.tiles(n, true), self.tiles(n, false))).unwrap_or_default();
         let mod_tiles = if sub == Sub::Mods { Some(self.mod_tiles()) } else { None };
-        let mods_title = if self.mod_row == GAME_MOD_ROW { (if self.view.is_some() { "Mods Included" } else { "Add Mods" }).to_owned() } else { mods_title(&self.mods, &self.picked) };
+        let preset_nodes = if sub == Sub::Presets { self.preset_screen() } else { Vec::new() };
+        let mods_title = if self.mod_row == GAME_MOD_ROW { "Mods".to_owned() } else { mods_title(&self.mods, &self.picked) };
         let view = self.view.is_some();
         // The round set button: shown while a mod added makes sets (a guest sees the host's pick).
         let options = round_set_options(&self.mods, &self.picked);
@@ -707,9 +913,22 @@ impl ChallengeEditor {
         n.set_active(&format!("{ROOT}/Container/ScrollArea"), sub == Sub::Main);
         n.set_active(&format!("{ROOT}/Play"), sub == Sub::Main);
         n.set_active(&format!("{ROOT}/Reset"), sub == Sub::Main && !view);
+        // The map panel: the map's picture and name (a guest sees the room's; only the host picks).
+        n.set_text(&format!("{MAP_PANEL}/MapName"), &self.map_label);
+        n.set_sprite(&format!("{MAP_PANEL}/MapMask/MapImage"), Some(self.map_sprite.as_deref().unwrap_or(CUSTOM_MAP_ICON)));
+        if let Some(i) = n.find_mut(&format!("{MAP_PANEL}/MapMask/MapImage")).and_then(|x| x.img.as_mut()) { i.preserve = self.map_sprite.is_none(); }
+        n.set_active(&format!("{MAP_PANEL}/MapPlus"), !view);
+        n.set_active(&format!("{MAP_PANEL}/{CUSTOM_MAP_BTN}"), !view);
         n.set_active(&format!("{ROOT}/TopInfo"), !matches!(sub, Sub::Towers | Sub::Restrictions));
         n.set_active(&format!("{ROOT}/ChallengeModifierSettings"), sub == Sub::Modifiers);
         n.set_active(MOD_SCREEN, sub == Sub::Mods);
+        n.set_active(&format!("{ROOT}/{PRESETS_SCREEN}"), sub == Sub::Presets);
+        for b in [PRESETS_BTN, PRESETS_SAVE_BTN] {
+            n.set_active(&format!("{ROOT}/{b}"), sub == Sub::Main && !view);
+        }
+        if sub == Sub::Presets {
+            if let Some(screen) = n.find_mut(&format!("{ROOT}/{PRESETS_SCREEN}")) { screen.children = preset_nodes; }
+        }
         if let Some((inc, exc)) = mod_tiles {
             if let Some(g) = n.find_mut(&format!("{MOD_SLOTS}/IncludedSlots")) {
                 g.children = inc;
@@ -788,6 +1007,185 @@ impl ChallengeEditor {
         }
     }
 
+    /// The match's map key, saved into a preset (set before `open`).
+    pub fn set_map_key(&mut self, key: &str) {
+        self.map_key = key.to_owned();
+    }
+
+    /// A map a preset applied: the screen sets it as the match's (once).
+    pub fn take_map_change(&mut self) -> Option<String> {
+        self.map_change.take()
+    }
+
+    fn setup_now(&self, name: String) -> crate::presets::Preset {
+        let mut mods = self.picked.clone();
+        mods.sort();
+        crate::presets::Preset { name, rules: self.rules.clone(), map: self.map_key.clone(), mods }
+    }
+
+    fn save_presets(&mut self) {
+        if let Err(e) = self.presets.save(&self.root) {
+            self.ask = Some(Ask::Note(format!("The presets couldn't be saved: {e}")));
+        }
+    }
+
+    /// The ids of the mods usable here and of the catalogue's.
+    fn mod_ids(&self) -> (Vec<String>, Vec<String>) {
+        let installed = self.mods.iter().filter(|m| m.issue.is_none()).map(|m| m.id.clone()).collect();
+        let catalogue = self.catalogue.iter().flatten().map(|m| m.id.clone()).collect();
+        (installed, catalogue)
+    }
+
+    /// A preset's mods that are neither installed nor in the catalogue (its row is greyed).
+    fn preset_unavailable(&self, p: &crate::presets::Preset) -> bool {
+        let (installed, catalogue) = self.mod_ids();
+        // (Until the catalogue answers, nothing is called unavailable.)
+        self.catalogue.is_some() && !crate::presets::missing(p, &installed, &catalogue).unavailable.is_empty()
+    }
+
+    /// Applies the preset `name`: its rules, its mods that are installed, and its map (the screen
+    /// takes it); the mods it lacks are offered for download from the catalogue.
+    fn apply_preset(&mut self, name: &str) {
+        let Some(p) = self.presets.apply(name) else { return };
+        self.save_presets();
+        let (installed, catalogue) = self.mod_ids();
+        let missing = crate::presets::missing(&p, &installed, &catalogue);
+        self.rules = p.rules.clone();
+        self.picked = p.mods.iter().filter(|m| installed.contains(m)).cloned().collect();
+        if !p.map.is_empty() && p.map != self.map_key {
+            self.map_key = p.map.clone();
+            self.map_change = Some(p.map.clone());
+        }
+        self.sub = Sub::Main;
+        self.focus = None;
+        if !missing.downloadable.is_empty() {
+            self.ask = Some(Ask::Download(missing.downloadable));
+        } else if !missing.unavailable.is_empty() {
+            let why = if self.catalogue.is_some() { "aren't installed and aren't in the mod catalogue" } else { "aren't installed (the mod catalogue couldn't be checked)" };
+            self.ask = Some(Ask::Note(format!("These mods {why}: {}.", missing.unavailable.join(", "))));
+        }
+        // (Mods the preset wants later, once installed.)
+        self.wanted = p.mods;
+    }
+
+    /// The catalogue's answers and finished installs (each added to the match as it arrives).
+    fn poll_catalogue(&mut self) {
+        use crate::mod_catalog::Done;
+        for done in self.catalog.poll() {
+            match done {
+                Done::Index(Ok(index)) => self.catalogue = Some(index.mods),
+                Done::Index(Err(_)) => {}
+                Done::Installed(id, result) => {
+                    self.installing.retain(|i| *i != id);
+                    match result {
+                        Ok(_) => {
+                            self.mods = mod_entries(&self.root, None);
+                            self.mod_icons = false;
+                            if self.wanted.contains(&id) && !self.picked.contains(&id) && self.mods.iter().any(|m| m.id == id && m.issue.is_none()) { self.picked.push(id); }
+                        }
+                        Err(e) => self.ask = Some(Ask::Note(format!("The mod {id} couldn't be downloaded: {e}"))),
+                    }
+                }
+                Done::Art(..) => {}
+            }
+        }
+    }
+
+    /// The presets list's nodes: the panel, then each visible preset's buttons (the applied one
+    /// highlighted green with Save; every row Rename and Delete), and the bottom buttons.
+    fn preset_screen(&self) -> Vec<Node> {
+        let (Some((blue, green, red)), Some(bg)) = (&self.preset_protos, &self.preset_bg) else { return Vec::new() };
+        let mut panel = bg.clone();
+        panel.name = "Bg".into();
+        place(&mut panel, vec2(0.5, 0.5), vec2(0.5, 0.5), vec2(0.0, -60.0), vec2(2500.0, 1650.0));
+        let mut out = vec![panel];
+        for (k, p) in self.presets.list.iter().enumerate().skip(self.presets_scroll).take(PRESET_ROWS) {
+            let y = 480.0 - (k - self.presets_scroll) as f32 * PRESET_PITCH;
+            let selected = self.presets.selected.as_deref() == Some(p.name.as_str());
+            let mut apply = small_button(if selected { green } else { blue }, &format!("Apply{k}"), &p.name, vec2(-520.0, y), vec2(1000.0, 150.0));
+            if self.preset_unavailable(p) { apply.alpha = 0.5; }
+            out.push(apply);
+            if selected { out.push(small_button(green, &format!("Save{k}"), "Save", vec2(190.0, y), vec2(340.0, 150.0))); }
+            out.push(small_button(blue, &format!("Ren{k}"), "Rename", vec2(560.0, y), vec2(340.0, 150.0)));
+            out.push(small_button(red, &format!("Del{k}"), "Delete", vec2(930.0, y), vec2(340.0, 150.0)));
+        }
+        out.push(small_button(blue, "New", "Save current as new", vec2(-420.0, -700.0), vec2(1300.0, 150.0)));
+        out.push(small_button(red, "Back", "Back", vec2(760.0, -700.0), vec2(700.0, 150.0)));
+        out
+    }
+
+    /// The popup (the game's CommonPopup) of `ask`: its answer is acted on here.
+    fn draw_popup(&mut self, full: R, ctx: &mut Ctx) {
+        const BASE: &str = "AnimatedObject/Layout";
+        if self.ask.is_none() { return; }
+        if self.popup.is_none() { self.popup = Node::load(&self.root.join("ui/prefabs/CommonPopup.json")); }
+        let Some(node) = self.popup.as_mut() else { self.ask = None; return };
+        if let Some(Ask::Name { text, .. }) = self.ask.as_mut() {
+            while let Some(c) = get_char_pressed() {
+                if !c.is_control() && text.chars().count() < 24 { text.push(c); }
+            }
+            if crate::text_input::backspace_repeat() { text.pop(); }
+        } else {
+            while get_char_pressed().is_some() {}
+        }
+        let (title, body, ok, cancel) = match self.ask.as_ref() {
+            Some(Ask::Name { rename, text }) => (if rename.is_some() { "Rename Preset" } else { "Save Preset" }, format!("Name:\n{text}|"), "Ok", Some("Cancel")),
+            Some(Ask::Overwrite(p)) => ("Overwrite preset?", format!("A preset named {} already exists. Replace it with the current setup?", p.name), "Ok", Some("Cancel")),
+            Some(Ask::Delete(name)) => ("Delete preset?", format!("Delete the preset {name}? This can't be undone."), "Delete", Some("Cancel")),
+            Some(Ask::Download(ids)) => ("Missing mods", format!("This preset uses mods you don't have: {}. Download them from the mod catalogue?", ids.join(", ")), "Download", Some("Skip")),
+            Some(Ask::Note(text)) => ("Presets", text.clone(), "Ok", None),
+            None => return,
+        };
+        node.hide_named(&["Jewel", "UserId", "GameVersion", "Cross", "Tick", "Spinner", "CashInfo"]);
+        node.set_active(&format!("{BASE}/Buttons/CancelButton"), cancel.is_some());
+        node.set_text(&format!("{BASE}/Banner/Title"), title);
+        node.set_text(&format!("{BASE}/Body"), &body);
+        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"), ok);
+        if let Some(c) = cancel { node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"), c); }
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.45));
+        crate::uitree::block_input(false);
+        draw_tree(node, full, ctx);
+        let confirm = node.clicked(&format!("{BASE}/Buttons/ConfirmButton")) || is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter);
+        let cancelled = (cancel.is_some() && node.clicked(&format!("{BASE}/Buttons/CancelButton"))) || is_key_pressed(KeyCode::Escape);
+        if !confirm && !cancelled { return; }
+        let Some(ask) = self.ask.take() else { return };
+        if !confirm { return; }
+        use crate::presets::Refused;
+        match ask {
+            Ask::Name { rename: None, text } => {
+                let setup = self.setup_now(text.trim().to_owned());
+                match self.presets.save_new(setup.clone()) {
+                    Ok(()) => self.save_presets(),
+                    Err(Refused::Exists) => self.ask = Some(Ask::Overwrite(setup)),
+                    Err(_) => self.ask = Some(Ask::Name { rename: None, text }),
+                }
+            }
+            Ask::Name { rename: Some(old), text } => match self.presets.rename(&old, &text) {
+                Ok(()) => self.save_presets(),
+                Err(Refused::Exists) => self.ask = Some(Ask::Note("A preset with that name already exists.".into())),
+                Err(_) => self.ask = Some(Ask::Name { rename: Some(old), text }),
+            },
+            Ask::Overwrite(setup) => {
+                let _ = self.presets.overwrite(setup);
+                self.save_presets();
+            }
+            Ask::Delete(name) => {
+                let _ = self.presets.delete(&name);
+                self.presets_scroll = self.presets_scroll.min(self.presets.list.len().saturating_sub(1));
+                self.save_presets();
+            }
+            Ask::Download(ids) => {
+                for id in ids {
+                    if let Some(entry) = self.catalogue.iter().flatten().find(|m| m.id == id).cloned() {
+                        self.installing.push(id);
+                        self.catalog.install(entry);
+                    }
+                }
+            }
+            Ask::Note(_) => {}
+        }
+    }
+
     fn commit_focus(&mut self) {
         if let Some((i, text)) = self.focus.take() {
             if i == 6 {
@@ -819,6 +1217,7 @@ impl ChallengeEditor {
                 self.commit_focus();
             }
         }
+        self.poll_catalogue();
         self.bind();
         let Some(mut node) = self.node.take() else { return None };
         let n = &mut node;
@@ -866,11 +1265,20 @@ impl ChallengeEditor {
         }
         crate::uitree::block_input(false);
         draw_tree(n, full, ctx);
+        // (A click the popup answered doesn't reach the editor under it.)
+        let asking = self.ask.is_some();
+        self.draw_popup(full, ctx);
+        if self.sub == Sub::Presets && !asking {
+            let wheel = crate::hud::wheel_notches();
+            let last = self.presets.list.len().saturating_sub(PRESET_ROWS);
+            if wheel > 0.0 { self.presets_scroll = self.presets_scroll.saturating_sub(1); }
+            if wheel < 0.0 { self.presets_scroll = (self.presets_scroll + 1).min(last); }
+        }
         let (mx, my) = mouse_position();
         let at = vec2(mx, my);
         let hit = |n: &Node, p: &str| n.rect(p).is_some_and(|r| r.contains(at));
         let main_view = n.in_view(VIEWPORT, at);
-        let click = is_mouse_button_pressed(MouseButton::Left);
+        let click = is_mouse_button_pressed(MouseButton::Left) && !asking;
         // The modifiers' info panel names the one under the pointer.
         if self.sub == Sub::Modifiers {
             let slots = format!("{MODS}/Content/ScrollRect/Content");
@@ -946,6 +1354,19 @@ impl ChallengeEditor {
                         self.rules.round_sets = next_round_set(self.rules.round_sets.last(), &options).into_iter().collect();
                     } else if main_view && hit(n, &format!("{MAIN}/CollapsibleArea/ModifierSettingsDisplay/EditBtn")) {
                         self.sub = Sub::Modifiers;
+                    } else if self.view.is_none() && hit(n, &format!("{ROOT}/{PRESETS_BTN}")) {
+                        self.commit_focus();
+                        self.sub = Sub::Presets;
+                    } else if self.view.is_none() && hit(n, &format!("{ROOT}/{PRESETS_SAVE_BTN}")) {
+                        // Save: into the applied preset, or a new one named first.
+                        self.commit_focus();
+                        if self.presets.selected.is_some() {
+                            let (rules, map, mods) = (self.rules.clone(), self.map_key.clone(), { let mut m = self.picked.clone(); m.sort(); m });
+                            let _ = self.presets.update_selected(rules, map, mods);
+                            self.save_presets();
+                        } else {
+                            self.ask = Some(Ask::Name { rename: None, text: String::new() });
+                        }
                     } else if main_view && (hit(n, &format!("{}/EditBtn", self.mod_row)) || hit(n, &format!("{}/AddBtn", self.mod_row))) {
                         self.sub = Sub::Mods;
                     } else if let Some(i) = main_view.then(|| (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_STRIP}/C{i}/RemoveBtn")))).flatten() {
@@ -963,6 +1384,12 @@ impl ChallengeEditor {
                     } else if hit(n, &format!("{ROOT}/Reset/ClearBtn")) {
                         self.rules = Challenge::default();
                         self.picked.clear();
+                    } else if main_view && self.view.is_none() && (hit(n, &format!("{MAP_PANEL}/MapMask")) || hit(n, &format!("{MAP_PANEL}/{CUSTOM_MAP_BTN}"))) {
+                        let custom = hit(n, &format!("{MAP_PANEL}/{CUSTOM_MAP_BTN}"));
+                        self.commit_focus();
+                        let mut mods = self.picked.clone();
+                        mods.sort();
+                        closed = Some(Closed::Map { rules: self.rules.clone(), mods, custom });
                     } else if hit(n, &format!("{ROOT}/Play/PlayBtn")) {
                         self.commit_focus();
                         let mut mods = self.picked.clone();
@@ -982,6 +1409,27 @@ impl ChallengeEditor {
                         }
                     } else if !hit(n, &format!("{MODS}/Content")) {
                         self.sub = Sub::Main;
+                    }
+                }
+                Sub::Presets => {
+                    let screen = format!("{ROOT}/{PRESETS_SCREEN}");
+                    let visible: Vec<(usize, String)> = self.presets.list.iter().enumerate().skip(self.presets_scroll).take(PRESET_ROWS).map(|(k, p)| (k, p.name.clone())).collect();
+                    if hit(n, &format!("{screen}/New")) {
+                        self.ask = Some(Ask::Name { rename: None, text: String::new() });
+                    } else if hit(n, &format!("{screen}/Back")) {
+                        self.sub = Sub::Main;
+                    } else if let Some((k, name)) = visible.iter().find(|(k, _)| hit(n, &format!("{screen}/Apply{k}"))) {
+                        let _ = k;
+                        self.apply_preset(name);
+                    } else if let Some((_, name)) = visible.iter().find(|(k, name)| self.presets.selected.as_deref() == Some(name.as_str()) && hit(n, &format!("{screen}/Save{k}"))) {
+                        let _ = name;
+                        let (rules, map, mods) = (self.rules.clone(), self.map_key.clone(), { let mut m = self.picked.clone(); m.sort(); m });
+                        let _ = self.presets.update_selected(rules, map, mods);
+                        self.save_presets();
+                    } else if let Some((_, name)) = visible.iter().find(|(k, _)| hit(n, &format!("{screen}/Ren{k}"))) {
+                        self.ask = Some(Ask::Name { rename: Some(name.clone()), text: name.clone() });
+                    } else if let Some((_, name)) = visible.iter().find(|(k, _)| hit(n, &format!("{screen}/Del{k}"))) {
+                        self.ask = Some(Ask::Delete(name.clone()));
                     }
                 }
                 Sub::Mods => {
@@ -1093,14 +1541,14 @@ impl ChallengeEditor {
         if let Some(v) = &self.view {
             self.rules = v.clone();
             self.picked = self.view_mods.clone().unwrap_or_default();
-            if matches!(closed, Some(Closed::Done(..))) {
+            if matches!(closed, Some(Closed::Done(..) | Closed::Map { .. })) {
                 closed = Some(Closed::Cancel);
             }
         }
         if closed.is_some() {
             self.open = false;
             // (An empty "keep one out" marker is no tower.)
-            if let Some(Closed::Done(c, _)) = closed.as_mut() {
+            if let Some(Closed::Done(c, _) | Closed::Map { rules: c, .. }) = closed.as_mut() {
                 // (A round set whose mod was taken out of the match isn't kept.)
                 let options = round_set_options(&self.mods, &self.picked);
                 c.round_sets.retain(|s| options.iter().any(|o| o.0 == *s));

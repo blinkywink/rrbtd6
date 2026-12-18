@@ -67,7 +67,8 @@ fn with<R>(root: &Path, f: impl FnOnce(&mut Saved) -> R) -> R {
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let path = crate::modding::directory(root).join(FILE);
     if g.as_ref().is_none_or(|s| s.path != path) {
-        let saved = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // (A damaged file is kept aside by load_json and the state starts over.)
+        let saved = crate::save_file::load_json(&path).unwrap_or_default();
         *g = Some(State { path, saved });
     }
     let s = g.as_mut().expect("loaded above");
@@ -75,13 +76,7 @@ fn with<R>(root: &Path, f: impl FnOnce(&mut Saved) -> R) -> R {
 }
 fn save(root: &Path) {
     let (path, bytes) = with(root, |s| (crate::modding::directory(root).join(FILE), serde_json::to_vec_pretty(s).unwrap_or_default()));
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
-    }
+    let _ = crate::save_file::write(&path, &bytes);
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -599,6 +594,23 @@ mod tests {
         assert_eq!((r.nk_requests, r.nk_taken), (1, 0));
         assert!(crate::community_mods::folder(&root).join("AAAAAAA.json").is_file());
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn a_damaged_mod_updates_file_starts_over_and_is_kept_aside() {
+        for (n, damage) in crate::save_file::tests::DAMAGE.iter().enumerate() {
+            let root = temp(&format!("damaged-{n}"));
+            let file = crate::modding::directory(&root).join(FILE);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, damage).unwrap();
+            assert!(with(&root, |s| s.nk.is_empty() && s.catalog.is_empty() && s.seen.is_empty()));
+            assert_eq!(std::fs::read(crate::save_file::damaged_copy(&file)).unwrap(), *damage);
+            with(&root, |s| { s.seen.insert("nk:AAAAAAA".into(), "2".into()); });
+            save(&root);
+            let saved: Saved = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            assert_eq!(saved.seen.get("nk:AAAAAAA").map(String::as_str), Some("2"));
+            let _ = std::fs::remove_dir_all(root.parent().unwrap());
+        }
     }
 
     #[test]

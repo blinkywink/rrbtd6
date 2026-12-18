@@ -1,0 +1,80 @@
+# Keeps the pull request checks' Rust caches warm. GitHub lets a pull request read caches saved on
+# main but not ones saved by another pull request, and pr.yml only runs on pull requests, so before
+# this every new pull request built the launcher, co-op and game tests from nothing. This builds the
+# same tests on main, with the same job ids, cache keys and settings as pr.yml, so pr.yml's
+# Swatinem/rust-cache steps find them. It runs no tests and builds nothing that ships.
+name: pr-cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'launcher/**'
+      - 'coop/**'
+      - 'engine/**'
+      - 'renderer/**'
+      - 'vendor/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - '.github/workflows/pr.yml'
+      - '.github/workflows/pr-cache.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-cache
+  cancel-in-progress: true
+
+jobs:
+  # Must keep pr.yml's job id, toolchain, cache key and env: rust-cache's key is built from them.
+  launcher-and-coop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pr
+          env-vars: "CARGO_PROFILE_DEV_DEBUG"
+      - name: Build launcher and co-op tests
+        run: cargo test --locked -p rrbtd6-launcher -p rrbtd6-coop --no-run
+
+  # Same as pr.yml's game-mods job up to the test build.
+  game-mods:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      # The runner image's id: the cached packages are dropped when GitHub updates the image (weekly).
+      - id: image
+        run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      # The .deb files only, kept between runs: the Ubuntu mirror is sometimes slow (once 65 s for 16 MB).
+      - uses: actions/cache@v6
+        with:
+          path: ~/apt-archives
+          key: apt-${{ steps.image.outputs.id }}-x11-gl-alsa
+      - name: Install Linux build dependencies
+        run: |
+          mkdir -p ~/apt-archives/partial
+          sudo apt-get update
+          sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt-archives" pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+          sudo chown -R "$USER" ~/apt-archives
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pr-game
+          env-vars: "CARGO_PROFILE_DEV_DEBUG"
+      - name: Build the game's tests
+        run: cargo test --locked -p btd6-game --no-run

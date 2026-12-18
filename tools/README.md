@@ -10,6 +10,7 @@ read the game install and write under `local_extracted/`, which is never committ
 | `build_exe.sh` | Builds the one playable Windows build, `BTD6.exe` |
 | `build_local_assets.sh` | Extracts the game data (runs `extract_all.py`) |
 | `build_macos.sh`, `build_linux.sh`, `build_ios.sh` | Personal builds for other systems (`ios_cc.py` is the iOS linker wrapper) |
+| `package_appimage.sh` | Packs the Linux launcher and game into `RustTD6-x86_64.AppImage` and checks it starts (release workflow) |
 | `package_tools.py`, `package_desktop.sh` | What the launcher downloads |
 | `publish.sh`, `public_exclude.txt` | Publishes to the public repository, leaving out listed paths |
 | `site_social_card.sh` | Regenerates the site's link preview image |

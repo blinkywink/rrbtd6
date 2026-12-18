@@ -126,8 +126,14 @@ fn is_one(v:&u32)->bool{*v==1}
 /// only `on_tick` and timers may draw on once hits have used the rest.
 const WASM_STEP_FUEL:u64=20_000_000;
 const WASM_TICK_RESERVE:u64=2_000_000;
+/// A Rhai call's operation limit, and what one Rhai script may use in a step across its calls
+/// (each script its own: one heavy mod can't use up another's).
+const RHAI_CALL_OPS:u64=30_000;
+const RHAI_STEP_OPS:u64=100_000;
 #[derive(Clone,Copy,Default)]
-struct Fuel{used:u64,reserve_used:u64}
+struct Fuel{used:u64,reserve_used:u64,
+    /// The Rhai operations this script used this step (`RHAI_STEP_OPS`).
+    rhai:u64}
 impl Fuel{
     /// The pool a call to `event` draws on, if it can still give a call its full limit. A call
     /// never starts with less: running out halfway would leave the script's state half-updated.
@@ -141,10 +147,34 @@ impl Fuel{
 /// is the script's own, such as passing the per-call limit.
 fn wasm_call(module:&mut crate::mod_wasm::Script,event:&str,view:&dyn crate::mod_wasm::View,fuel:&mut Fuel)->Option<Result<crate::mod_wasm::Output,String>>{
     let used=fuel.pool(event)?;
-    let (result,spent)=module.call(event,view,crate::mod_wasm::CALL_FUEL);
-    *used+=spent;
+    let mut spent=0;
+    let result=guarded(&mut 0,None,||{let (r,s)=module.call(event,view,crate::mod_wasm::CALL_FUEL);spent=s;r});
+    // (A call that crashed the host is charged its whole limit.)
+    *used+=if result.is_err()&&spent==0{crate::mod_wasm::CALL_FUEL}else{spent};
     Some(result)
 }
+/// One script call, run on its own Rhai budget (`ops`: the engine's counter, loaded with this
+/// script's `used` before and read back after) and kept from taking the game down with it: a
+/// panic in the game's own code while serving the mod (a bug the mod's input found) stops the
+/// script with that message instead of the match. Every player's game panics at the same point,
+/// so co-op stays in step.
+fn guarded<T>(used:&mut u64,ops:Option<&std::sync::atomic::AtomicU64>,run:impl FnOnce()->Result<T,String>)->Result<T,String>{
+    use std::sync::atomic::Ordering::Relaxed;
+    if let Some(o)=ops{o.store(*used,Relaxed);}
+    let outer=GUARDED.with(|g|g.replace(true));
+    let out=std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+    GUARDED.with(|g|g.set(outer));
+    let out=out.unwrap_or_else(|panic|{
+        let why=panic.downcast_ref::<&str>().map(|s|s.to_string()).or_else(||panic.downcast_ref::<String>().cloned()).unwrap_or_default();
+        Err(format!("The game failed while running it ({}); please report this",why.lines().next().unwrap_or("no message")))
+    });
+    if let Some(o)=ops{*used=o.load(Relaxed);}
+    out
+}
+thread_local!{static GUARDED:Cell<bool>=const{Cell::new(false)};}
+/// A mod's call is running on this thread, inside `guarded`: a panic now stops that mod, not the
+/// game (the panic hook logs it but shows no crash dialog).
+pub fn in_guarded_call()->bool{GUARDED.with(Cell::get)}
 
 // Tests: build Rhai's JSON for every event, for `check_event`. The benchmark turns it off on
 // its own thread (thread-local: other tests running at the same time keep it).
@@ -386,15 +416,32 @@ fn said(text:&str){
     // SAFETY: as `with_api`: set by `GameScopeGuard::enter` from a reference that outlives the call.
     if let Some(call)=CURRENT_CALL.with(|c|c.get()){crate::mod_log::line(&unsafe{&*call}.borrow().owner,text);}
 }
+/// A Rhai error said plainly for the mod's author (the toast and `stopped`).
+fn rhai_error(err:Box<rhai::EvalAltResult>)->String{
+    use rhai::EvalAltResult as E;
+    let at=err.position();
+    let text=match *err{
+        E::ErrorTerminated(why,_)=>why.into_immutable_string().map(|s|s.to_string()).unwrap_or_else(|_|"Stopped".into()),
+        E::ErrorTooManyOperations(_)=>format!("Ran too long: over {RHAI_CALL_OPS} operations in one call (an endless loop?)"),
+        E::ErrorStackOverflow(_)=>"Called itself too deeply (functions nest at most 16 calls)".into(),
+        E::ErrorDataTooLarge(what,_)=>format!("{what} too large (strings are at most {MAX_DATA} bytes, arrays and maps {MAX_DATA} items with the ones inside them)"),
+        err=>return err.to_string(),
+    };
+    if at.is_none(){text}else{format!("{text} ({at})")}
+}
+/// Rhai's largest string, array and map (an array's or map's count includes the ones inside it).
+const MAX_DATA:usize=8192;
 fn engine()->Engine {
     let mut e=Engine::new();
     e.set_module_resolver(rhai::module_resolvers::StaticModuleResolver::new());
-    e.set_max_operations(30_000).set_max_call_levels(16).set_max_expr_depths(32,32)
-        .set_max_string_size(8192).set_max_array_size(8192).set_max_map_size(8192);
+    e.set_max_operations(RHAI_CALL_OPS).set_max_call_levels(16).set_max_expr_depths(32,32)
+        .set_max_string_size(MAX_DATA).set_max_array_size(MAX_DATA).set_max_map_size(MAX_DATA);
     e.disable_symbol("eval");
     // `print` / `debug`: lines for the mod's author (`mod_log`); nothing reads them back.
     e.on_print(|t|said(t));e.on_debug(|t,_,_|said(t));
     deterministic_math(&mut e);
+    // (Tests: a bug in the game's own code that a mod's call runs into.)
+    #[cfg(test)] e.register_fn("test_host_panic",||->i64{panic!("test host bug, guarded: {}",in_guarded_call())});
     scoped_helpers(&mut e);
     entity_functions(&mut e);
     e
@@ -585,8 +632,12 @@ impl Definition {
 fn stopped(id:&str,event:Option<&str>,err:&str){
     let place=event.map(|e|format!(" in {e}")).unwrap_or_default();
     let short:String=err.lines().next().unwrap_or("").chars().take(120).collect();
-    crate::shader_guard::toast(format!("Mod script {id} stopped{place}: {short}"));
+    let text=format!("Mod script {id} stopped{place}: {short}");
+    #[cfg(test)] STOPPED.with(|s|s.borrow_mut().push(text.clone()));
+    crate::shader_guard::toast(text);
 }
+/// Tests: the scripts stopped on this thread, as their toasts read.
+#[cfg(test)] thread_local!{static STOPPED:std::cell::RefCell<Vec<String>>=const{std::cell::RefCell::new(Vec::new())};}
 fn sha256(b:&[u8])->String{
     use sha2::Digest as _;
     sha2::Sha256::digest(b).iter().map(|x|format!("{x:02x}")).collect()
@@ -818,7 +869,8 @@ impl Runtime {
         let mut e=engine();let mut scripts=Vec::new();let mut frame_modules=Vec::new();
         let fuel=std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));let used=fuel.clone();
         e.on_progress(move |_|{
-            (used.fetch_add(1,std::sync::atomic::Ordering::Relaxed)>100_000).then(||Dynamic::from("Shared mod operation budget exceeded"))
+            (used.fetch_add(1,std::sync::atomic::Ordering::Relaxed)>RHAI_STEP_OPS)
+                .then(||Dynamic::from(format!("Used this step's {RHAI_STEP_OPS} operations (its hooks share them)")))
         });
         for d in defs {
             let body=if d.module.is_empty()&&d.bytes.is_empty(){
@@ -850,11 +902,11 @@ impl Runtime {
     pub fn loaded(&self)->bool{!self.scripts.is_empty()}
     /// An api 2 script is loaded (`Game::mod_events` is part of the co-op checksum).
     pub fn has_v2(&self)->bool{self.scripts.iter().any(|s|s.api>=2)}
-    /// The shared Rhai budget can't give a high-frequency event's call its full limit, so it is
-    /// skipped (as spent Wasm fuel skips one), not run into the limit (which disables the script).
-    fn rhai_spent(&self,event:&str)->bool{
+    /// A script's Rhai budget for the step can't give a high-frequency event's call its full limit,
+    /// so it is skipped (as spent Wasm fuel skips one), not run into the limit (which disables it).
+    fn rhai_spent(fuel:&Fuel,event:&str)->bool{
         let busy=matches!(event,"on_hit"|"before_leak")||event.starts_with("on_bloon_")||event.starts_with("on_projectile_")||event.starts_with("on_status_");
-        busy&&self.fuel.as_ref().is_some_and(|f|f.load(std::sync::atomic::Ordering::Relaxed)+30_000>100_000)
+        busy&&fuel.rhai+RHAI_CALL_OPS>RHAI_STEP_OPS
     }
     /// What scripts keep between calls, for the co-op checksum.
     pub fn hash_state(&self,h:&mut blake3::Hasher){
@@ -993,7 +1045,7 @@ impl Runtime {
                 ||event=="on_tick"&&g.sim_elapsed%script.interval as u64!=0
                 // (api 2's hook: an api 1 script with a function of that name keeps it uncalled.)
                 ||crate::mod_events::v2_only(event)&&script.api<2 {continue;}
-            if matches!(script.body,Body::Rhai{..})&&self.rhai_spent(event){continue;}
+            if matches!(script.body,Body::Rhai{..})&&Self::rhai_spent(&script.fuel,event){continue;}
             #[cfg(test)] self.calls.push((script.id.clone(),event.into()));
             let call=self.call(script);
             if script.api>=2{call.borrow_mut().spawn=Some(self.spawn_room(g));}
@@ -1003,10 +1055,11 @@ impl Runtime {
                 Body::Rhai{ast,state}=>{
                     let ctx=context(g,payload);
                     let options=CallFnOptions::new().eval_ast(false).bind_this_ptr(state);
-                    let result={
+                    let ops=self.fuel.as_deref();
+                    let result=guarded(&mut script.fuel.rhai,ops,||{
                         let _guard=GameScopeGuard::enter(g,&call);
-                        e.call_fn_with_options::<Array>(options,&mut Scope::new(),ast,event,(ctx,))
-                    }.map_err(|e|e.to_string()).and_then(|a|rhai_commands(&a.into()));
+                        e.call_fn_with_options::<Array>(options,&mut Scope::new(),ast,event,(ctx,)).map_err(rhai_error)
+                    }).and_then(|a|rhai_commands(&a.into()));
                     // (Sim to presentation, as a Wasm module's `publish` / `to_present` below.)
                     let (published,to_present)={let mut c=call.borrow_mut();(c.published.take(),std::mem::take(&mut c.to_present))};
                     if let Some(b)=published{
@@ -1146,7 +1199,7 @@ impl Runtime {
             let script=&self.scripts[k];
             if script.disabled||(!script.events.contains(event)||script.muted.contains(event))
                 ||crate::mod_events::v2_only(event)&&script.api<2
-                ||matches!(script.body,Body::Rhai{..})&&self.rhai_spent(event){continue;}
+                ||matches!(script.body,Body::Rhai{..})&&Self::rhai_spent(&script.fuel,event){continue;}
             let call=self.call(script);
             let script=&mut self.scripts[k];
             let g_ref:&Game=g;
@@ -1157,12 +1210,13 @@ impl Runtime {
                     if copy.as_ref().is_none_or(|c|c.0!=api){copy=Some((api,payload.value_with(g,&result,api)));}
                     let ctx=context(g,&copy.as_ref().unwrap().1);
                     let options=CallFnOptions::new().eval_ast(false).bind_this_ptr(state);
-                    let out={
+                    let ops=self.fuel.as_deref();
+                    let out=guarded(&mut script.fuel.rhai,ops,||{
                         let _guard=GameScopeGuard::enter(g,&call);
-                        e.call_fn_with_options::<Dynamic>(options,&mut Scope::new(),ast,event,(ctx,))
-                    };
+                        e.call_fn_with_options::<Dynamic>(options,&mut Scope::new(),ast,event,(ctx,)).map_err(rhai_error)
+                    });
                     // (`on_hit` and `before_leak` may return nothing.)
-                    out.map_err(|e|e.to_string()).and_then(|v|if v.is_unit()&&matches!(event,"on_hit"|"before_leak"){Ok(Decision::default())}else{decode::<Decision>(&v)})
+                    out.and_then(|v|if v.is_unit()&&matches!(event,"on_hit"|"before_leak"){Ok(Decision::default())}else{decode::<Decision>(&v)})
                         .and_then(|d|{d.validate(event)?;state_size(state)?;Ok(d)})
                 },
                 Body::Wasm(module)=>{
@@ -1760,3 +1814,125 @@ mod limit_tests{
         for bad in [f32::MAX,f32::MIN,f32::INFINITY,f32::NAN,2e9]{assert!(!super::hero_xp_ok(bad),"{bad}");}
     }
 }
+/// A mod that throws, loops, recurses, allocates too much, returns what isn't commands or runs
+/// into a bug in the game is stopped with a message saying which, and the game, the other mods
+/// and the co-op checksum go on. Needs no game data: an empty map is enough for the mod hooks.
+#[cfg(test)]
+mod tests_safety {
+    use super::*;
+    fn game(defs:Vec<Definition>)->Game{
+        let d:crate::data::GameData=serde_json::from_value(json!({"bloon_mutator_data":{},"bloons":{},"map":{"areas":[],"path":[[0.0,0.0],[200.0,0.0]]},
+            "rounds":[],"start":{"cash":0,"lives":100},"towers":{}})).unwrap();
+        let mut g=Game::new(d);g.mod_runtime=Runtime::new(defs);g
+    }
+    fn rhai(id:&str,src:&str)->Definition{
+        Definition{present:Default::default(),api:2,id:id.into(),tick_interval:1,module:String::new(),digest:String::new(),bytes:Default::default(),source:src.into()}
+    }
+    fn wasm(id:&str,wat:&str)->Definition{
+        Definition{bytes:wat::parse_str(wat).unwrap().into(),module:"assets/scripts/a.wasm".into(),..rhai(id,"")}
+    }
+    /// A mod that adds $1 every step: still running after its neighbour is stopped.
+    fn good()->Definition{rhai("good:main","fn on_tick(ctx) { [#{op:\"cash\",amount:1.0}] }")}
+    fn stopped()->Vec<String>{STOPPED.with(|s|std::mem::take(&mut *s.borrow_mut()))}
+    /// `bad` next to `good()`, for 3 steps: `bad` is stopped saying `says`, the rest goes on.
+    fn stops(bad:Definition,says:&str){
+        stopped();
+        let id=bad.id.clone();
+        let mut g=game(vec![bad,good()]);
+        for _ in 0..3{g.step();}
+        let rt=&g.mod_runtime;
+        assert!(rt.scripts[0].disabled,"{id} keeps running");
+        assert!(!rt.scripts[1].disabled,"{id} stopped the other mod too");
+        assert_eq!(g.cash,3.0,"{id}: the game and the other mod went on every step");
+        assert_eq!(g.sim_elapsed,3);
+        let said=stopped();
+        assert!(said.len()==1&&said[0].starts_with(&format!("Mod script {id} stopped in on_tick: "))&&said[0].contains(says),"{id}: {said:?}");
+    }
+    #[test]fn a_rhai_mod_that_fails_is_stopped_with_a_clear_message(){
+        for (id,src,says) in [
+            ("throws","fn on_tick(ctx) { throw \"boom\"; }","boom"),
+            ("loops","fn on_tick(ctx) { loop {} }","Ran too long: over 30000 operations in one call"),
+            ("recurses","fn f(n) { f(n + 1) } fn on_tick(ctx) { f(0) }","Called itself too deeply"),
+            ("long-string","fn on_tick(ctx) { let s = \"x\"; loop { s += s; } }","Length of string too large (strings are at most 8192 bytes"),
+            ("big-array","fn on_tick(ctx) { let a = []; a.pad(100000000, 0); [] }","Size of array/BLOB too large"),
+            ("nested-array","fn on_tick(ctx) { let a = []; a.pad(8000, 0); let b = []; b.pad(8000, a); [] }","Size of array/BLOB too large"),
+            ("big-blob","fn on_tick(ctx) { let b = blob(100000000); [] }","Size of array/BLOB too large"),
+            ("big-map","fn on_tick(ctx) { let m = #{a:1,b:2,c:3,d:4,e:5,f:6,g:7,h:8,i:9,j:10}; let a = []; a.pad(900, m); [] }","Size of object map too large"),
+            ("big-state","fn on_tick(ctx) { for i in 0..2000 { this[\"abcdefghijklmnop\" + i] = 0.123456789012345; } [] }","Script state exceeds 64 KiB"),
+            ("not-a-list","fn on_tick(ctx) { \"cash\" }","Output type incorrect"),
+            ("no-op","fn on_tick(ctx) { [#{amount: 1.0}] }","A command needs an op"),
+            ("unknown-op","fn on_tick(ctx) { [#{op: \"explode\"}] }","No command explode"),
+            ("not-a-number","fn on_tick(ctx) { [#{op: \"cash\", amount: 0.0 / 0.0}] }","cash.amount"),
+            ("wrong-type","fn on_tick(ctx) { [#{op: \"cash\", amount: [1, 2]}] }","cash.amount"),
+            ("too-many","fn on_tick(ctx) { let a = []; a.pad(600, #{op: \"cash\", amount: 0.0}); a }","At most 512 commands per callback"),
+            ("host-bug","fn on_tick(ctx) { test_host_panic(); [] }","The game failed while running it (test host bug, guarded: true)"),
+        ]{stops(rhai(&format!("{id}:main"),src),says);}
+        assert!(!in_guarded_call(),"the crash dialog is back on after the call");
+    }
+    #[test]fn a_wasm_mod_that_fails_is_stopped_with_a_clear_message(){
+        use crate::mod_wasm::test_guest::BUFFER;
+        let module=|body:&str|format!(r#"(module (memory (export "memory") 1) {BUFFER} (func (export "on_tick") {body}))"#);
+        for (id,body,says) in [
+            ("panics","unreachable","panicked"),
+            ("loops","(loop $l (br $l))","ran out of fuel (1000000 for this call)"),
+            ("recurses","(call 2)","call stack exhausted"),
+            // Garbage in the command buffer, a buffer bigger than 256 KiB and one outside memory.
+            ("garbage","(i32.store (i32.const 0) (i32.const 0x01020307)) (call $send (i32.const 0) (i32.const 4))","Unreadable command"),
+            ("huge","(i32.store (i32.const 60004) (i32.const 300000))","at most 256 KiB"),
+            ("outside","(i32.store (i32.const 60004) (i32.const 60000))","Command buffer outside memory"),
+        ]{stops(wasm(&format!("{id}:main"),&module(body)),says);}
+    }
+    /// Asking for more memory than a mod may have (4 MiB) gets "no" (-1), as any Wasm program
+    /// handles; the module runs on.
+    #[test]fn a_wasm_mod_cannot_grow_past_its_memory_limit(){
+        stopped();
+        let mut g=game(vec![wasm("grows:main",r#"(module (memory (export "memory") 1) (global $got (export "got") (mut i32) (i32.const 0))
+            (func (export "on_tick") (global.set $got (memory.grow (i32.const 16384)))))"#),good()]);
+        for _ in 0..3{g.step();}
+        assert!(!g.mod_runtime.scripts[0].disabled&&stopped().is_empty());
+        let Body::Wasm(m)=&g.mod_runtime.scripts[0].body else{unreachable!()};
+        assert_eq!(m.global_i32("got"),Some(-1));
+        assert_eq!(g.cash,3.0);
+    }
+    /// One mod's heavy hooks use its own step budget, not the other mods': when it runs out, it
+    /// alone is stopped.
+    #[test]fn a_heavy_mod_uses_up_only_its_own_step_budget(){
+        stopped();
+        let heavy="fn on_tick(ctx) { let n = 0; for i in 0..7000 { n += 1; } [] }";
+        let mut g=game(vec![rhai("heavy:1",heavy),rhai("heavy:2",heavy),rhai("heavy:3",heavy),rhai("heavy:4",heavy),good()]);
+        for _ in 0..3{g.step();}
+        assert!(g.mod_runtime.scripts.iter().all(|s|!s.disabled),"{:?}",stopped());
+        assert_eq!(g.cash,3.0);
+        // The same hook four times in one step: past its 100000 operations, it is stopped there.
+        let mut g=game(vec![rhai("heavy:1",heavy),good()]);
+        for _ in 0..4{g.mod_event("on_tick",None);}
+        assert!(g.mod_runtime.scripts[0].disabled&&!g.mod_runtime.scripts[1].disabled);
+        assert_eq!(g.cash,4.0);
+        let said=stopped();
+        assert!(said.len()==1&&said[0].contains("Used this step's 100000 operations"),"{said:?}");
+        // The next step starts with a full budget.
+        let mut g=game(vec![rhai("heavy:1",heavy)]);
+        for _ in 0..3{g.mod_event("on_tick",None);g.step();}
+        assert!(!g.mod_runtime.scripts[0].disabled,"{:?}",stopped());
+    }
+    /// Two players' games with the same failing mod stop it at the same step and stay in step.
+    #[test]fn co_op_games_stay_in_step_when_a_mod_is_stopped(){
+        let mods=||vec![rhai("bad:main","fn on_tick(ctx) { this.n = (this.n ?? 0) + 1; if this.n == 3 { loop {} } [] }"),
+            wasm("trap:main",r#"(module (global $n (mut i32) (i32.const 0)) (func (export "on_tick")
+                (global.set $n (i32.add (global.get $n) (i32.const 1))) (if (i32.eq (global.get $n) (i32.const 5)) (then unreachable))))"#),good()];
+        let (mut a,mut b)=(game(mods()),game(mods()));
+        // (As a match does: everyone takes the room's seed.)
+        a.freeplay_seed=7;b.freeplay_seed=7;
+        for step in 0..8{
+            a.step();b.step();
+            assert_eq!(a.coop_digest(),b.coop_digest(),"step {step}");
+            assert_eq!(a.mod_runtime.scripts[0].disabled,step>=2);
+            assert_eq!(a.mod_runtime.scripts[1].disabled,step>=4);
+        }
+        assert_eq!(a.cash,8.0);
+        stopped();
+    }
+}
+#[cfg(test)]
+#[path = "mod_examples_tests.rs"]
+mod tests_examples;

@@ -182,9 +182,7 @@ fn read_state(dir: &Path, code: &str) -> State {
     std::fs::read(dir.join(STATE).join(format!("{code}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 fn write_state(dir: &Path, code: &str, s: &State) -> Result<(), String> {
-    let d = dir.join(STATE);
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    std::fs::write(d.join(format!("{code}.json")), serde_json::to_vec(s).unwrap_or_default()).map_err(|e| e.to_string())
+    crate::save_file::write_json(&dir.join(STATE).join(format!("{code}.json")), s).map_err(|e| e.to_string())
 }
 
 /// How an Add went.
@@ -229,10 +227,7 @@ pub fn add_with(dir: &Path, code: &str, now: u64, fetch: impl FnOnce(&str, Optio
     match r.status {
         200..=299 => {
             let value = decode(&r.body)?;
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            let tmp = dir.join(format!("{code}.json.tmp"));
-            std::fs::write(&tmp, serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+            crate::save_file::write(&path, &serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             write_state(dir, code, &State { etag: r.etag, fetched: now, missing: false })?;
             Ok(Outcome::Downloaded)
         }
@@ -765,11 +760,7 @@ pub(crate) fn read_preview(dir: &Path, code: &str) -> Option<PreviewRecord> {
     std::fs::read(dir.join(PREVIEW).join(format!("{code}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
 }
 fn write_preview(dir: &Path, code: &str, r: &PreviewRecord) -> Result<(), String> {
-    let d = dir.join(PREVIEW);
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    let tmp = d.join(format!("{code}.tmp"));
-    std::fs::write(&tmp, serde_json::to_vec(r).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, d.join(format!("{code}.json"))).map_err(|e| e.to_string())
+    crate::save_file::write_json(&dir.join(PREVIEW).join(format!("{code}.json")), r).map_err(|e| e.to_string())
 }
 
 /// One preview request (`fetch` is https_fetch in the client): a conditional GET when a copy
@@ -1190,5 +1181,24 @@ mod tests {
         assert!(p.record(&root, "HAVEONE").is_some());
         assert!(p.record(&root, "TRANSNT").is_none());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_damaged_download_state_or_preview_is_a_fresh_start_not_a_crash() {
+        use crate::save_file::tests::{folder, DAMAGE};
+        let dir = folder("community-state");
+        for damage in DAMAGE {
+            std::fs::create_dir_all(dir.join(STATE)).unwrap();
+            std::fs::create_dir_all(dir.join(PREVIEW)).unwrap();
+            std::fs::write(dir.join(STATE).join("ABCDEFG.json"), damage).unwrap();
+            std::fs::write(dir.join(PREVIEW).join("ABCDEFG.json"), damage).unwrap();
+            let state = read_state(&dir, "ABCDEFG");
+            assert!(state.etag.is_none() && state.fetched == 0 && !state.missing);
+            assert!(read_preview(&dir, "ABCDEFG").is_none());
+        }
+        write_state(&dir, "ABCDEFG", &State { etag: Some("e1".into()), fetched: 5, missing: false }).unwrap();
+        assert_eq!(read_state(&dir, "ABCDEFG").etag.as_deref(), Some("e1"));
+        assert_eq!(std::fs::read_dir(dir.join(STATE)).unwrap().count(), 1, "no temporary file left");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -79,7 +79,14 @@ places the clone is meant to differ, by the owner's request.
   off before hiding its control; unhiding does not switch it back on.
 - The Bloons TV and its hit volume are removed from the home island at the user's request.
 - Imported official saves show their native markers and a confirmation before a new local game.
-  They cannot be resumed or overwritten yet; the imported snapshot is retained.
+  They cannot be resumed or overwritten yet; the imported snapshot is retained. RustTD6's own map
+  saves (one per map, written as each round is won, docs/dev/research/saved-games.md) can be
+  continued; they hold only the part of BTD6's MapSaveDataModel RustTD6 models so far (bloons and
+  projectiles on screen, mutators and most behaviour data are not kept). A save made with another
+  build, game data or Monkey Knowledge shows a short note instead of loading; one made with another
+  mod setup asks (our CommonPopup: the save's mods, downloaded from the mod catalogue if needed,
+  or the current ones, with a warning that this can break the game). Choosing the save's mods
+  switches the enabled mods (they stay switched after the match).
 - **Skip Startup Screen** (off by default) — go straight to the main menu instead of the Ninja
   Kiwi splash, loading screen and title screen.
 - **Window Size** (Graphics, 2026-11-30): Default (the window as it is) or a 16:9 preset (1280 x 720,
@@ -942,3 +949,18 @@ claimed from the single final capture (concurrent asset work affects timings).
 
 - Our own texts (Advanced options, mod version lines) are machine translations, English where a
   language has none. Docs: docs/dev/research/languages.md.
+
+## Custom Match, single player (2026-12-17)
+
+- Not in BTD6: the map select screen has a Custom Match button (bottom right, a brown-rimmed map
+  icon; Advanced > Main Menu > Custom Match Button hides it, on by default). It opens the co-op
+  Custom rules editor (rules, sliders, towers, modifiers, mods; Map and Custom Map buttons choose
+  the map) for a solo match in Medium Standard, then plays it as a community challenge plays
+  (no map medals or Monkey Money). In the editor the mods row sits first, above the rules'
+  sliders, as one compact strip.
+- Its mods are its own: the match plays with those mods or none, never the player's.
+- One save slot for it (`saved-games/_custom_match.json`), apart from the per-map saves, written as
+  each round ends: the rules, the map or custom map and the mods with the usual match data.
+  Continue Custom on the map select screen brings the whole setup back with no mod choice. Starting
+  a new Custom Match while one is saved asks "Overwrite save?". Docs: docs/dev/research/saved-games.md.
+- Custom rules editor (co-op and solo) keeps the game's challenge editor layout: its map panel (picture, name, plus button; click opens the map picker) with our Custom Map button under it, our mods strip right under the rules, then the game's monkeys, sliders and modifiers. Presets and Save sit top left (ours): Presets opens a list (apply on click; the applied one is green with Save; Rename and Delete per row; Save current as new), saved in `custom_presets.json` in the profile folder, shared by solo and co-op (only the host edits). A preset's mods that aren't installed are offered for download from the mod catalogue; ones the catalogue lacks grey the row.

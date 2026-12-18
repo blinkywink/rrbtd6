@@ -155,6 +155,13 @@ fn attach_console() {
 static LINK: OnceLock<Option<String>> = OnceLock::new();
 
 fn main() {
+    // `--version`: prints the release and exits before any window or install step (the AppImage's
+    // smoke test in tools/package_appimage.sh).
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        attach_console();
+        println!("RustTD6 launcher {}", APP_VERSION.trim());
+        return;
+    }
     #[cfg(target_os = "macos")]
     let _ = LINK.set(
         if std::env::current_exe().ok().as_deref().and_then(app_bundle_root).is_some()
@@ -353,6 +360,13 @@ impl Problem {
             return Problem { heading: "Not enough disk space", retry: false, pick_folder: false,
                 body: "Setup needs about 15 GB free the first time (the game data is about 7 GB). Free up some space, then press Try again." };
         }
+        // A drive that refuses every write (a read-only mount, a disk image, a write-protected USB stick).
+        // The plain "permission denied" of one locked file is the access case further down.
+        let read_only_code = if cfg!(windows) { "(os error 19)" } else { "(os error 30)" };
+        if has(&["read-only file system", "write-protected", "write protected", read_only_code]) {
+            return Problem { heading: "RustTD6's folder can't be written to", retry: false, pick_folder: false,
+                body: "RustTD6's folder is on a drive that can't be changed (a read-only or write-protected drive, or a mounted disk image). Move RustTD6 to a folder on your main drive, such as your home folder, and start it from there." };
+        }
         if has(&["memoryerror", "out of memory", "0xc0000017", "unable to allocate", "not enough memory"]) {
             return Problem { heading: "Your PC ran out of memory", retry: false, pick_folder: false,
                 body: "Setup uses a lot of memory. Close other programs (browsers and games especially), then press Try again. It carries on from where it stopped." };
@@ -368,6 +382,11 @@ impl Problem {
         if has(&["setup understands", "only v39", "newer unity", "type table"]) {
             return Problem { heading: "This BTD6 version isn't supported yet", retry: false, pick_folder: false,
                 body: "BTD6 has updated in a way RustTD6's setup doesn't understand yet. RustTD6 updates itself when support is added, so try again in a day or two." };
+        }
+        // A file that downloaded but failed its check twice (see fetch_checked).
+        if has(&["damaged while downloading"]) {
+            return Problem { heading: "A download arrived damaged", retry: true, pick_folder: false,
+                body: "A file RustTD6 downloaded arrived damaged, twice. That usually means an unstable connection, or a network or antivirus web filter that changes downloads. Press Try again, or try another network." };
         }
         if has(&["dns", "connect", "timed out", "timeout", "network", "resolve", "github", "403", "429", "502", "503", "certificate", "tls", "response body closed"]) {
             return Problem { heading: "Couldn't download RustTD6", retry: true, pick_folder: false,
@@ -791,7 +810,7 @@ fn copy_app_bundle(src: &Path, dst: &Path) -> Result<()> {
 fn install_macos_app(me: &Path, target: &Path) {
     let Some(running_app) = app_bundle_root(me) else { return };
     let candidates = macos_applications_dirs();
-    if candidates.iter().any(|c| running_app == *c) {
+    if candidates.contains(&running_app) {
         return;
     }
     for dest in candidates {
@@ -997,6 +1016,36 @@ fn verify(remote: &serde_json::Value, name: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Downloads `url` to `to` with `get`, then checks it with `check` (the release's SHA-256, a zip that
+/// reads to the end). A file that arrives but fails its check is downloaded once more before giving
+/// up, since the damage almost always happened on the way. A failed download isn't repeated here:
+/// `download` already retries those. Nothing that failed its check is left at `to`.
+fn fetch_checked(url: &str, to: &Path, get: &impl Fn(&str, &Path) -> Result<()>, check: impl Fn(&Path) -> Result<()>) -> Result<()> {
+    get(url, to)?;
+    let Err(first) = check(to) else { return Ok(()) };
+    say!("  {first}; downloading it again");
+    let _ = fs::remove_file(to);
+    get(url, to)?;
+    check(to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
+}
+
+/// Reads every file in the zip `path` to its end, so a cut, garbled or bit-flipped download (each
+/// entry's CRC-32) is found before anything is unpacked from it. `name` is the release file's name.
+fn check_archive(name: &str, path: &Path) -> Result<()> {
+    let damaged = |e: &dyn std::fmt::Display| -> Box<dyn std::error::Error> { format!("{name} was damaged while downloading ({e})").into() };
+    let mut archive = zip::ZipArchive::new(fs::File::open(path)?).map_err(|e| damaged(&e))?;
+    if archive.is_empty() {
+        return Err(damaged(&"it holds no files"));
+    }
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| damaged(&e))?;
+        io::copy(&mut entry, &mut io::sink()).map_err(|e| damaged(&e))?;
+    }
+    Ok(())
+}
+
 /// Downloads `url` to `to`, trying up to three times (flaky Wi-Fi, a GitHub hiccup). A retry
 /// carries on from the bytes the try before it saved instead of starting the file again. A 404
 /// isn't retried: the file isn't there.
@@ -1150,8 +1199,7 @@ fn fetch_game(remote: &serde_json::Value, packed: Option<&str>, plain: &str, zip
             }
         }
     }
-    get(plain, to)?;
-    verify(remote, ASSETS.0, to)
+    fetch_checked(plain, to, &get, |path| verify(remote, ASSETS.0, path))
 }
 
 /// Writes the one file inside the release's zipped game to `to`. Its name inside the zip is not
@@ -1218,11 +1266,10 @@ fn update(dir: &Path,refresh_assets:bool) -> Result<Update> {
     fetch_game(&remote, asset(&packed), asset(ASSETS.0).ok_or("this release has no game for this system")?,
         &staging.join("game.zip"), &payload.join(GAME), download)?;
     make_executable(&payload.join(GAME));
-    download(asset("rrbtd6-tools.zip").ok_or("release has no rrbtd6-tools.zip")?, &staging.join("tools.zip"))?;
-    verify(&remote, "rrbtd6-tools.zip", &staging.join("tools.zip"))?;
+    fetch_checked(asset("rrbtd6-tools.zip").ok_or("release has no rrbtd6-tools.zip")?, &staging.join("tools.zip"), &download,
+        |path| verify(&remote, "rrbtd6-tools.zip", path).and_then(|()| check_archive("rrbtd6-tools.zip", path)))?;
     if let Some(url) = asset(ASSETS.1) {
-        download(url, &payload.join(LAUNCHER))?;
-        verify(&remote, ASSETS.1, &payload.join(LAUNCHER))?;
+        fetch_checked(url, &payload.join(LAUNCHER), &download, |path| verify(&remote, ASSETS.1, path))?;
         make_executable(&payload.join(LAUNCHER));
     }
     drop(group);
@@ -1852,6 +1899,127 @@ mod update_tests{
         assert_eq!(group_total(&[Some(600),Some(300),Some(100)]),Some(1000));
         assert_eq!(group_total(&[Some(600),None]),None);
         assert_eq!(group_total(&[]),None);
+    }
+
+    #[test]
+    fn a_download_that_fails_its_check_is_downloaded_once_more(){
+        let dir=download_dir("recheck");
+        let to=dir.join("rrbtd6-tools.zip");
+        let good:&[u8]=b"the real file";
+        let remote=serde_json::json!({"sha256":{"rrbtd6-tools.zip":system::sha256_hex(good).unwrap()}});
+        // "Downloads" the next entry of `arrivals` (None: the network failed).
+        let fetch=|arrivals:Vec<Option<&'static [u8]>>|{
+            let arrivals=std::cell::RefCell::new(arrivals.into_iter());
+            let tries=std::cell::Cell::new(0);
+            let get=|_:&str,to:&Path|->Result<()>{
+                tries.set(tries.get()+1);
+                match arrivals.borrow_mut().next().flatten(){
+                    Some(bytes)=>Ok(fs::write(to,bytes)?),
+                    None=>Err("connection reset".into()),
+                }
+            };
+            let _=fs::remove_file(&to);
+            let result=fetch_checked("url",&to,&get,|p|verify(&remote,"rrbtd6-tools.zip",p)).map_err(|e|e.to_string());
+            (result,tries.get())
+        };
+        // Damaged once: the second copy is kept.
+        assert_eq!(fetch(vec![Some(b"the real fil\0"),Some(good)]),(Ok(()),2));
+        assert_eq!(fs::read(&to).unwrap(),good);
+        // Right the first time: one download.
+        assert_eq!(fetch(vec![Some(good)]),(Ok(()),1));
+        // Damaged twice: an error the setup window names, and nothing damaged left behind.
+        let (result,tries)=fetch(vec![Some(b"garbage"),Some(b"garbage")]);
+        let error=result.unwrap_err();
+        assert_eq!(tries,2);
+        assert!(error.contains("damaged while downloading"),"{error}");
+        assert_eq!(Problem::of(&error).heading,"A download arrived damaged");
+        assert!(Problem::of(&error).retry);
+        assert!(!to.exists());
+        // A failed download is not repeated here (download_with retries those itself).
+        assert_eq!(fetch(vec![None,Some(good)]).1,1);
+        // A damaged copy, then a lost connection: the connection error is what's reported.
+        let (result,tries)=fetch(vec![Some(b"garbage"),None]);
+        assert_eq!((result.unwrap_err(),tries),("connection reset".to_owned(),2));
+        assert!(!to.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_cut_garbled_or_empty_tools_archive_is_found_before_unpacking(){
+        let dir=download_dir("archive");
+        let good=dir.join("good.zip");
+        let script:Vec<u8>=(0..50_000u32).flat_map(|i|format!("print({i})\n").into_bytes()).collect();
+        write_zip(&good,&[("tools/extract_all.py",&script),("tools/requirements.txt",b"numpy\n")]);
+        check_archive("rrbtd6-tools.zip",&good).unwrap();
+        let bytes=fs::read(&good).unwrap();
+        let cases:Vec<(&str,Vec<u8>)>=vec![
+            ("cut in half",bytes[..bytes.len()/2].to_vec()),
+            ("cut before the end record",bytes[..bytes.len()-10].to_vec()),
+            ("not a zip",b"<html>Sign in to the network</html>".to_vec()),
+            ("empty file",Vec::new()),
+            // One byte changed inside the compressed script: only its CRC-32 shows it.
+            ("one byte changed",{let mut b=bytes.clone();b[200]^=0x55;b}),
+        ];
+        for (what,bytes) in cases{
+            let path=dir.join("bad.zip");
+            fs::write(&path,&bytes).unwrap();
+            let error=check_archive("rrbtd6-tools.zip",&path).unwrap_err().to_string();
+            assert!(error.starts_with("rrbtd6-tools.zip was damaged while downloading"),"{what}: {error}");
+        }
+        let empty=dir.join("empty.zip");
+        write_zip(&empty,&[]);
+        assert!(check_archive("rrbtd6-tools.zip",&empty).unwrap_err().to_string().contains("holds no files"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_read_only_drive_is_named_as_that_not_as_a_locked_file(){
+        let own=if cfg!(windows){"The media is write protected. (os error 19)"}else{"Read-only file system (os error 30)"};
+        for error in [own,"OSError: [Errno 30] Read-only file system: '/Volumes/RustTD6/local_extracted'"]{
+            let p=Problem::of(error);
+            assert_eq!(p.heading,"RustTD6's folder can't be written to","{error}");
+            assert!(!p.retry,"{error}");
+        }
+        // One file another program holds is still the access screen, which retries.
+        assert_ne!(Problem::of("Permission denied (os error 13)").heading,"RustTD6's folder can't be written to");
+        assert!(Problem::of("Permission denied (os error 13)").retry);
+    }
+
+    /// A real folder the launcher may not write to (macOS and Linux; Windows has no such mode bit
+    /// for folders). Setup must stop with a screen that names a file problem, before downloading.
+    #[cfg(unix)]
+    #[test]
+    fn an_install_folder_without_write_permission_stops_setup_with_a_clear_screen(){
+        use std::os::unix::fs::PermissionsExt;
+        let dir=download_dir("readonly");
+        fs::set_permissions(&dir,fs::Permissions::from_mode(0o555)).unwrap();
+        // Root (some containers) may write anyway: then there is nothing to test.
+        let writable=fs::write(dir.join("probe"),b"x").is_ok();
+        let result=transaction::prepare(&dir).map(|_|()).map_err(|e|e.to_string());
+        // Picking this folder for a new install is refused up front too.
+        let picked=folder_problem(&dir);
+        fs::set_permissions(&dir,fs::Permissions::from_mode(0o755)).unwrap();
+        if !writable{
+            let error=result.unwrap_err();
+            assert_eq!(Problem::of(&error).heading,"Couldn't access a file","{error}");
+            assert_eq!(picked.as_deref(),Some("RustTD6 can't write to that folder."));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A disk that fills up while a file is written (Linux's /dev/full answers every write with
+    /// "no space left"): the setup window shows the disk space screen, not a download failure.
+    #[cfg(target_os="linux")]
+    #[test]
+    fn a_disk_that_fills_up_while_unpacking_shows_the_disk_space_screen(){
+        let dir=download_dir("full");
+        let zipped=dir.join("game.zip");
+        write_zip(&zipped,&[(ASSETS.0,&vec![7u8;1<<20])]);
+        let error=unpack_game(&zipped,Path::new("/dev/full")).unwrap_err().to_string();
+        let p=Problem::of(&error);
+        assert_eq!(p.heading,"Not enough disk space","{error}");
+        assert!(!p.retry);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -4730,6 +4730,20 @@ pub struct Hover {
     pub display: Option<String>,
     #[serde(rename = "maxTiltAngle", default)]
     pub max_tilt: f32,
+    /// The main attack's PatrolPointsSettingModel (the "Patrol Points" target type, x-x-3+).
+    #[serde(default)]
+    pub patrol: Option<Patrol>,
+}
+
+/// PatrolPointsSettingModel (Bloonscrapper x-x-3+; research/dumps/decomp/PatrolPointsSetting).
+#[derive(Deserialize, Clone)]
+pub struct Patrol {
+    /// Its place among the attack's Target*Models (the target button's order).
+    pub at: usize,
+    #[serde(rename = "pointSwitchDistanceSquared")]
+    pub switch_sq: f32,
+    #[serde(rename = "lockToInsideTowerRange")]
+    pub lock: bool,
 }
 
 /// BloonscrapperModel (58.0's Bloonscrapper; build_game_data.py's tier key `scrapper`).
@@ -5517,10 +5531,13 @@ mod load_tests {
             "chargeCooldown": 0.0,
             "chargeRefreshAfterLeak": 0.0,
             "speedBoostDuration": 0.0,
-            "display": "003-Bloonscrapper"
+            "display": "003-Bloonscrapper",
+            "patrol": {"at": 3, "pointSwitchDistanceSquared": 625.0, "lockToInsideTowerRange": true}
         }"#;
         let h: super::Hover = serde_json::from_str(json).expect("deserialize Hover");
         assert_eq!(h.display.as_deref(), Some("003-Bloonscrapper"));
+        let p = h.patrol.expect("patrol");
+        assert!(p.at == 3 && p.switch_sq == 625.0 && p.lock);
     }
 
     #[test]

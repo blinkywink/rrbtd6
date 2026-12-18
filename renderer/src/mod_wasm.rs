@@ -524,6 +524,8 @@ impl Script {
     /// Names the mod its `log` lines are said for.
     pub fn owned_by(mut self, owner: &str) -> Self { self.store.data_mut().owner = owner.to_owned(); self }
     pub fn hooks(&self) -> impl Iterator<Item = &str> { self.hooks.iter().map(|h| h.0.as_str()) }
+    /// Tests: an exported i32 global.
+    #[cfg(test)] pub fn global_i32(&self, name: &str) -> Option<i32> { self.instance.get_global(&self.store, name)?.get(&self.store).i32() }
     /// Runs one hook with at most `fuel`. Returns what it said and the fuel it used.
     pub fn call(&mut self, name: &str, view: &dyn View, fuel: u64) -> (Result<Output, String>, u64) {
         let Some(hook) = self.hooks.iter().find(|h| h.0 == name).map(|h| h.1.clone()) else { return (Err(format!("No hook {name}")), 0) };

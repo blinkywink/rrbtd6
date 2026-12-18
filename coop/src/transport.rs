@@ -554,7 +554,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
         let alone=flow.running&&peers.is_empty()&&flow.others_in_match();
         if !alone{lost=None;if let Some(task)=probe.take(){task.abort();}}
         else if was_connected&&lost.is_none(){lost=Some(Instant::now());}
-        was_connected=!peers.is_empty();
+        was_connected = !peers.is_empty();
         if alone&&lost.is_some()&&probe.is_none()&&!deaf_until.is_some_and(|t|Instant::now()<t)&&probed_at.is_none_or(|t|t.elapsed()>PROBE_EVERY){
             probed_at=Some(Instant::now());
             let start=flow.start.as_ref().ok_or("Match has not started")?;
@@ -878,7 +878,7 @@ async fn open(endpoint:&Endpoint,invite:&Invite,hello:&Wire,timeout:u64)->Result
 fn possible_hosts(endpoint:&Endpoint,invite:&Invite,ticket:Option<&Ticket>)->Vec<Invite>{
     let hosts=ticket.map(|t|t.hosts.clone()).unwrap_or_default();
     let mut candidates=vec![invite.clone()];
-    for (s,e) in hosts.iter().take(MAX_PLAYERS as usize).enumerate(){
+    for (s,e) in hosts.iter().take(MAX_PLAYERS).enumerate(){
         if ticket.is_some_and(|t|t.slot as usize==s){continue;}
         if let Ok(endpoint)=e.parse()&&!candidates.iter().any(|c|c.endpoint==endpoint){candidates.push(Invite{endpoint,token:invite.token.clone()});}
     }

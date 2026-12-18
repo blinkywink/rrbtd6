@@ -1,4 +1,5 @@
 /target/
+/renderer/target/
 # Proprietary game data extracted locally for analysis. Never commit or redistribute.
 /local_extracted/
 # Dumps derived from the game's binaries (symbol/type listings). Local only.

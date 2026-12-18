@@ -4,14 +4,15 @@ use crate::game::{Game,TargetMode};
 use rrbtd6_coop::{Action,Frame,TowerChange,MAX_PLAYERS,STEPS_PER_FRAME};
 use std::collections::BTreeMap;
 
-const TARGETS:[TargetMode;17]=[
+const TARGETS:[TargetMode;18]=[
     TargetMode::First,TargetMode::Last,TargetMode::Close,TargetMode::Strong,
     TargetMode::Pointer,TargetMode::Point,TargetMode::Pursuit,TargetMode::Circle,
     TargetMode::FigureEight,TargetMode::Infinite,TargetMode::Centered,TargetMode::Track,
     TargetMode::CloseTrack,TargetMode::SmartTrack,TargetMode::AutoTrack,TargetMode::Submerge,
-    TargetMode::Elite,
+    TargetMode::Elite,TargetMode::Patrol,
 ];
 pub fn target_code(mode:TargetMode)->u8{TARGETS.iter().position(|&m|m==mode).unwrap_or(0) as u8}
+pub fn target_from_code(code:u8)->Option<TargetMode>{TARGETS.get(code as usize).copied()}
 
 pub struct Replica{
     slots:Vec<u8>,pub owners:BTreeMap<u64,u8>,pointers:[Option<[f32;2]>;MAX_PLAYERS],
@@ -333,6 +334,8 @@ impl Replica{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
                 if g.is_necro(t){g.necro_select(t,*at);return true;}
                 if g.tech_spawn_at(t,*at){return true;}
+                // P-PATROL: a patrol pick's two points come one by one.
+                if g.towers[t].target==TargetMode::Patrol&&g.patrol_model(t).is_some(){return g.patrol_click(t,*at);}
                 if !g.uses_point(t){return false;}
                 g.set_point(t,*at)
             },

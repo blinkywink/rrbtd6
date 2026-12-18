@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "quit": true, "cash": 10000000, "round": 30, "seed": 699336078, "frames": 2400, "towers": [{"id": "DartMonkey-000", "x": -112.815414, "y": -30.9}], "lives": 1, "defeat_action": "continue", "name": "defeat_continue"}

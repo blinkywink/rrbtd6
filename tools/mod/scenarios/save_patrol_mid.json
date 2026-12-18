@@ -1,0 +1,1 @@
+{"map": "Tutorial", "difficulty": "Hard", "mode": "Standard", "quit": true, "cash": 10000000, "round": 20, "seed": 699336078, "frames": 3000, "towers": [{"id": "Bloonscrapper-004", "x": -112.815414, "y": -30.9, "target": "PatrolPoints"}], "save_exit_round": 20, "save_exit_delay": 300, "name": "save_patrol_mid"}

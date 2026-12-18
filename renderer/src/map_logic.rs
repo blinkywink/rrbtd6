@@ -1709,6 +1709,11 @@ impl Game {
         true
     }
 
+    /// The sold removeables' indices (a map save's activeRemoveablesByName, saved_games.rs).
+    pub(crate) fn sold_removeables(&self) -> Vec<usize> {
+        self.logic.removeables.iter().enumerate().filter(|(_, r)| r.sold).map(|(i, _)| i).collect()
+    }
+
     /// Map.SellRemoveable: false without the cash.
     pub fn sell_removeable(&mut self, i: usize) -> bool {
         let n = self.logic.def.removeables.len();

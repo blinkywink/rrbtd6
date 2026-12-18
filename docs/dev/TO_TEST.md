@@ -15,6 +15,86 @@ two real machines, on Windows or on macOS:
       and the host's lobby frees the seat.
 - [ ] A room with a large mod (several MiB of files): the guest downloads it and the match starts.
 - [ ] Mid-match: a guest drops and rejoins, a guest leaves, the host leaves; the match goes on each time.
+## Launcher: damaged downloads and read-only folders (Claude, 2026-12-17)
+
+Tested in the cloud on Linux with a local test server and made-up files (CI runs the same tests on Windows and macOS);
+not run against a real release or on a real damaged network:
+
+- [ ] Update from the previous release on Windows, macOS and Linux: it installs as before (the tools zip is now read
+      through once before unpacking, and a file that fails its checksum is downloaded a second time).
+- [ ] macOS: copy RustTD6 onto a mounted read-only disk image and start it there: the setup window says
+      "RustTD6's folder can't be written to", not "Setup couldn't finish".
+- [ ] Windows: a write-protected USB stick, same check (the error is "os error 19").
+- [ ] Fill the install drive during an update (Linux: a small loop-mounted file system): "Not enough disk space", and the
+      old version still starts.
+## Saves written in one step, damaged files kept aside (Claude, 2026-12-17)
+
+Tested in the cloud on Linux with made-up files; not run in the game, on Windows or on macOS:
+
+- [ ] Mods screen: drag two mods into a new order, restart: the order is kept; no `.mod_order.json.tmp` in `mods/`.
+- [ ] Close the game, put `garbage` in `mods/.mod_order.json`, start it: the Mods screen opens in its default order and
+      `mods/.mod_order.damaged.json` holds the garbage.
+- [ ] Same with `local_extracted/community_favourites.json` (content browser favourites): empty favourites, no crash,
+      `community_favourites.damaged.json` kept.
+- [ ] Same with `mods/.mod_updates.json`: the Mods screen still opens and checks for updates again.
+- [ ] Co-op: leave a match mid-game, close the game, put `garbage` in `local_extracted/coop-rejoin.json`, start it: no
+      Rejoin offer, no crash. A normal rejoin still works.
+- [ ] First start (welcome popup): pick choices, close, start again: the choices are kept and settings.json is intact.
+- [ ] Windows: all of the above work while an antivirus is scanning (the rename over the old file).
+## Mods that fail are stopped, the game goes on (Claude, 2026-12-17)
+
+Tested in the cloud with an empty test map (no game data): 22 kinds of broken Rhai and Wasm mods (throwing, endless
+loops, recursion, huge strings, arrays, maps and state, malformed commands, a bug in the game's own code) are each
+stopped with a toast saying why while a second mod and the match go on, and two co-op games stay in step. Not seen in
+the game:
+
+- [ ] Put a Rhai mod with `fn on_tick(ctx) { loop {} }` next to a normal mod and start a match: a toast says
+      "Mod script ... stopped in on_tick: Ran too long ...", the other mod keeps working, nothing freezes.
+- [ ] A mod whose hook runs into a crash in the game's own code (none known): the toast says "The game failed while
+      running it ... please report this", no crash dialog appears, and `RustTD6-crash.log` gets the details.
+- [ ] Two heavy Rhai mods together (each using most of its budget every tick): neither stops the other now.
+- [ ] Co-op with a mod that fails a few rounds in, on two machines: both stop it at the same moment and stay in step.
+- Known gap, not fixed: a Rhai mod that copies large nested arrays or maps in a loop can still make each step take
+  seconds without being stopped (Rhai doesn't count copying as work, and a time limit would break co-op). Wasm mods
+  don't have this gap.
+## Pull request checks reuse caches from main (Claude, 2026-12-17)
+
+`pr-cache.yml` builds the launcher, co-op and game tests on main so pull requests start with warm Rust caches, and
+the apt and pip downloads are now cached. It only runs after a merge, so it couldn't be tried from its own pull request:
+
+- [ ] After this is merged, the `pr-cache` workflow runs once on main and all four jobs pass.
+- [ ] On the next new pull request, the `launcher-and-coop` and `game-mods` logs say "Cache restored" in the
+      rust-cache step (not "No cache found"), and the test build steps take well under a minute.
+- [ ] The next release's `tests` and `linux` jobs still pass (only caching changed there).
+## Clippy clean launcher and co-op (Claude, 2026-12-17)
+
+Pull requests now run `cargo clippy -p rrbtd6-launcher -p rrbtd6-coop --all-targets -- -D warnings` on all three
+systems. The only behaviour change is in the setup window: it no longer holds its state lock while waiting for the
+next frame.
+
+- [ ] Run a fresh install or update with the setup window open: the progress bar and tips still move, and Stop setup
+      still asks first and then closes.
+## Linux AppImage (Claude, 2026-12-17)
+
+Releases now include `RustTD6-x86_64.AppImage` (the launcher and game in one file) next to the Linux tarball. CI
+packs it and checks that both programs inside start with `--version`; nothing in it has been run on a desktop. The
+release notes don't list it yet, so add it there once it works:
+
+- [ ] On a Linux desktop (ideally an older one like Ubuntu 22.04 and a newer one), `chmod +x RustTD6-x86_64.AppImage`
+      and run it: the setup window opens and installs RustTD6 as the tarball's `RustTD6` does.
+- [ ] Run it again after setup: it starts the installed game, and an update still installs.
+- [ ] `./RustTD6-x86_64.AppImage --game` starts the bundled game program directly.
+- [ ] On a system without libfuse2, it either runs or prints how to run it (`--appimage-extract-and-run`).
+## Mod API reference and example mods (Claude, 2026-12-17)
+
+Pages rebuilt and checked by tests in the cloud (every hook, Rhai function, helper, Wasm import, op, op field and
+widget field is named in the docs; the Rhai example mods run with no game data); no page opened in a browser:
+
+- [ ] Docs > Custom UI: the new "Widget fields" table reads well and its links work.
+- [ ] Docs > WebAssembly mods: the "Host imports" tables (sim and presentation) and the `rtd6_mod::sqrt` note read well.
+- [ ] Docs > Event scripts: the new "Math" table; try `hypot(3.0, 4.0)` and `atan(1.0, 1.0)` in a mod and check the values.
+- [ ] Docs > Fields: the note on the Rust SDK's typed helpers (`rtd6_mod::fields::tower_ref::point_x`) matches what the SDK offers.
+- [ ] With game data: `cargo test -p btd6-game mod_example` still passes (the full example runs in `game/mod_example_tests.rs`).
 
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 

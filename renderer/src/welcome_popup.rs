@@ -27,25 +27,28 @@ const OPEN_SECS: f64 = 0.25;
 const SEEN: &str = "welcome_v2_seen";
 /// The popup's width for the welcome (CommonPopup's own 2100 for notes); the banner is 100 wider,
 /// as in the prefab.
-const WELCOME_W: f32 = 2700.0;
+const WELCOME_W: f32 = 2360.0;
 const NOTE_W: f32 = 2100.0;
 /// The card (an inset panel) and, under it, the page pips; the arrows sit either side of it.
-const PANEL_W: f32 = 2200.0;
-const PANEL_H: f32 = 1100.0;
-const CARD_H: f32 = 1250.0;
+const PANEL_W: f32 = 1850.0;
+const PANEL_H: f32 = 1000.0;
+const CARD_H: f32 = 1150.0;
 const ARROW_X: f32 = PANEL_W / 2.0 + 125.0;
 /// The switch rows on the last card: top of the first, height, gap and width.
-const ROWS_TOP: f32 = 330.0;
-const ROW_H: f32 = 200.0;
-const ROW_GAP: f32 = 30.0;
-const ROW_W: f32 = 1900.0;
+const ROWS_TOP: f32 = 400.0;
+const ROW_H: f32 = 170.0;
+const ROW_GAP: f32 = 25.0;
+const ROW_W: f32 = 1600.0;
+/// Each card's title: plain text at its top (no ribbon banner, no logo glyph).
+const TITLE_Y: f32 = -40.0;
+const TITLE_H: f32 = 130.0;
 /// Title, body, confirm label of each page; the first asks the name, the last has the switches.
 const PAGES: [(&str, &str, &str); 4] = [
-    ("Welcome to \u{E000}!",
+    ("Welcome to RustTD6!",
      "Let's get started. What's your name?",
      "Next"),
-    ("What is \u{E000}?",
-     "Bloons TD 6, rebuilt from scratch to go further.",
+    ("What is RustTD6?",
+     "RustTD6 makes BTD6 yours: it runs faster and is far more customizable.",
      "Next"),
     ("What's different",
      "Some things work a little differently here.",
@@ -67,12 +70,12 @@ const ART: [&[(&str, [f32; 4])]; 4] = [
 /// is, then how it differs from BTD6.
 const ROWS: [&[(&str, &str)]; 4] = [
     &[],
-    &[("IngameUi/FastForwardBtn", "Runs about five times faster, with an uncapped frame rate, VSync and more graphics options."),
-      ("MainMenuUiAtlas/Coop4PlayerIcon", "Private co-op with friends in encrypted rooms. The host can share their mods with everyone."),
-      ("MainMenuUiAtlas/EditChallengeIcon", "Mods in a few lines of Python: towers, bloons, rounds, modes and even your own UI.")],
+    &[("MainMenuUiAtlas/OptionsBtn", "Configure everything from Settings > Advanced."),
+      ("MainMenuUiAtlas/CoopQuickMatchBtn", "Private co-op with friends, with your mods shared with everyone."),
+      ("MainMenuUiAtlas/MagicBtn", "Add mods for new towers, bloons, rounds and modes, or make your own.")],
     &[("MainMenuUiAtlas/HomeMonkeysBtn", "Every tower, upgrade and hero is unlocked from the start."),
-      ("MainMenuUiAtlas/EventLeaderboardBtn", "No store, Races, Boss Rush, Contested Territory, Odyssey or Legends, to keep out cheating and piracy."),
-      ("MainMenuUiAtlas/SaveGameIcon", "Your BTD6 save and account are never touched. RUSTTD6 keeps its own progress.")],
+      ("MainMenuUiAtlas/LeaderboardsBtn", "In-game purchases and all competitive modes have been removed. You can still play bosses."),
+      ("MainMenuUiAtlas/SaveGameIcon", "Your BTD6 save and account are never touched. RustTD6 keeps its own progress.")],
     &[],
 ];
 
@@ -239,38 +242,43 @@ fn paint_switch(toggle: &mut Node, on: bool) {
 /// A card's contents (the inset panel's children): its pictures and text, or on the last
 /// card the text over the switch rows.
 fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICES.len()]) -> Vec<Node> {
-    let (_, words, _) = PAGES[page];
+    let (title, words, _) = PAGES[page];
     let mut out = Vec::new();
+    let mut head = text(body, "Title", title, 2, 96.0, 64.0, false);
+    place(&mut head, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, TITLE_Y), vec2(ROW_W, TITLE_H));
+    out.push(head);
     if page == 0 {
         // The question, the name field (LinkAccountUI's input box) and a hint (only for a bad
         // name) under it, centred in the card.
         let mut t = text(body, "Text", words, 2, 80.0, 50.0, true);
-        place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -340.0), vec2(ROW_W, 150.0));
+        place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -440.0), vec2(ROW_W, 150.0));
         out.push(t);
         let mut f = field.clone();
         f.name = "NameBox".into();
         f.active = true;
-        place(&mut f, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -530.0), vec2(1400.0, 190.0));
+        place(&mut f, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -610.0), vec2(1200.0, 170.0));
         f.button = true;
         out.push(f);
         let mut hint = text(body, "Hint", "", 2, 46.0, 34.0, true);
-        place(&mut hint, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -750.0), vec2(ROW_W, 90.0));
+        place(&mut hint, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -800.0), vec2(ROW_W, 90.0));
         out.push(hint);
         return out;
     }
     if !ROWS[page].is_empty() {
         // A headline, then a row each: its picture beside one line.
-        let mut t = text(body, "Text", words, 2, 72.0, 48.0, true);
-        place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -60.0), vec2(ROW_W, 150.0));
+        // (Fewer rows sit lower, so a short card's content is centred, not top-heavy.)
+        let drop = 107.5 * (3 - ROWS[page].len().min(3)) as f32;
+        let mut t = text(body, "Text", words, 2, 64.0, 44.0, true);
+        place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -190.0 - drop), vec2(ROW_W, 110.0));
         out.push(t);
         for (i, (sprite, line)) in ROWS[page].iter().enumerate() {
-            let mut row = panel(&format!("Diff{i}"), vec2(ROW_W, 230.0), Color::new(0.0, 0.0, 0.0, 0.16), "SmallSquareWhiteRound");
-            place(&mut row, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -250.0 - 270.0 * i as f32), vec2(ROW_W, 230.0));
+            let mut row = panel(&format!("Diff{i}"), vec2(ROW_W, 190.0), Color::new(0.0, 0.0, 0.0, 0.16), "SmallSquareWhiteRound");
+            place(&mut row, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -330.0 - drop - 215.0 * i as f32), vec2(ROW_W, 190.0));
             let mut icon = picture("Icon", sprite);
-            place(&mut icon, vec2(0.0, 0.5), vec2(0.5, 0.5), vec2(140.0, 0.0), vec2(190.0, 190.0));
+            place(&mut icon, vec2(0.0, 0.5), vec2(0.5, 0.5), vec2(115.0, 0.0), vec2(160.0, 160.0));
             row.children.push(icon);
-            let mut l = text(body, "Line", line, 1, 60.0, 40.0, true);
-            place(&mut l, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(280.0, 0.0), vec2(ROW_W - 330.0, 210.0));
+            let mut l = text(body, "Line", line, 1, 54.0, 36.0, true);
+            place(&mut l, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(230.0, 0.0), vec2(ROW_W - 270.0, 175.0));
             row.children.push(l);
             out.push(row);
         }
@@ -287,8 +295,8 @@ fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICE
         out.push(t);
         return out;
     }
-    let mut t = text(body, "Text", words, 2, 60.0, 40.0, true);
-    place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -40.0), vec2(ROW_W + 100.0, ROWS_TOP - 80.0));
+    let mut t = text(body, "Text", words, 2, 52.0, 36.0, true);
+    place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -180.0), vec2(ROW_W + 100.0, ROWS_TOP - 200.0));
     out.push(t);
     let mut rows = Node::from_json(&serde_json::json!({"name":"Switches","active":true}));
     place(&mut rows, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -ROWS_TOP), vec2(ROW_W, ROW_H * CHOICES.len() as f32 + ROW_GAP * (CHOICES.len() - 1) as f32));
@@ -299,11 +307,11 @@ fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICE
         row.button = true;
         if let Some(sprite) = switch_icon(key) {
             let mut icon = picture("Icon", sprite);
-            place(&mut icon, vec2(0.0, 0.5), vec2(0.5, 0.5), vec2(115.0, 0.0), vec2(165.0, 165.0));
+            place(&mut icon, vec2(0.0, 0.5), vec2(0.5, 0.5), vec2(115.0, 0.0), vec2(140.0, 140.0));
             row.children.push(icon);
         }
-        let mut name = text(body, "Label", label, 1, 68.0, 44.0, false);
-        place(&mut name, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(240.0, 0.0), vec2(1230.0, 160.0));
+        let mut name = text(body, "Label", label, 1, 60.0, 40.0, false);
+        place(&mut name, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(240.0, 0.0), vec2(ROW_W - 640.0, 150.0));
         row.children.push(name);
         let mut toggle = Node::from_json(&serde_json::json!({"name":"Toggle","active":true}));
         place(&mut toggle, vec2(1.0, 0.5), vec2(1.0, 0.5), vec2(-50.0, 0.0), vec2(330.0, 150.0));
@@ -397,6 +405,8 @@ impl WelcomePopup {
         }
         n.set_active(&format!("{LAYOUT}/Body"), !welcome);
         n.set_active(CARD, welcome);
+        // (The welcome's cards carry their own plain title; notes keep the ribbon.)
+        n.set_active(&format!("{LAYOUT}/Banner"), !welcome);
     }
 
     /// Texts, card, arrows, pips and buttons for the current page.
@@ -625,7 +635,8 @@ pub fn save_choices(root: &Path, choices: &[bool; CHOICES.len()]) {
         }
     }
     v[SEEN] = serde_json::Value::Bool(true);
-    let _ = std::fs::write(path, v.to_string());
+    // (In one step, as every other settings save: a write cut short keeps the old file.)
+    let _ = crate::settings_recovery::write(&path, &v);
 }
 
 /// A node's rect in its parent's (min corner + size, y up), as uitree lays out anchored nodes.
@@ -672,6 +683,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn welcome_choices_are_saved_in_one_step() {
+        let root = crate::save_file::tests::folder("welcome");
+        std::fs::write(root.join("settings.json"), r#"{"hero":"Quincy"}"#).unwrap();
+        // A save cut short earlier left a half-written temporary file: it is replaced, not read.
+        std::fs::write(root.join("settings.json.tmp"), b"{\"her").unwrap();
+        save_choices(&root, &[true, false, false]);
+        let v = crate::read_settings(&root);
+        assert_eq!((v["hero"].as_str(), v[SEEN].as_bool()), (Some("Quincy"), Some(true)));
+        assert!(!root.join("settings.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// CommonPopup's layout as far as the welcome uses it.
     fn popup() -> WelcomePopup {
         let text = |name: &str| serde_json::json!({"name":name,"active":true,"comps":[{"type":"TextMeshProUGUI","enabled":true,"m_text":"","m_fontSize":36}]});
@@ -707,7 +731,8 @@ mod tests {
             assert!(n.find(&format!("{PANEL}/Art0")).is_none());
             assert_eq!(n.find(&format!("{PANEL}/Diff0")).is_some(), page == 1 || page == 2);
             assert_eq!(n.find(&format!("{LAYOUT}/Buttons/ConfirmButton")).unwrap().active, page == last);
-            assert_eq!(n.find(&format!("{LAYOUT}/Banner/Title")).unwrap().txt.as_ref().unwrap().text, PAGES[page].0);
+            assert_eq!(n.find(&format!("{PANEL}/Title")).unwrap().txt.as_ref().unwrap().text, PAGES[page].0);
+            assert!(!n.find(&format!("{LAYOUT}/Banner")).unwrap().active);
             // The welcome uses the card, not the note's Body, and no Back button.
             assert!(n.find(CARD).unwrap().active && !n.find(&format!("{LAYOUT}/Body")).unwrap().active);
             assert!(!n.find(&format!("{LAYOUT}/Buttons/CancelButton")).unwrap().active);

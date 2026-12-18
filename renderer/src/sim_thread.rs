@@ -27,6 +27,8 @@ pub struct StepJob {
     pub budget: bool,
     pub auto_start: bool,
     pub root: PathBuf,
+    /// A single-player match the game keeps a map save of (saved_games.rs).
+    pub save: Option<std::sync::Arc<crate::saved_games::Meta>>,
 }
 
 /// What it leaves: the accumulator after it, and (total step seconds, steps, worst step).
@@ -48,7 +50,11 @@ pub fn run_steps(game: &mut Game, job: &StepJob) -> StepDone {
         }
         let t_step = std::time::Instant::now();
         let completed_before = game.round;
+        let over_before = game.game_over || game.won;
         game.step();
+        if let Some(meta) = &job.save {
+            crate::saved_games::after_step(&job.root, meta, game, completed_before, over_before);
+        }
         round_completed(&job.root, game, completed_before);
         let dt_step = t_step.elapsed().as_secs_f64();
         stats.0 += dt_step;

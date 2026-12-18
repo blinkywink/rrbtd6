@@ -78,6 +78,26 @@ TAP_BANNED = {"EnergisingTotem", "Wizard-LordPhoenix", "Wizard-Phoenix", "TechBo
               "DungeonStatue", "BuccaneerLesserPlane", "ParagonPowerTotem"}
 
 
+
+def patrol_of(items, tobj):
+    """PatrolPointsSettingModel in the tower's first attack holding one (the Bloonscrapper's "Patrol
+    Points" target type, x-x-3+): `at`, its place among the attack's Target*Models (the target
+    button's order), pointSwitchDistanceSquared and lockToInsideTowerRange
+    (PatrolPointsSetting.GetTargetTypeCustomInputData 58.2 @0x181100370)."""
+    for b in items(tobj["f"]["behaviors"]):
+        if not b or b["type"] not in ("AttackModel", "AttackAirUnitModel"):
+            continue
+        at = 0
+        for x in items(b["f"]["behaviors"]):
+            if not x:
+                continue
+            if x["type"] == "PatrolPointsSettingModel":
+                return {"at": at, "pointSwitchDistanceSquared": x["f"].get("pointSwitchDistanceSquared", 0.0),
+                        "lockToInsideTowerRange": bool(x["f"].get("lockToInsideTowerRange"))}
+            if any(x["type"].startswith("Target" + m) for m in ("First", "Last", "Close", "Strong")):
+                at += 1
+    return None
+
 def main():
     root, map_key, root_idx = sys.argv[1], sys.argv[2], int(sys.argv[3])
     # Bloon mutators' IncreaseDamageFromTypeModel by mutator id (filled while exporting projectiles).
@@ -4068,7 +4088,8 @@ def main():
                                                          "speedBoostMax", "terrainSpeedModifier", "chargeCooldown",
                                                          "chargeRefreshAfterLeak", "maxChargeDuration", "speedBoostDuration")}
                                | {"before": sum(1 for x in items(tobj["f"]["behaviors"])[:k] if x and x["type"] in ("AttackModel", "AttackAirUnitModel")),
-                                  "display": prefab_name(a["f"].get("display"))}
+                                  "display": prefab_name(a["f"].get("display")),
+                                  "patrol": patrol_of(items, tobj)}
                                # (It sits in the tower's AirUnitModel; `before`: the tower's attacks
                                # listed ahead of that AirUnit, which act before it moves each tick.)
                                for k, a in enumerate(items(tobj["f"]["behaviors"])) if a and a["type"] == "AirUnitModel"

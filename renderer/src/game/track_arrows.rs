@@ -209,3 +209,40 @@ fn walk(game: &Game, a: &mut Arrow) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sandbox: the arrows come on with the match and a sandbox send (no round starts) doesn't
+    /// turn them off (the real sandbox keeps them while bloons are sent).
+    #[test]
+    #[ignore = "requires locally extracted game data"]
+    fn sandbox_arrows_stay_on_after_a_send() {
+        let data: ArrowData = serde_json::from_str(
+            &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/track_arrows.json")).unwrap(),
+        )
+        .unwrap();
+        let mut g = {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../local_extracted/game/game.json");
+            let mut d: crate::data::GameData = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            d.mode = "Medium Sandbox".into();
+            Game::new(d)
+        };
+        assert!(g.sandbox);
+        let mut ta = TrackArrows::default();
+        let run = |g: &mut Game, ta: &mut TrackArrows, n: usize| {
+            for _ in 0..n {
+                g.step();
+                ta.update(g, &data, "tutorial");
+            }
+        };
+        run(&mut g, &mut ta, 40);
+        assert!(ta.shown(&g, &data).count() > 0, "no arrows before a send");
+        assert!(g.sandbox_spawn("Red", false, false, false, 5, 0.5));
+        run(&mut g, &mut ta, 90);
+        assert!(!g.bloons.is_empty() || g.sandbox_queue.len() < 5);
+        assert!(ta.active, "arrows turned off by a sandbox send");
+        assert!(ta.shown(&g, &data).count() > 0, "no arrows after a send");
+    }
+}

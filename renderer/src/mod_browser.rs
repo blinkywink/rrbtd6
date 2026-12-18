@@ -332,7 +332,8 @@ fn apply_order(rows:&mut [Card],order:&[String]){
     rows.sort_by_key(|c|rank(c));
 }
 fn read_order(root:&Path)->Vec<String>{
-    std::fs::read(modding::directory(root).join(ORDER_FILE)).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()
+    // (A damaged order file is kept aside as .mod_order.damaged.json; the list falls back to its default order.)
+    crate::save_file::load_json(&modding::directory(root).join(ORDER_FILE)).unwrap_or_default()
 }
 /// The Mods page's sections (its list's tabs): 58.0's Mod Manager (BTD6-format mods), its Content
 /// Browser's mods (the community list and add by code), and RustTD6's own mods (with the online
@@ -912,7 +913,7 @@ impl Browser {
         self.extra.order=self.rows.iter().map(|c|c.key.clone()).collect();
         if self.room.is_none(){
             let dir=modding::directory(&self.root);
-            if std::fs::create_dir_all(&dir).is_ok(){let _=std::fs::write(dir.join(ORDER_FILE),serde_json::to_vec(&self.extra.order).unwrap_or_default());}
+            let _=crate::save_file::write_json(&dir.join(ORDER_FILE),&self.extra.order);
         }
     }
     /// Grafts 58.0's Content Browser (ContentBrowserUI's ContentBrowser, its mod card from
@@ -3986,5 +3987,20 @@ mod tests {
         assert!(browser.click(&mut node,vec2(40.0,240.0)));
         assert_eq!(browser.extra.cb_page_of.as_deref(),Some("ABCDEFG"));
         let _=std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_damaged_mod_order_file_falls_back_to_the_default_order_and_is_kept_aside() {
+        for damage in crate::save_file::tests::DAMAGE {
+            let base = crate::save_file::tests::folder("mod-order");
+            let root = base.join("data");
+            let file = modding::directory(&root).join(ORDER_FILE);
+            crate::save_file::write_json(&file, &["b", "a"]).unwrap();
+            assert_eq!(read_order(&root), vec!["b".to_owned(), "a".to_owned()]);
+            std::fs::write(&file, damage).unwrap();
+            assert!(read_order(&root).is_empty());
+            assert_eq!(std::fs::read(crate::save_file::damaged_copy(&file)).unwrap(), damage);
+            std::fs::remove_dir_all(base).unwrap();
+        }
     }
 }

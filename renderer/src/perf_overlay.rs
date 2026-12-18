@@ -23,6 +23,8 @@ const SAMPLE: f64 = 0.25;
 const LINES: usize = 6;
 
 pub struct PerfOverlay {
+    /// In co-op: the last measured round trip to the other players (ms), shown under the graph.
+    pub ping: Option<u32>,
     /// Frame time (ms), the wall time the frame ended (s) and its sim time (ms), a ring.
     ms: Box<[f32; HIST]>,
     at: Box<[f64; HIST]>,
@@ -68,6 +70,7 @@ impl Default for PerfOverlay {
         Self {
             ms: Box::new([0.0; HIST]),
             at: Box::new([0.0; HIST]),
+            ping: None,
             head: 0,
             len: 0,
             bin_ms: [0.0; GRAPH_BINS],
@@ -257,7 +260,8 @@ impl PerfOverlay {
         let graph_h = 110.0 * s;
         // (The widest line: three cells.)
         let w = pad * 2.0 + char_w * 37.0;
-        let h = pad * 2.0 + line_h * LINES as f32 + 10.0 * s + graph_h;
+        let ping_h = if self.ping.is_some() { line_h + 10.0 * s } else { 0.0 };
+        let h = pad * 2.0 + line_h * LINES as f32 + 10.0 * s + graph_h + ping_h;
         draw_rectangle(at.x, at.y, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
         draw_rectangle_lines(at.x, at.y, w, h, (2.0 * s).max(1.0), Color::new(1.0, 1.0, 1.0, 0.2));
         for (i, (line, c)) in self.lines.iter().zip(self.colors).enumerate() {
@@ -292,6 +296,11 @@ impl PerfOverlay {
                 let y = y_of(ms);
                 draw_line(gx, y, gx + gw, y, (2.0 * s).max(1.0), Color::new(1.0, 1.0, 1.0, 0.35));
             }
+        }
+        if let Some(ms) = self.ping {
+            let c = if ms <= 80 { GOOD } else if ms <= 160 { OK } else { BAD };
+            let base = (gy + graph_h + 10.0 * s + px * 0.8).round();
+            draw_text_ex(&format!("Ping {ms} ms"), (at.x + pad).round(), base, TextParams { font: font.as_ref(), font_size: size, color: c, ..Default::default() });
         }
     }
 }

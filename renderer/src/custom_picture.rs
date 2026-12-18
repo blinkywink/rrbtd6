@@ -6,7 +6,7 @@
 //! avatar or banner name does.
 use image::{imageops::FilterType,DynamicImage,GenericImageView};
 use rrbtd6_coop::pictures;
-use std::{cell::RefCell,collections::HashMap,path::{Path,PathBuf},sync::atomic::{AtomicBool,Ordering}};
+use std::{collections::HashMap,path::{Path,PathBuf},sync::{atomic::{AtomicBool,Ordering},Mutex}};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Kind{Avatar,Banner}
@@ -79,15 +79,17 @@ fn encode(img:&DynamicImage,alpha:bool,bits:u8)->Result<Vec<u8>,String>{
 }
 
 // ---- the sprites: `cp_<hash>` names resolve to files in the picture cache ----
-thread_local!{static FILES:RefCell<HashMap<String,PathBuf>>=Default::default();}
+// (Not thread-local: the sprite index is built, and `init` run, on a loading worker, but looked up on the main thread.)
+static FILES:Mutex<Option<HashMap<String,PathBuf>>>=Mutex::new(None);
+fn files<R>(f:impl FnOnce(&mut HashMap<String,PathBuf>)->R)->R{f(FILES.lock().unwrap_or_else(|e|e.into_inner()).get_or_insert_with(Default::default))}
 /// The sprite library's lookup (ui.rs): a custom picture's file, when it is held.
 pub(crate) fn lookup(name:&str)->Option<(PathBuf,[f32;4],f32)>{
     if !pictures::is_sprite_name(name){return None;}
-    FILES.with(|f|f.borrow().get(name).map(|p|(p.clone(),[0.0;4],10.8)))
+    files(|f|f.get(name).map(|p|(p.clone(),[0.0;4],10.8)))
 }
 /// Makes a cached picture a sprite.
 pub fn register(root:&Path,digest:&str){
-    if let Some(path)=pictures::cache_path(root,digest){FILES.with(|f|{f.borrow_mut().insert(pictures::sprite_name(digest),path);});}
+    if let Some(path)=pictures::cache_path(root,digest){files(|f|{f.insert(pictures::sprite_name(digest),path);});}
 }
 /// At start: the player's own picture files go into the cache, and every cached picture is a sprite.
 pub fn init(root:&Path){
@@ -125,10 +127,27 @@ mod native{
         file:*mut u16,max_file:u32,file_title:*mut u16,max_title:u32,initial_dir:*const u16,title:*const u16,
         flags:u32,file_offset:u16,file_extension:u16,def_ext:*const u16,cust_data:isize,hook:isize,template:*const u16,
         reserved:*mut c_void,reserved_dword:u32,flags_ex:u32}
-    #[link(name="comdlg32")] unsafe extern "system"{fn GetOpenFileNameW(o:*mut OpenFileName)->i32;}
-    #[link(name="user32")] unsafe extern "system"{fn GetForegroundWindow()->isize;}
-    /// The window in front (the game's, when its player just clicked): take it on the main thread.
-    pub fn owner()->isize{unsafe{GetForegroundWindow()}}
+    #[link(name="comdlg32")] unsafe extern "system"{fn GetOpenFileNameW(o:*mut OpenFileName)->i32;fn CommDlgExtendedError()->u32;}
+    #[link(name="user32")] unsafe extern "system"{
+        fn GetForegroundWindow()->isize;fn GetParent(h:isize)->isize;fn SetForegroundWindow(h:isize)->i32;fn BringWindowToTop(h:isize)->i32;
+        fn ShowCursor(show:i32)->i32;fn SetCursor(c:isize)->isize;fn LoadCursorW(instance:isize,name:usize)->isize;
+    }
+    /// The game's own window (not whatever is in front at the moment): the dialog's owner.
+    pub fn owner()->isize{
+        let hwnd=macroquad::miniquad::window::raw_hwnd();
+        if hwnd!=0{hwnd}else{unsafe{GetForegroundWindow()}}
+    }
+    /// The dialog's hook: when it opens, it takes the foreground and the arrow cursor shows (the game hides the system's).
+    unsafe extern "system" fn hook(dialog:isize,message:u32,_w:usize,_l:isize)->usize{
+        // WM_INITDIALOG: `dialog` is the Explorer-style template's child; its parent is the dialog window.
+        if message==0x110{unsafe{
+            let top=GetParent(dialog);let top=if top!=0{top}else{dialog};
+            BringWindowToTop(top);SetForegroundWindow(top);
+            ShowCursor(1);
+            SetCursor(LoadCursorW(0,32512));// IDC_ARROW
+        }}
+        0
+    }
     pub fn pick(owner:isize)->Option<PathBuf>{
         let wide=|s:&str|s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
         // "Pictures\0*.png;*.jpg;*.jpeg\0\0"
@@ -136,10 +155,13 @@ mod native{
         let title=wide("Choose a picture");let mut file=vec![0u16;32768];
         let mut o=OpenFileName{size:std::mem::size_of::<OpenFileName>() as u32,owner,instance:0,filter:filter.as_ptr(),custom_filter:std::ptr::null_mut(),max_custom:0,filter_index:1,
             file:file.as_mut_ptr(),max_file:file.len() as u32,file_title:std::ptr::null_mut(),max_title:0,initial_dir:std::ptr::null(),title:title.as_ptr(),
-            // OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_EXPLORER
-            flags:0x8|0x800|0x1000|0x80000,file_offset:0,file_extension:0,def_ext:std::ptr::null(),cust_data:0,hook:0,template:std::ptr::null(),
+            // OFN_NOCHANGEDIR | OFN_ENABLEHOOK | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_EXPLORER
+            flags:0x8|0x20|0x800|0x1000|0x80000,file_offset:0,file_extension:0,def_ext:std::ptr::null(),cust_data:0,hook:hook as *const () as usize as isize,template:std::ptr::null(),
             reserved:std::ptr::null_mut(),reserved_dword:0,flags_ex:0};
-        if unsafe{GetOpenFileNameW(&mut o)}==0{return None;}
+        let ok=unsafe{GetOpenFileNameW(&mut o)};
+        // (Give back the cursor count the hook raised on this thread, if the dialog opened at all.)
+        if ok!=0||unsafe{CommDlgExtendedError()}==0{unsafe{ShowCursor(0);}}
+        if ok==0{return None;}
         let n=file.iter().position(|&c|c==0).unwrap_or(0);
         (n>0).then(||PathBuf::from(String::from_utf16_lossy(&file[..n])))
     }
@@ -154,7 +176,11 @@ mod native{
             let string=|s:&str|{let c=CString::new(s).unwrap();let o:*mut Object=msg_send![class!(NSString),stringWithUTF8String:c.as_ptr()];o};
             let types:Vec<*mut Object>=["png","jpg","jpeg"].iter().map(|t|string(t)).collect();
             let array:*mut Object=msg_send![class!(NSArray),arrayWithObjects:types.as_ptr() count:types.len()];
+            // The panel comes to the front of the game's window, with the system cursor.
+            let app:*mut Object=msg_send![class!(NSApplication),sharedApplication];
+            let _:()=msg_send![app,activateIgnoringOtherApps:YES];
             let panel:*mut Object=msg_send![class!(NSOpenPanel),openPanel];
+            let _:()=msg_send![panel,makeKeyAndOrderFront:std::ptr::null_mut::<Object>()];
             let _:()=msg_send![panel,setCanChooseFiles:YES];
             let _:()=msg_send![panel,setCanChooseDirectories:NO];
             let _:()=msg_send![panel,setAllowsMultipleSelection:NO as BOOL];
@@ -323,8 +349,11 @@ pub struct Job{pub kind:Kind,rx:std::sync::mpsc::Receiver<Result<Option<Vec<u8>>
 impl Job{
     pub fn start(kind:Kind)->Self{
         let (tx,rx)=std::sync::mpsc::channel();
+        // The game draws its own cursor and hides the system's: the dialog needs the system's.
+        macroquad::input::show_mouse(true);
         #[cfg(windows)] let owner=native::owner();
         #[cfg(target_os="macos")] let picked=native::pick_on_main_thread();
+        #[cfg(target_os="macos")] macroquad::input::show_mouse(false);
         std::thread::spawn(move||{
             let result=(||{
                 #[cfg(windows)] let picked=native::pick(owner);
@@ -340,7 +369,12 @@ impl Job{
         Self{kind,rx}
     }
     /// The finished picture (Ok(None): cancelled), once there is one.
-    pub fn poll(&self)->Option<Result<Option<Vec<u8>>,String>>{self.rx.try_recv().ok()}
+    pub fn poll(&self)->Option<Result<Option<Vec<u8>>,String>>{
+        let result=self.rx.try_recv().ok()?;
+        // The dialog is closed: the game's own cursor again (macOS restored it as the panel closed).
+        #[cfg(not(target_os="macos"))] macroquad::input::show_mouse(false);
+        Some(result)
+    }
 }
 
 #[cfg(test)]

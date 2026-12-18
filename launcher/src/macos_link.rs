@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 type Id = *mut c_void;
 type Sel = *mut c_void;
 
+// Two frameworks need two #[link] attributes; clippy reads them as one repeated attribute.
+#[allow(clippy::duplicated_attributes)]
 #[link(name = "AppKit", kind = "framework")]
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {

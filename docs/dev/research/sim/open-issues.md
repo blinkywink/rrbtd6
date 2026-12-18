@@ -1256,13 +1256,13 @@
     of it; t20 / t22 / t42 0-0-4 charge frames fit to 0.1). P-CHARGEHELD's hover-centred test is now only the
     RRBTD6_NO_CHARGETOWER fallback. Newly match scrapper_003_t20/t60/t93, 004_t20/t22, cmb0209, cmb0354; none newly differ (28 sets).
     Charge times in each recording: ShredHitProjectile destroys (`X destroy 402`) = charges; lives drops = leaks.
-    OPEN scrapper_500 (t42/t44/t46/t60/t62/t93, first diff rt 13-16, a held bloon's first suction step 0.02-0.06
-    off): the suction centre is right but for the tower rotation. types_t62/scrapper_500_t62: the Purple 446 caught
-    at rt 11 steps (1.28561, -0.56099, -1.425655) at rt 13-19 -> centre (-135.362, -26.835, 10) = tower + 24.6
-    Rotate-d by the tower rotation the 2nd shot (rt 17) shows, -66.42551; the clone still has -67.422035 (the rt 11
-    shot's) until rt 17 (then -66.91). The game rot matches aiming at (-143.58, -22.9) (rot = 99 - angle, as rt 11's
-    -67.422 aims at 446's rt 10 spot (-145.94, -22.9)): 446 slowed one more step, though it is held. Find what turns
-    the 5xx tower between rt 11 and 13 (main attack paused at capture; MoabCloseAttack useMainAttackRotation).
+    FIXED 2026-12-17 scrapper_500 rotation (P-SCRAPTURN, HYPOTHESIS): the W lines carry the tower rotation every
+    frame. types_t62/scrapper_500_t62: the 5-0-0's throw started at rt 11 turns the tower at rt 12 to Purple 446
+    where it is held (-144.38, -22.9) = -66.42551 (the old "99 - angle / one slowed step" reading was wrong), AT 393 0
+    stays 446 at rt 12-13 and drops at 14, after the bloon's first suction Move at 13; scrapper_500 rt 77-79 and t42
+    rt 14-16 the same (capture, then two frames). The clone refused the off-track target at once. Left after it:
+    a 1-ulp turn at the throw's end (t42 rt 19: the clone turns -67.616646 -> -67.61665 in attack 1, the
+    MoabCloseAttack (useMainAttackRotation), not in the point-Target branch; the game keeps it; cmb3019 rt 46, cmb2072 rt 31, cmb0419 rt 385 are 1e-6 the same way).
     Other first diffs (post-c5d628b8): 003/004_t28 rt 151 hover shot 0.05 off; 003/004_t62 rt 81 and 003/004_t46
     rt 183 bloon positions; 004_t60 rt 358 / 004_t93 rt 326 a Bfb 0.03-0.05 off; 004_t42 rt 62; 004_t44 rt 1372;
     003/004_t33 rt 2655 / 3060; 003_t44 rt 657; 003_t42 rt 118.
@@ -1428,7 +1428,13 @@
   the clone slows to 0.9375. Not explained by the point speeds; ruled out a shifted speed table.
 - Other clusters (2026-12-16, first projectile owner at the first position difference, `~/cmbpid` on the Mac):
   Bloonscrapper ~40 (a held bloon's suction step 0.01-0.5 off, e.g. cmb0809 rt 9 (0-0-3): game step (1.5415, 1.3338),
-  clone (1.5267, 1.3264) from (-154.38, -22.9); the known suction-precision lead in towers/bloonscrapper.md), Spike
+  clone (1.5267, 1.3264) from (-154.38, -22.9); the known suction-precision lead in towers/bloonscrapper.md; 2026-12-17
+  P-HOVERTURN (hover moves in its tower's turn) / P-SCRAPTURN (throw keeps turning to an unmoved held bloon) fixed
+  cmb0052 and moved cmb0809 9->62, cmb3369 9->270, scrapper_500_t62 13->210. Left: cmb0809 rt 61 the game shreds Red
+  526 one frame before the clone (arrival Move 32, shredRateFrames 30; Bloonscrapper.Process after the collisions;
+  Trident-degrade boost ruled out); cmb3374 rt 2 the 0-0-3's shredHit projectile 103 shows the hover's previous-frame
+  spot (-112.321434, 82.16258) in the clone; 1-ulp turns (scrapper_500_t42 rt 19, cmb3019 46, cmb2072 31, cmb0419
+  385; TAN60 and ucrt sinf/cosf ruled out); cmb0160 rt 43 projectile positions), Spike
   Factory x-5-0 ~18 at rt 1024 (the second Spike Storm volley: cmb0347, game 4 identical pairs, clone 4 at the game's
   spots + 4 at the spots the game uses at 1026), Geared rt 4 ~8 (P-STARTWROTAFTER fixed cmb0602 / 1954; cmb1205 / 1576 / 3073 / 0365 still 0.0005-0.4
   off at rt 4: the turn after rt 1 is 1.11771 in the clone and 1.11128 in the game (-89.582275 -> -88.47099), so some
@@ -1447,3 +1453,15 @@
   Desperado 0-0-3 (4: cmb1589 rt 572, 1690 rt 871, 2429 rt 757, 2439 rt 1887; first look only): a three-shot fan made
   away from the tower (cmb2439: P 2876/2884/2892 created at (-34.66, -88.20) etc., speed 8.43). The clone's fan has
   the same shape, moved by one offset ((-4.55, +3.85) in cmb2439), so its creation point (a bloon's position?) is off.
+
+### GAPS_BOSS Blastapopoulos (2026-12-17)
+
+- First diffs of the 60 differing blastapopoulos_* are scattered (rt 61-3417; most a cash / skull-health step), no big cluster.
+  P-BLASTSLOWLIFE (sim-fixes-done.md) fixed sky_500. OPEN mortar_005 (3 position frames): the game's Wall of Fire
+  shots 482 / 555 (clearHits / refreshPierce 0.1 s) touch Blastapopoulos1 every frame from 178 and are destroyed
+  (Purple immune, DestroysProjectilesIfImmune) only at 184, their first hit-list clear after the entrance; the clone
+  destroys them at 182, its first frame with the boss valid. Ruled out: IsCollisionValid @0x180fb2dc0 rejects an
+  invulnerable bloon before CollideBloon adds it to collidedWith (so the entrance touches can't fill the list), and
+  boss damage lands from rt 181 in 13 other recordings. Not yet read: why 182 / 183 are invalid in the game.
+  Overheat (PerformHeatActions: 4 s stun, OverheatMutator burnup AgeModel 0.2 s on TravelStrait / FollowPath /
+  TravelCurvy shots, ability cooldowns) is still unported; no first diff traced to it yet.

@@ -16,10 +16,8 @@ pub(super) struct Favourites {
 
 impl Favourites {
     pub fn load(root: &Path) -> Self {
-        let mut saved: Self = std::fs::read(root.join("community_favourites.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        // (A damaged file is kept as community_favourites.damaged.json; the list starts empty.)
+        let mut saved: Self = crate::save_file::load_json(&root.join("community_favourites.json")).unwrap_or_default();
         saved
             .mods
             .retain(|k, v| k == &v.id && Kind::Mods.valid_id(k));
@@ -33,10 +31,7 @@ impl Favourites {
     }
 
     fn save(&self, root: &Path) -> std::io::Result<()> {
-        let file = root.join("community_favourites.json");
-        let tmp = file.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(self)?)?;
-        std::fs::rename(tmp, file)
+        crate::save_file::write_json(&root.join("community_favourites.json"), self)
     }
 
     pub fn items(&self, maps: bool) -> &BTreeMap<String, Item> {
@@ -84,5 +79,23 @@ mod tests {
         assert!(Favourites::load(&root).items(true).is_empty());
         std::fs::remove_file(root.join("community_favourites.json")).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_favourites_file_starts_empty_keeps_the_damage_and_saves_again() {
+        use crate::save_file::{damaged_copy, tests::{folder, DAMAGE}};
+        for damage in DAMAGE {
+            let root = folder("favourites");
+            let file = root.join("community_favourites.json");
+            std::fs::write(&file, damage).unwrap();
+            let mut favourites = Favourites::load(&root);
+            assert!(favourites.mods.is_empty() && favourites.items(true).is_empty() && favourites.items(false).is_empty());
+            assert_eq!(std::fs::read(damaged_copy(&file)).unwrap(), damage);
+            let item = Item { id: "ZZZZZZZ".into(), ..Default::default() };
+            favourites.toggle_item(&root, true, &item).unwrap();
+            assert!(Favourites::load(&root).items(true).contains_key("ZZZZZZZ"));
+            assert!(!root.join("community_favourites.json.tmp").exists());
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 }

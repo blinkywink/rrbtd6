@@ -17,6 +17,23 @@ KEYS = ("minSpeed", "maxSpeed", "decelerateAngle", "minTurnSpeed", "maxTurnSpeed
         "terrainSpeedModifier", "chargeCooldown", "chargeRefreshAfterLeak", "maxChargeDuration", "speedBoostDuration")
 
 
+def patrol_of(items, tobj):
+    """As tools/assets/build_game_data.py's patrol_of (PatrolPointsSettingModel, "Patrol Points")."""
+    for b in items(tobj["f"]["behaviors"]):
+        if not b or b["type"] not in ("AttackModel", "AttackAirUnitModel"):
+            continue
+        at = 0
+        for x in items(b["f"]["behaviors"]):
+            if not x:
+                continue
+            if x["type"] == "PatrolPointsSettingModel":
+                return {"at": at, "pointSwitchDistanceSquared": x["f"].get("pointSwitchDistanceSquared", 0.0),
+                        "lockToInsideTowerRange": bool(x["f"].get("lockToInsideTowerRange"))}
+            if any(x["type"].startswith("Target" + m) for m in ("First", "Last", "Close", "Strong")):
+                at += 1
+    return None
+
+
 def read_text(path):
     """A decoded file, or its zstd-packed form (tools/assets/pack_storage.py)."""
     if os.path.exists(path):
@@ -52,6 +69,7 @@ def hovers(root):
                 if b and b["type"] == "HoverMovementModel":
                     h = {key: b["f"].get(key) for key in KEYS}
                     h["before"] = sum(1 for x in bs[:k] if x and x["type"] in ("AttackModel", "AttackAirUnitModel"))
+                    h["patrol"] = patrol_of(items, o)
                     out[o["f"]["_name"]] = h
     return out
 

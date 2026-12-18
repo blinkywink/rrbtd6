@@ -26,6 +26,7 @@ jobs:
       game: ${{ steps.files.outputs.game }}
       website: ${{ steps.files.outputs.website }}
       workflows: ${{ steps.files.outputs.workflows }}
+      appimage: ${{ steps.files.outputs.appimage }}
     steps:
       - id: files
         env:
@@ -36,11 +37,12 @@ jobs:
           echo "$files"
           touched() { if echo "$files" | grep -Eq "$1"; then echo true; else echo false; fi; }
           {
-            echo "python=$(touched '^(tools/|mods/|website/|renderer/src/mod_content\.rs$|\.github/workflows/pr\.yml$)')"
+            echo "python=$(touched '^(tools/|mods/|website/|renderer/src/mod[a-z_]*\.rs$|\.github/workflows/pr\.yml$)')"
             echo "rust=$(touched '^(launcher/|coop/|engine/|vendor/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
             echo "game=$(touched '^(renderer/|engine/|vendor/|mods/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
             echo "website=$(touched '^(website/|mods/|\.github/workflows/pr\.yml$)')"
             echo "workflows=$(touched '^\.github/workflows/')"
+            echo "appimage=$(touched '^(tools/package_appimage\.sh$|launcher/src/main\.rs$|renderer/src/main\.rs$|renderer/build\.rs$|\.github/workflows/(pr|release)\.yml$)')"
           } >> "$GITHUB_OUTPUT"
 
   # Every tools/tests/test_*.py, as tools/check.sh runs them locally.
@@ -59,6 +61,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: .github/workflows/pr.yml
       - name: Install storage test dependencies
         run: python -m pip install soundfile==0.13.1 numpy==2.5.4 zstandard==0.25.0
       - name: Tool tests
@@ -80,20 +84,79 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           key: pr
           env-vars: "CARGO_PROFILE_DEV_DEBUG"
       - name: Test launcher and co-op
         run: cargo test --locked -p rrbtd6-launcher -p rrbtd6-coop
+      # Clippy's default lints, on each system (each has its own platform code). The game crate is not checked.
+      - name: Clippy (launcher and co-op)
+        run: cargo clippy --locked -p rrbtd6-launcher -p rrbtd6-coop --all-targets -- -D warnings
 
   # The game crate's mod loader, mod browser and platform tests: the same filters the release workflow
   # runs after a merge, so a broken mod loader is seen on the pull request. This compiles the game for
-  # tests (cached between runs) but needs no game data. Linux only: it is the cheapest runner.
+  # tests (cached between runs, and warmed from main by pr-cache.yml) but needs no game data. Linux only: it is the cheapest runner.
   game-mods:
     needs: changes
     if: needs.changes.outputs.game == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      # (Keep these three steps the same in pr-cache.yml, which saves the caches from main.)
+      # The runner image's id: the cached packages are dropped when GitHub updates the image (weekly).
+      - id: image
+        run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      # The .deb files only, kept between runs: the Ubuntu mirror is sometimes slow (once 65 s for 16 MB).
+      - uses: actions/cache@v6
+        with:
+          path: ~/apt-archives
+          key: apt-${{ steps.image.outputs.id }}-x11-gl-alsa
+      - name: Install Linux build dependencies
+        run: |
+          mkdir -p ~/apt-archives/partial
+          sudo apt-get update
+          sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt-archives" pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+          sudo chown -R "$USER" ~/apt-archives
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pr-game
+          env-vars: "CARGO_PROFILE_DEV_DEBUG"
+      - name: Build the game's tests
+        run: cargo test --locked -p btd6-game --no-run
+      # (settings_recovery:: and custom_picture:: are not in the release workflow's list: the damaged
+      # settings file tests, and the picture chooser's, with the Linux portal's file:// URI tests. Nor
+      # are the save tests: save_file:: and the files it saves, with damaged copies of each.)
+      - name: Mod, mod browser and platform tests
+        run: |
+          for filter in mod_entities:: mod_runtime::tests modding:: frontend::mod_browser:: platform:: animation_storage:: settings_recovery:: custom_picture:: save_file:: local_profile:: tower_xp:: mod_updates:: community_mods:: welcome_popup:: coop_session::; do
+            echo "::group::$filter"
+            cargo test --locked -p btd6-game "$filter"
+            echo "::endgroup::"
+          done
+      # The Wasm runtime's limits (fuel, memory, command buffer), the presentation modules' and the
+      # command decoding's. (The example mods' load-cap check needs their built .wasm files, which
+      # aren't in the repository.)
+      - name: Mod runtime limit tests
+        run: |
+          for filter in mod_wasm:: mod_present:: mod_wire:: mod_commands::; do
+            echo "::group::$filter"
+            cargo test --locked -p btd6-game "$filter" -- --skip the_example_mods_are_far_under_the_load_caps
+            echo "::endgroup::"
+          done
+
+  # The release's Linux AppImage packing and its --version smoke test (tools/package_appimage.sh), with
+  # quicker debug builds of the two programs, on the release's Ubuntu.
+  appimage:
+    needs: changes
+    if: needs.changes.outputs.appimage == 'true'
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -104,19 +167,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: pr-game
+          key: pr-appimage
           env-vars: "CARGO_PROFILE_DEV_DEBUG"
-      - name: Build the game's tests
-        run: cargo test --locked -p btd6-game --no-run
-      # (settings_recovery:: and custom_picture:: are not in the release workflow's list: the damaged
-      # settings file tests, and the picture chooser's, with the Linux portal's file:// URI tests.)
-      - name: Mod, mod browser and platform tests
-        run: |
-          for filter in mod_entities:: mod_runtime::tests modding:: frontend::mod_browser:: platform:: animation_storage:: settings_recovery:: custom_picture::; do
-            echo "::group::$filter"
-            cargo test --locked -p btd6-game "$filter"
-            echo "::endgroup::"
-          done
+      - name: Build the game and launcher
+        run: cargo build --locked -p btd6-game -p rrbtd6-launcher
+      - name: Pack and start the AppImage
+        run: sh tools/package_appimage.sh target/debug/rrbtd6-launcher target/debug/btd6-game "$RUNNER_TEMP/RustTD6-x86_64.AppImage"
 
   # The site still builds, and the generated docs pages are the ones committed.
   website:

@@ -76,9 +76,8 @@ impl Browser {
         // different cosmetic is selected, rather than covering the grid while browsing.
         for name in ["Confirm","Buy","IapBuy","Remove","Quest","GoBtn"]{node.set_active(&format!("{MODAL}/Panel/{name}"),false);}
         let local=super::account_preview::is_local();
-        let changed=self.selected.is_some() && self.selected!=self.equipped_index();
-        let locked=self.selected.is_some_and(|j|self.locked(self.banners as usize,j).is_some());
-        node.set_active(&format!("{MODAL}/Panel/Confirm"),local && changed && !locked);
+        let changed=self.changed();
+        node.set_active(&format!("{MODAL}/Panel/Confirm"),local && changed);
         // The Custom slot: a note while one is chosen or failed.
         let on_custom=self.selected.is_some_and(|j|j==self.catalog_len()&&!self.custom.digests[self.banners as usize].is_empty());
         let note=self.custom.note.clone().or_else(||self.custom.job.is_some().then(||"Choosing a picture...".to_owned()))
@@ -89,11 +88,21 @@ impl Browser {
     pub fn presented(&mut self){if self.open && self.began.is_none(){self.began=Some(get_time());}}
     /// How many catalogue cosmetics the open tab has: the Custom slot is the card after them.
     fn catalog_len(&self)->usize{self.catalog[if self.banners{"banners"}else{"avatars"}].as_array().map_or(0,Vec::len)}
+    /// A different cosmetic (the Custom slot included) than the one worn is selected, and may be bought or chosen:
+    /// the native Confirm button shows.
+    fn changed(&self)->bool{
+        self.selected.is_some() && self.selected!=self.equipped_index()
+            && !self.selected.is_some_and(|j|self.locked(self.banners as usize,j).is_some())
+    }
     fn equipped_index(&self)->Option<usize>{
         let category=if self.banners{"banners"}else{"avatars"};
         let icon=self.equipped[self.banners as usize].as_deref()?;
-        // (A custom picture in use: the Custom slot, after the catalogue's.)
-        if rrbtd6_coop::pictures::is_sprite_name(icon){return (!self.custom.digests[self.banners as usize].is_empty()).then(||self.catalog_len());}
+        // (The custom picture in use: the Custom slot, after the catalogue's. A different custom picture
+        // - one worn before the slot's was replaced, or in co-op - isn't the slot's, so the slot can be chosen.)
+        if rrbtd6_coop::pictures::is_sprite_name(icon){
+            let digest=self.custom.digests[self.banners as usize].as_str();
+            return (!digest.is_empty()&&rrbtd6_coop::pictures::sprite_name(digest)==icon).then(||self.catalog_len());
+        }
         self.catalog[category].as_array()?.iter().position(|item|item["icon"].as_str()==Some(icon))
     }
     fn sync_equipped(&mut self,node:&mut Node){
@@ -270,6 +279,8 @@ impl Browser {
                 return true;
             }
         }
+        // The file dialog is open: the game takes no input meanwhile.
+        if self.custom.job.is_some(){return self.open;}
         if !self.open {
             let avatar=hit(node,&format!("{BASE}/Stats/TopInfo/PlayerAvatar/SettingsBtn"));
             let banner=hit(node,&format!("{BASE}/Stats/TopInfo/BannerSettingsBtn"));
@@ -384,5 +395,61 @@ mod tests {
         node.find_mut(&format!("{MODAL}/Panel/Container/ScrollAvatar/AvatarGroup/Cosmetic1")).unwrap().screen=Rect::new(10.0,120.0,50.0,50.0);
         assert!(browser.click(&mut node,vec2(20.0,130.0)));
         assert_eq!(browser.selected,Some(1));
+    }
+    fn custom_browser(banners:bool,digest:&str,equipped:Option<&str>)->Browser{
+        let mut custom=Custom::default();custom.digests[banners as usize]=digest.to_owned();
+        Browser{category:0,dropdown:false,public_stats:false,root:Default::default(),
+            catalog:serde_json::json!({"avatars":[{"icon":"ProfileAvatar01"},{"icon":"ProfileAvatar02"}],"banners":[{"icon":"ProfileBanner01"}]}),runtime:Value::Null,
+            open:true,banners,selected:None,began:None,closing:false,equipped:[None,None],overall:None,named:None,stats_changed:false,custom}
+            .with_equipped(banners,equipped)
+    }
+    impl Browser{fn with_equipped(mut self,banners:bool,icon:Option<&str>)->Self{self.equipped[banners as usize]=icon.map(str::to_owned);self}}
+    fn picker_node()->Node{
+        let card=|name:&str|serde_json::json!({"name":name,"active":true,"children":[{"name":"Image","active":true,"comps":[{"type":"Image","enabled":true,"sprite":"ProfileAvatar12"}]},{"name":"Selected","active":true},{"name":"EquippedTick","active":true}]});
+        let group=|n:&str,cards:Vec<serde_json::Value>|serde_json::json!({"name":n,"active":true,"children":cards});
+        Node::from_json(&serde_json::json!({"name":"Scene","active":true,"children":[{"name":"Canvas","active":true,"children":[
+            {"name":"PlayerStatsScreen","active":true,"children":[{"name":"SettingsMenu","active":true,"children":[
+                {"name":"Panel","active":true,"children":[{"name":"Confirm","active":false},{"name":"Container","active":true,"children":[
+                    {"name":"ScrollAvatar","active":true,"children":[group("AvatarGroup",vec![card("CosmeticCustom"),card("Cosmetic0"),card("Cosmetic1")])]},
+                    {"name":"ScrollBanner","active":true,"children":[group("BannerGroup",vec![card("CosmeticCustom"),card("Cosmetic0")])]}
+                ]}]}
+            ]}]}
+        ]}]}))
+    }
+    fn sprite(node:&Node,group:&str)->Option<String>{
+        node.find(&format!("{MODAL}/Panel/Container/{group}/CosmeticCustom/Image")).and_then(|n|n.img.as_ref()).and_then(|i|i.sprite.clone())
+    }
+    #[test]
+    fn an_empty_custom_slot_shows_its_plus_art_and_a_filled_one_the_picture(){
+        let mut node=picker_node();
+        let empty=custom_browser(false,"",None);
+        empty.refresh_cards(&mut node);
+        assert_eq!(sprite(&node,"ScrollAvatar/AvatarGroup").as_deref(),Some("CustomAvatarSlot"));
+        assert_eq!(sprite(&node,"ScrollBanner/BannerGroup").as_deref(),Some("CustomBannerSlot"));
+        let digest=rrbtd6_coop::pictures::digest(b"a");
+        let filled=custom_browser(false,&digest,None);
+        filled.refresh_cards(&mut node);
+        assert_eq!(sprite(&node,"ScrollAvatar/AvatarGroup"),Some(rrbtd6_coop::pictures::sprite_name(&digest)));
+    }
+    #[test]
+    fn selecting_the_custom_slot_shows_the_confirm_button_even_beside_another_custom_picture(){
+        let digest=rrbtd6_coop::pictures::digest(b"new");
+        let other=rrbtd6_coop::pictures::sprite_name(&rrbtd6_coop::pictures::digest(b"old"));
+        // A catalogue avatar worn, a custom picture just chosen and selected.
+        let mut browser=custom_browser(false,&digest,Some("ProfileAvatar01"));
+        browser.selected=Some(browser.catalog_len());
+        assert!(browser.changed());
+        // Another custom picture worn (an earlier one): the slot's new picture is still a change.
+        let mut browser=custom_browser(false,&digest,Some(&other));
+        browser.selected=Some(browser.catalog_len());
+        assert!(browser.changed());
+        // The slot's own picture worn: nothing to confirm; and the banner tab the same.
+        let mine=rrbtd6_coop::pictures::sprite_name(&digest);
+        let mut browser=custom_browser(false,&digest,Some(&mine));
+        browser.selected=Some(browser.catalog_len());
+        assert!(!browser.changed());
+        let mut browser=custom_browser(true,&digest,Some("ProfileBanner01"));
+        browser.selected=Some(browser.catalog_len());
+        assert!(browser.changed());
     }
 }

@@ -89,6 +89,8 @@ pub struct Advanced {
     pub pause_unfocused: bool,
     /// Co-op: show the other players' custom profile pictures (ours; DEVIATIONS.md). Off: the default art.
     pub other_pictures: bool,
+    /// Map select: the Custom Match button (ours; DEVIATIONS.md). Off hides it.
+    pub custom_match_button: bool,
 }
 
 /// UI.LoadGameEnumerator (VERIFIED-DECOMP @0x180841fd0, Constants big/small...Scale): Big x2.0,
@@ -107,7 +109,7 @@ impl Default for Advanced {
             ambient_fx: true,
             stereo: 1.0,
             range_circle: 0,
-            tower_snapping: true,
+            tower_snapping: false, // AccessibilitySettings ctor sets only ambientMapEffectsEnabled; snapping starts off
             numerical_timers: false,
             cash_spent: false,
             // (A new install: 60 FPS, the Mods button shown.)
@@ -116,7 +118,7 @@ impl Default for Advanced {
             show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
             fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false, auto_update_mods: true,
             big_bloons: false, small_bloons: false, big_towers: false, small_towers: false, small_bosses: false,
-            bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true }
+            bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true, custom_match_button: true }
     }
 }
 
@@ -241,6 +243,7 @@ impl Advanced {
             Row::Toggle("Mute in Background",self.mute_background,"Silences the game while its window is unfocused or minimized. Your volume settings are not changed."),
             Row::Toggle("Pause When Unfocused",self.pause_unfocused,"In a single-player match, opens the pause menu when the window loses focus or is minimized. Not in co-op."),
             Row::Toggle("Show Other Players' Custom Pictures",self.other_pictures,"In co-op, shows the custom profile pictures and banners other players chose. Off, you see the default art instead. Yours is always shown to you."),
+            Row::Toggle("Custom Match Button",self.custom_match_button,"Shows the Custom Match button on the map select screen: a single-player match with your own rules, map and mods. Off hides it."),
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
@@ -268,6 +271,7 @@ impl Advanced {
             22 => self.mute_background = !self.mute_background,
             23 => self.pause_unfocused = !self.pause_unfocused,
             24 => self.other_pictures = !self.other_pictures,
+            25 => self.custom_match_button = !self.custom_match_button,
             _ => {}
         }
         self.disable_hidden_features();
@@ -399,6 +403,12 @@ mod hidden_features_tests{
         assert!(matches!(settings.rows().get(24 - ROW_OFFSET),Some(Row::Toggle("Show Other Players' Custom Pictures",false,_))));
         assert!(!Advanced::load(&serde_json::json!({"advanced":settings})).other_pictures);
         settings.toggle(24 - ROW_OFFSET);assert!(settings.other_pictures);
+        // The Custom Match button: on by default, off hides it, and it is in the Main Menu section.
+        assert!(Advanced::default().custom_match_button&&Advanced::load(&serde_json::json!({"advanced":{}})).custom_match_button);
+        settings.toggle(25 - ROW_OFFSET);assert!(!settings.custom_match_button);
+        assert!(!Advanced::load(&serde_json::json!({"advanced":settings})).custom_match_button);
+        assert!(matches!(settings.rows().get(25 - ROW_OFFSET),Some(Row::Toggle("Custom Match Button",false,_))));
+        settings.toggle(25 - ROW_OFFSET);assert!(settings.custom_match_button);
         assert!(settings.pauses_unfocused(false,false)&&!settings.pauses_unfocused(true,false)&&!settings.pauses_unfocused(false,true));
         assert!(!Advanced::default().pauses_unfocused(false,false));
         assert!(!Advanced::load(&serde_json::json!({"advanced":settings})).auto_update_mods);

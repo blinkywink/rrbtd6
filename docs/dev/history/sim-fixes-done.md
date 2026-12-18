@@ -1304,3 +1304,66 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
   game's first reversed Green takes. Exported as map.json "reverse_spawner" (export_map_mechanics.py write_spawner,
   map_mechanics 22, game_data 47; tools/rec/patch_reverse_spawner.py adds it to extracted maps from mechanics.json).
   Over the 426 Reverse recordings: 254 -> 277 match, none newly differ.
+- P-HOVERTURN (2026-12-17, VERIFIED-DECOMP order: AirUnit.Initialise 58.2 @0x18100cf40 puts HoverMovement on the AirUnit entity via
+  Entity.AddBehaviorFromModels @0x181273270 as the tower is made; the process list runs roots in creation order, 58.0
+  RootObject.Create @0x181279bf0 / add_process @0x18127a790; RRBTD6_NO_HOVERTURN; landed in 5a0e1ed1's game.rs): a Bloonscrapper hover with no
+  attack after its AirUnitModel moved (none listed after it, or paused / skipped) moves in its tower's turn, not after
+  all towers: its AirUnit entity is older than the bloons a later tower's newer attack moves early. more_combo1/cmb0809
+  rt 9 (0-0-3): the held Green's first suction step aims at the hover's rt 9 spot (step (1.5415, 1.3338)), not rt 8's.
+- P-SCRAPTURN (2026-12-17, HYPOTHESIS; RRBTD6_NO_SCRAPTURN): a bloon the Bloonscrapper took stays its throw's Target
+  (FilterOfftrack does not drop it) until its first suction Move. types_t62/scrapper_500_t62 W / AT lines: Purple 446
+  taken at rt 11 turns the 5-0-0 to its held spot at rt 12 (-66.42551), AT kept at 12-13, dropped at 14; scrapper_500
+  rt 76-79 the same for a MOAB. The suction centre hangs on that rotation (cmb3019, cmb0052, cmb3369).
+  DECOMP CONTRADICTS the mechanism (2026-12-17): Attack.HasValidTarget (58.2 @0x1810d80f0) checks only destroyed / same
+  Id / vtable+0x778, no filter; the Target is replaced only when Weapon.Process (@0x180f41f80), its weapon ready
+  (lastEmission + rateFrames <= now, after rounds-active and FilterEmission), calls Attack.ClearTarget(false)
+  (@0x1810d5a80, framesBeforeRetarget 0) + FindTarget (@0x1810d6030), where FilterOfftrack (@0x180f40cc0,
+  offTrackCount == 0) drops the held bloon (ScrapperBloonBehavior.Attatched @0x1812f8b30 raises offTrackCount at
+  once). 5-0-0 rate 3 frames: throw 11, ready 14 = the recorded drop.
+- P-RETARGETCLEAR (2026-12-17, VERIFIED-DECOMP, supersedes P-SCRAPTURN; RRBTD6_NO_RETARGETCLEAR falls back to it):
+  a weapon keeps its Target with no filter (Attack.HasValidTarget @0x1810d80f0) until it is ready; then the Target is
+  cleared (per-weapon tgt_cleared, Weapon.Process @0x180f41f80 -> ClearTarget @0x1810d5a80 + FindTarget @0x1810d6030)
+  and FilterOfftrack applies only in that FindTarget. Same results as P-SCRAPTURN on all 76 check sets (nothing newly
+  differs or matches), so it keeps cmb0052's +1 with the decomp mechanism.
+- P-BLASTSLOWLIFE (2026-12-17, HYPOTHESIS with decomp facts): the Blastapopoulos RangeReductionZone's RangeMutator
+  (RangeReductionZoneModel.RangeMutator.Mutate 58.2 @0x1814e1290) changes only the first TravelStraitModel's lifespan
+  through set_Lifespan (@0x1815502e0: lifespan and lifespanFrames, not virtual); a TravelStraitSlowdownModel's
+  maxDistance is set only in its Clone (@0x181550320), so the clone no longer shortens a slowdown shot's maxDistance by
+  the boss's rangeMultiplier (-0.08). gaps_boss/blastapopoulos_sky_500 (rt 199: the 5-0-0's shot 557 flies past 82.5)
+  now matches; gaps_boss 332 -> 333/594, nothing newly differs over the 76 check sets. Open: why the village's range
+  mutator does reach maxDistance (sky_205_village_r102). `RRBTD6_NO_BLASTSLOWLIFE`.
+- P-GROWBLOCKKEPT (2026-12-17, VERIFIED-DECOMP + recording; RRBTD6_NO_GROWBLOCKKEPT): a Grow Blocker's GrowBlock is a
+  mutator (AddBehaviorToBloonInZone.TestBehavior @0x180ce36d0 -> Bloon.AddMutator, time -1). SpawnChildren.CreatedChildren
+  (@0x181027440) gives every NEW child the parent's mutators (Bloon.CopyMutatorsFromBloon), and the zone adds its own
+  too; on leaving, the zone removes only its own, so the copied one blocks growth for good. The first child is the
+  parent object (its mutators as they were). types_buff_t62/ace_000_v020_t62: Rainbow 5589 degrades in the zone, its
+  new Zebra 5737 shows two GrowBlocks, one after leaving (rt 2593), never regrows; 5589 itself loses its one and
+  regrows at 2762. Re-cluster 2026-12-17: 87 types_buff_t62 recordings first diverge at rt 2700-2799. Gain: types_buff_t62
+  112 -> 198/258, types_t42 +2, types_t62 +2; nothing newly differs (76 check sets + village_old).
+- P-RECNOPROJ (2026-12-17, harness; RRBTD6_NO_RECNOPROJ): a recording with no "# seed" header (an old recorder:
+  _complex/ability_heli_040 has only F/L/B lines while its cash rises from pops) compares no projectile positions when
+  it has no P line and no throws when it has no W line. The seed gate keeps current recordings (a Village: no W/P)
+  strict. Gain: _complex 48 -> 54/159, _place 13 -> 27/30 (+20: farms, place_*); nothing newly differs (the 76 check
+  sets; only heli_old/spike_old there lack the seed). The other no-P recordings now show their real first difference.
+- P-PATROLDEFAULT (2026-12-17, VERIFIED-DECOMP 58.2; RRBTD6_NO_PATROLDEFAULT): PatrolPointsSetting.SetDefaultPath
+  @0x181100a60 without lockToInsideTowerRange (Bloonscrapper x-x-4/5) sets (worldXMin + worldWidth / 3, 0) and
+  (worldXMax - worldWidth / 3, 0) (constant @0x1843efd90 = 3.0, read from GameAssembly): (-50, 0) / (50, 0); the
+  clone left (0, 0). Gain: scrapper_005_patrol matches (_patrol 0 -> 1/3); scrapper_004_patrol's first difference
+  moves rt 25 -> 789 (bloon positions, as plain scrapper_004 at rt 546); scrapper_003_patrol differs at rt 3071 like
+  plain scrapper_003 (both the Bloonscrapper cluster, not patrol). Nothing newly differs (scrapper, _scrapper_582).
+- Lead ruled out for now (2026-12-17, 45 min): Alchemist pool throws in combos (22 recordings, pierce game 5 clone 15).
+  more_combo3/cmb1700_alch_ice (only the 0-1-4 placed, at 112,-2): the potion to a track point (86.03,-31.64) from
+  (106.50,-14.81) lands at rt 13 in the game, 14 in the clone (eased fractions .281/.516/.705/.847/.943/.992 vs
+  .255/.472/.652/.795/.900/.968/.998), so timeToTake is ~11% longer in the clone; the pierce diff is the pool forming a
+  frame later. alch_004 (same throw kind) matches. Not z (dz 5 is 2%). Next: the throw's ArriveAtTarget time/altSpeed
+  for this tier and what makes it 7 frames.
+- P-PATROL (2026-12-17, VERIFIED-DECOMP 58.2; RRBTD6_NO_PATROL): Bloonscrapper x-x-3+ "Patrol Points" target type
+  (PatrolPointsSettingModel in the main attack, between Close and Strong). Two points (patrolPoints Vector2[2], (0, 0)
+  until set). SelectMultiPointInput.IsPositionValid @0x180e0e7f0 with GetTargetTypeCustomInputData @0x181100370: each
+  point within the tower model's range when lockToInsideTowerRange (003/004), anywhere on 005 (radius -1);
+  ApplyTargetTypeData @0x1810fff30 sets both, needsTargets = false. OnSwitchedTo @0x1811006f0 -> SetDefaultPath
+  @0x181100a60: while needsTargets and locked, (x - range, y) / (x + range, y), GetPointWithinMap. HoverMovement:
+  Process @0x18105ced0 takes GetPatrolPosition @0x18105c3f0 (pathIndex +0xb0, switch within pointSwitchDistance,
+  2D Vector3Boxed.DistanceSquared @0x181285ee0), ApplyMovement skips the stayInTowerRange pull. The attacks take
+  First (PathSupplier.GetTargets, as the Ace patterns). Data: hover.patrol (build_game_data.py / patch_hover.py).
+  No recording yet: tools/mod/scenarios/scrapper_00{3,4,5}_patrol.json (target id "PatrolPoints" INFERRED).

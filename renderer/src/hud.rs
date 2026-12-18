@@ -48,6 +48,7 @@ fn target_mode_label(loc: &HashMap<String, String>, mode: TargetMode, air: bool)
         TargetMode::AutoTrack => "TT_AutoTrack",
         TargetMode::Submerge => "TT_Submerge",
         TargetMode::Elite => "TT_Elite",
+        TargetMode::Patrol => "TT_PatrolPoints",
     };
     let fallback = if air { mode.air_label() } else { mode.label() };
     loc.get(key).cloned().unwrap_or_else(|| fallback.to_string())
@@ -242,6 +243,8 @@ pub struct Hud {
     pub(crate) challenge_towers: Vec<(String, Option<String>, bool)>,
     pub(crate) insta_towers: Vec<(String, Option<String>, bool)>,
     pub(crate) challenge_done: Option<(rrbtd6_coop::Challenge, Vec<String>)>,
+    /// The Custom rules editor's map buttons: pick the match's map next (true: a community custom map).
+    pub(crate) coop_map_request: Option<bool>,
     /// The Powers page's Insta Monkeys tab (insta_collection.rs).
     pub(crate) insta_collection: crate::insta_collection::Collection,
     pub(crate) geraldo: crate::geraldo_shop::GeraldoShop,
@@ -547,6 +550,7 @@ impl Hud {
             challenge_editor: crate::challenge_editor::ChallengeEditor::load(root, menus.loc.clone()),
             mod_editor: crate::mod_editor::ModEditor::load(root, menus.loc.clone()),
             challenge_done: None,
+            coop_map_request: None,
             insta_collection: Default::default(),
             challenge_towers: game.shop.iter().map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
             insta_towers: game.shop.iter().filter(|s| !s.modded).map(|s| (s.id.clone(), s.icon.clone(), s.hero)).collect(),
@@ -1419,7 +1423,8 @@ impl Hud {
             // showOnlyIfTargetTypeActionable = 1, `CashInfo` tracks cash_earned, and unused scrap /
             // deposit counters stay hidden rather than displaying prefab placeholder `"9999999"` / `"999"`.
             if matches!(theme_id.as_str(), "Bloonscrapper" | "Bloonscrapperx3x" | "BloonscrapperDeposit") {
-                let point = game.uses_point(t);
+                // (PatrolPointsSettingModel's "Patrol Points" is actionable too: P-PATROL.)
+                let point = game.uses_point(t) || (tw.target == TargetMode::Patrol && game.patrol_model(t).is_some());
                 self.tsm.set_active(&format!("{th}/TSMActionButton"), point);
                 if point && self.tsm.clicked(&format!("{th}/TSMActionButton")) {
                     out.push(Action::SetPoint);

@@ -355,6 +355,39 @@ public class Scenario
     public bool end_on_defeat { get; set; } = false;
     /// Lives kept at this (Simulation.SetHealth, past the soft cap); negative leaves them.
     public double lives { get; set; } = -1;
+    /// Saved games (ground truth for RustTD6's save / load, docs/dev/research/saved-games.md). At
+    /// recorded frame `save_exit` (> 0) the game is left as the pause menu's Home does
+    /// (InGame.QuitToMainMenu): "# save_exit" plus a snapshot of the live state ("# save_exit_*"
+    /// lines) and whether the profile holds a save for the map (ProfileModel.HasSavedMap; the save
+    /// is the one InGame.RoundEnd -> CreateMapSave wrote at the last round end).
+    public int save_exit { get; set; } = 0;
+    /// Or (> 0): leave at the first recorded frame after round `save_exit_round` (as shown) has
+    /// ended, i.e. right after its RoundEnd wrote the save (rounds start on their own here).
+    public int save_exit_round { get; set; } = 0;
+    /// With save_exit_round: leave this many recorded frames after that round's end instead (a
+    /// mid-round exit: the save is still the round end's, the round's progress since is lost).
+    public int save_exit_delay { get; set; } = 0;
+    /// After save_exit: back on the main menu, re-enter the map as its Continue does
+    /// (ContinueGamePanel.ContinueClicked, VERIFIED-DECOMP 58.2 @0x180f783d0: InGameData.Editable
+    /// .selectedDifficulty / selectedMode / gameType from the save's mapDifficulty / modeName /
+    /// gameType, then UI.LoadGame(null, null, save, ...); the save from ProfileModel.GetSavedMap, as
+    /// ContinueGamePanel.Initialise @0x180f784b0). "# save_continue" when it is pressed, then the
+    /// loaded state ("# save_loaded*" lines: every tower with its ability cooldowns) at the loaded
+    /// game's first frame, and recording goes on (frame numbers keep counting) to `frames`. Spec
+    /// actions that name towers (upgrades, abilities by spec) belong before save_exit: the loaded
+    /// towers are new objects. false: the recording ends on the main menu ("ok: exited").
+    public bool save_continue { get; set; } = true;
+    /// With save_continue: after the snapshot, start the next round (the save is between rounds).
+    public bool save_start_round { get; set; } = true;
+    /// "continue" / "restart": once lives reach 0, InGame.Lose runs (only in these scenarios; it
+    /// removes the map's save and opens the DefeatScreen), then that screen's button is pressed as
+    /// its confirmation popup's OK does: DefeatScreen.RunContinue (VERIFIED-DECOMP 58.2 @0x180b73400:
+    /// the bridge's ContinueAction; ContinueClick @0x180b72100's Monkey Money popup is skipped, so
+    /// nothing is spent) / DefeatScreen.RunRestart (@0x180b73440). "# defeat" with a snapshot
+    /// ("# defeat_*"), "# defeat_<action>" when pressed, the state that follows ("# defeat_after*")
+    /// once a simulation runs again, then recording goes on to `frames` (a restart's new match
+    /// keeps the frame numbers counting).
+    public string defeat_action { get; set; } = "";
 }
 
 public class Recorder : MelonMod
@@ -564,6 +597,12 @@ public class Recorder : MelonMod
     internal static readonly HashSet<string> weaponNamed = new();
     internal static int Recorded;
     static int phase, wait;
+    /// Scenario.save_exit / defeat_action progress (phases 10-12).
+    static bool saveExited, defeatSeen;
+    /// save_exit: the pause menu is opened on purpose (NoPauseMenuPatch lets it through).
+    internal static bool AllowPause;
+    static int saveExitAt = -1;
+    static IntPtr defeatSim;
     /// Setting up or recording a scenario (phases 1 and 2): no pause menu then (NoPauseMenuPatch).
     internal static bool Running => Sc != null && (phase == 1 || phase == 2);
     /// The simulation phase 1 is settling on, and since when (real seconds): a custom map's game
@@ -670,6 +709,11 @@ public class Recorder : MelonMod
         SpecIds.Clear();
         checkPlaced = false;
         PropsCreated = false;
+        saveExited = false;
+        AllowPause = false;
+        saveExitAt = -1;
+        defeatSeen = false;
+        defeatSim = IntPtr.Zero;
         RoundDone.Clear();
         Later.Clear();
         MkArmed = false;
@@ -1344,6 +1388,71 @@ public class Recorder : MelonMod
                 phase = 2;
                 checkPlaced = true;
                 break;
+            case 13: // save_exit: the pause menu's Home (PauseScreen.QuitToMenu)
+            {
+                if (++wait > 60 * 60) { Done("error: save_exit: no pause screen"); return; }
+                var pz = UnityEngine.Object.FindObjectOfType<Il2CppAssets.Scripts.Unity.UI_New.Pause.PauseScreen>();
+                if (pz == null || !pz.gameObject.activeInHierarchy || Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.IsTransitioning || wait < 60) return;
+                Out?.WriteLine($"# save_exit_home {Recorded}");
+                LoggerInstance.Msg($"SimRecorder: save_exit: PauseScreen.QuitToMenu");
+                pz.QuitToMenu();
+                phase = 10;
+                wait = 0;
+                return;
+            }
+            case 10: // save_exit: back on the main menu, then the map's Continue
+            {
+                if (++wait > 60 * 180) { Done("error: save_exit: no main menu"); return; }
+                var mm2 = Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance;
+                if (InGame.instance != null || mm2 == null || mm2.IsTransitioning || UI.instance == null) return;
+                if (wait < 300) return;
+                AllowPause = false;
+                {
+                    string has = "?";
+                    try { has = SavedMap(out _) != null ? "1" : "0"; } catch (Exception e) { has = "error_" + e.GetType().Name; }
+                    Out?.WriteLine($"# save_menu has_save {has}");
+                }
+                if (!Sc.save_continue) { Done("ok: exited"); return; }
+                SaveContinue();
+                return;
+            }
+            case 11: // the continued game's first frame: its loaded state
+            {
+                if (++wait > 60 * 180) { Done("error: save_continue: the game never loaded"); return; }
+                var b2 = InGame.instance?.bridge;
+                if (b2?.simulation == null) return;
+                WriteState("save_loaded");
+                if (Sc.save_start_round)
+                {
+                    b2.StartRound();
+                    Out?.WriteLine($"# save_start_round {Recorded}");
+                }
+                phase = 2;
+                return;
+            }
+            case 12: // defeat_action: the DefeatScreen's button once it is up, then the state after
+            {
+                if (++wait > 60 * 180) { Done("error: defeat_action: no defeat screen / no game after it"); return; }
+                if (wait == 1 || defeatSim != IntPtr.Zero)
+                {
+                    var ds = UnityEngine.Object.FindObjectOfType<Il2CppAssets.Scripts.Unity.UI_New.GameOver.DefeatScreen>();
+                    if (ds == null || !ds.gameObject.activeInHierarchy || Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.IsTransitioning) return;
+                    if (wait < 120) return;
+                    Out?.WriteLine($"# defeat_{Sc.defeat_action} {Recorded}");
+                    LoggerInstance.Msg($"SimRecorder: defeat screen: Run{(Sc.defeat_action == "continue" ? "Continue" : "Restart")} at frame {Recorded}");
+                    if (Sc.defeat_action == "continue") ds.RunContinue(); else ds.RunRestart();
+                    defeatSim = IntPtr.Zero;
+                    wait = 1;
+                    return;
+                }
+                var b3 = InGame.instance?.bridge;
+                if (b3?.simulation == null || wait < 120) return;
+                if (Sc.defeat_action == "continue" && b3.simulation.Health <= 0) return;
+                WriteState("defeat_after");
+                if (Sc.defeat_action == "restart") b3.StartRound();
+                phase = 2;
+                return;
+            }
             case 2:
                 if (checkPlaced && InGame.instance?.bridge?.simulation != null)
                 {
@@ -1404,6 +1513,25 @@ public class Recorder : MelonMod
                     nb = Count(InGame.instance.bridge.GetAllBloons());
                     np = Count(InGame.instance.bridge.GetAllProjectiles());
                     LoggerInstance.Msg($"frame {Recorded}: round {sim2.GetCurrentRound()} bridge bloons {nb} projectiles {np} lives {sim2.Health}");
+                }
+                if (!saveExited && Sc.save_exit_round > 0 && saveExitAt < 0 && InGame.instance.bridge.simulation.GetCurrentRound() + 1 > Sc.save_exit_round)
+                {
+                    saveExitAt = Recorded + Math.Max(0, Sc.save_exit_delay);
+                    Out?.WriteLine($"# save_round_ended {Sc.save_exit_round} {Recorded}");
+                }
+                if (!saveExited && ((Sc.save_exit > 0 && Recorded >= Sc.save_exit) || (saveExitAt >= 0 && Recorded >= saveExitAt)))
+                {
+                    SaveExit();
+                    break;
+                }
+                if ((Sc.defeat_action == "continue" || Sc.defeat_action == "restart") && !defeatSeen && InGame.instance.bridge.simulation.Health <= 0)
+                {
+                    defeatSeen = true;
+                    WriteState("defeat");
+                    defeatSim = InGame.instance.bridge.simulation.Pointer;
+                    phase = 12;
+                    wait = 0;
+                    break;
                 }
                 if (!string.IsNullOrEmpty(Sc.end))
                 {
@@ -1883,6 +2011,114 @@ public class Recorder : MelonMod
         m.WriteLine($"nodes {LineNodesCapturePatch.Lines.Count} sources {LineNodesCapturePatch.Seen.Count}");
         foreach (var l in LineNodesCapturePatch.Lines) m.WriteLine(l);
         LoggerInstance.Msg("map dumped: " + paths.Count + " paths");
+    }
+
+    /// Scenario.save_exit: the live state, whether the map has a save, then InGame.QuitToMainMenu.
+    void SaveExit()
+    {
+        saveExited = true;
+        WriteState("save_exit");
+        // The pause menu's Home, not InGame.QuitToMainMenu: that one runs RemoveCurrentMapSave(true)
+        // (VERIFIED-DECOMP 58.2 @0x180dda0c0 -> @0x180ddacb0: ProfileModel.RemoveSavedMap and an empty
+        // mapSaveFile), so the map's save is gone (all 16 first save_* recordings: "no save").
+        // PauseScreen.QuitToMenu (@0x180901ff0, the popup's OK after TryQuitToMenu) does not; it runs
+        // Game.CheckMapDataAndSave (@0x1816e5cb0: Game.LoadMapSave -> ProfileModel.SetSavedMap ->
+        // Player.SaveNow), which puts the round end's mapSaveFile into the profile.
+        AllowPause = true;
+        LoggerInstance.Msg($"SimRecorder: save_exit at frame {Recorded}: opening the pause menu");
+        Il2CppAssets.Scripts.Unity.Menu.MenuManager.instance.OpenPauseMenu();
+        phase = 13;
+        wait = 0;
+    }
+
+    /// ProfileModel.GetSavedMap(map, out save) (as ContinueGamePanel.Initialise); `found` the key
+    /// that answered (the scenario's map id).
+    static Il2CppAssets.Scripts.Models.Profile.MapSaveDataModel SavedMap(out string found)
+    {
+        found = null;
+        var prof = Il2CppAssets.Scripts.Unity.Game.Player.Data;
+        var get = prof.GetType().GetMethod("GetSavedMap");
+        foreach (var key in new[] { InGameData.Editable?.selectedMap, Sc.map })
+        {
+            if (string.IsNullOrEmpty(key)) continue;
+            var args = new object[get.GetParameters().Length];
+            args[0] = key;
+            var ok = get.Invoke(prof, args);
+            if (ok is bool b && b && args[1] is Il2CppAssets.Scripts.Models.Profile.MapSaveDataModel s) { found = key; return s; }
+        }
+        return null;
+    }
+
+    /// Scenario.save_continue: ContinueGamePanel.ContinueClicked's steps for the map's save.
+    void SaveContinue()
+    {
+        var d = InGameData.Editable;
+        d.selectedMap = Sc.map;
+        var save = SavedMap(out var key);
+        if (save == null)
+        {
+            string keys = "?";
+            try { var ks = new List<string>(); foreach (var kv in Il2CppAssets.Scripts.Unity.Game.Player.Data.AllSavedMaps) ks.Add(kv.Key); keys = string.Join(",", ks); } catch (Exception) { }
+            Done($"error: save_continue: no save for {Sc.map} (saved maps: {keys})");
+            return;
+        }
+        bool compatible = true;
+        try { compatible = save.IsCompatible(); } catch (Exception) { }
+        Out?.WriteLine($"# save_found {key} round {save.round} health {F(save.health)} shield {F(save.shield)} mode {save.modeName} difficulty {save.mapDifficulty} gameType {save.gameType} compatible {(compatible ? 1 : 0)} gameVersion {save.gameVersion}");
+        if (!compatible) { Done("error: save_continue: save not compatible"); return; }
+        d.selectedDifficulty = save.mapDifficulty;
+        d.selectedMode = save.modeName;
+        d.gameType = save.gameType;
+        var load = typeof(UI).GetMethod("LoadGame");
+        var lps = load.GetParameters();
+        var largs = new object[lps.Length];
+        for (int k = 0; k < lps.Length; k++)
+        {
+            var t = lps[k].ParameterType;
+            largs[k] = t == save.GetType() || t.IsAssignableFrom(save.GetType()) ? save : t == typeof(bool) ? false : (t.IsValueType ? Activator.CreateInstance(t) : null);
+        }
+        LoggerInstance.Msg("SimRecorder: save_continue: LoadGame(" + string.Join(", ", lps.Select(x => x.ParameterType.Name + " " + x.Name)) + ")");
+        Out?.WriteLine($"# save_continue {Recorded}");
+        MkArmed = Sc.mk;
+        settleSim = IntPtr.Zero;
+        load.Invoke(UI.instance, largs);
+        phase = 11;
+        wait = 0;
+    }
+
+    /// "# <tag> frame round cash lives towers bloons projectiles has_save" (the profile's save for
+    /// the map, ProfileModel.GetSavedMap), one "# <tag>_tower id model x y
+    /// worth damage cashEarned" per tower and one "# <tag>_ability towerId model cooldown uses
+    /// round-uses charges" per ability (the bridge's list, as the ability bar).
+    static void WriteState(string tag)
+    {
+        var ig = InGame.instance;
+        var sim = ig?.bridge?.simulation;
+        if (sim == null || Out == null) return;
+        var inv = CultureInfo.InvariantCulture;
+        int nb = -1, np = -1;
+        try { nb = Count(ig.bridge.GetAllBloons()); np = Count(ig.bridge.GetAllProjectiles()); } catch (Exception) { }
+        var towers = AllTowers(sim);
+        string has = "?";
+        try { has = SavedMap(out _) != null ? "1" : "0"; } catch (Exception e) { has = "error_" + e.GetType().Name; }
+        Out.WriteLine($"# {tag} frame {Recorded} round {sim.GetCurrentRound()} cash {sim.GetCash(-1).ToString("R", inv)} lives {F(sim.Health)} towers {towers.Count} bloons {nb} projectiles {np} has_save {has}");
+        foreach (var tw in towers)
+        {
+            try { Out.WriteLine($"# {tag}_tower {tw.Id.Id} {tw.towerModel.name} {F(tw.Position.X)} {F(tw.Position.Y)} worth {F(tw.worth)} damage {tw.damageDealt} cashEarned {F((float)tw.cashEarned)}"); }
+            catch (Exception e) { Out.WriteLine($"# {tag}_tower error {e.Message.Split('\n')[0]}"); }
+        }
+        try
+        {
+            var alts = ig.bridge.GetAllAbilities(ig.bridge.GetInputId(), true);
+            for (int q = 0; q < alts.Count; q++)
+            {
+                var ab = alts[q]?.ability;
+                if (ab == null) continue;
+                Out.WriteLine($"# {tag}_ability {(ab.tower == null ? -1 : ab.tower.Id.Id)} {(alts[q].model?.name ?? "?").Replace(' ', '_')} cooldown {F(ab.CooldownRemaining)} uses {ab.activationsThisGame} round {ab.activationsThisRound} charges {ab.currentAdditionalCharges}");
+            }
+        }
+        catch (Exception e) { Out.WriteLine($"# {tag}_ability error {e.Message.Split('\n')[0]}"); }
+        Out.Flush();
     }
 
     void ClosePopups()
@@ -2429,7 +2665,7 @@ static class NoPauseMenuPatch
 {
     static bool Prefix()
     {
-        if (!Recorder.Running) return true;
+        if (!Recorder.Running || Recorder.AllowPause) return true;
         var st = Environment.StackTrace.Split('\n').Skip(1).Take(8).Select(x => x.Trim());
         MelonLogger.Msg("SimRecorder: blocked MenuManager.OpenPauseMenu while recording; from " + string.Join(" | ", st));
         return false;
@@ -2461,6 +2697,11 @@ static class NoLosePatch
     static bool Prefix()
     {
         if (Recorder.Sc == null) return true;
+        if (Recorder.Sc.defeat_action == "continue" || Recorder.Sc.defeat_action == "restart")
+        {
+            MelonLogger.Msg("SimRecorder: InGame.Lose runs (defeat_action " + Recorder.Sc.defeat_action + ")");
+            return true;
+        }
         MelonLogger.Msg("SimRecorder: blocked InGame.Lose");
         return false;
     }

@@ -235,6 +235,13 @@ existing game.json: `tools/rec/patch_hover.py <local_extracted> <game.json>`). R
   behaviour types), OnBloonLeaked's charge refresh (0 on 003/004 anyway), the patrol TargetType, tilt (display).
 - Result: _canary582/scrapper_005 matches (first difference was rt 1).
 
+## Patrol Points (x-x-3+), P-PATROL 2026-12-17
+Ported from decomp (details in history/sim-fixes-done.md P-PATROL): two player points, within range on 003/004
+(lockToInsideTowerRange), anywhere on 005; default on switching, while unset and locked: tower x -/+ range. The hover
+cycles them (switch at 25), no range pull. UI: the theme's TSMActionButton, two clicks. Unrecorded: scenarios
+scrapper_00{3,4,5}_patrol.json. OPEN: the TargetType id string ("PatrolPoints" inferred); PatrolPointsSetting's
+OnTowerCreated / OnEarlyRoundEnd handlers (not read); dot/line display (Process/StartDraw) not drawn.
+
 ## Hover display (x-x-3+), 2026-12-10
 - The tower's DisplayModel at x-x-3+ is only the ground base (BloonscrapperBasexx3/4/5: base, fan, paint cans). The monkey
   on its Hoverscrapper is the AirUnitModel's display (`AirUnitModel_Hoverscrapper_`.display: 003-/004-/005-Bloonscrapper,

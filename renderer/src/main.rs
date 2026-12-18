@@ -14,6 +14,8 @@
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod map_clicks;
+mod saved_games;
+mod presets;
 mod packed;
 mod review;
 mod boss_logic;
@@ -63,6 +65,7 @@ mod mod_visual;
 mod mod_shaders;
 mod shader_guard;
 mod settings_recovery;
+mod save_file;
 mod mod_maps;
 mod custom_maps;
 mod custom_map_render;
@@ -373,6 +376,20 @@ fn load_settings(root: &std::path::Path) -> Option<[f32; 3]> {
 }
 
 /// Updates one key of local_extracted/settings.json, keeping the others.
+/// A continued save's mods are for that match only ("continue this match with these mods"): the
+/// player's own setup, kept in settings.json "mods_restore" while they're switched, comes back
+/// when the match is left (or at the next start, after a crash). True if it was switched.
+fn restore_own_mods(root: &std::path::Path) -> bool {
+    let settings = read_settings(root);
+    let Some(own) = settings.get("mods_restore").filter(|v| !v.is_null()).cloned() else { return false };
+    let own: saved_games::ModSetup = serde_json::from_value(own).unwrap_or_default();
+    save_setting(root, "mods", serde_json::json!(own.mods));
+    save_setting(root, "mod_switches", own.switches);
+    save_setting(root, "mod_settings", own.settings);
+    save_setting(root, "mods_restore", serde_json::Value::Null);
+    modding::refresh_utility(root);
+    true
+}
 fn save_setting(root: &std::path::Path, key: &str, value: serde_json::Value) {
     let mut v = read_settings(root);
     v[key] = value;
@@ -471,6 +488,11 @@ fn hero_skin_of(root: &std::path::Path, hero: Option<&str>) -> Option<String> {
     read_settings(root)["hero_skins"][hero?].as_str().map(str::to_owned)
 }
 
+/// A map save's fingerprint for this build, game data, mods and Monkey Knowledge.
+fn saved_fingerprint(root: &std::path::Path, json: &str) -> String {
+    let knowledge: Vec<String> = local_profile::playing_knowledge(root).into_iter().collect();
+    saved_games::fingerprint(env!("RRBTD6_VERSION"), json, &knowledge)
+}
 fn game_data(root: &std::path::Path, json: &str, hero: Option<&str>, map: &str,local_mods:bool) -> data::GameData {
     game_data_with(root,json,hero,map,local_mods,local_mods)
 }
@@ -927,6 +949,12 @@ async fn loading_task<F:std::future::Future>(future:F,front:&mut frontend::Front
 }
 
 fn main() {
+    // `--version`: prints the release and exits before any window opens or data loads (the AppImage's
+    // smoke test in tools/package_appimage.sh).
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("RustTD6 {}", env!("RRBTD6_VERSION"));
+        return;
+    }
     // `--bench <scenario>`: the performance suite's run (bench.rs), through the autotest path.
     bench::init_env();
     platform::compat_test_env();
@@ -949,7 +977,8 @@ fn main() {
             }
         }
         default_hook(info);
-        platform::crash_dialog(&platform::panic_reason(info), saved.as_deref());
+        // (A mod's call that ran into a bug stops that mod and the game goes on: `mod_runtime::guarded`.)
+        if !mod_runtime::in_guarded_call() { platform::crash_dialog(&platform::panic_reason(info), saved.as_deref()); }
     }));
     // Windows: no empty window while the data loads; the startup screens (or the menus, without them) show it.
     if std::env::var_os("RRBTD6_FRONT").is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && !menu_background_mode() {
@@ -1738,9 +1767,16 @@ const VINE_END_FRAMES: i32 = 23;
     }
     // A map to load at the top of the next frame (front end Play, N key).
     let mut pending_map: Option<String> = None;
+    // (A continued save's mods left switched by a crash: the player's own come back.)
+    restore_own_mods(&root);
+    // Single-player map saves (saved_games.rs): the match's, and a Continue being loaded.
+    let mut save_meta: Option<std::sync::Arc<saved_games::Meta>> = None;
+    let mut pending_continue: Option<saved_games::Save> = None;
     // A community challenge being played solo: game.json's mode name and its rules.
     // (mode, rules, mod ids of a challenge that brings mods)
     let mut solo_challenge: Option<(String, rrbtd6_coop::Challenge, Vec<String>)> = None;
+    // The single-player Custom match's setup (it plays as a `solo_challenge` and has its own save slot).
+    let mut solo_custom: Option<saved_games::CustomSetup> = None;
 
     // Self-test: place towers at the first valid spots near the track, play, screenshot, exit.
     let autotest = std::env::var("RRBTD6_AUTOTEST").ok();
@@ -2092,7 +2128,8 @@ const VINE_END_FRAMES: i32 = 23;
                 Some(s)=>match modding::room_packages(&root,&s.2){Ok(p)=>p,Err(e)=>{eprintln!("Challenge mods not applied: {e}");Vec::new()}},
                 None=>Vec::new(),
             };
-            let worker_own_mods=challenge_mods.is_empty();
+            // (A Custom match forces its own setup: its mods or none, never the player's.)
+            let worker_own_mods=challenge_mods.is_empty()&&solo_custom.is_none();
             let worker_mods=coop_config.as_ref().map(|c|c.room.mods.clone()).unwrap_or(challenge_mods);
             let worker_mode=coop_config.as_ref().map(|c|c.room.settings.custom_mode.clone().or_else(||frontend::coop_menu::mode_name(c.room.settings.difficulty,c.room.settings.mode)).unwrap_or_else(||["Easy","Medium","Hard"][c.room.settings.difficulty.min(2) as usize].to_owned()));
             // Co-op: the host's Monkey Knowledge rule (DEVIATIONS.md; a match is apart from the
@@ -2130,6 +2167,24 @@ const VINE_END_FRAMES: i32 = 23;
             hud = loading_task(Hud::load(&root, &game),&mut front,&mut hud,&mut audio,adv.fps_cap).await;
             // A new Hud's menus start at full volume: the settings' sliders are one set.
             if let Some(h) = hud.as_mut() { h.menus.volumes = [front.sliders[0], front.sliders[1], front.sliders[2]]; h.menus.match_map = map_key.clone(); }
+            // (InGame.CreateMapSave: single-player matches but sandbox; not co-op or challenges.)
+            save_meta=(coop_config.is_none()&&(solo_challenge.is_none()||solo_custom.is_some())&&!game.sandbox&&autotest.is_none()&&std::env::var_os("RRBTD6_AUTOTEST").is_none()).then(||{
+                let settings=read_settings(&root);let mods=saved_games::ModSetup::of(&settings);
+                // (The mods of every stretch of the match: a continued save's, then these.)
+                let mut mod_history=pending_continue.as_ref().map(|s|s.mod_history.clone()).unwrap_or_default();
+                if mod_history.last().is_none_or(|(_,m)|!m.same(&mods)){mod_history.push((pending_continue.as_ref().map_or(game.round,|s|s.round),mods.clone()));}
+                let mode=solo_custom.as_ref().map_or_else(||settings["mode"].as_str().unwrap_or("Medium").to_owned(),|c|c.mode.clone());
+                std::sync::Arc::new(saved_games::Meta{map:map_key.clone(),mode,hero:hero.clone(),
+                    fingerprint:saved_fingerprint(&root,&json),mods,mod_history,custom:solo_custom.clone()})
+            });
+            if let Some(s)=pending_continue.take(){
+                // MapSaveLoader.LoadMapSaveData; the next round waits for the player.
+                let mut restored=game.clone();
+                match saved_games::restore(&mut restored,&s){
+                    Ok(())=>{game=restored;speed=1;acc=0.0;saved_games::dump(&game,"loaded");}
+                    Err(e)=>{eprintln!("saved game: {e}");front.saved_game_note(&format!("This saved game can't be continued: {e}"));}
+                }
+            }
             if let Some(config)=&coop_config{'coop_start:{
                 game.freeplay_seed=config.seed;
                 if std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()&&autotest.is_some(){
@@ -2334,7 +2389,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             match act {
                 Some(frontend::FrontAction::Coop(config))=>{
-                    solo_challenge=None;
+                    solo_challenge=None;solo_custom=None;
                     (placing,selected,picking,ability_pick)=(None,None,None,None);
                     front.begin_loading();pending_map=Some(config.room.settings.map.clone());
                     coop_config=Some(config);coop_runtime=None;coop_error=None;monkey_names_sent=false;
@@ -2346,14 +2401,103 @@ const VINE_END_FRAMES: i32 = 23;
                     front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
                     let mut rules=planned.challenge;
                     community_index::resolve_hero(&mut rules,hero.as_deref().unwrap_or(""));
-                    solo_challenge=Some((planned.mode,rules,planned.mods));
+                    solo_challenge=Some((planned.mode,rules,planned.mods));solo_custom=None;
                     front.begin_loading();
                     pending_map = Some(planned.map);
                     (end_shown, menu) = (false, None); review = review::Review::default();
                     in_front = false;
                 }
+                Some(frontend::FrontAction::PlayCustom(planned)) => {
+                    // The Custom match (the maps screen's button): a challenge played solo with
+                    // its own save slot; the new game replaces the saved one (asked before).
+                    saved_games::remove(&root,saved_games::CUSTOM_KEY);
+                    front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
+                    let setup=saved_games::CustomSetup{rules:planned.challenge.clone(),mode:planned.mode.clone(),map:planned.map.clone(),mods:planned.mods.clone()};
+                    let mut rules=planned.challenge;
+                    community_index::resolve_hero(&mut rules,hero.as_deref().unwrap_or(""));
+                    solo_challenge=Some((planned.mode,rules,planned.mods));solo_custom=Some(setup);
+                    front.begin_loading();
+                    pending_map = Some(planned.map);
+                    (end_shown, menu) = (false, None); review = review::Review::default();
+                    in_front = false;
+                }
+                Some(frontend::FrontAction::ContinueCustom) => {
+                    // The Custom match's save: its whole setup (rules, map, mods) comes back with
+                    // it, whatever the player's mods are; no mod choice.
+                    match saved_games::load_custom(&root){
+                        None=>front.saved_game_note("This saved game can't be read."),
+                        Some(s) if s.fingerprint!=saved_fingerprint(&root,&json)=>front.saved_game_note(
+                            "This saved game was made with another version, game data or Monkey Knowledge, so it can't be continued."),
+                        Some(s)=>{
+                            let setup=s.custom.clone().unwrap_or_else(||unreachable!("load_custom keeps saves with a setup"));
+                            let mut rules=setup.rules.clone();
+                            if s.hero.is_some(){hero=s.hero.clone();}
+                            community_index::resolve_hero(&mut rules,hero.as_deref().unwrap_or(""));
+                            front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
+                            solo_challenge=Some((setup.mode.clone(),rules,setup.mods.clone()));
+                            pending_map=Some(setup.map.clone());solo_custom=Some(setup);pending_continue=Some(s);
+                            front.begin_loading();
+                            (end_shown, menu) = (false, None); review = review::Review::default();
+                            in_front = false;
+                        }
+                    }
+                }
+                Some(frontend::FrontAction::Continue { map, mods }) => {
+                    // (Our own map save. One that another build, game data or Monkey Knowledge
+                    // made is refused, never loaded into a different game; another mod setup is
+                    // the player's choice, saved_games::mod_choice.)
+                    match saved_games::load(&root,&map){
+                        None=>front.saved_game_note("This saved game can't be read."),
+                        Some(s) if s.fingerprint!=saved_fingerprint(&root,&json)=>front.saved_game_note(
+                            "This saved game was made with another version, game data or Monkey Knowledge, so it can't be continued."),
+                        Some(s)=>'cont:{
+                            let current=saved_games::ModSetup::of(&read_settings(&root));
+                            let installed:Vec<String>=modding::Catalog::scan(&modding::directory(&root)).entries.iter().filter_map(|e|e.manifest.as_ref().ok().map(|m|m.id.clone())).collect();
+                            let missing_any=s.mods.mods.iter().any(|m|!installed.contains(m));
+                            // (The catalogue's index only when a saved mod isn't installed.)
+                            let index=missing_any.then(||rrbtd6_coop::codes::https_get(mod_catalog::INDEX_URL,mod_catalog::MAX_INDEX).and_then(|b|mod_catalog::parse_index(&b)).ok()).flatten();
+                            let listed:Vec<String>=index.as_ref().map(|i|i.mods.iter().map(|m|m.id.clone()).collect()).unwrap_or_default();
+                            let choice=saved_games::mod_choice(&s.mods,&current,&installed,&listed);
+                            let use_saved=match (&choice,mods){
+                                (saved_games::ModChoice::Same,_)=>false,
+                                (saved_games::ModChoice::Differ{saved_available,..},None)=>{
+                                    front.saved_game_mod_choice(map.clone(),&saved_games::mod_choice_body(&s.mods,&choice),*saved_available);break 'cont;
+                                }
+                                (saved_games::ModChoice::Differ{saved_available,..},Some(saved))=>saved&&*saved_available,
+                            };
+                            if use_saved{
+                                // Download the missing ones from the mod catalogue, then switch to
+                                // the save's setup (as the Mod Manager's FrontAction::Mods does).
+                                if let (saved_games::ModChoice::Differ{missing,..},Some(index))=(&choice,&index){
+                                    for id in missing{
+                                        let Some(entry)=index.mods.iter().find(|m|&m.id==id)else{continue};
+                                        if let Err(e)=rrbtd6_coop::codes::https_get(&entry.download,entry.size).and_then(|b|mod_catalog::install_bytes(&modding::directory(&root),entry,&b)){
+                                            front.saved_game_note(&format!("The mod {id} couldn't be downloaded: {e}"));break 'cont;
+                                        }
+                                    }
+                                }
+                                // (For this match only: restore_own_mods puts the player's back.)
+                                if read_settings(&root).get("mods_restore").is_none_or(|v|v.is_null()){save_setting(&root,"mods_restore",serde_json::to_value(&current).unwrap_or_default());}
+                                save_setting(&root,"mods",serde_json::json!(s.mods.mods));
+                                save_setting(&root,"mod_switches",s.mods.switches.clone());
+                                save_setting(&root,"mod_settings",s.mods.settings.clone());
+                                modding::refresh_utility(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();
+                            }
+                            solo_challenge=None;solo_custom=None;
+                            front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
+                            front.begin_loading();
+                            save_setting(&root, "mode", serde_json::json!(s.mode));
+                            if s.hero.is_some(){hero=s.hero.clone();}
+                            pending_map = Some(map);pending_continue=Some(s);
+                            (end_shown, menu) = (false, None); review = review::Review::default();
+                            in_front = false;
+                        }
+                    }
+                }
                 Some(frontend::FrontAction::Play { map, mode }) => {
-                    solo_challenge=None;
+                    // (ModeButton.OverrideSavedGame: a new game replaces the map's save.)
+                    saved_games::remove(&root,&map);
+                    solo_challenge=None;solo_custom=None;
                     front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
                     front.begin_loading();
                     save_setting(&root, "mode", serde_json::json!(mode));
@@ -2609,6 +2753,7 @@ const VINE_END_FRAMES: i32 = 23;
                         menus::MenuAction::Home => {
                             in_front = true;
                             front.return_home();
+                            if restore_own_mods(&root){front.refresh_maps(&root);maps=map_keys(&root);h.sprites.refresh_mod_files(&root);tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
                             coop_config=None;coop_runtime=None;coop_error=None;
                             (placing, selected, picking, ability_pick) = (None, None, None, None);
                             acc = 0.0;
@@ -2619,6 +2764,8 @@ const VINE_END_FRAMES: i32 = 23;
                             // Co-op: everyone's match restarts in the frame it lands (coop_game.rs).
                             if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Restart);}
                             if coop_runtime.is_none(){
+                            // (InGame.Restart @0x180abf410: RemoveCurrentMapSave.)
+                            if let Some(m)=&save_meta{saved_games::remove(&root,&m.map);}
                             game = Game::new(game_data(&root, &json, hero.as_deref(), &map_key,coop_config.is_none()));
                             if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
             refresh_models_after_menu=true;
@@ -2651,7 +2798,9 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                         menus::MenuAction::Continue => {
                             if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Continue);}
-                            else{game.continue_after_defeat();}
+                            // (DefeatScreen.RunContinue @0x180b73400 -> the bridge's ContinueAction, in the
+                            // simulation: no map save is involved; Lose already removed it.)
+                            else{game.continue_after_defeat();saved_games::dump(&game,"defeat-continue");}
                             end_shown = false; review = review::Review::default();
                             close = true;
                         }
@@ -3105,7 +3254,17 @@ const VINE_END_FRAMES: i32 = 23;
             }
         } else if let Some(t) = picking.filter(|_| in_map && is_mouse_button_pressed(MouseButton::Left)) {
             // (A point outside a range-locked attack's range isn't taken: the picker stays open.)
-            if !game.is_necro(t) && !game.point_allowed(t, mouse_world) {
+            if game.towers[t].target == game::TargetMode::Patrol && game.patrol_model(t).is_some() {
+                // P-PATROL: SelectMultiPointInput takes two points, each checked by IsPositionValid
+                // (OnInvalidPositionCursorUp keeps the input open), then ApplyTargetTypeData.
+                if game.patrol_point_allowed(t, mouse_world) {
+                    let first = game.towers[t].patrol_stage.is_none();
+                    if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Point{tower:game.towers[t].id,at:mouse_world});}else{game.patrol_click(t, mouse_world);}
+                    if !first {
+                        picking = None;
+                    }
+                }
+            } else if !game.is_necro(t) && !game.point_allowed(t, mouse_world) {
             } else {
                 if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Point{tower:game.towers[t].id,at:mouse_world});}else if game.is_necro(t){game.necro_select(t, mouse_world);}else{game.set_point(t, mouse_world);}
                 picking = None;
@@ -3356,7 +3515,7 @@ const VINE_END_FRAMES: i32 = 23;
         // The owed steps (sim_thread::run_steps; STEP_BUDGET under load). Co-op keeps its lockstep
         // timing (no budget, inline). RRBTD6_NO_STEP_BUDGET: every owed step, as before.
         let budget = coop_runtime.is_none() && (bench_steps.is_none() || std::env::var_os("RRBTD6_BENCH_REALTIME").is_some()) && std::env::var_os("RRBTD6_NO_STEP_BUDGET").is_none();
-        let step_job = sim_thread::StepJob { acc, budget, auto_start, root: root.clone() };
+        let step_job = sim_thread::StepJob { acc, budget, auto_start, root: root.clone(), save: save_meta.clone() };
         // Off co-op (and without mod scripts) the owed steps run on the sim thread while the world is
         // drawn from a copy (`Game::view`); the real game is back before the HUD (join_sim).
         // RRBTD6_SYNC_SIM=1: here, inline.
@@ -6326,7 +6485,13 @@ const VINE_END_FRAMES: i32 = 23;
                             if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Target{tower:game.towers[t].id,mode:coop_game::target_code(m)});}else{game.set_target(t, m);}
                         }
                     }
-                    hud::Action::SetPoint => picking = selected,
+                    hud::Action::SetPoint => {
+                        picking = selected;
+                        // (A fresh SelectMultiPointInput starts at its first point.)
+                        if let Some(t) = selected.filter(|_| coop_runtime.is_none()) {
+                            game.towers[t].patrol_stage = None;
+                        }
+                    }
                     hud::Action::MovePet(slot) => {
                         pet_pick = selected.and_then(|t| game.towers.get(t)).map(|t| (t.id, slot));
                     }
@@ -6562,6 +6727,7 @@ const VINE_END_FRAMES: i32 = 23;
         // draw counts in the main thread's time; hidden under a full-screen menu.
         let perf_on = (adv.perf_overlay && autotest.is_none()) || perf_env;
         if let Some(h) = hud.as_ref().filter(|_| perf_on && menu.is_none()) {
+            perf.ping = coop_runtime.as_ref().and_then(|_| front.coop_ping());
             perf.draw(h.perf_anchor(), Hud::canvas_scale());
         }
         if let Some(h) = hud.as_mut() { h.draw_shader_guard(&root); }

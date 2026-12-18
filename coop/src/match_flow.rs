@@ -145,7 +145,7 @@ mod b64{
         let s=<String as serde::Deserialize>::deserialize(d)?;
         // (At most MAX_BYTES: a longer string is refused before decoding, a longer result after.)
         let too_long=||serde::de::Error::custom("mod message too long");
-        if s.len()>(super::ModMessage::MAX_BYTES+2)/3*4{return Err(too_long());}
+        if s.len()>super::ModMessage::MAX_BYTES.div_ceil(3)*4{return Err(too_long());}
         let b=base64::engine::general_purpose::STANDARD.decode(s.as_bytes()).map_err(serde::de::Error::custom)?;
         if b.len()>super::ModMessage::MAX_BYTES{return Err(too_long());}
         Ok(b)

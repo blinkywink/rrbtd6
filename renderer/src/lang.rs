@@ -213,8 +213,10 @@ thread_local! {
 }
 
 /// `text` as the active language shows it (see `Display`); borrowed when nothing changes.
+/// Text with no letters (a typed number: the sandbox panel's Set Round, spacing and count) is never
+/// looked up: another language's "1" would come back as an ordinal ("1st").
 pub fn display(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.is_empty() || (ACTIVE.load(Ordering::Relaxed) == 0 && USED.lock().map_or(true, |u| u.len() <= 1)) {
+    if text.is_empty() || !text.chars().any(char::is_alphabetic) || (ACTIVE.load(Ordering::Relaxed) == 0 && USED.lock().map_or(true, |u| u.len() <= 1)) {
         return text.into();
     }
     let generation = GENERATION.load(Ordering::Relaxed);
@@ -410,6 +412,12 @@ fn shape_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_numbers_are_never_translated() {
+        assert_eq!(display("1"), "1");
+        assert_eq!(display("2.5"), "2.5");
+    }
 
     #[test]
     fn language_list_matches_the_game() {

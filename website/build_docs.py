@@ -316,6 +316,31 @@ def blocks(body):
     return BLOCK.sub(one, body)
 
 
+def imports_body():
+    """The Wasm host imports, read from tools/modsdk-rs/src/abi.rs (the host's own test parses the same
+    lines), so the list can't fall behind: module, name, signature and what it does."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "modsdk-rs", "src", "abi.rs"),
+               encoding="utf-8").read().split("\n")
+    out, module, doc = {}, None, []
+    for line in src:
+        t = line.strip()
+        m = re.match(r'#\[link\(wasm_import_module = "([a-z_0-9]+)"\)\]', t)
+        if m:
+            module, doc = m.group(1), []
+            continue
+        if t.startswith("///"):
+            doc.append(t[3:].strip())
+            continue
+        m = re.match(r'#\[link_name = "([a-z_0-9]+)"\] pub\(crate\) fn \w+\(([^)]*)\)(?: -> (\w+))?;', t)
+        if m and module:
+            text = re.sub(r"^Needs api_version \d+\.\s*", "", " ".join(doc))
+            sig = f"{m.group(1)}({m.group(2)})" + (f" -> {m.group(3)}" if m.group(3) else "")
+            out.setdefault(module, []).append(["<code>" + html.escape(sig) + "</code>",
+                                               re.sub(r"`([^`]+)`", r"<code>\1</code>", html.escape(text, quote=False))])
+        doc = []
+    return "\n".join(f"<h3>Module <code>{mod}</code></h3>\n" + table(["Import", "Does"], rows) for mod, rows in out.items())
+
+
 def page(slug, group, title, summary, body):
     PAGES.append({"slug": slug, "group": group, "title": title, "summary": summary, "body": blocks(body)})
 
@@ -727,8 +752,16 @@ it for you). The game keeps at most 60 lines a second and then says how many it 
 <ul>
   <li>Only the SDK's imports are available: no files, network or clock.</li>
   <li>Modules that change tables at run time (<code>table.set</code>, <code>grow</code>, <code>fill</code>, <code>copy</code>, <code>init</code>, <code>elem.drop</code>) or have mutable reference globals are refused.</li>
-  <li>Floating point is deterministic, so co-op players compute the same results. A room sends the module to every player like model art.</li>
+  <li>Floating point is deterministic, so co-op players compute the same results. A room sends the module to every player like model art.
+  <code>no_std</code> has no <code>sqrt</code>: use the SDK's <code>rtd6_mod::sqrt</code> (within 1 ulp, the same bits on every player).</li>
 </ul>
+
+<h2 id="imports">Host imports</h2>
+<p>The SDK wraps all of these; you only need the raw list to write a module in another language. Pointers and lengths are
+into the module's own memory; strings are UTF-8. A result is 0 done, 1 entity gone, 2 refused, unless the line says
+otherwise. Every import needs <code>api_version: 2</code>. Sim modules import <code>rtd6</code>,
+<a href="/docs/presentation/">presentation modules</a> <code>rtd6_present</code>.</p>
+{imports_body()}
 """)
 
 page("recipes", "Getting started", "Recipes",
@@ -1562,10 +1595,25 @@ that script for the match.</p>
 writes a line for you and changes nothing in the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
 lines show.</p>
 
+<h2 id="math">Math</h2>
+<p>Rhai's trig, log and power functions are replaced by ones that give the same bits on every player, so co-op
+stays in step. Angles are in radians; <code>PI()</code>, <code>sqrt</code>, <code>abs</code>, <code>floor</code> and the rest are Rhai's own.</p>
+{table(["Function", "Result"], [
+    ["<code>sin(x)</code>, <code>cos(x)</code>, <code>tan(x)</code>", "Sine, cosine, tangent"],
+    ["<code>asin(x)</code>, <code>acos(x)</code>, <code>atan(x)</code>", "Their inverses"],
+    ["<code>atan(y, x)</code>", "The angle of the point (x, y), as atan2"],
+    ["<code>sinh(x)</code>, <code>cosh(x)</code>, <code>tanh(x)</code>, <code>asinh(x)</code>, <code>acosh(x)</code>, <code>atanh(x)</code>", "Hyperbolic functions and their inverses"],
+    ["<code>exp(x)</code>, <code>ln(x)</code>, <code>log(x)</code>", "e to the x, natural log, base-10 log"],
+    ["<code>log(x, base)</code>", "Log in any base"],
+    ["<code>hypot(x, y)</code>", "The length of (x, y), without overflow"],
+    ["<code>x ** y</code>, <code>x **= y</code>", "x to the power y"],
+])}
+<p>Wasm modules get <code>rtd6_mod::sqrt</code> (see <a href="/docs/wasm/#limits">WebAssembly mods</a>).</p>
+
 <h2 id="limits">Limits</h2>
 {table(["Limit", "Value"], [
     ["@rhai Operations per callback", "30,000"],
-    ["@rhai Operations per simulation tick (all scripts)", "100,000"],
+    ["@rhai Operations per simulation tick (each script)", "100,000"],
     ["@rhai Call depth", "16"],
     ["Commands per callback", "512"],
     ["Persistent <code>this</code> state", "64 KiB"],
@@ -1606,6 +1654,20 @@ UI renderer.</p>
   <li>The topmost modal widget owns input. Native OK popups block the UI and map underneath.</li>
   <li>Trees rebuild only when they change.</li>
 </ul>
+
+<h2 id="widget-fields">Widget fields</h2>
+<p>Every field of the <code>widget</code> map (Rust: the <code>ui</code> builder). Any other field makes the batch invalid.</p>
+{table(["Field", "Default", "Does"], [
+    ["<code>id</code>", "(required)", "1 to 64 characters. The same id again replaces the widget; <code>remove_ui</code> removes it"],
+    ["<code>tree</code>", "(required)", "The node tree above: at most 128 nodes, 12 deep, each with a <code>name</code> (1 to 96 characters, no <code>/</code>)"],
+    ["<code>actions</code>", "none", "Node path (relative to the root) to the hook its button calls; at most 32"],
+    ["<code>modal</code>", "<code>false</code>", "While it shows, it takes all input (for its player only, with <code>player</code>)"],
+    ["<code>player</code>", "everyone", "API 2, co-op: shown only to this slot (0 to 3), and only that player's presses count. See <a href='/docs/versus/'>Players &amp; versus</a>"],
+    ["<code>tower_types</code>", "any", "Shown only while one of these tower types (ids such as <code>\"DartMonkey\"</code>) is selected. Its buttons' hooks get <code>ctx.event.tower</code> (the selected tower's id) and <code>ctx.event.player</code>; in co-op only the tower's owner can press them"],
+    ["<code>hide_lives</code>", "<code>false</code>", "Hides the game's own lives readout while the widget shows, so the widget can draw its own"],
+    ["<code>hide_round</code>", "<code>false</code>", "Hides the game's own round readout while the widget shows"],
+    ["<code>bloon_tray</code>", "<code>false</code>", "Co-op with separate wallets (not Sandbox): drawn inside the shop tray the bloon button opens, instead of on the map view. It can't also be <code>modal</code> or have <code>tower_types</code>"],
+])}
 
 {table(["Limit", "Value"], [
     ["Active widgets", "64"],
@@ -3059,6 +3121,10 @@ page("fields", "Reference", "Field reference",
      f"""
 <p class="lead">This page is built from the engine's own field list, so it always matches the game you have.
 Rhai uses the names; Rust (Wasm) has a constant for each in <code>fields::id</code> and typed helpers for most.</p>
+<p>The typed helpers are in <code>rtd6_mod::fields::bloon_ref</code>, <code>tower_ref</code> and <code>projectile_ref</code>, named after
+the field with the kind left off and dots turned into underscores: <code>tower_ref::point_x(r)</code> reads
+<code>tower.point.x</code> (<code>None</code> once the tower is gone), and an "rw" field also has a <code>set_</code> one,
+<code>bloon_ref::set_hp(r, 50.0)</code>, queued like <code>entity::set</code>.</p>
 <p>The "API" column says which <a href="/docs/api2/">Mod API version</a> a field needs. "rw" fields can be written; a value
 outside the range shown is refused.</p>
 {fields_body()}
@@ -3124,7 +3190,7 @@ page("limits", "Reference", "Limits & roadmap",
     ["Scripts per mod", "16"],
     ["A mod's own settings", "16"],
     ["Mod tags per bloon / spawns waiting in the queue", "32 / 100,000"],
-    ["@rhai Rhai operations per callback / per tick", "30,000 / 100,000"],
+    ["@rhai Rhai operations per callback / per script per tick", "30,000 / 100,000"],
     ["Commands per callback", "512"],
     ["@wasm <a href='/docs/wasm/#limits'>Wasm</a> module / memory", "1 MiB / 4 MiB"],
     ["@wasm Wasm fuel per call / per script per step", "1,000,000 / 20,000,000 (+2,000,000 reserve for ticks and timers)"],

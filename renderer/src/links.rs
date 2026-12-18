@@ -42,7 +42,7 @@ pub fn listen(root: &Path) -> Option<Receiver<String>> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
     let port = listener.local_addr().ok()?.port();
     let key = random_key();
-    std::fs::write(root.join(INSTANCE), serde_json::json!({ "port": port, "key": key }).to_string()).ok()?;
+    crate::save_file::write(&root.join(INSTANCE), serde_json::json!({ "port": port, "key": key }).to_string().as_bytes()).ok()?;
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new().name("room-links".into()).spawn(move || {
         for stream in listener.incoming() {
