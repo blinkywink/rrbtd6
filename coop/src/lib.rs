@@ -226,17 +226,23 @@ pub(crate) const YOU_WERE_REMOVED:&str="Your co-op position was closed in your l
 pub(crate) const WRONG_CODE:&str="That room code or invite is wrong, or the room has closed. Ask the host for a new code.";
 pub(crate) const ROOM_FULL:&str="This room is full.";
 pub(crate) const IN_PROGRESS:&str="This room's match has already started, so it can't be joined now.";
+/// What the host is told when a player on another co-op protocol version (`version`) tried to
+/// join its room (speaking `ours`), so neither side is left guessing.
+pub(crate) fn version_notice(ours:u32,version:u32)->String{
+    format!("A player on {} RustTD6 tried to join and was turned away. Both players need the same version.",if version<ours{"an older"}else{"a newer"})
+}
 /// A join request from another co-op protocol version (`guest`: its versions, if it sent them).
-pub(crate) fn protocol_mismatch(host:&Build,version:u32,guest:Option<&Build>)->String{
+pub(crate) fn protocol_mismatch(host:&Build,ours:u32,version:u32,guest:Option<&Build>)->String{
     if let Some(g)=guest.filter(|g|g.app!=host.app&&!g.app.is_empty()){return identity::mismatch(host,Some(g));}
     let app=if host.app.is_empty(){String::new()}else{format!(" (RustTD6 {})",host.app)};
-    if version<VERSION{format!("Your RustTD6 is older than the host's{app}. Both players need the same version: {}.",identity::UPDATE_HINT)}
+    if version<ours{format!("Your RustTD6 is older than the host's{app}. Both players need the same version: {}.",identity::UPDATE_HINT)}
     else{format!("Your RustTD6 is newer than the host's{app}. Both players need the same version: {}",identity::HOST_UPDATE)}
 }
-/// Why a host refuses a join request before the room's own rules (full, under way); None: it may
-/// come in. `token_ok`/`identity_ok`: the invite's secret and the identity match this host's.
-pub(crate) fn join_refusal(version:u32,token_ok:bool,identity_ok:bool,host:&Build,guest:Option<&Build>)->Option<String>{
-    if version!=VERSION{return Some(protocol_mismatch(host,version,guest));}
+/// Why a host speaking protocol `ours` (VERSION, but for tests) refuses a join request before the
+/// room's own rules (full, under way); None: it may come in. `token_ok`/`identity_ok`: the
+/// invite's secret and the identity match this host's.
+pub(crate) fn join_refusal(ours:u32,version:u32,token_ok:bool,identity_ok:bool,host:&Build,guest:Option<&Build>)->Option<String>{
+    if version!=ours{return Some(protocol_mismatch(host,ours,version,guest));}
     if !token_ok{return Some(WRONG_CODE.into());}
     if !identity_ok{return Some(identity::mismatch(host,guest));}
     None
@@ -370,16 +376,16 @@ impl State{
     }
     #[test]fn join_refusals_say_why(){
         let host=Build{app:"0.825".into(),commit:"c".into(),btd6:"58.0".into(),platform:"windows-x86_64".into()};
-        assert_eq!(join_refusal(VERSION,true,true,&host,Some(&host)),None);
+        assert_eq!(join_refusal(VERSION,VERSION,true,true,&host,Some(&host)),None);
         // An older client (no versions sent) and a newer one.
-        assert!(join_refusal(24,true,true,&host,None).unwrap().contains("Your RustTD6 is older than the host's (RustTD6 0.825)"));
-        assert!(join_refusal(VERSION+1,true,true,&host,None).unwrap().contains("the host should"));
+        assert!(join_refusal(VERSION,24,true,true,&host,None).unwrap().contains("Your RustTD6 is older than the host's (RustTD6 0.825)"));
+        assert!(join_refusal(VERSION,VERSION+1,true,true,&host,None).unwrap().contains("the host should"));
         let old=Build{app:"0.824".into(),..host.clone()};
-        assert!(join_refusal(24,true,true,&host,Some(&old)).unwrap().contains("You're on RustTD6 0.824, the host is on RustTD6 0.825"));
+        assert!(join_refusal(VERSION,24,true,true,&host,Some(&old)).unwrap().contains("You're on RustTD6 0.824, the host is on RustTD6 0.825"));
         // Protocol first, then the code, then the identity.
-        assert_eq!(join_refusal(VERSION,false,false,&host,Some(&host)).unwrap(),WRONG_CODE);
-        assert!(join_refusal(VERSION,true,false,&host,Some(&Build{btd6:"57.1".into(),..host.clone()})).unwrap().contains("BTD6 57.1"));
-        assert!(join_refusal(VERSION,true,false,&host,Some(&host)).unwrap().contains("game data differs"));
+        assert_eq!(join_refusal(VERSION,VERSION,false,false,&host,Some(&host)).unwrap(),WRONG_CODE);
+        assert!(join_refusal(VERSION,VERSION,true,false,&host,Some(&Build{btd6:"57.1".into(),..host.clone()})).unwrap().contains("BTD6 57.1"));
+        assert!(join_refusal(VERSION,VERSION,true,false,&host,Some(&host)).unwrap().contains("game data differs"));
         // Older hosts' refusals, in words.
         assert_eq!(explain_refusal("Invite is invalid or has expired".into()),WRONG_CODE);
         assert!(explain_refusal("Client protocol versions differ".into()).contains("different RustTD6 versions"));
