@@ -40,7 +40,7 @@ jobs:
             echo "python=$(touched '^(tools/|mods/|website/|renderer/src/mod[a-z_]*\.rs$|\.github/workflows/pr\.yml$)')"
             echo "rust=$(touched '^(launcher/|coop/|engine/|vendor/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
             echo "game=$(touched '^(renderer/|engine/|vendor/|mods/|tools/rec/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
-            echo "website=$(touched '^(website/|mods/|\.github/workflows/pr\.yml$)')"
+            echo "website=$(touched '^(website/|mods/|tools/modsdk-rs/|tools/mod_examples/|\.github/workflows/pr\.yml$)')"
             echo "workflows=$(touched '^\.github/workflows/')"
             echo "appimage=$(touched '^(tools/package_appimage\.sh$|launcher/src/main\.rs$|renderer/src/main\.rs$|renderer/build\.rs$|\.github/workflows/(pr|release)\.yml$)')"
           } >> "$GITHUB_OUTPUT"
@@ -68,6 +68,26 @@ jobs:
       - name: Tool tests
         shell: bash
         run: sh tools/check.sh
+
+  # The Rust mod SDK: it denies missing docs, so a new SDK function without a doc comment fails here, and every
+  # Rust sample on the docs site (the SDK reference's examples call every function) is compiled against it.
+  mod-sdk:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/modsdk-rs
+      - name: SDK builds with every item documented, and its tests pass
+        run: cargo test --manifest-path tools/modsdk-rs/Cargo.toml
+      - name: Docs' Rust samples compile against the SDK
+        run: python3 tools/check_doc_snippets.py "$RUNNER_TEMP/doc-snippets"
 
   # The setup program and the co-op crate: small, and neither needs the game built.
   launcher-and-coop:

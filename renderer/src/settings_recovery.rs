@@ -131,6 +131,41 @@ mod tests {
     }
 
     #[test]
+    fn a_full_disk_mid_save_keeps_the_old_settings() {
+        let root = folder("full");
+        let path = root.join("settings.json");
+        write(&path, &serde_json::from_str(GOOD).unwrap()).unwrap();
+        if !crate::save_file::tests::full_disk(&root.join("settings.json.tmp")) {
+            return;
+        }
+        assert!(write(&path, &json!({"hero": "Lost"})).is_err());
+        assert_eq!(read(&path), serde_json::from_str::<Value>(GOOD).unwrap());
+        assert!(std::fs::symlink_metadata(root.join("settings.json.tmp")).is_err(), "no temporary file left");
+        // The next start finds the settings whole.
+        assert_eq!(startup(&path), Outcome::Good);
+        assert_eq!(settings(&root)["hero"], "Quincy");
+    }
+
+    #[test]
+    fn a_full_disk_while_backing_up_keeps_the_old_backup() {
+        let root = folder("full-backup");
+        let path = root.join("settings.json");
+        std::fs::write(&path, GOOD).unwrap();
+        assert_eq!(startup(&path), Outcome::Good);
+        std::fs::write(&path, r#"{"hero":"Newer"}"#).unwrap();
+        if !crate::save_file::tests::full_disk(&root.join("settings.backup.json.tmp")) {
+            return;
+        }
+        // The backup can't be refreshed: the start still goes on, and the old backup stays whole.
+        assert_eq!(startup(&path), Outcome::Good);
+        assert_eq!(read(&root.join("settings.backup.json"))["hero"], "Quincy");
+        // Then settings.json is damaged: the whole (older) backup is what comes back.
+        std::fs::write(&path, b"{\"hero\":\"Ne").unwrap();
+        assert_eq!(startup(&path), Outcome::Restored("settings.backup.json"));
+        assert_eq!(settings(&root)["hero"], "Quincy");
+    }
+
+    #[test]
     fn a_new_install_stays_without_a_settings_file() {
         let root = folder("missing");
         assert_eq!(startup(&root.join("settings.json")), Outcome::Missing);

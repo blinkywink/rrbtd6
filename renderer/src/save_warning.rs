@@ -74,8 +74,8 @@ impl Warning {
         node.set_active(&format!("{BASE}/Buttons/CancelButton"),true);node.set_active(&format!("{BASE}/Cross"),true);
         node.set_text(&format!("{BASE}/Banner/Title"),"Saved Game");
         node.set_text(&format!("{BASE}/Body"),body);
-        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),if saved_available{"Save's Mods"}else{"Unavailable"});
-        node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),"My Mods");
+        node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"),&if saved_available{crate::lang::ours("Save's Mods")}else{"Unavailable".to_owned()});
+        node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"),&crate::lang::ours("My Mods"));
         if let Some(b)=node.find_mut(&format!("{BASE}/Buttons/ConfirmButton")){b.alpha=if saved_available{1.0}else{0.45};}
         self.pending=Some((map,String::new()));self.mods_choice=Some(saved_available);self.fresh=false;self.began=get_time();self.backdrop=None;
     }

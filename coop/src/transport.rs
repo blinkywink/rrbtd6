@@ -234,7 +234,7 @@ fn secret()->Result<String,String>{
 /// This endpoint's secret key as hex, for a ticket.
 fn endpoint_secret(endpoint:&Endpoint)->String{endpoint.secret_key().to_bytes().iter().map(|b|format!("{b:02x}")).collect()}
 fn decode_secret(hex:&str)->Option<[u8;32]>{
-    if hex.len()!=64{return None;}
+    if hex.len()!=64||!hex.bytes().all(|b|b.is_ascii_hexdigit()){return None;}
     let mut out=[0u8;32];
     for (i,b) in out.iter_mut().enumerate(){*b=u8::from_str_radix(hex.get(i*2..i*2+2)?,16).ok()?;}
     Some(out)

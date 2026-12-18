@@ -496,3 +496,59 @@ async fn a_bad_mod_file_chunk_loses_the_file_not_the_connection(){
     assert!(events.iter().any(|e|matches!(e,Event::Error(e) if e.starts_with("Couldn't download a room mod file"))),"{events:?}");
     assert!(fetch.active.is_none()&&fetch.total==0);
 }
+
+// Text a player types or pastes, and files on disk, are untrusted too: an invite, a room code or
+// link, and a saved ticket's secret must give an answer or a refusal, never a panic.
+proptest!{
+    #![proptest_config(ProptestConfig::with_cases(512))]
+    #[test]
+    fn any_pasted_invite_is_an_answer_or_a_refusal(text in "\\PC{0,300}"){
+        let _=Invite::parse(&text);
+        let _=Invite::parse(&format!("RR1-{text}"));
+        let _=Invite::parse(&format!("rrbtd6://join/RR1-{text}"));
+    }
+    #[test]
+    fn any_typed_room_code_is_a_code_or_nothing(text in "\\PC{0,200}"){
+        for t in [text.clone(),format!("https://example.com/join?{text}"),format!("rrbtd6://join/{text}")]{
+            if let Some(code)=crate::codes::normalize(&t){
+                prop_assert_eq!(code.len(),8);
+                prop_assert_eq!(crate::codes::normalize(&crate::codes::display(&code)),Some(code));
+            }
+        }
+        let _=crate::codes::display(&text);
+    }
+    #[test]
+    fn any_saved_secret_is_a_key_or_nothing(text in "\\PC{0,80}"){
+        if let Some(bytes)=decode_secret(&text){
+            let hex:String=bytes.iter().map(|b|format!("{b:02x}")).collect();
+            prop_assert_eq!(hex,text.to_ascii_lowercase());
+        }
+    }
+    #[test]
+    fn a_secret_round_trips(bytes in proptest::array::uniform32(any::<u8>())){
+        let hex:String=bytes.iter().map(|b|format!("{b:02x}")).collect();
+        prop_assert_eq!(decode_secret(&hex),Some(bytes));
+        prop_assert_eq!(decode_secret(&hex.to_ascii_uppercase()),Some(bytes));
+    }
+}
+#[test]
+fn a_secret_with_signs_or_odd_characters_is_refused(){
+    // u8::from_str_radix takes a leading '+', so "+f" would have passed as a byte.
+    assert_eq!(decode_secret(&"+f".repeat(32)),None);
+    assert_eq!(decode_secret(&"0g".repeat(32)),None);
+    assert_eq!(decode_secret(&"é".repeat(32)),None);
+    assert_eq!(decode_secret(&"0".repeat(63)),None);
+}
+#[test]
+fn an_invite_survives_being_pasted_with_spaces_and_as_a_link(){
+    let id=iroh::SecretKey::from_bytes(&[3;32]).public();
+    let token="0123456789abcdef0123456789ABCDEF";
+    let text=format!("RR1-{id}-{token}");
+    for t in [text.clone(),format!("  {text}\n"),format!("rrbtd6://join/{text}")]{
+        let invite=Invite::parse(&t).unwrap();
+        assert_eq!(invite.endpoint,id);
+        assert_eq!(invite.encode(),format!("RR1-{id}-{}",token.to_ascii_lowercase()));
+    }
+    assert!(Invite::parse(&format!("{text}-extra")).is_err());
+    assert!(Invite::parse(&format!("RR2-{id}-{token}")).is_err());
+}

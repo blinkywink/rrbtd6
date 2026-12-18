@@ -39,7 +39,9 @@ pub fn damage_bloon(id: u64, amount: i32) -> DamageBloon { DamageBloon(Op::new(4
 #[must_use]
 pub struct DamageBloon(Op);
 impl DamageBloon {
+    /// Sets `layer` (optional; it has a default).
     pub fn layer(self, v: u64) -> Self { DamageBloon(self.0.int(2, v as i64)) }
+    /// Sets `tower` (optional; it has a default).
     pub fn tower(self, v: u64) -> Self { DamageBloon(self.0.int(4, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
@@ -51,6 +53,7 @@ pub fn transform_bloon(id: u64, bloon: &str) -> TransformBloon { TransformBloon(
 #[must_use]
 pub struct TransformBloon(Op);
 impl TransformBloon {
+    /// Sets `layer` (optional; it has a default).
     pub fn layer(self, v: u64) -> Self { TransformBloon(self.0.int(2, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
@@ -62,15 +65,19 @@ pub fn prop(id: &str, asset: &str, pos: [f64; 3]) -> Prop { Prop(Op::new(6).str(
 #[must_use]
 pub struct Prop(Op);
 impl Prop {
+    /// Sets `rot` (optional; it has a default).
     pub fn rot(self, v: f64) -> Self { Prop(self.0.num(4, v)) }
+    /// Sets `scale` (optional; it has a default).
     pub fn scale(self, v: f64) -> Self { Prop(self.0.num(5, v)) }
+    /// Sets `anim` (optional; it has a default).
     pub fn anim(self, v: &str) -> Self { Prop(self.0.str(6, v)) }
+    /// Sets `visible` (optional; it has a default).
     pub fn visible(self, v: bool) -> Self { Prop(self.0.bool(7, v)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
 }
 
-
+/// The `remove_prop` command.
 pub fn remove_prop(id: &str) -> RemoveProp { RemoveProp(Op::new(7).str(1, id)) }
 /// The `remove_prop` command (id 7); `send` it.
 #[must_use]
@@ -86,29 +93,33 @@ pub fn pick_map(tag: &str) -> PickMap { PickMap(Op::new(8).str(1, tag)) }
 #[must_use]
 pub struct PickMap(Op);
 impl PickMap {
+    /// Sets `prompt` (optional; it has a default).
     pub fn prompt(self, v: &str) -> Self { PickMap(self.0.str(2, v)) }
+    /// Sets `player` (optional; it has a default).
     pub fn player(self, v: u8) -> Self { PickMap(self.0.int(3, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
 }
 
-
+/// The `cancel_pick` command.
 pub fn cancel_pick() -> CancelPick { CancelPick(Op::new(9)) }
 /// The `cancel_pick` command (id 9); `send` it.
 #[must_use]
 pub struct CancelPick(Op);
 impl CancelPick {
+    /// Sets `player` (optional; it has a default).
     pub fn player(self, v: u8) -> Self { CancelPick(self.0.int(1, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
 }
 
-
+/// The `spawn_effect` command.
 pub fn spawn_effect(pos: [f64; 2], fx: &str) -> SpawnEffect { SpawnEffect(Op::new(10).nums(1, &pos).str(2, fx)) }
 /// The `spawn_effect` command (id 10); `send` it.
 #[must_use]
 pub struct SpawnEffect(Op);
 impl SpawnEffect {
+    /// Sets `scale` (optional; it has a default).
     pub fn scale(self, v: f64) -> Self { SpawnEffect(self.0.num(3, v)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
@@ -120,6 +131,7 @@ pub fn cash(amount: f64) -> Cash { Cash(Op::new(11).num(1, amount)) }
 #[must_use]
 pub struct Cash(Op);
 impl Cash {
+    /// Sets `player` (optional; it has a default).
     pub fn player(self, v: u8) -> Self { Cash(self.0.int(2, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
@@ -141,9 +153,13 @@ pub fn spawn(name: &str, count: u32, spacing: f64) -> Spawn { Spawn(Op::new(13).
 #[must_use]
 pub struct Spawn(Op);
 impl Spawn {
+    /// Sets `path` (optional; it has a default).
     pub fn path(self, v: u8) -> Self { Spawn(self.0.int(4, v as i64)) }
+    /// Sets `camo` (optional; it has a default).
     pub fn camo(self, v: bool) -> Self { Spawn(self.0.bool(5, v)) }
+    /// Sets `regrow` (optional; it has a default).
     pub fn regrow(self, v: bool) -> Self { Spawn(self.0.bool(6, v)) }
+    /// Sets `fortified` (optional; it has a default).
     pub fn fortified(self, v: bool) -> Self { Spawn(self.0.bool(7, v)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
@@ -155,6 +171,7 @@ pub fn place_tower(tower: &str, pos: [f64; 2]) -> PlaceTower { PlaceTower(Op::ne
 #[must_use]
 pub struct PlaceTower(Op);
 impl PlaceTower {
+    /// Sets `player` (optional; it has a default).
     pub fn player(self, v: u8) -> Self { PlaceTower(self.0.int(3, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
@@ -166,14 +183,17 @@ pub fn end_match() -> EndMatch { EndMatch(Op::new(15)) }
 #[must_use]
 pub struct EndMatch(Op);
 impl EndMatch {
+    /// Sets `winner` (optional; it has a default).
     pub fn winner(self, v: u8) -> Self { EndMatch(self.0.int(1, v as i64)) }
+    /// Sets `winners` (optional; it has a default).
     pub fn winners(self, v: &[u8]) -> Self { EndMatch(self.0.u8s(2, v)) }
+    /// Sets `losers` (optional; it has a default).
     pub fn losers(self, v: &[u8]) -> Self { EndMatch(self.0.u8s(3, v)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
 }
 
-
+/// The `clear_bloons` command.
 pub fn clear_bloons() -> ClearBloons { ClearBloons(Op::new(16)) }
 /// The `clear_bloons` command (id 16); `send` it.
 #[must_use]
@@ -183,7 +203,7 @@ impl ClearBloons {
     pub fn send(self) -> bool { self.0.send() }
 }
 
-
+/// The `reset_cooldowns` command.
 pub fn reset_cooldowns() -> ResetCooldowns { ResetCooldowns(Op::new(17)) }
 /// The `reset_cooldowns` command (id 17); `send` it.
 #[must_use]
@@ -203,7 +223,7 @@ impl Ui {
     pub fn send(self) -> bool { self.0.send() }
 }
 
-
+/// The `remove_ui` command.
 pub fn remove_ui(id: &str) -> RemoveUi { RemoveUi(Op::new(19).str(1, id)) }
 /// The `remove_ui` command (id 19); `send` it.
 #[must_use]
@@ -213,12 +233,13 @@ impl RemoveUi {
     pub fn send(self) -> bool { self.0.send() }
 }
 
-
+/// The `popup` command.
 pub fn popup(title: &str, body: &str) -> Popup { Popup(Op::new(20).str(1, title).str(2, body)) }
 /// The `popup` command (id 20); `send` it.
 #[must_use]
 pub struct Popup(Op);
 impl Popup {
+    /// Sets `player` (optional; it has a default).
     pub fn player(self, v: u8) -> Self { Popup(self.0.int(3, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
@@ -230,38 +251,51 @@ pub fn camera(eye: [f64; 3]) -> Camera { Camera(Op::new(21).nums(1, &eye)) }
 #[must_use]
 pub struct Camera(Op);
 impl Camera {
+    /// Sets `yaw` (optional; it has a default).
     pub fn yaw(self, v: f64) -> Self { Camera(self.0.num(2, v)) }
+    /// Sets `pitch` (optional; it has a default).
     pub fn pitch(self, v: f64) -> Self { Camera(self.0.num(3, v)) }
+    /// Sets `fov` (optional; it has a default).
     pub fn fov(self, v: f64) -> Self { Camera(self.0.num(4, v)) }
+    /// Sets `near` (optional; it has a default).
     pub fn near(self, v: f64) -> Self { Camera(self.0.num(5, v)) }
+    /// Sets `far` (optional; it has a default).
     pub fn far(self, v: f64) -> Self { Camera(self.0.num(6, v)) }
+    /// Sets `player` (optional; it has a default).
     pub fn player(self, v: u8) -> Self { Camera(self.0.int(7, v as i64)) }
+    /// Sets `blend_ticks` (optional; it has a default).
     pub fn blend_ticks(self, v: u32) -> Self { Camera(self.0.int(8, v as i64)) }
+    /// Sets `mode` (optional; it has a default).
     pub fn mode(self, v: &str) -> Self { Camera(self.0.str(9, v)) }
+    /// Sets `sensitivity` (optional; it has a default).
     pub fn sensitivity(self, v: f64) -> Self { Camera(self.0.num(10, v)) }
+    /// Sets `pitch_min` (optional; it has a default).
     pub fn pitch_min(self, v: f64) -> Self { Camera(self.0.num(11, v)) }
+    /// Sets `pitch_max` (optional; it has a default).
     pub fn pitch_max(self, v: f64) -> Self { Camera(self.0.num(12, v)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
 }
 
-
+/// The `camera_reset` command.
 pub fn camera_reset() -> CameraReset { CameraReset(Op::new(22)) }
 /// The `camera_reset` command (id 22); `send` it.
 #[must_use]
 pub struct CameraReset(Op);
 impl CameraReset {
+    /// Sets `player` (optional; it has a default).
     pub fn player(self, v: u8) -> Self { CameraReset(self.0.int(1, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
 }
 
-
+/// The `pointer_lock` command.
 pub fn pointer_lock(on: bool) -> PointerLock { PointerLock(Op::new(23).bool(1, on)) }
 /// The `pointer_lock` command (id 23); `send` it.
 #[must_use]
 pub struct PointerLock(Op);
 impl PointerLock {
+    /// Sets `player` (optional; it has a default).
     pub fn player(self, v: u8) -> Self { PointerLock(self.0.int(2, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
@@ -283,6 +317,7 @@ pub fn upgrade_tower(tower: u64, path: u8) -> UpgradeTower { UpgradeTower(Op::ne
 #[must_use]
 pub struct UpgradeTower(Op);
 impl UpgradeTower {
+    /// Sets `player` (optional; it has a default).
     pub fn player(self, v: u8) -> Self { UpgradeTower(self.0.int(3, v as i64)) }
     /// Queues it; false (nothing queued) if the command buffer is full.
     pub fn send(self) -> bool { self.0.send() }
@@ -290,27 +325,48 @@ impl UpgradeTower {
 
 /// Spec ids (`query`, `visual_show`): the record's, then each field's.
 pub mod spec {
+    /// The `query` spec's id.
     pub const QUERY: u16 = 1;
+    /// The `query` spec's field ids.
     pub mod query {
+        /// `kind`.
         pub const KIND: u16 = 1;
+        /// `circle`.
         pub const CIRCLE: u16 = 2;
+        /// `path`.
         pub const PATH: u16 = 3;
+        /// `has`.
         pub const HAS: u16 = 4;
+        /// `lacks`.
         pub const LACKS: u16 = 5;
+        /// `name`.
         pub const NAME: u16 = 6;
+        /// `tag`.
         pub const TAG: u16 = 7;
+        /// `status`.
         pub const STATUS: u16 = 8;
+        /// `exclude`.
         pub const EXCLUDE: u16 = 9;
+        /// `limit`.
         pub const LIMIT: u16 = 10;
     }
+    /// The `look` spec's id.
     pub const LOOK: u16 = 2;
+    /// The `look` spec's field ids.
     pub mod look {
+        /// `tint`.
         pub const TINT: u16 = 1;
+        /// `color`.
         pub const COLOR: u16 = 2;
+        /// `icon`.
         pub const ICON: u16 = 3;
+        /// `bar`.
         pub const BAR: u16 = 4;
+        /// `effect`.
         pub const EFFECT: u16 = 5;
+        /// `seconds`.
         pub const SECONDS: u16 = 6;
+        /// `slot`.
         pub const SLOT: u16 = 7;
     }
 }

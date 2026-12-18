@@ -158,11 +158,20 @@ pub(crate) fn update(root:&Path,change:impl FnOnce(&mut Profile))->Result<(),Str
 fn save(root:&Path,profile:&Profile)->std::io::Result<()> {
     let file=root.join("local-profile.json");let temporary=root.join("local-profile.tmp");
     let bytes=serde_json::to_vec_pretty(profile)?;
-    {use std::io::Write;let mut output=std::fs::File::create(&temporary)?;output.write_all(&bytes)?;output.sync_all()?;}
-    // (Only a readable profile: a damaged file must never replace the good backup, or a crash
-    // before the rename below would leave no profile at all.)
-    if read(&file).is_some(){std::fs::copy(&file,root.join("local-profile.backup.json"))?;}
-    std::fs::rename(temporary,file)
+    let saved=(||{
+        {use std::io::Write;let mut output=std::fs::File::create(&temporary)?;output.write_all(&bytes)?;output.sync_all()?;}
+        // (Only a readable profile: a damaged file must never replace the good backup, or a crash
+        // before the rename below would leave no profile at all. The backup goes through its own
+        // temporary file too, so a disk that fills up mid-copy leaves the old backup whole.)
+        if let Ok(old)=std::fs::read(&file)&&serde_json::from_slice::<Profile>(&old).is_ok(){
+            crate::save_file::write(&root.join("local-profile.backup.json"),&old)?;
+        }
+        std::fs::rename(&temporary,&file)
+    })();
+    // (A save that failed was reported as not made: no half-written or unused change is left
+    // for a later start to pick up.)
+    if saved.is_err(){let _=std::fs::remove_file(&temporary);}
+    saved
 }
 /// Writes the profile in use to local-profile.json (a new one is only in memory until its first
 /// change), so a backup has it.
@@ -611,6 +620,31 @@ fn preview_of(p:Profile)->Value {
         save(&root,&Profile{wins:4,..loaded}).unwrap();
         assert_eq!(read(&root.join("local-profile.backup.json")).unwrap().name,"Before","the damaged file didn't replace the backup");
         assert_eq!(load(&root).wins,4);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn a_full_disk_mid_save_keeps_the_profile_and_leaves_no_change_behind(){
+        let root=folder("full");
+        let p=Profile{name:"Kept".into(),wins:5,..Default::default()};
+        save(&root,&p).unwrap();
+        if !crate::save_file::tests::full_disk(&root.join("local-profile.tmp")){return;}
+        assert!(save(&root,&Profile{name:"Lost".into(),..p.clone()}).is_err());
+        assert!(std::fs::symlink_metadata(root.join("local-profile.tmp")).is_err(),"the failed change is gone");
+        assert_eq!(load(&root).name,"Kept");assert_eq!(load(&root).wins,5);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn a_full_disk_while_backing_up_keeps_the_old_backup_whole(){
+        let root=folder("full-backup");
+        let p=Profile{name:"First".into(),..Default::default()};
+        save(&root,&p).unwrap();save(&root,&Profile{name:"Second".into(),..p.clone()}).unwrap();
+        assert_eq!(read(&root.join("local-profile.backup.json")).unwrap().name,"First");
+        if !crate::save_file::tests::full_disk(&root.join("local-profile.backup.json.tmp")){return;}
+        assert!(save(&root,&Profile{name:"Third".into(),..p.clone()}).is_err());
+        assert_eq!(read(&root.join("local-profile.backup.json")).unwrap().name,"First","the backup is whole");
+        assert_eq!(read(&root.join("local-profile.json")).unwrap().name,"Second","the profile is unchanged");
+        assert!(!root.join("local-profile.tmp").exists(),"the change that wasn't made is gone");
+        // Then the profile is damaged: the backup brings back the one before it.
+        std::fs::write(root.join("local-profile.json"),b"{\"name\":\"Sec").unwrap();
+        assert_eq!(load(&root).name,"First");
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test] fn a_change_written_but_never_put_in_place_is_the_last_resort(){

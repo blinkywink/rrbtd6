@@ -1,0 +1,2 @@
+# Mod projectile templates: load-time checks and resolving against the game data (renderer/src/mod_spawn.rs).
+mod_spawn::

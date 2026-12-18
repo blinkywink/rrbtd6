@@ -8,7 +8,10 @@ static XP: OnceLock<Mutex<BTreeMap<String, f64>>> = OnceLock::new();
 /// A tower XP file's contents; None when it is missing or damaged. An entry that isn't a number
 /// (a `null`, which is how a total that was not finite got written) is dropped, not the whole file.
 fn read(path: &Path) -> Option<BTreeMap<String, f64>> {
-    let saved: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    parse(&std::fs::read(path).ok()?)
+}
+fn parse(bytes: &[u8]) -> Option<BTreeMap<String, f64>> {
+    let saved: BTreeMap<String, serde_json::Value> = serde_json::from_slice(bytes).ok()?;
     Some(saved.into_iter().filter_map(|(id, x)| Some((id, x.as_f64().filter(|x| x.is_finite())?))).collect())
 }
 
@@ -34,15 +37,24 @@ fn save(root: &Path, xp: &BTreeMap<String, f64>) -> std::io::Result<()> {
     use std::io::Write;
     let (file, tmp) = (root.join("tower-xp.json"), root.join("tower-xp.tmp"));
     let bytes = serde_json::to_vec_pretty(xp)?;
-    {
-        let mut output = std::fs::File::create(&tmp)?;
-        output.write_all(&bytes)?;
-        output.sync_all()?;
+    let saved = (|| {
+        {
+            let mut output = std::fs::File::create(&tmp)?;
+            output.write_all(&bytes)?;
+            output.sync_all()?;
+        }
+        // (Through its own temporary file: a disk that fills up mid-copy keeps the old backup.)
+        if let Ok(old) = std::fs::read(&file)
+            && parse(&old).is_some()
+        {
+            crate::save_file::write(&root.join("tower-xp.backup.json"), &old)?;
+        }
+        std::fs::rename(&tmp, &file)
+    })();
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    if read(&file).is_some() {
-        std::fs::copy(&file, root.join("tower-xp.backup.json"))?;
-    }
-    std::fs::rename(tmp, file)
+    saved
 }
 
 fn state(root: &Path) -> &'static Mutex<BTreeMap<String, f64>> {
@@ -107,6 +119,25 @@ mod tests {
         let root = std::env::temp_dir().join(format!("rrbtd6-tower-xp-{name}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn a_full_disk_keeps_the_totals_and_their_backup() {
+        let root = folder("full");
+        let one = BTreeMap::from([("DartMonkey".to_owned(), 10.0)]);
+        let two = BTreeMap::from([("DartMonkey".to_owned(), 20.0)]);
+        save(&root, &one).unwrap();
+        save(&root, &two).unwrap();
+        for (file, round) in [("tower-xp.tmp", 30.0), ("tower-xp.backup.json.tmp", 40.0)] {
+            if !crate::save_file::tests::full_disk(&root.join(file)) {
+                return;
+            }
+            assert!(save(&root, &BTreeMap::from([("DartMonkey".to_owned(), round)])).is_err(), "{file}");
+            assert_eq!(read(&root.join("tower-xp.json")), Some(two.clone()), "{file}");
+            assert_eq!(read(&root.join("tower-xp.backup.json")), Some(one.clone()), "{file}");
+            assert!(!root.join("tower-xp.tmp").exists(), "{file}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

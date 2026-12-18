@@ -36,7 +36,7 @@ impl Detail {
         let Some(data)=super::home_events::detail(&self.root,self.key)else{
             if self.revision.is_none() {
                 self.revision=Some(-1.0);
-                node.set_text(&format!("{base}/TopInfo/Title"),"Event details are currently unavailable");
+                node.set_text(&format!("{base}/TopInfo/Title"),&crate::lang::ours("Event details are currently unavailable"));
                 node.set_text(&format!("{base}/Time Remaining"),"");
                 for row in ["StartingCashDetail","StartingLivesDetails","StartRoundDetails","EndRoundDetails"] {
                     node.set_text(&format!("{base}/StartingRules/{row}/Value"),&default_lbl);
@@ -53,7 +53,7 @@ impl Detail {
         let challenge=&data["challenge"];
         let title_path=format!("{base}/TopInfo/Title");
         node.set_text(&title_path,&data["title"].as_str().unwrap_or("Event details").replace('_'," "));
-        if !challenge.is_object(){node.set_text(&title_path,"Event details are currently unavailable");return;}
+        if !challenge.is_object(){node.set_text(&title_path,&crate::lang::ours("Event details are currently unavailable"));return;}
         self.fill(node,base,challenge);
     }
     /// The rows' templates (kept: filling replaces the lists' children).

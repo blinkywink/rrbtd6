@@ -44,7 +44,7 @@ fn text(template:&Node,name:&str,value:&str,x:f32,y:f32,w:f32,h:f32,size:f32,ali
 /// One of the prefab's long buttons with another sprite and label.
 fn button(template:&Node,name:&str,sprite:&str,label:&str,x:f32,y:f32,w:f32,h:f32,size:f32)->Node{
     let mut n=placed(template.clone(),name,x,y,w,h);
-    n.set_sprite("",Some(sprite));n.set_text("Text",label);
+    n.set_sprite("",Some(sprite));n.set_text("Text",&crate::lang::ours(label));
     if let Some(t)=n.find_mut("Text").and_then(|t|t.txt.as_mut()){t.size=size;t.auto=false;}
     n
 }
@@ -64,8 +64,8 @@ impl AccountUi {
         let take=|name:&str|panel.find(name).cloned();
         let (screen,mut banner,description)=(take("Screen")?,take("Banner")?,take("Description")?);
         banner.rt.size.x=SIZE.x+100.0;
-        banner.set_text("Title",title);
-        let mut children=vec![screen,banner,text(&description,"Intro",intro,0.0,-275.0,SIZE.x-260.0,150.0,58.0,2)];
+        banner.set_text("Title",&crate::lang::ours(title));
+        let mut children=vec![screen,banner,text(&description,"Intro",&crate::lang::ours(intro),0.0,-275.0,SIZE.x-260.0,150.0,58.0,2)];
         children.extend(body);
         panel.children=children;
         Some(root)
@@ -75,7 +75,7 @@ impl AccountUi {
         let Some(source)=Node::load(&prefabs.join("SetNamePopup.json")) else{return};
         let find=|p:&str|source.find(&format!("{PANEL}/{p}")).cloned();
         let (Some(description),Some(title),Some(input),Some(ok))=(find("Description"),find("Banner/Title"),find("InputField"),find("Confirm")) else{return};
-        let heading=|name:&str,value:&str,y:f32|text(&title,name,value,0.0,y,SIZE.x-300.0,110.0,76.0,2);
+        let heading=|name:&str,value:&str,y:f32|text(&title,name,&crate::lang::ours(value),0.0,y,SIZE.x-300.0,110.0,76.0,2);
         let main=vec![
             heading("NameHeading","Player name",-440.0),
             {let mut field=placed(input.clone(),"NameBox",-300.0,-590.0,1300.0,180.0);
@@ -100,7 +100,7 @@ impl AccountUi {
             row
         }).collect();
         rows.extend([
-            text(&description,"Empty","No backups yet. Press Backup to make one.",0.0,-620.0,SIZE.x-300.0,150.0,62.0,2),
+            text(&description,"Empty",&crate::lang::ours("No backups yet. Press Backup to make one."),0.0,-620.0,SIZE.x-300.0,150.0,62.0,2),
             button(&ok,"Prev","BlueBtnLong","Newer",-640.0,-1340.0,460.0,170.0,66.0),
             text(&description,"Page","",0.0,-1340.0,500.0,120.0,58.0,2),
             button(&ok,"Next","BlueBtnLong","Older",640.0,-1340.0,460.0,170.0,66.0),
@@ -142,9 +142,9 @@ impl AccountUi {
             }
         };
         n.set_sprite(&format!("{CONFIRM}/Buttons/ConfirmButton"),Some(sprite));
-        n.set_text(&format!("{CONFIRM}/Banner/Title"),title);
-        if !body.is_empty(){n.set_text(&format!("{CONFIRM}/Body"),body);}
-        n.set_text(&format!("{CONFIRM}/Buttons/ConfirmButton/ConfirmText"),yes);
+        n.set_text(&format!("{CONFIRM}/Banner/Title"),&crate::lang::ours(title));
+        if !body.is_empty(){n.set_text(&format!("{CONFIRM}/Body"),&crate::lang::ours(body));}
+        n.set_text(&format!("{CONFIRM}/Buttons/ConfirmButton/ConfirmText"),&crate::lang::ours(yes));
         n.set_text(&format!("{CONFIRM}/Buttons/CancelButton/CancelText"),"Cancel");
         self.ask=Some((ask,get_time()));
     }
@@ -152,7 +152,7 @@ impl AccountUi {
     fn confirmed(&mut self,ask:Ask){
         match ask{
             Ask::Reset=>match crate::local_profile::reset(&self.root){
-                Ok(())=>{self.changed();self.status="Profile reset. Your name, settings and mods are kept.".into();}
+                Ok(())=>{self.changed();self.status=crate::lang::ours("Profile reset. Your name, settings and mods are kept.");}
                 Err(error)=>self.status=error,
             },
             Ask::Restore(i)=>{
@@ -240,7 +240,7 @@ impl AccountUi {
         let escape=is_key_pressed(KeyCode::Escape);
         if self.view==View::Main && (hit==Some("SaveName")||(self.focus==Focus::Name&&enter)){
             match crate::local_profile::rename(&self.root,&self.local_name){
-                Ok(())=>{self.changed();self.status="Name saved.".into();}
+                Ok(())=>{self.changed();self.status=crate::lang::ours("Name saved.");}
                 Err(error)=>self.status=error,
             }
             self.focus=Focus::None;
