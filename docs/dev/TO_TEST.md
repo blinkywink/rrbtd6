@@ -21,6 +21,12 @@ it exits within seconds with its crash log; not run on Windows or macOS:
 - [ ] Same crash with `RRBTD6_NO_DIALOG=1`, or started over ssh: no dialog, the text on the console, the game exits.
 - [ ] A recording run (`compare.sh`) that panics doesn't sit waiting.
 
+## Co-op lobby rules sync test (Claude, 2026-12-18)
+
+- [ ] Two machines: the host sets Custom rules (a tower limit, lives, All Camo), two mods and a mod's
+  game mode, No Knowledge and a closed slot; the guest's lobby shows the same match type, mode
+  label, mods count and closed slot. Then the host goes back to Standard: the guest's lobby follows.
+
 ## Co-op hardening (Claude, 2026-12-17)
 
 Tested in the cloud with in-process pipes, paused clocks and loopback connections on one Linux machine; never between
