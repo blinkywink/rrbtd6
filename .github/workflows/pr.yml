@@ -39,7 +39,7 @@ jobs:
           {
             echo "python=$(touched '^(tools/|mods/|website/|renderer/src/mod[a-z_]*\.rs$|\.github/workflows/pr\.yml$)')"
             echo "rust=$(touched '^(launcher/|coop/|engine/|vendor/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
-            echo "game=$(touched '^(renderer/|engine/|vendor/|mods/|tools/rec/|tools/check_test_exe_pick\.py$|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
+            echo "game=$(touched '^(renderer/|engine/|vendor/|mods/|tools/rec/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
             echo "website=$(touched '^(website/|mods/|\.github/workflows/pr\.yml$)')"
             echo "workflows=$(touched '^\.github/workflows/')"
             echo "appimage=$(touched '^(tools/package_appimage\.sh$|launcher/src/main\.rs$|renderer/src/main\.rs$|renderer/build\.rs$|\.github/workflows/(pr|release)\.yml$)')"
@@ -133,7 +133,11 @@ jobs:
       - name: Build the game's tests
         run: cargo test --locked -p btd6-game --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/game-tests.json"
       - name: Recording scripts pick the game's test program
-        run: python3 tools/check_test_exe_pick.py "$RUNNER_TEMP/game-tests.json"
+        shell: bash
+        run: |
+          exe=$(python3 tools/rec/pick_test_exe.py "$RUNNER_TEMP/game-tests.json")
+          echo "picked: $exe"
+          test -f "$exe"
       # Test name filters listed in .github/game-tests/*.txt (one per line, # comments): each change
       # adds its own file, so changes running different tests never edit the same line here.
       - name: Game tests listed in .github/game-tests

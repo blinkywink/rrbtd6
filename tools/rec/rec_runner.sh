@@ -29,9 +29,11 @@ echo "rec_runner: $(wc -l < "$T/todo" | tr -d ' ') recordings to replay ($(date 
 [ -s "$T/todo" ] || exit 0
 cd "$ROOT/renderer"
 export PATH="$HOME/.cargo/bin:$PATH"
+# The game's test program, picked from cargo's build messages (see tools/rec/pick_test_exe.py).
+PY=python3; python3 -c '' >/dev/null 2>&1 || PY=python
 EXE=$(CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 RUST_MIN_STACK=268435456 \
   CARGO_TARGET_DIR=../target/check-lite cargo test -j 4 -p btd6-game --release --no-run --message-format=json 2>/dev/null \
-  | grep '"executable":"[^"]' | grep '"name":"btd6-game"' | grep '"profile":{[^}]*"test":true' | grep -o '"executable":"[^"]*"' | tail -1 | cut -d'"' -f4)
+  | "$PY" ../tools/rec/pick_test_exe.py)
 if [ -z "$EXE" ]; then echo "rec_runner: the test build failed"; exit 1; fi
 echo "rec_runner: built $(date +%H:%M)"
 split -l 200 "$T/todo" "$T/batch."

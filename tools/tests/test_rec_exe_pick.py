@@ -1,69 +1,84 @@
-"""tools/check_test_exe_pick.py: the recording scripts pick the game's test program out of cargo's
-JSON even when the build makes several programs (see that file)."""
+"""tools/rec/pick_test_exe.py: the recording scripts get the game's test program from cargo's JSON,
+not the plain game program, also when cargo puts programs under build/<package>/<hash>/out/."""
+import json
 from pathlib import Path
-import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import check_test_exe_pick as pick  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
+PICKER = ROOT / "tools" / "rec" / "pick_test_exe.py"
+sys.path.insert(0, str(PICKER.parent))
+import pick_test_exe  # noqa: E402
 
-OLD_PICK = ("| grep '\"executable\":\"[^\"]' | grep '\"name\":\"btd6-game\"' "
-            "| grep -o '\"executable\":\"[^\"]*\"' | tail -1 | cut -d'\"' -f4")
-GOOD_PICK = ("| grep '\"executable\":\"[^\"]' | grep '\"name\":\"btd6-game\"' | grep '\"profile\":{[^}]*\"test\":true' "
-             "| grep -o '\"executable\":\"[^\"]*\"' | tail -1 | cut -d'\"' -f4")
+TEST_EXE = "/t/release/build/btd6-game/0f3a9c/out/btd6_game-0f3a9c"
 
 
-@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+def artifact(name, kind, profile_test, exe, target_test=True):
+    return json.dumps({
+        "reason": "compiler-artifact",
+        "package_id": "path+file:///r/renderer#btd6-game@0.1.0",
+        "target": {"kind": [kind], "crate_types": [kind], "name": name, "src_path": "/r/src/main.rs",
+                   "edition": "2021", "doctest": False, "test": target_test},
+        "profile": {"opt_level": "3", "debuginfo": 0, "debug_assertions": False,
+                    "overflow_checks": False, "test": profile_test},
+        "features": [], "filenames": [exe or "/t/release/deps/lib.rlib"], "executable": exe, "fresh": False,
+    })
+
+
+def stream():
+    """A build where every wrong program comes after the right one."""
+    return "\n".join([
+        json.dumps({"reason": "build-script-executed", "package_id": "x", "out_dir": "/t/out"}),
+        artifact("serde", "lib", False, None, target_test=False),
+        json.dumps({"reason": "compiler-message", "message": {"rendered": "warning: \"test\":true"}}),
+        artifact("btd6-game", "bin", True, TEST_EXE),
+        # The plain game program: its target object says "test":true too, its profile doesn't.
+        artifact("btd6-game", "bin", False, "/t/release/btd6-game"),
+        # Another test program of the same package (an integration test).
+        artifact("replays", "test", True, "/t/release/deps/replays-77aa"),
+        json.dumps({"reason": "build-finished", "success": True}),
+        "",
+    ])
+
+
 class PickTests(unittest.TestCase):
-    def test_every_script_in_the_repository_picks_the_game_tests(self):
-        found = pick.picks()
-        names = [p for p, _ in found]
-        for script in ("tools/rec/compare.sh", "tools/rec/rec_runner.sh", "tools/rec/cash_sweep.sh",
-                       "tools/rec/mac_compare.sh"):
-            self.assertIn(script, names)
-        self.assertEqual(pick.check(), [])
+    def test_picks_the_game_test_program_not_the_plain_one(self):
+        self.assertEqual(pick_test_exe.pick(stream().splitlines()), TEST_EXE)
 
-    def test_the_old_pick_takes_the_plain_game_program(self):
-        stream, want = pick.made_up_stream()
-        self.assertEqual(pick.run(GOOD_PICK, stream), want)
-        self.assertEqual(pick.run(OLD_PICK, stream), "/r/btd6-game-wrong")
+    def test_matching_text_would_pick_the_plain_program(self):
+        # Why the scripts parse JSON: a text match on "test":true also takes the plain program.
+        hits = [json.loads(l)["executable"] for l in stream().splitlines()
+                if '"name": "btd6-game"' in l and '"test": true' in l]
+        self.assertEqual(hits[-1], "/t/release/btd6-game")
 
-    def test_real_output_with_one_program(self):
-        stream = pick.artifact("btd6-game", "bin", True, "/t/deps/btd6_game-abc") + "\n"
-        self.assertEqual(pick.right_program(stream), ("/t/deps/btd6_game-abc", ["btd6-game (bin)"]))
-        self.assertEqual(pick.run(GOOD_PICK, stream), "/t/deps/btd6_game-abc")
+    def test_nothing_to_pick(self):
+        self.assertIsNone(pick_test_exe.pick([artifact("btd6-game", "bin", False, "/t/btd6-game"), "not json"]))
 
-    def test_a_script_without_the_filter_is_reported(self):
-        with tempfile.TemporaryDirectory() as root:
-            Path(root, "tools").mkdir()
-            Path(root, "tools", "bad.sh").write_text(
-                "EXE=$(cargo test --no-run --message-format=json 2>/dev/null \\\n  " + OLD_PICK + ")\n")
-            Path(root, "tools", "good.sh").write_text(
-                "EXE=$(cargo test --no-run --message-format=json 2>/dev/null " + GOOD_PICK + ")\n")
-            # A weak filter ("test":true anywhere also matches the target's own test flag) is caught
-            # by running the pick, not by reading it.
-            weak = OLD_PICK.replace("| grep -o", "| grep '\"test\":true' | grep -o")
-            Path(root, "tools", "weak.sh").write_text(
-                "EXE=$(cargo test --no-run --message-format=json | " + weak[2:] + ")\n")
-            problems = pick.check(root=root)
-        self.assertEqual(len(problems), 2, problems)
-        self.assertTrue(problems[0].startswith("tools/bad.sh: keep only test builds"), problems)
-        self.assertTrue(problems[1].startswith("tools/weak.sh: picks '/r/btd6-game-wrong'"), problems)
+    def test_command_line_stdin_and_file(self):
+        out = subprocess.run([sys.executable, "-I", str(PICKER)], input=stream(), capture_output=True,
+                             text=True, check=True)
+        self.assertEqual(out.stdout.strip(), TEST_EXE)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "cargo.json")
+            path.write_text(stream(), encoding="utf-8")
+            out = subprocess.run([sys.executable, "-I", str(PICKER), str(path)], capture_output=True,
+                                 text=True, check=True)
+        self.assertEqual(out.stdout.strip(), TEST_EXE)
 
-    def test_escaped_remote_command_is_read(self):
-        with tempfile.TemporaryDirectory() as root:
-            Path(root, "remote.sh").write_text(
-                '$M "cd x && EXE=\\$(cargo test --no-run --message-format=json 2>/dev/null '
-                + GOOD_PICK.replace('"', '\\"') + ') && \\$EXE run"\n')
-            found = pick.picks(root)
-            self.assertEqual(found, [("remote.sh", GOOD_PICK)])
-            self.assertEqual(pick.check(root=root), [])
+    def test_command_line_fails_without_a_test_build(self):
+        out = subprocess.run([sys.executable, "-I", str(PICKER)], input="", capture_output=True, text=True)
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(out.stdout, "")
+        self.assertIn("no test build", out.stderr)
 
-    def test_a_real_build_that_lacks_the_game_tests_is_reported(self):
-        stream = pick.artifact("other", "bin", True, "/t/other") + "\n"
-        self.assertIn("no test build", " ".join(pick.check(stream)))
+    def test_recording_scripts_use_the_picker(self):
+        for name in ("compare.sh", "cash_sweep.sh", "rec_runner.sh", "mac_compare.sh"):
+            text = (ROOT / "tools" / "rec" / name).read_text(encoding="utf-8")
+            self.assertIn("../tools/rec/pick_test_exe.py", text, name)
+            self.assertNotIn("grep -o '\"executable\"", text, name)
+            self.assertNotIn("grep -o '\\\"executable", text, name)
 
 
 if __name__ == "__main__":

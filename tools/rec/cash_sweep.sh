@@ -8,9 +8,11 @@ cd "$(dirname "$0")/../../renderer"
 REC="$(cd .. && pwd)/research/dumps/recordings"
 REC_W="$(cygpath -m "$REC" 2>/dev/null || echo "$REC")"
 TOOL="$(cygpath -m "$(cd .. && pwd)/tools/rec/cashcmp.py" 2>/dev/null || echo "$(cd .. && pwd)/tools/rec/cashcmp.py")"
+# The game's test program, picked from cargo's build messages (see tools/rec/pick_test_exe.py).
+PY=python3; python3 -c '' >/dev/null 2>&1 || PY=python
 EXE=$(CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 RUST_MIN_STACK=268435456 \
   CARGO_TARGET_DIR=../target/check-lite cargo test -j 2 -p btd6-game --release --no-run --message-format=json 2>/dev/null \
-  | grep '"executable":"[^"]' | grep '"name":"btd6-game"' | grep '"profile":{[^}]*"test":true' | grep -o '"executable":"[^"]*"' | tail -1 | cut -d'"' -f4)
+  | "$PY" ../tools/rec/pick_test_exe.py)
 [ -n "$EXE" ] || { echo "error: the test build failed"; exit 1; }
 OUTD=$(mktemp -d)
 (cd "$REC" && for p in "$@"; do ls $p; done) | xargs -P "${RRBTD6_JOBS:-8}" -I{} bash -c '
