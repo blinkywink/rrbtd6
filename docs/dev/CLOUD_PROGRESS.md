@@ -17,7 +17,7 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 | 6 | Clippy: launcher, coop, non-sim renderer | PR #71, #72, #73 | Batches: mod/community files, co-op/account/save files, menus/UI. launcher+coop already clean (is_multiple_of fix in #66). Left out: game.rs, game/*, maps, visuals, main.rs, files touched by #68/#70 |
 | 7 | Cross-platform setup edge cases | PR #75 | Launcher: pre-2021 libraryfolders.vdf, non-UTF-8 vdf, folder errors say why. Most edge cases (spaces/unicode, flatpak, path length) already tested on main |
 | 8 | Translations for RustTD6-only strings | PR #76 | Profile screen, mods popup title, save mod buttons, account/event texts in 19 langs; test that every lang::ours literal has a row. Merges cleanly with #65. |
-| 9 | Mod API docs check | todo | |
+| 9 | Mod API docs check | PR #77 | Every SDK item documented (deny(missing_docs)); new Rust SDK reference page with compiled examples calling every function; test + mod-sdk CI job |
 | 10 | Website progress page: speed, mobile, layout | todo | |
 | 11 | CI guard for recording scripts | todo | |
 | 12 | Saved games versioning (owner's new wording, 10:07 UTC: versioned saves, convert old ones on load, a clear "couldn't be loaded" message with start fresh, temp file + swap) | todo | |
