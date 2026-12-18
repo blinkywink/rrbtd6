@@ -222,6 +222,9 @@ def main():
     data["_how"] = ("python website/count_progress.py (recording counts + website/regression_last.txt), then "
                     "python website/build_progress.py. Sections: recorded scenarios that match the real game frame by "
                     "frame / all recorded. Areas: rough estimates out of 10.")
+    if len(seen) < len(reg):
+        sys.exit("count_progress: only %d recordings for %d regression sets (the recordings live on the Mac): "
+                 "run it there; progress.json left unchanged" % (len(seen), len(reg)))
     json.dump(data, open(path, "w", encoding="utf-8"), indent=2)
     for title, rows in sections:
         print(title, sum(r[1] for r in rows), "/", sum(r[2] for r in rows))
