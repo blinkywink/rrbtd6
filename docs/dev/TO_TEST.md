@@ -152,6 +152,17 @@ Generated and link-checked in the cloud; no page was opened in a browser:
       (needs the site deployed, or point `url` at the local `mods/mod.schema.json`).
 - [ ] A Python SDK mod using `mod.setting`, `mod.upgrade_rules` and `mod.generate_tiers` loads and its slider works in Mods.
 
+## Launcher scaling and keyboard (Claude, 2026-12-18)
+
+The setup window (launcher) on high-DPI and small screens, and with the keyboard only.
+
+- [ ] Windows at 100%, 150% and 200% display scale: the setup window, its text and its buttons are sharp and the same size relative to the screen; nothing is cut off.
+- [ ] A 1366x768 screen (or a window resolution set to it): a long message (for example the "Your game data needs updating" one, or any with tick boxes) fits above the taskbar; when it's too long, its text ends with "..." and the buttons are still shown.
+- [ ] Linux at 150% or 200% (Xft.dpi 144 / 192): the window opens big enough for what's drawn in it (it used to show only the top-left part until it resized).
+- [ ] macOS (Retina and not): window size unchanged from before.
+- [ ] Keyboard, on each OS, on a message with tick boxes and buttons: Tab moves a ring over each tick box, then each button, and wraps round; Shift+Tab goes back; the arrows move too; Space ticks the ringed box or presses the ringed button; Enter presses the ringed button (the first, blue one when nothing is ringed); Esc picks the last button (the same as closing the window).
+- [ ] macOS / Linux, while setup is working: Esc asks "Stop setting up RustTD6?"; Esc again (or Enter) keeps going.
+
 ## Mod debug lines (Claude, 2026-12-13)
 
 Tested in the cloud with unit tests and built example modules only; not run in the game or on Windows:
