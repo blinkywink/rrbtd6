@@ -58,6 +58,12 @@ Open https://rusttd6.com/progress/ (or `website/public/progress/index.html` from
   to do about `zip` 2.x (fixed only in a new major version; the launcher extracts its own release
   zips with it).
 
+## Recording scripts pick the game's test program (Claude, 2026-12-18)
+
+- [ ] `tools/rec/compare.sh <a recording>` still builds once and replays (needs the recordings, PC only).
+- [ ] `tools/rec/mac_compare.sh <a recording>` still finds the test program on the Mac (its pick now also
+      keeps the btd6-game target only).
+
 ## Co-op hardening (Claude, 2026-12-17)
 
 Tested in the cloud with in-process pipes, paused clocks and loopback connections on one Linux machine; never between

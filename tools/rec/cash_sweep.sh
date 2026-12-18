@@ -10,7 +10,7 @@ REC_W="$(cygpath -m "$REC" 2>/dev/null || echo "$REC")"
 TOOL="$(cygpath -m "$(cd .. && pwd)/tools/rec/cashcmp.py" 2>/dev/null || echo "$(cd .. && pwd)/tools/rec/cashcmp.py")"
 EXE=$(CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 RUST_MIN_STACK=268435456 \
   CARGO_TARGET_DIR=../target/check-lite cargo test -j 2 -p btd6-game --release --no-run --message-format=json 2>/dev/null \
-  | grep '"executable":"[^"]' | grep '"name":"btd6-game"' | grep -o '"executable":"[^"]*"' | tail -1 | cut -d'"' -f4)
+  | grep '"executable":"[^"]' | grep '"name":"btd6-game"' | grep '"profile":{[^}]*"test":true' | grep -o '"executable":"[^"]*"' | tail -1 | cut -d'"' -f4)
 [ -n "$EXE" ] || { echo "error: the test build failed"; exit 1; }
 OUTD=$(mktemp -d)
 (cd "$REC" && for p in "$@"; do ls $p; done) | xargs -P "${RRBTD6_JOBS:-8}" -I{} bash -c '
