@@ -15,7 +15,7 @@ pub mod tiers;
 pub const API_VERSION:u32=2;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_SCRIPTS:usize=16;
-const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
+pub(crate) const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
 const MAX_MODS:usize=256;
 /// A mod's own settings (besides starting cash and lives): at most this many.
 pub const MAX_CUSTOM_SETTINGS:usize=16;

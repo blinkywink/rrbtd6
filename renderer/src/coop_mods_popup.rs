@@ -152,6 +152,21 @@ impl ModsPopup {
     /// it, into room-downloaded mod folders only.
     pub fn save(root: &Path, mods: &[rrbtd6_coop::ModPackage], digest: &str, bytes: &[u8]) -> Result<(), String> {
         let dir = crate::modding::directory(root);
+        // (Checked again here, where it is written: the bytes are the listed file, and no link in
+        // the mod's folder leads the write out of it.)
+        if rrbtd6_coop::pictures::digest(bytes) != digest {
+            return Err("A mod file didn't match its hash".into());
+        }
+        for m in mods.iter().filter(|m| dir.join(&m.id).join(ROOM_MARK).is_file()) {
+            for f in m.assets.iter().chain(&m.images).filter(|f| f.digest == digest) {
+                if f.size != bytes.len() as u64 {
+                    return Err(format!("Cannot save {}: wrong size", f.path));
+                }
+                if !crate::mod_unpack::no_links_below(&dir.join(&m.id), &f.path) {
+                    return Err(format!("Cannot save {}: the mod's folder has a link in the way", f.path));
+                }
+            }
+        }
         for m in mods {
             let folder = dir.join(&m.id);
             if !folder.join(ROOM_MARK).is_file() {

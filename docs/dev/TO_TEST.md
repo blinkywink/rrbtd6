@@ -16,6 +16,17 @@ two real machines, on Windows or on macOS:
 - [ ] A room with a large mod (several MiB of files): the guest downloads it and the match starts.
 - [ ] Mid-match: a guest drops and rejoins, a guest leaves, the host leaves; the match goes on each time.
 
+## Mod download safety (Claude, 2026-12-18)
+
+Tested in the cloud on Linux with crafted and randomly damaged zips; not run in the game, on Windows or on macOS:
+
+- [ ] Mods screen > Browse: install RustTD6 Utility from the catalogue, then uninstall it and install it again: it installs
+      as before, and no `.installing-…` folder is left in `local_extracted/mods`.
+- [ ] Windows: same, and the mod's files open in the game (names are unchanged; nothing in the real catalogue is refused).
+- [ ] Co-op: join a room with a mod you don't have: its art and pictures download and the match starts.
+- [ ] Co-op (Linux or macOS): replace a room-downloaded mod's `assets` folder with a link to another folder, join the room
+      again: the lobby says "the mod's folder has a link in the way" and nothing is written through the link.
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file

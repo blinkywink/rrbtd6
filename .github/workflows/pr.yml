@@ -108,6 +108,16 @@ jobs:
           env-vars: "CARGO_PROFILE_DEV_DEBUG"
       - name: Build the game's tests
         run: cargo test --locked -p btd6-game --no-run
+      # Test name filters listed in .github/game-tests/*.txt (one per line, # comments): each change
+      # adds its own file, so changes running different tests never edit the same line here.
+      - name: Game tests listed in .github/game-tests
+        shell: bash
+        run: |
+          for filter in $(cat .github/game-tests/*.txt | sed 's/#.*//'); do
+            echo "::group::$filter"
+            cargo test --locked -p btd6-game "$filter"
+            echo "::endgroup::"
+          done
       # (settings_recovery:: and custom_picture:: are not in the release workflow's list: the damaged
       # settings file tests, and the picture chooser's, with the Linux portal's file:// URI tests.)
       - name: Mod, mod browser and platform tests
