@@ -32,6 +32,15 @@ chosen, Escape, no session bus, a bus with no portal); not seen on a real deskto
 - By hand without the game: `cargo test -p btd6-game portal_dialog_by_hand -- --ignored --nocapture` opens the dialog
   and prints the chosen path.
 
+## Mod Editor: damaged package files (Claude, 2026-12-18)
+
+Tested in the cloud on Linux with made-up files; not run in the game:
+
+- [ ] Mod Editor: open a mod you made, change a value, save, close and reopen it: the change is there, as before.
+- [ ] Close the game, cut a file in `mods_btd6_created` in half (or empty it), start the game and open the Mod Editor: the game
+      doesn't crash, and the log has a line "Mod Editor: <file>: the file is cut short …" (or "is empty").
+- [ ] A package saved by Notepad with a byte order mark opens like any other.
+
 ## Damaged settings file recovery (Claude, 2026-12-17)
 
 Tested in the cloud on Linux with made-up files; not run in the game, on Windows or on macOS:

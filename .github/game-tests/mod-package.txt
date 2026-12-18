@@ -1,0 +1,2 @@
+# Mod Editor package reading: malformed, cut short, huge and deeply nested files, random packages.
+mod_package::
