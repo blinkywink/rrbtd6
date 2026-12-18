@@ -12,6 +12,14 @@ or mod log read on Windows or macOS:
       `<user>`, `<ip>`, `<room code>`.
 - [ ] After any crash: RustTD6-crash.log's data folder line starts with `~`.
 - [ ] Nothing useful went missing from setup.log (versions, BTD6 build numbers, file hashes, download sizes stay).
+## Crash dialog in non-interactive runs (Claude, 2026-12-18)
+
+Tested in the cloud on Linux: unit tests for the decision, and a test that starts the game with no display and checks
+it exits within seconds with its crash log; not run on Windows or macOS:
+
+- [ ] Windows and macOS, a normal crash from the desktop: the dialog still shows and waits for OK.
+- [ ] Same crash with `RRBTD6_NO_DIALOG=1`, or started over ssh: no dialog, the text on the console, the game exits.
+- [ ] A recording run (`compare.sh`) that panics doesn't sit waiting.
 
 ## Co-op hardening (Claude, 2026-12-17)
 
