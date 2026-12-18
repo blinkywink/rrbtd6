@@ -86,6 +86,7 @@ mod frontend;
 mod fx;
 mod advanced;
 mod keybinds;
+mod settings_migrations;
 mod menus;
 mod render3d;
 mod startup;
@@ -375,7 +376,8 @@ fn load_settings(root: &std::path::Path) -> Option<[f32; 3]> {
 /// Updates one key of local_extracted/settings.json, keeping the others.
 fn save_setting(root: &std::path::Path, key: &str, value: serde_json::Value) {
     let mut v = read_settings(root);
-    v[key] = value;
+    // ("advanced" keeps the keys a newer version saved in it: settings_migrations.rs.)
+    settings_migrations::set(&mut v, key, value);
     // Through a temporary file that is on disk first: an interrupted write (power loss, a full
     // disk) keeps the old one.
     let _ = settings_recovery::write(&settings_path(root), &v);

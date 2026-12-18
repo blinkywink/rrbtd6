@@ -57,6 +57,17 @@ Built and link-checked in the cloud; no page was opened in a browser:
 - [ ] `tools/publish.sh` still commits the progress update (it now adds `website/public/progress/index.html` too).
 - Home page about text: reads as a real semi-bold (Inter 600, white, 18px) in a browser, and `/fonts/InterVariable.woff2` loads.
 
+## Settings from older versions (Claude, 2026-12-18)
+
+Cloud tests load one saved "advanced" object for each of the 18 versions of the settings struct in
+the git history and check every field is kept or defaulted, and that keys from a newer version
+survive a save. On a real machine:
+
+- [ ] Copy a `settings.json` from an older install (or back up yours), start this build: volumes,
+      language, hero, Accessibility toggles and Window Size are as they were.
+- [ ] Add `"from_a_newer_version": 1` inside `"advanced"` in `settings.json`, change any
+      Accessibility toggle in game, close: the key is still there.
+
 ## Docs site upgrades (Claude, 2026-12-13)
 
 Generated and link-checked in the cloud; no page was opened in a browser:
