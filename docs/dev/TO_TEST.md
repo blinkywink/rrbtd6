@@ -20,6 +20,14 @@ it exits within seconds with its crash log; not run on Windows or macOS:
 - [ ] Windows and macOS, a normal crash from the desktop: the dialog still shows and waits for OK.
 - [ ] Same crash with `RRBTD6_NO_DIALOG=1`, or started over ssh: no dialog, the text on the console, the game exits.
 - [ ] A recording run (`compare.sh`) that panics doesn't sit waiting.
+## Custom match presets: damaged and older files (Claude, 2026-12-18)
+
+Tested in the cloud with unit tests on Linux; the Presets list wasn't opened in the game:
+
+- [ ] Save two presets, apply one, change a rule, press Save: only the applied preset changes.
+- [ ] Delete the applied preset from the Presets list, then press Save: it asks for a name (before, nothing happened).
+- [ ] Break one preset in custom_presets.json by hand (`"cash": "lots"`): the others still show, and
+      custom_presets.damaged.json holds the original file.
 
 ## Co-op hardening (Claude, 2026-12-17)
 
