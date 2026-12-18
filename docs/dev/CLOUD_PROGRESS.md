@@ -19,7 +19,7 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 | 8 | Translations for RustTD6-only strings | PR #76 | Profile screen, mods popup title, save mod buttons, account/event texts in 19 langs; test that every lang::ours literal has a row. Merges cleanly with #65. |
 | 9 | Mod API docs check | PR #77 | Every SDK item documented (deny(missing_docs)); new Rust SDK reference page with compiled examples calling every function; test + mod-sdk CI job |
 | 10 | Website progress page: speed, mobile, layout | PR #78 | Long row names wrapped instead of cut with ...; count column fits 905/1179 on phones; test: page current, same-site only, <220 KB. Header PNGs oversized (from tools/assets, not touched) |
-| 11 | CI guard for recording scripts | in progress |  |
+| 11 | CI guard for recording scripts | PR #79 | 4 tools/rec scripts now grep profile test:true (plain game bin would win once an integration test exists); tools/check_test_exe_pick.py + game-mods job runs it on the real build JSON |
 | 12 | Saved games versioning (owner's new wording, 10:07 UTC: versioned saves, convert old ones on load, a clear "couldn't be loaded" message with start fresh, temp file + swap) | todo | |
 | 13 | cargo audit / deny in CI (warn only) | todo | |
 | 14 | Mods catalogue CI (rusttd6-mods) | todo | |
