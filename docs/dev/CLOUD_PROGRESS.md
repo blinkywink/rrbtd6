@@ -47,4 +47,13 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 |---|---|---|---|
 | E1 | Flaky mod_updates stop test | PR #74 | Race on the shared update state between tests (15/60 runs failed); tests now take turns. Turned #70's CI red |
 
+## DEVIATIONS check (task 16): entries I couldn't confirm
+
+- In-game-only details: the "+" buttons, sort order, "Mailbox Empty" text, accolade button (need the game running with data).
+- Sections 5 (account login) and 6 (official co-op servers) are still "planned" with no code; section 6's server part conflicts with section 11 (no sign-in). Owner call whether to drop them.
+- Section 13: custom maps as "future work" while mod_maps.rs exists; unclear what is still planned.
+- Memory failsafe: the hard limit is Windows-only in mem_guard.rs; the doc doesn't say so. Didn't change it without checking other OSes.
+- Setup timing / proof numbers need local_extracted.
+- Heading numbering: no "## 12" and two "## 16"; left alone so "see section N" references keep working.
+
 ## Summary
