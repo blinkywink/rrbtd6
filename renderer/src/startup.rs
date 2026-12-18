@@ -59,6 +59,43 @@ fn draw_wordmark(x: f32, y: f32, w: f32, h: f32, alpha: f32) {
     draw_texture_ex(&tex, x, y, Color::new(1.0, 1.0, 1.0, alpha), DrawTextureParams { dest_size: Some(vec2(w, h)), ..Default::default() });
 }
 
+/// assets/brand/splash-4k.jpg (3840 x 2160): the RustTD6 channel banner (the owner's, 2026-12-18), the
+/// whole splash. It covers the window (cropped to keep its aspect), with the Ninja Kiwi notice small at
+/// the bottom. Scaled once on the CPU to the size it is drawn at (a 4K texture drawn small with linear
+/// filtering would shimmer its thin grid lines).
+const SPLASH_JPG: &[u8] = include_bytes!("../../assets/brand/splash-4k.jpg");
+thread_local! {
+    static SPLASH: std::cell::OnceCell<Option<Texture2D>> = const { std::cell::OnceCell::new() };
+}
+
+fn draw_splash_banner(w: f32, h: f32, alpha: f32) {
+    let tex = SPLASH.with(|t| t.get_or_init(|| {
+        let img = image::load_from_memory_with_format(SPLASH_JPG, image::ImageFormat::Jpeg).ok()?;
+        let scale = (w / img.width() as f32).max(h / img.height() as f32).min(1.0);
+        let (sw, sh) = (((img.width() as f32 * scale).round() as u32).max(1), ((img.height() as f32 * scale).round() as u32).max(1));
+        let img = if scale < 1.0 { img.resize_exact(sw, sh, image::imageops::FilterType::Triangle) } else { img }.to_rgba8();
+        let tex = Texture2D::from_rgba8(img.width() as u16, img.height() as u16, &img);
+        tex.set_filter(FilterMode::Linear);
+        Some(tex)
+    }).clone());
+    let Some(tex) = tex else {
+        let bw = (w * 0.7).min(h * 1.6);
+        draw_brand(Rect::new((w - bw) * 0.5, h * 0.3, bw, h * 0.4), alpha);
+        return;
+    };
+    let (tw, th) = (tex.width(), tex.height());
+    let scale = (w / tw).max(h / th);
+    let (dw, dh) = (tw * scale, th * scale);
+    draw_texture_ex(&tex, (w - dw) * 0.5, (h - dh) * 0.5, Color::new(1.0, 1.0, 1.0, alpha), DrawTextureParams { dest_size: Some(vec2(dw, dh)), ..Default::default() });
+    let (_, regular) = brand_fonts();
+    let size = BRAND_NOTICE.iter().map(|t| fit_text(regular.as_ref(), t, w * 0.9, h * 0.022)).fold(f32::MAX, f32::min);
+    for (i, line) in BRAND_NOTICE.iter().enumerate() {
+        let m = measure_text(line, regular.as_ref(), size as u16, 1.0);
+        let y = h - size * (2.6 - 1.3 * i as f32);
+        draw_text_ex(line, (w - m.width) * 0.5, y, TextParams { font: regular.as_ref(), font_size: size as u16, color: Color::new(1.0, 1.0, 1.0, 0.8 * alpha), ..Default::default() });
+    }
+}
+
 fn fit_text(font: Option<&Font>, text: &str, width: f32, max: f32) -> f32 {
     let w = measure_text(text, font, 100, 1.0).width.max(1.0);
     (100.0 * width / w).min(max).max(1.0)
@@ -715,8 +752,7 @@ impl Startup {
                 let alpha = (t / SPLASH_FADE).min((SPLASH_TIME - t) / SPLASH_FADE).clamp(0.0, 1.0) as f32;
                 let (w, h) = (screen_width(), screen_height());
                 draw_rectangle(0.0, 0.0, w, h, Color { a: alpha, ..BRAND_BLUE });
-                let bw = (w * 0.7).min(h * 1.6);
-                draw_brand(Rect::new((w - bw) * 0.5, h * 0.3, bw, h * 0.4), alpha);
+                draw_splash_banner(w, h, alpha);
                 if let Ok(folder) = std::env::var("RRBTD6_STARTUP_SCREENS_OUT") {
                     let path = std::path::PathBuf::from(folder).join("splash.png");
                     if t >= SPLASH_TIME * 0.5 && !path.exists() { get_screen_data().export_png(path.to_str().unwrap()); }

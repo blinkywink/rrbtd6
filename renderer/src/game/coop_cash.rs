@@ -7,7 +7,8 @@ impl Game{
             // Every player's inventory stocked alike (StockStandardTowerInventory runs for each):
             // the knowledge's free towers and first-buy discounts, each player their own.
             for &p in &players{self.coop_free[p as usize%4]=self.free_towers.clone();self.coop_discounts[p as usize%4]=self.sim_discounts.clone();}
-            self.coop_wallets=Some(Wallets::new(self.cash as f32,players)?);self.coop_restore_cash();
+            // Simulation.DistributeCash: each player's share doubled with their Double Cash (P-DOUBLECASH).
+            self.coop_wallets=Some(Wallets::new_double(self.cash as f32,players,self.coop_double)?);self.coop_restore_cash();
         }Ok(())
     }
     pub(super) fn coop_save_actor(&mut self){
@@ -170,6 +171,15 @@ impl Game{
         if let Some(w)=&mut self.coop_wallets{let value=amount*self.cash_mult;if let Some(s)=slot{w.credit(s,value);}else{w.shared(value);}}
         self.coop_restore_cash();
     }
+    /// AddCash / AddSharedCash with allowDoubleCash: the owner's share, or each player's share of a
+    /// shared amount, doubled for a player with Double Cash (P-DOUBLECASH).
+    pub(super) fn coop_credit_x2(&mut self,owner:Option<u64>,amount:f64){
+        self.coop_save_actor();let slot=owner.and_then(|id|self.cash_owner(id));let dbl=self.coop_double;
+        if let Some(w)=&mut self.coop_wallets{let value=amount*self.cash_mult;
+            if let Some(s)=slot{w.credit(s,if dbl[s as usize%4]{value+value}else{value});}
+            else{let share=value/w.players.len() as f64;for i in 0..w.players.len(){let p=w.players[i];w.credit(p,if dbl[p as usize%4]{share+share}else{share});}}}
+        self.coop_restore_cash();
+    }
     pub(super) fn earn_for(&mut self,owner:u64,amount:f64){
         if self.coop_wallets.is_some(){self.coop_credit(Some(owner),amount);}else{self.earn(amount);}
     }
@@ -197,9 +207,15 @@ impl Game{
         self.stats.eco+=pr.value;
         // (Co-op: each player's own ecoEarned, for CalloutMonkeyFinancier.)
         if let Some(slot)=self.cash_owner(pr.owner){self.coop_stats[slot as usize].eco+=pr.value;}
-        if self.coop_wallets.is_none(){self.earn(pr.value);return;}
+        // P-DOUBLECASH: Cash.Pickup (@0x180fbf2c0): the base by AddCash with CashModel.isDoubleable
+        // (false in every model), the bonus with distributeBonusIncome by AddSharedCash, doubled.
+        if self.coop_wallets.is_none(){
+            if self.double_cash&&pr.spec.cash.as_ref().is_some_and(|c|c.bonus_shared){self.earn(pr.cash_base);self.earn_x2(pr.value-pr.cash_base);}
+            else{self.earn(pr.value);}
+            return;
+        }
         if pr.spec.cash.as_ref().is_some_and(|c|c.bonus_shared){
-            self.earn_for(pr.owner,pr.cash_base);self.earn(pr.value-pr.cash_base);
+            self.earn_for(pr.owner,pr.cash_base);self.earn_x2(pr.value-pr.cash_base);
         }else{self.earn_for(pr.owner,pr.value);}
     }
 }

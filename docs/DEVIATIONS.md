@@ -705,7 +705,9 @@ claimed from the single final capture (concurrent asset work affects timings).
 ## Home island: no Race / Contested Territory / Odyssey props (2026-10-31)
 
 - The home island's seasonal props for removed modes are gone and not extracted: the Race flag and
-  tyres, the Contested Territory banner, and the Odyssey fire pit, sword and helmet.
+  tyres, the Contested Territory banner, and the Odyssey fire pit, sword and helmet (also the boss
+  event and Party Time props). The Halloween, Christmas, Easter and Fireworks props show with
+  Settings > Map Decorations (below).
 
 ## First-run welcome popup (2026-10-31, pages 2026-11-30)
 
@@ -973,3 +975,13 @@ claimed from the single final capture (concurrent asset work affects timings).
   a new Custom Match while one is saved asks "Overwrite save?". Docs: docs/dev/research/saved-games.md.
 - Custom rules editor (co-op and solo) keeps the game's challenge editor layout: its map panel (picture, name, plus button; click opens the map picker) with our Custom Map button under it, our mods strip right under the rules, then the game's monkeys, sliders and modifiers. Presets and Save sit top left (ours): Presets opens a list (apply on click; the applied one is green with Save; Rename and Delete per row; Save current as new), saved in `custom_presets.json` in the profile folder, shared by solo and co-op (only the host edits). A preset's mods that aren't installed are offered for download from the mod catalogue; ones the catalogue lacks grey the row.
 - Per-match mod settings (ours): a mod with RustTD6 settings gets a gear (the game's SettingsBtn) on its tile in the Custom rules editor's mods strip, opening its Mod Manager settings for that match only (Challenge::mod_settings, saved with the match and in presets; Use My Settings drops them). The player's own Mod Manager settings never change; in co-op only the host edits them. In a co-op Custom room, a player whose hero the rules leave out shows the no-hero icon (OdysseyNoHeroIcon) in the lobby and can't place that hero; their hero isn't switched.
+
+## Map Decorations setting (2026-12-18)
+
+- Settings > Visuals > Map Decorations: None (default), Christmas, Halloween, Easter or Fireworks.
+  BTD6 shows these only while NinjaKiwi runs that event (MapLoader.CheckAndLoadHolidaySkins with
+  the server's active skin); here the player picks one. The chosen event's objects show the way the
+  game's EnableEventObjects / DisableEventObjects scripts set them on every map and on the home
+  island's Seasonal group (static props: not their particles, click animations or the event
+  versions of the windmill, pop-ups and event monkeys). Display only and per player: nothing goes
+  over the network or into the simulation, so co-op players may each pick a different one.

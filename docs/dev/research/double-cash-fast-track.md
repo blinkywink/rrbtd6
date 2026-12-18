@@ -124,3 +124,22 @@ before `UI.LoadGame`:
 
 Open: the ContinueAction double flag, the generic bloon behavior type in the fast-track sum,
 the "first player" helper @0x181bab970, and the ChallengeType values in IsCreationMode.
+
+## In the clone (2026-12-17)
+
+- P-DOUBLECASH (RRBTD6_NO_DOUBLECASH), renderer/src/game/double_cash.rs: `apply_double_cash`
+  (allowed: not CHIMPS, no challenge `disable_double_cash`), `earn_x2` / `earn_for_x2` / co-op
+  `coop_credit_x2` for the allowDoubleCash=1 sites (pops staged and unstaged, Village
+  CashIncrease extra, GiveCashOnPop, MOAB takedown worth + its GiveCashOnPop, skim, Vigilante
+  leak, the round bonus, PerRoundCashBonusTower's shared part, Cash.Pickup's
+  distributeBonusIncome part). Decoded 58.2 data: every GiveCashOnPopModel (56) and
+  CashIncreaseModel (40) has allowDoubleCash true; every CashModel isDoubleable false (farm
+  bananas' own value never doubles). Not doubled: sell, bank, IMF loan, Jungle's Bounty, area
+  cash, Bloonscrapper scrap-to-cash (not traced: its AddSharedCash flag is open).
+- P-FASTTRACK (RRBTD6_NO_FASTTRACK): `apply_fast_track` before `apply_double_cash`, and the
+  "FastTrackXp" hero XP injection on each player's first hero (amount - the hero's base cost).
+  INFERRED: TowerModel.cost is the clone's base cost (difficulty scaling of the model not checked).
+- Co-op: `PlayerProfile.double_cash` / `fast_track` (protocol 33); each player's own Double Cash,
+  the lowest slot's Fast Track, XP / player count.
+- Harness: `# double_cash 1` / `# fast_track 1` (SimRecorder options `double_cash` /
+  `fast_track`, scenarios extras_*).

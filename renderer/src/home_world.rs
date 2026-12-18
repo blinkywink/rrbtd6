@@ -126,10 +126,13 @@ pub(crate) fn sample(keys:&[[f32;5]], time:f32) -> Option<f32> {
 }
 /// Home island objects removed by user request (DEVIATIONS.md): daily chest, Patch's quests,
 /// the tower gift box and the events / co-op event monkeys. Hidden, with no model, click box or page.
-// (Seasonal: the Race flag and tyres, the Contested Territory banner and the Odyssey fire pit,
-// sword and helmet, for modes this game doesn't have; tools/assets/export_model.py skips them.)
+// (Seasonal: no animations or click boxes from there. Its static parts stay in the world model:
+// its HolidaySkin objects carry meta.json "events" and show with Settings > Map Decorations
+// (render3d::sync_decorations); the Race, Contested Territory, Odyssey and boss props are for
+// events no setting picks, so tools/assets/export_model.py leaves them out.)
+const SEASONAL:&str="MainMenuWorld/Seasonal";
 const REMOVED:[&str;5]=["MainMenuWorld/Interactive/DailyChest ","MainMenuWorld/Interactive/PatchQuestMonkeyGroup",
-    "MainMenuWorld/Interactive/GiftBox","MainMenuWorld/Interactive/QuestMonkey","MainMenuWorld/Seasonal"];
+    "MainMenuWorld/Interactive/GiftBox","MainMenuWorld/Interactive/QuestMonkey",SEASONAL];
 fn removed(path:&str)->bool{REMOVED.iter().any(|r|path.starts_with(r))}
 
 #[derive(Default)]
@@ -159,7 +162,7 @@ impl HomeMotion {
     pub(super) fn update(&mut self, root: &Path, world: &mut Model) {
         if !self.started {
             self.started = true;
-            for path in REMOVED {world.hide_subtree(path);}
+            for path in REMOVED.into_iter().filter(|p|*p!=SEASONAL) {world.hide_subtree(path);}
             world.hide_subtree("MainMenuWorld/Interactive/DigitalContent");
             let base = root.join("models/mainmenu_anim");
             self.buttons=std::fs::read_to_string(base.join("buttons.json")).ok()

@@ -173,6 +173,9 @@ pub struct Hud {
     pub(crate) removable_panel: crate::removable_panel::RemovablePanel,
     /// The removeable's cost, whether the player can pay and its screen point, while one is selected.
     pub removeable: Option<(i32, bool, Vec2)>,
+    /// The panel text's localisation key (Removeable.textKey, else "Removable Cost"), kept while
+    /// the panel closes.
+    pub removeable_text: String,
     /// A selected map machine's button (MapGizmoToSimulation: GetButtonText, IsConfirmable): the
     /// same TowerSelectionMenu RemoveBtn as a removeable's.
     pub gizmo_button: Option<(String, bool)>,
@@ -584,6 +587,7 @@ impl Hud {
                 menu
             },
             removeable: None,
+            removeable_text: "Removable Cost".into(),
             removable_panel: crate::removable_panel::RemovablePanel::load(root),
             gizmo_button: None,
             tsm,
@@ -2174,9 +2178,10 @@ impl Hud {
         // The selected removeable's RemovablePanel over the HUD (its Background tints the whole UIRect).
         {
             let want = self.removeable.map(|(cost, afford, at)| crate::removable_panel::Shown { cost, afford, at });
-            // costTxt: the localized "Removable Cost" ("Remove for ${0}"), the cost as N0.
+            // costTxt: the localized Removeable.textKey, by default "Removable Cost" ("Remove for
+            // ${0}"; High Finance's "Build Map Object" = "Build for ${0}"), the cost as N0.
             let cost = want.map(|w| w.cost).or(self.removable_panel.cost()).map(|c| money(c as f64)).unwrap_or_default();
-            let label = self.menus.loc.get("Removable Cost")
+            let label = self.menus.loc.get(&self.removeable_text)
                 .map(|t| t.replace("${0}", &cost).replace("{0}", cost.trim_start_matches('$')))
                 .unwrap_or_else(|| format!("Remove for {cost}"));
             let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };

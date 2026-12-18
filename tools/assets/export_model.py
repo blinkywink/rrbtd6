@@ -487,13 +487,91 @@ vnormals = []
 vcolors = []
 
 
-# Scene objects of modes this game doesn't have (the home island's Race, Contested Territory and
-# Odyssey props): not exported.
-SKIP = ("MainMenuWorld/Seasonal/",)
+# (The home island's Seasonal group is exported by its HolidaySkin scripts like a map's: EVENTS.)
+SKIP = ()
+
+# HolidaySkin scripts (Assets.Scripts.Models.ServerEvents.EnableEventObjects / DisableEventObjects,
+# fields eventNames: EventName ids, gameobjects). MapLoader.CheckAndLoadHolidaySkins @0x18180dc90
+# calls OnSkin(SkuSettings.GetActiveSkins(..)) on every one in the map (GetComponentsInChildren, inactive
+# too). EnableEventObjects.OnSkin @0x1813fae00: when none of its eventNames is active it destroys
+# its own GameObject, else SetActive(true) on its gameobjects; DisableEventObjects.OnSkin
+# @0x1813fa8b0: SetActive(false) on its gameobjects when one is active (HolidaySkin.OnSkin
+# @0x1813fd220: eventNames.Any(skins.Contains)). The settings' events (EventName enum order:
+# None 0, Halloween 1, Christmas 2, Race 3, Easter 4, Fireworks 5, ...); None is no active skin.
+EVENT_SETTINGS = (0, 1, 2, 4, 5)
+# (af name, GameObject path id) -> [("host", eventNames)] / [("on" | "off", eventNames)].
+EVENTS = {}
+_monoscripts = {}
+
+
+def monoscript_names():
+    if not _monoscripts:
+        for f in glob.glob(os.path.join(AA, "*monoscripts*.bundle")):
+            for o in UnityPy.load(f).objects:
+                if o.type.name == "MonoScript":
+                    s = o.read()
+                    _monoscripts[o.path_id] = s.m_ClassName
+    return _monoscripts
+
+
+def event_rules(env):
+    rules = {}
+    names = None
+    for o in env.objects:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
+            continue
+        try:
+            s = o.read_typetree()
+        except Exception:
+            continue
+        if "eventNames" not in s or "gameobjects" not in s:
+            continue
+        names = names or monoscript_names()
+        cls = names.get(s["m_Script"]["m_PathID"])
+        if cls not in ("EnableEventObjects", "DisableEventObjects"):
+            continue
+        af, ev = o.assets_file.name, frozenset(s["eventNames"])
+        if cls == "EnableEventObjects":
+            rules.setdefault((af, s["m_GameObject"]["m_PathID"]), []).append(("host", ev))
+        for g in s["gameobjects"]:
+            if not g["m_FileID"] and g["m_PathID"]:
+                rules.setdefault((af, g["m_PathID"]), []).append(("on" if cls == "EnableEventObjects" else "off", ev))
+    return rules
+
+
+def event_visibility(af, tr_pid, root_tr=None):
+    """None when no HolidaySkin touches the transform's chain; else the EVENT_SETTINGS under which
+    every GameObject from it up is active after the scripts ran."""
+    chain, t = [], tr_pid
+    while t and t != root_tr:
+        tt = af.objects[t].read_typetree()
+        g = tt["m_GameObject"]["m_PathID"]
+        chain.append((g, bool(af.objects[g].read_typetree().get("m_IsActive", 1)), EVENTS.get((af.name, g), [])))
+        t = tt["m_Father"]["m_PathID"]
+    if not any(r for _, _, r in chain):
+        return None
+    shown = []
+    for e in EVENT_SETTINGS:
+        ok = True
+        for _, active, rules in chain:
+            for kind, ev in rules:
+                hit = e in ev and e != 0
+                if kind == "host" and not hit:
+                    active = False
+                    break
+                if kind != "host" and hit:
+                    active = kind == "on"
+            if not active:
+                ok = False
+                break
+        if ok:
+            shown.append(e)
+    return shown
 
 # Scene mode: inactive GameObjects a removeable's PlayAnimationOnRemoveableSold shows when it is
-# sold (its animationPrefab: Cracked's RemovablePickAxe worker), by (scene file, path id). Their
-# renderers are exported with "inactive": hidden until that sale (map_motion.rs).
+# sold (its animationPrefab: Cracked's RemovablePickAxe worker) or its CreateObjectOnRemoveableSold
+# shows after a delay, by (scene file, path id). Their renderers are exported with "inactive":
+# hidden until that sale (map_motion.rs, main.rs `show_pending`).
 SOLD_ROOTS = set()
 
 
@@ -519,6 +597,32 @@ def sold_roots(env):
     return roots
 
 
+def created_roots(env):
+    """CreateObjectOnRemoveableSold.obj of every such script in the scene that is inactive there
+    (High Finance's BuildingDone<n>: shown `delay` s after the sale, recording
+    obstacle_buy_highfinance). Same fields as HideObjectOnRemoveableSold, so told apart by the
+    script's class name."""
+    roots = set()
+    for o in env.objects:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
+            continue
+        try:
+            s = o.read_typetree()
+        except Exception:
+            continue
+        if not all(k in s for k in ("obj", "delay", "resetToOriginalState")) or s["obj"]["m_FileID"]:
+            continue
+        try:
+            cls = resolve(o.assets_file, s["m_Script"]).read_typetree()["m_ClassName"]
+        except Exception:
+            continue
+        pid = s["obj"]["m_PathID"]
+        if cls == "CreateObjectOnRemoveableSold" and pid in o.assets_file.objects \
+                and not o.assets_file.objects[pid].read_typetree().get("m_IsActive", 1):
+            roots.add((o.assets_file.name, pid))
+    return roots
+
+
 def add_renderer(r_obj, root_tr=None):
     af = r_obj.assets_file
     r = r_obj.read_typetree()
@@ -535,11 +639,18 @@ def add_renderer(r_obj, root_tr=None):
         hierarchy.append(af.objects[transform["m_GameObject"]["m_PathID"]].read_typetree()["m_Name"])
         ancestor = transform["m_Father"]["m_PathID"]
     hierarchy = "/".join(reversed(hierarchy))
-    if hierarchy.startswith(SKIP):
+    if SKIP and hierarchy.startswith(SKIP):
         return
+    events = event_visibility(af, tr_pid, root_tr) if EVENTS else None
+    if events is not None and not events:
+        return
+    # (Under a HolidaySkin: exported with "events", the settings that show it, unless all do.)
+    touched = events is not None
+    if touched:
+        events = None if len(events) == len(EVENT_SETTINGS) else events
     # Inactive ancestors (e.g. seasonal decoration groups) hide the whole subtree, except at or
     # below a sold-animation root (SOLD_ROOTS): exported "inactive".
-    inactive_below, t = False, tr_pid
+    inactive_below, t = False, (None if touched else tr_pid)
     while t and t != root_tr:
         tt = af.objects[t].read_typetree()
         g_pid = tt["m_GameObject"]["m_PathID"]
@@ -683,7 +794,8 @@ def add_renderer(r_obj, root_tr=None):
                 vnormals.append(nrm[used].astype(np.float32))
         parts.append({"name": go["m_Name"], "path": hierarchy, "material": mt["m_Name"], "texture": tex, "tint": tint, **extra,
                       "vcount": int(len(used)), "icount": int(len(ind)), "voff": voff, "ioff": ioff,
-                      "skinned": skinned, **({"inactive": True} if inactive_below else {})})
+                      "skinned": skinned, **({"inactive": True} if inactive_below else {}),
+                      **({"events": events} if events else {})})
 
 
 def _prefab_index(env):
@@ -764,7 +876,9 @@ def main(env=None):
         # Optional 5th argument "cab:<CAB-name>": only that scene file of a multi-scene bundle.
         only = sys.argv[5][4:].lower() if len(sys.argv) > 5 and sys.argv[5].startswith("cab:") else None
         SOLD_ROOTS.clear()
-        SOLD_ROOTS.update(sold_roots(env))
+        SOLD_ROOTS.update(sold_roots(env) | created_roots(env))
+        EVENTS.clear()
+        EVENTS.update(event_rules(env))
         for o in env.objects:
             if only and o.assets_file.name.lower() != only:
                 continue

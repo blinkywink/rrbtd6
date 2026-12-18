@@ -337,15 +337,17 @@ impl Session{
             self.profile_checked=now;
             if let Some(root)=self.root.clone(){
                 let local=crate::local_profile::get(&root);
-                let hero=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
-                    .and_then(|v|v["hero"].as_str().map(str::to_owned)).unwrap_or_default();
+                let settings=std::fs::read(root.join("settings.json")).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
+                let hero=settings["hero"].as_str().map(str::to_owned).unwrap_or_default();
+                let adv=crate::advanced::Advanced::load(&settings);
                 let (medal,medals)=crate::local_profile::coop_medal(&local);
                 let profile=PlayerProfile{hero,avatar:local.avatar.clone(),banner:local.banner.clone(),level:crate::local_profile::rank_display(&local,crate::local_profile::ranks_or_empty()).0,medal,medals,
                     trophies:crate::trophy_cosmetics::tower_item_ids(&root),
                     // (PlayerInfo.requestedMods: the acquired knowledge, for the whole match.)
                     knowledge:local.knowledge.iter().cloned().collect(),
                     // (A custom avatar / banner in use: its hash, for the others to fetch.)
-                    avatar_pic:own_picture(&local.avatar,&local.custom_avatar),banner_pic:own_picture(&local.banner,&local.custom_banner)};
+                    avatar_pic:own_picture(&local.avatar,&local.custom_avatar),banner_pic:own_picture(&local.banner,&local.custom_banner),
+                    double_cash:adv.double_cash_enabled,fast_track:adv.fast_track_enabled};
                 if self.profile_sent.as_ref()!=Some(&profile){
                     self.share_pictures(&root,&[&profile.avatar_pic,&profile.banner_pic]);
                     self.send(Command::Profile(profile.clone()));self.profile_sent=Some(profile);

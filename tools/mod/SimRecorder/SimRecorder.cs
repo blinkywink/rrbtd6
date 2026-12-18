@@ -275,6 +275,13 @@ public class Scenario
     /// UserData/SimRecorder/profile_extras_owner.txt before the run (the values every run puts back).
     /// Normally empty (a missing file means both off).
     public string owner_profile_extras { get; set; } = "";
+    /// The run's hero (a hero id, "Quincy"): ProfileModel.primaryHero for the run, which
+    /// PlayerInfoExtensions.CreatePlayerInfo (58.2 @0x181493ea0) makes PlayerInfo.hero, which
+    /// Simulation.DistributeInventory (@0x180bf03d0) -> StockStandardTowerInventory stocks: a hero
+    /// that isn't it isn't in the TowerInventory, and CreateTowerAt refuses it mid-game
+    /// (extras_fast_hero_late: "# place_check Quincy ... inventory False"). The owner's is put back
+    /// as Double Cash / Fast Track are. "# profile_hero <hero> were <owner's>".
+    public string hero { get; set; } = "";
     /// After this many recorded frames every ability is activated (Ability.Activate(true): cooldown
     /// ignored); -1 never.
     public int ability { get; set; } = -1;
@@ -461,8 +468,21 @@ public class Recorder : MelonMod
     /// The recorder's placement: InputManager.CreateTowerAt(pos, model, Invalid, insta false,
     /// ignoreInventoryChecks true, ignorePlacementChecks = !t.checked, editor false, -1, deductCash
     /// false, -1). (Unchecked or checked, it refuses when cash < cost: not an insta/editor tower.)
-    internal static bool PlaceAt(Simulation sim, TowerSpec t, Il2CppAssets.Scripts.Models.Towers.TowerModel model) =>
-        sim.GetInputManager(InGame.instance.bridge.GetInputId()).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(t.x, t.y), model, ObjectId.Invalid, false, true, !t.@checked, false, -1, false, -1);
+    internal static bool PlaceAt(Simulation sim, TowerSpec t, Il2CppAssets.Scripts.Models.Towers.TowerModel model)
+    {
+        int input = InGame.instance.bridge.GetInputId();
+        bool ok = sim.GetInputManager(input).CreateTowerAt(new Il2CppAssets.Scripts.Simulation.SMath.Vector2(t.x, t.y), model, ObjectId.Invalid, false, true, !t.@checked, false, -1, false, -1);
+        if (!ok && model != null)
+        {
+            // What InputManager.CreateTowerAt (@0x1812c1180) checks besides CanPlaceTowerAt: the player's
+            // TowerInventory.HasInventory(model) (a hero not in the inventory is refused) and the cash.
+            string inv = "?";
+            try { inv = sim.GetTowerInventory(input)?.HasInventory(model).ToString() ?? "none"; } catch (Exception e) { inv = "err:" + e.GetType().Name; }
+            Out?.WriteLine($"# place_check {t.id} {Recorded} inventory {inv} cash {sim.GetCash(-1)} cost {model.cost} hero {(model.IsHero() ? 1 : 0)}");
+            MelonLogger.Msg($"SimRecorder placement {t.id} at {t.x},{t.y} frame {Recorded}: CreateTowerAt false; inventory {inv}, cash {sim.GetCash(-1)}, cost {model.cost}");
+        }
+        return ok;
+    }
 
     /// A checked placement's "# checked k frame ok cash C" line (null for an unchecked one).
     internal static string CheckedLine(Simulation sim, int k, TowerSpec t, int frame, bool ok)
@@ -2169,9 +2189,21 @@ public class Recorder : MelonMod
     static bool extrasChanged;
     static string OwnerExtrasFile => Path.Combine(dir, "profile_extras_owner.txt");
     static string extrasLine;
+    static string ownerHero;
     void SetProfileExtras()
     {
         if (extrasChanged) return;
+        try
+        {
+            if (!string.IsNullOrEmpty(Sc.hero))
+            {
+                var pr = Il2CppAssets.Scripts.Unity.Game.Player.Data;
+                ownerHero = pr.primaryHero;
+                pr.primaryHero = Sc.hero;
+                LoggerInstance.Msg($"profile hero: {Sc.hero} (was {ownerHero})");
+            }
+        }
+        catch (Exception e) { LoggerInstance.Msg("profile hero: " + e.Message); }
         try
         {
             var player = Il2CppAssets.Scripts.Unity.Game.Player;
@@ -2192,7 +2224,8 @@ public class Recorder : MelonMod
             extrasChanged = true;
             player.SaveNow();
             LoggerInstance.Msg($"profile extras: doubleCash {Sc.double_cash} fastTrack {Sc.fast_track} (were {wasD} {wasF}; owner {ownerDouble} {ownerFast})");
-            extrasLine = ($"# profile_extras double_cash {(Sc.double_cash ? 1 : 0)} fast_track {(Sc.fast_track ? 1 : 0)} were {(wasD ? 1 : 0)} {(wasF ? 1 : 0)} owner {(ownerDouble == true ? 1 : 0)} {(ownerFast == true ? 1 : 0)}");
+            if (ownerHero != null) extrasLine = $"# profile_hero {Sc.hero} were {ownerHero}\n";
+            extrasLine = (extrasLine ?? "") + ($"# profile_extras double_cash {(Sc.double_cash ? 1 : 0)} fast_track {(Sc.fast_track ? 1 : 0)} were {(wasD ? 1 : 0)} {(wasF ? 1 : 0)} owner {(ownerDouble == true ? 1 : 0)} {(ownerFast == true ? 1 : 0)}");
         }
         catch (Exception e) { LoggerInstance.Msg("profile extras: " + e.Message); }
     }
@@ -2205,12 +2238,14 @@ public class Recorder : MelonMod
             var prof = player.Data;
             prof.inGameSettings.doubleCash = ownerDouble.Value;
             prof.fastTrackActive = ownerFast ?? false;
+            if (ownerHero != null) prof.primaryHero = ownerHero;
             player.SaveNow();
             MelonLoader.MelonLogger.Msg($"profile extras: put back doubleCash {ownerDouble} fastTrack {ownerFast} (saved)");
         }
         catch (Exception e) { MelonLoader.MelonLogger.Msg("profile extras restore: " + e.Message); }
         extrasChanged = false;
         extrasLine = null;
+        ownerHero = null;
     }
     public override void OnApplicationQuit() => RestoreProfileExtras();
 

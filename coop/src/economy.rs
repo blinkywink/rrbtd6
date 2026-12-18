@@ -18,6 +18,11 @@ impl Wallets{
         let balances=starting_balances(total,&players,false,[false;MAX_PLAYERS])?;
         Ok(Self{players,balances,debts:[0.0;MAX_PLAYERS],repayment:[0.0;MAX_PLAYERS],actor:None,owners:BTreeMap::new()})
     }
+    /// As `new`, each listed player's share doubled (Simulation.DistributeCash with Double Cash).
+    pub fn new_double(total:f32,players:Vec<u8>,double_cash:[bool;MAX_PLAYERS])->Result<Self,String>{
+        let balances=starting_balances(total,&players,true,double_cash)?;
+        Ok(Self{players,balances,debts:[0.0;MAX_PLAYERS],repayment:[0.0;MAX_PLAYERS],actor:None,owners:BTreeMap::new()})
+    }
     pub fn total(&self)->f64{self.players.iter().map(|&s|self.balances[s as usize]).sum()}
     pub fn debt(&self)->f64{self.players.iter().map(|&s|self.debts[s as usize]).sum()}
     pub fn credit(&mut self,slot:u8,amount:f64){

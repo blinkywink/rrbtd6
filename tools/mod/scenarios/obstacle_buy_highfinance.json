@@ -1,0 +1,1 @@
+{"name": "obstacle_buy_highfinance", "map": "HighFinance", "difficulty": "Easy", "mode": "Standard", "round": 1, "frames": 480, "seed": 777123, "quit": true, "fast": false, "cash": 5000, "towers": [], "map_actions": [{"frame": 120, "kind": "select", "point": [-131.4, -56.6]}, {"frame": 180, "kind": "panel", "name": "confirm"}], "shots": [150, 190, 240, 300, 360, 380, 400, 440]}

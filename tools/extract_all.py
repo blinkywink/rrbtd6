@@ -380,6 +380,15 @@ def drop_sold_anim_maps(c):
             (c.out / f"models/map_{mech.parent.name}/meta.json").unlink(missing_ok=True)
 
 
+def drop_event_object_maps(c):
+    """Once, on installs from before rounds_maps 10: remove the models (their meta.json, which the
+    step checks) of the maps with HolidaySkin scripts, so they are exported again with their event
+    objects ("events" parts, Settings > Map Decorations)."""
+    for mech in (c.out / "maps").glob("*/mechanics.json") if (c.out / "maps").is_dir() else []:
+        if "EventObjects" in mech.read_text(encoding="utf-8"):
+            (c.out / f"models/map_{mech.parent.name}/meta.json").unlink(missing_ok=True)
+
+
 def drop_scaled_root_sprites(c):
     """Once, on installs from before extended_towers 11: export again the sprite projectiles whose
     prefab root is scaled (their size now ignores it, as the game does)."""
@@ -1256,6 +1265,8 @@ STEP_VERSIONS["startup"] = 5
 STEP_VERSIONS["rounds_maps"] = 8
 # rounds_maps 9: a removeable's inactive PlayAnimationOnRemoveableSold.animationPrefab exported, its parts "inactive" (Cracked's pickaxe worker).
 STEP_VERSIONS["rounds_maps"] = 9
+# rounds_maps 10: HolidaySkin objects (Enable/DisableEventObjects) exported with "events", inactive ones too (Settings > Map Decorations).
+STEP_VERSIONS["rounds_maps"] = 10
 # map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
 STEP_VERSIONS["map_props"] = 2
 # map_props 3: motion.json "controller" (every Animator with more than one state: states, transitions, params, clips per node) for triggered prop animations (map_motion.rs Driver).
@@ -1264,6 +1275,8 @@ STEP_VERSIONS["map_props"] = 3
 STEP_VERSIONS["map_props"] = 4
 # map_props 5: rigs under a sold removeable's inactive animationPrefab, with "sold" (map_motion.rs play_sold).
 STEP_VERSIONS["map_props"] = 5
+# map_props 6: rigs of HolidaySkin objects a Map Decorations setting shows.
+STEP_VERSIONS["map_props"] = 6
 STEP_VERSIONS["particles"] = 6  # 3: Geraldo's buff effects and the Genie's shots; 4: Overclock / Take Aim markers; 5: the Worn Hero's Cape transformation (game.json items' effect_fx); 6: SpriteRenderer colour tracks in effect clips, OffsetTowardsCamera and FullScreenEffectLayout (full-screen effects).
 STEP_VERSIONS["particles"] = 16  # 16: removeables' PlayEffectOnRemoveableSold effects (map_<key>_fx<id>: Cracked's rock burst). 15: the Paragon degree pop-up (degree_text: ParagonDegree). 14: map ambient effects marked "toggle" (under a GameObject tagged AmbientMapFxToggle: Ambient Map Effects). 13: same-named projectile prefabs' own effects, by display GUID (the Village's Shuriken trail). 12: extra mesh displays' particle systems as sub_<name> (MermonkeyBase5xx whirlpool); 11: a projectile with no particles of its own takes the same-named Effects-folder prefab (Druid BallLightning); 10: sub-towers' display effects (sub_<model>); 9: the Effects-folder prefab of a name with several variants (GlueSplatter, IceShards...); 8: every [effect, scale] entry of the *_fx lists (GlueSplatter...); 7: air units' display effects (air_<display>: the Hoverscrapper's wind circle and jet flames)
 # mapset 2: also at ui/mapset.json, where the menus read it.
@@ -1294,6 +1307,8 @@ STEP_VERSIONS["extended_towers"] = 10  # 10: the Bloonscrapper x-x-3+ Hoverscrap
 STEP_VERSIONS["extended_towers"] = 11
 # home 3: the home world's one-bone skinned meshes posed by their bones (Monkey Sub, pop-up faces).
 STEP_VERSIONS["home"] = 3
+# home 4: the Seasonal group's HolidaySkin objects exported with "events" (Settings > Map Decorations).
+STEP_VERSIONS["home"] = 4
 # ingame_ui 2: RightPanel's animators.
 STEP_VERSIONS["ingame_ui"] = 9  # 9: RemovablePanel (map obstacle popup) and its Animators; 8: LeastCashUsed (Cash Spent Tracker); 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager; 7: TowerUpgradesUI's Animators.
 # builtin_ui_sprites 2: prefab sprite references' atlases (dump_ui_prefab.py --annotate-atlases).
@@ -1325,7 +1340,7 @@ STEP_VERSIONS["bloon_models"] = 10  # 3: also game/powers.json; 4: keyed by the 
 # map_mechanics 6: logic "regens", RegenLoad triggers and RegenActive actions.
 # map_mechanics 7: Music actions (PlayMusicUnityAction: Skull Peak's eruption).
 # map_mechanics 8: logic "platforms" (MovingPlatformAction: curves, authored outlines), area ids by unique name (Sanctuary).
-STEP_VERSIONS["map_mechanics"] = 27  # 27: removeables' sold_sounds (PlaySoundOnRemoveableSold clips); 26: removeables' sold_anims / sold_fx; parts matching the models' "inactive" ones. 25: removeables' hide_delay (HideObjectOnRemoveableSold.delay). 24: logic "CycleAnim" actions (CycleAnimationsAction). 23: logic "Anim" actions (PlayAnimationAction) and clicks' handler "anim" (PlayAnimationOnClick). 22: 22: map.json reverse_spawner (PathSpawner.reverseSplitter, plain ones too: P-REVSPLITTER). 21: TowerPlaced triggers and ClickActive actions / clicks "inactive" (Luminous Cove's cave door); 20: logic "Suspend" actions (SuspendTowersOnAreaAction, Polyphemus); 19: the rotated maps' map.json again (rounds_maps 8 exports them anew); 18: logic "tower_freeze" (ApplyTowerFreeze, Glacial Trail); 17: Castle Revenge's map.json again (rounds_maps 7 exports it anew); 16: the statue's CreateTowerAction rotationY ("rot"); 15: TrickyTracks train gizmos (TrainController / TrainSender with its "track"), mechanics.json "shared" (Data.Behaviors assets of the map's .sharedAssets); 14: logic "gizmos" (MapGizmos, Workshop behaviours); 13: logic "Emit" actions (EmitProjectileAction), nodes' component "order"; 12: Click triggers and logic "clicks" (tappable props); 11: regens' name / area / cost, RegenRemoved (RepeatableTrigger) triggers; 10: after rounds_maps 5; 9: again over the exact track points (rounds_maps 4)
+STEP_VERSIONS["map_mechanics"] = 28  # 28: sold scripts also from RemoveableSoldTrigger map events, useGameObjectPosition placements; 27: removeables' sold_sounds (PlaySoundOnRemoveableSold clips); 26: removeables' sold_anims / sold_fx; parts matching the models' "inactive" ones. 25: removeables' hide_delay (HideObjectOnRemoveableSold.delay). 24: logic "CycleAnim" actions (CycleAnimationsAction). 23: logic "Anim" actions (PlayAnimationAction) and clicks' handler "anim" (PlayAnimationOnClick). 22: 22: map.json reverse_spawner (PathSpawner.reverseSplitter, plain ones too: P-REVSPLITTER). 21: TowerPlaced triggers and ClickActive actions / clicks "inactive" (Luminous Cove's cave door); 20: logic "Suspend" actions (SuspendTowersOnAreaAction, Polyphemus); 19: the rotated maps' map.json again (rounds_maps 8 exports them anew); 18: logic "tower_freeze" (ApplyTowerFreeze, Glacial Trail); 17: Castle Revenge's map.json again (rounds_maps 7 exports it anew); 16: the statue's CreateTowerAction rotationY ("rot"); 15: TrickyTracks train gizmos (TrainController / TrainSender with its "track"), mechanics.json "shared" (Data.Behaviors assets of the map's .sharedAssets); 14: logic "gizmos" (MapGizmos, Workshop behaviours); 13: logic "Emit" actions (EmitProjectileAction), nodes' component "order"; 12: Click triggers and logic "clicks" (tappable props); 11: regens' name / area / cost, RegenRemoved (RepeatableTrigger) triggers; 10: after rounds_maps 5; 9: again over the exact track points (rounds_maps 4)
 # builtin_ui_sprites 3: also buff icons under the names towers ask for.
 STEP_VERSIONS["builtin_ui_sprites"] = 3
 # builtin_ui_sprites 4: also asset_library_assets_all (58.0 menu sprites outside the atlases); the UI reference check.
@@ -1551,6 +1566,8 @@ def main():
                 drop_rotated_maps(c)
             if name == "rounds_maps" and not args.only and state["done"].get(name, 9) < 9:
                 drop_sold_anim_maps(c)
+            if name == "rounds_maps" and not args.only and state["done"].get(name, 10) < 10:
+                drop_event_object_maps(c)
             if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
                 drop_skinned_projectiles(c)
             if name == "extended_towers" and state["done"].get(name, 0) < 11:

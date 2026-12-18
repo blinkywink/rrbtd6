@@ -457,7 +457,7 @@ impl Game {
                     let seq = self.effect_seq;
                     let b = &mut self.bloons[i];
                     b.effects.retain(|e| &*e.id != "PauseMovement");
-                    b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "PauseMovement".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+                    b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0, tm: None }, id: "PauseMovement".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
                 }
             }
             // WaitForSecondsAction.PerformAction (VERIFIED-DECOMP @0x1813396a0, 58.1): startingTime =
@@ -498,7 +498,7 @@ impl Game {
                     let seq = self.effect_seq;
                     let b = &mut self.bloons[i];
                     b.effects.retain(|e| &*e.id != "SetSpeedPercent");
-                    b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "SetSpeedPercent".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+                    b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0, tm: None }, id: "SetSpeedPercent".into(), frames_left: frames, total: frames, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
                 }
             }
             // StunTowersInRadiusAction.PerformAction (VERIFIED-DECOMP 58.2 @0x181332a10): each tower
@@ -1052,7 +1052,7 @@ impl Game {
         let added = self.sim_elapsed;
         self.bloons[j].effects.push(Effect { glue: 0,
             src: 0,
-            kind: EffectKind::Slow { mult: boost, glue: 0, bonus: 0.0 },
+            kind: EffectKind::Slow { mult: boost, glue: 0, bonus: 0.0, tm: None },
             id: "BossBloonBuffSpeed".into(),
             frames_left: f32::INFINITY,
             total: f32::INFINITY,
@@ -1315,7 +1315,7 @@ impl Game {
         let seq = self.effect_seq;
         let b = &mut self.bloons[i];
         b.effects.retain(|e| &*e.id != "Armour:WeightIncrease");
-        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Armour:WeightIncrease".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0, tm: None }, id: "Armour:WeightIncrease".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
     }
 
     /// GenerateShieldAction.AddArmour (VERIFIED-DECOMP 58.2 @0x18136f230): a layer with the model's
@@ -2011,7 +2011,7 @@ impl Game {
             let now = self.sim_elapsed;
             self.effect_seq += 1;
             let seq = self.effect_seq;
-            self.bloons[i].effects.push(Effect { glue: 0, overlay: Default::default(), src: 0, seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "ShieldSpeedBoost".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
+            self.bloons[i].effects.push(Effect { glue: 0, overlay: Default::default(), src: 0, seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0, tm: None }, id: "ShieldSpeedBoost".into(), frames_left: f32::INFINITY, total: f32::INFINITY, added: now, layers: u32::MAX, owner: 0, distribute: (false, false), keep: true });
         } else if !armoured && on {
             self.bloons[i].effects.retain(|e| &*e.id != "ShieldSpeedBoost");
         }

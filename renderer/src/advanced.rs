@@ -91,7 +91,14 @@ pub struct Advanced {
     pub other_pictures: bool,
     /// Map select: the Custom Match button (ours; DEVIATIONS.md). Off hides it.
     pub custom_match_button: bool,
+    /// Map Decorations (ours; DEVIATIONS.md): a DECORATIONS index, the holiday event whose map
+    /// and home island decorations show. Display only, per player.
+    pub map_decorations: u8,
 }
+
+/// Map Decorations options: label, BTD6 EventName (Halloween 1, Christmas 2, Easter 4,
+/// Fireworks 5; MapLoader.CheckAndLoadHolidaySkins, export_model.py EVENTS).
+pub const DECORATIONS: [(&str, u8); 5] = [("None", 0), ("Christmas", 2), ("Halloween", 1), ("Easter", 4), ("Fireworks", 5)];
 
 /// UI.LoadGameEnumerator (VERIFIED-DECOMP @0x180841fd0, Constants big/small...Scale): Big x2.0,
 /// Small x0.5 (both on: x1.0), Small Bosses x0.4.
@@ -118,7 +125,7 @@ impl Default for Advanced {
             show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
             fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false, auto_update_mods: true,
             big_bloons: false, small_bloons: false, big_towers: false, small_towers: false, small_bosses: false,
-            bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true, custom_match_button: true }
+            bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true, custom_match_button: true, map_decorations: 0 }
     }
 }
 
@@ -166,6 +173,11 @@ impl Advanced {
         if settings["advanced"]["fullscreen"].is_null() {
             a.fullscreen = matches!(settings["advanced"]["window_mode"].as_u64(), Some(1 | 2));
         }
+        // (Screenshots: RRBTD6_DECORATIONS=<DECORATIONS index> under RRBTD6_AUTOTEST.)
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some()
+            && let Some(k) = std::env::var("RRBTD6_DECORATIONS").ok().and_then(|v| v.parse::<u8>().ok()) {
+                a.map_decorations = k;
+            }
         a.disable_hidden_features();
         // `--bench`: no frame cap, no vsync (as the real game's perf mode).
         if crate::bench::args().is_some() {
@@ -184,6 +196,8 @@ impl Advanced {
         if self.hide_double_cash{self.double_cash_enabled=false;}
         if self.hide_fast_track{self.fast_track_enabled=false;}
         crate::custom_picture::set_show_others(self.other_pictures);
+        self.map_decorations = self.map_decorations.min(DECORATIONS.len() as u8 - 1);
+        crate::render3d::set_decorations(DECORATIONS[self.map_decorations as usize].1);
     }
 
     /// The main menu event kinds turned off.
@@ -244,6 +258,8 @@ impl Advanced {
             Row::Toggle("Pause When Unfocused",self.pause_unfocused,"In a single-player match, opens the pause menu when the window loses focus or is minimized. Not in co-op."),
             Row::Toggle("Show Other Players' Custom Pictures",self.other_pictures,"In co-op, shows the custom profile pictures and banners other players chose. Off, you see the default art instead. Yours is always shown to you."),
             Row::Toggle("Custom Match Button",self.custom_match_button,"Shows the Custom Match button on the map select screen: a single-player match with your own rules, map and mods. Off hides it."),
+            Row::Dropdown("Map Decorations", self.map_decorations as usize, DECORATIONS.iter().map(|(l, _)| l.to_string()).collect(),
+                "Shows a holiday event's decorations on the maps and the home island, as BTD6 does during that event. Display only: other players see their own choice."),
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
@@ -321,6 +337,10 @@ impl Advanced {
             && let Some(c) = window_choices(monitor_size()).get(k) {
                 self.window_size = *c;
             }
+        if i + ROW_OFFSET == 26 && k < DECORATIONS.len() {
+            self.map_decorations = k as u8;
+            self.disable_hidden_features();
+        }
     }
 }
 

@@ -267,7 +267,7 @@ const ADV_LAYOUT: [(&str,&[&str]);7] = [
     ("Accessibility",&[]),
     ("Display",&["Fullscreen","Window Size","VSync","FPS Limit","Limit FPS In Background","Mute in Background","Pause When Unfocused","Show FPS"]),
     ("Graphics",&["Render Scale","Sharpening","Anti-aliasing"]),
-    ("Visuals",&["Bloon Size","Boss Size","Monkey Size"]),
+    ("Visuals",&["Bloon Size","Boss Size","Monkey Size","Map Decorations"]),
     ("Interface",&["Show Performance Stats","Show Hotkeys On Shop","Scroll Maps with Mouse Wheel","Hide Double Cash Button","Hide Fast Track Button","Show Other Players' Custom Pictures"]),
     ("Main Menu",&["Skip Startup Screen","Hide Mailbox Button","Hide Boss Button","Custom Match Button"]),
     ("Mods",&["Show Mods Button","Auto-update Mods"]),
@@ -1545,6 +1545,7 @@ impl FrontEnd {
         self.prepare_home().await;
         clear_background(Color::from_rgba(120, 196, 236, 255));
         let Some(w) = &mut self.world else { return };
+        w.sync_decorations();
         self.world_motion.update(&self.root, w);
         let pitch = 2.0 * 0.166_949_42f32.asin();
         let pos = crate::render3d::gl(0.0, -510.0, -726.0);

@@ -1584,7 +1584,9 @@ const VINE_END_FRAMES: i32 = 23;
     // a sold animation's end (its scene path) and effects (name, position) with their map clock.
     let mut sold_seen: Vec<bool> = Vec::new();
     let mut sold_stops: Vec<(String, f32)> = Vec::new();
-    let mut sold_fx_pending: Vec<(String, [f32; 3], f32)> = Vec::new();
+    let mut sold_fx_pending: Vec<(String, [f32; 3], Option<[f32; 4]>, f32)> = Vec::new();
+    // CreateObjectOnRemoveableSold parts still to show, with the map clock they show at.
+    let mut show_pending: Vec<(usize, f32)> = Vec::new();
     // "Set Target": the tower whose aim point the next map click sets.
     let mut picking: Option<usize> = None;
     // A Beast Handler pet move in progress: (handler id, leash slot) and whether its helper
@@ -2169,6 +2171,12 @@ const VINE_END_FRAMES: i32 = 23;
             let worker_mode=worker_mode.or_else(||solo_challenge.as_ref().map(|s|s.0.clone()));
             let worker_knowledge:std::collections::BTreeSet<String>=coop_config.as_ref().filter(|c|c.room.settings.knowledge==rrbtd6_coop::KNOWLEDGE_ALL&&!c.room.settings.challenge.as_ref().is_some_and(|x|x.disable_mk))
                 .map(|_|local_profile::all_knowledge(&root)).unwrap_or_default();
+            // P-DOUBLECASH: single player the settings' Double Cash; co-op each player's own
+            // (PlayerProfile.double_cash, every peer from the same room).
+            let worker_double=adv.double_cash_enabled;
+            let worker_fast=match &coop_config{Some(c)=>c.room.players.iter().min_by_key(|p|p.slot).is_some_and(|p|p.profile.fast_track),None=>adv.fast_track_enabled};
+            let worker_players=coop_config.as_ref().map_or(1,|c|c.room.players.len());
+            let worker_coop_double=coop_config.as_ref().map(|c|{let mut d=[false;4];for p in &c.room.players{d[p.slot as usize%4]=p.profile.double_cash;}d}).unwrap_or([false;4]);
             game=loading_task(load_work::spawn(move||{
                 // Every client must start from the same models: wait for this set's build.
                 let mk=(!worker_knowledge.is_empty()).then(||knowledge_json_wait(&worker_root,&worker_knowledge)).flatten();
@@ -2179,6 +2187,9 @@ const VINE_END_FRAMES: i32 = 23;
                 loaded.challenge=worker_challenge;
                 let mut game=Game::new(loaded);
                 modding::apply_new_sandbox(&worker_root,&mut game,worker_local);
+                // P-FASTTRACK first (its cash is doubled too): single player the settings', co-op the first player's.
+                game.apply_fast_track(worker_fast,worker_players);
+                game.apply_double_cash(worker_local&&worker_double,worker_coop_double);
                 game
             }),&mut front,&mut hud,&mut audio,adv.fps_cap).await;
             refresh_mod_models!(front);
@@ -2800,6 +2811,7 @@ const VINE_END_FRAMES: i32 = 23;
                             if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
             refresh_models_after_menu=true;
                             modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
+                            game.apply_fast_track(coop_config.is_none()&&adv.fast_track_enabled,1);game.apply_double_cash(coop_config.is_none()&&adv.double_cash_enabled,[false;4]);
                             pops.clear();
                             (placing, selected, speed, acc) = (None, None, 1, 0.0);
                             end_shown = false; review = review::Review::default();
@@ -3040,6 +3052,7 @@ const VINE_END_FRAMES: i32 = 23;
             if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
             refresh_mod_models!(front);
             modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
+            game.apply_fast_track(coop_config.is_none()&&adv.fast_track_enabled,1);game.apply_double_cash(coop_config.is_none()&&adv.double_cash_enabled,[false;4]);
             eprintln!("difficulty: {next}");
         }
         // N: next map (Shift+N: previous), only before anything is placed. Saved to settings.json.
@@ -3062,6 +3075,7 @@ const VINE_END_FRAMES: i32 = 23;
                 if coop_config.is_none() { game.hero_skin = hero_skin_of(&root, hero.as_deref()); }
             refresh_mod_models!(front);
                 modding::apply_new_sandbox(&root,&mut game,coop_config.is_none());
+                game.apply_fast_track(coop_config.is_none()&&adv.fast_track_enabled,1);game.apply_double_cash(coop_config.is_none()&&adv.double_cash_enabled,[false;4]);
                 hud = load_work::complete_asset(Hud::load(&root, &game));
                 if let Some(h) = hud.as_mut() { h.menus.volumes = [front.sliders[0], front.sliders[1], front.sliders[2]]; }
                 placing = None;
@@ -3842,8 +3856,15 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     sold_stops.clear();
                     sold_fx_pending.clear();
+                    show_pending.clear();
                     sold_seen = vec![false; sold.len()];
                     if map_motion_clock <= 0.0 { sold_seen = sold.clone(); }
+                    // (Created objects: back to hidden, or shown at once for sales a resumed save had.)
+                    if let Some(m) = &mut map_model {
+                        for (i, def) in defs.iter().enumerate() {
+                            def.show.iter().for_each(|&p| m.set_part_hidden(p, !(sold_seen[i] && sold[i])));
+                        }
+                    }
                 }
                 for (i, def) in defs.iter().enumerate() {
                     if !sold[i] || sold_seen[i] { continue; }
@@ -3860,15 +3881,21 @@ const VINE_END_FRAMES: i32 = 23;
                         }
                     }
                     for f in &def.sold_fx {
-                        sold_fx_pending.push((f.effect.clone(), f.pos, map_motion_clock + f.delay));
+                        sold_fx_pending.push((f.effect.clone(), f.pos, f.rot, map_motion_clock + f.delay));
                     }
+                    show_pending.extend(def.show.iter().map(|&p| (p, map_motion_clock + def.show_delay)));
+                }
+                if let Some(m) = &mut map_model {
+                    show_pending.retain(|&(p, at)| map_motion_clock < at || { m.set_part_hidden(p, false); false });
                 }
                 if let (Some(m), Some(motion)) = (&mut map_model, &mut map_motion) {
                     // (Update @0x181829ad0: SetActive(false) once Time.time - trigger > clipLength.)
                     sold_stops.retain(|(path, at)| map_motion_clock <= *at || { motion.stop_sold(m, path); false });
                 }
-                sold_fx_pending.retain(|(name, at, when)| map_motion_clock < *when || { particles.spawn_scene(name, *at); false });
+                sold_fx_pending.retain(|(name, at, rot, when)| map_motion_clock < *when || { particles.spawn_scene(name, *at, *rot); false });
             }
+            // Settings > Map Decorations changed (render3d::sync_decorations).
+            if let Some(m) = &mut map_model { m.sync_decorations(); }
             if let (Some(m), Some(motion)) = (&mut map_model, &mut map_motion) {
                 // PlayAnimationAction SetTriggers since the last frame (a shorter list: a new game).
                 if game.logic.anims.len() < map_anims_seen {
@@ -6433,13 +6460,15 @@ const VINE_END_FRAMES: i32 = 23;
                 let ok = game.cash >= game.gizmo_cost(i) as f64 && game.gizmo_interactable(i) && (!game.gizmo_needs_fires(i) || lit);
                 (text, ok)
             });
-            // RRBTD6_OBSTACLE_TEST="x,y,tap frame,press frame,confirm|cancel": the removeable at (x, y)
+            // RRBTD6_OBSTACLE_TEST="x,y,tap frame,press frame,confirm|cancel" (x "first": the map's
+            // first active removeable, tools/obstacle_shots.sh): the removeable at (x, y)
             // tapped, then RemovablePanel's button pressed (the obstacle_ui_* recordings' script).
             if autotest.is_some() {
                 if let Some(v) = std::env::var("RRBTD6_OBSTACLE_TEST").ok().map(|s| s.split(',').map(str::to_owned).collect::<Vec<_>>()).filter(|v| v.len() == 5) {
                     let n = |i: usize| v[i].trim().parse::<f32>().unwrap_or(0.0);
                     if frames == n(2) as u32 {
-                        removeable_tap = [n(0), n(1)];
+                        // "first,_": the first active removeable (any map).
+                        removeable_tap = if v[0].trim() == "first" { game.first_removeable_point().unwrap_or_default() } else { [n(0), n(1)] };
                         selected_removeable = game.removeable_at(removeable_tap);
                         eprintln!("autotest: obstacle tap {:?}", selected_removeable);
                     }
@@ -6450,7 +6479,13 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             let tap_at = if view3d { render3d::to_screen(&cam, [removeable_tap[0], 0.0, removeable_tap[1]], vw, vh) } else { view.to_screen(removeable_tap) };
+            if autotest.is_some() && std::env::var("RRBTD6_OBSTACLE_TEST").is_ok_and(|v| v.split(',').nth(2).and_then(|f| f.trim().parse::<u32>().ok()) == Some(frames)) {
+                eprintln!("autotest: obstacle screen {:.3} {:.3}", tap_at.x / screen_width(), tap_at.y / screen_height());
+            }
             h.removeable = selected_removeable.and_then(|i| game.removeable_price(i)).map(|c| (c, game.cash >= c as f64, tap_at));
+            if let Some(i) = selected_removeable {
+                h.removeable_text = game.removeable_text_key(i).unwrap_or("Removable Cost").to_owned();
+            }
             // Named Monkeys: each tower's key as it's made (named_monkeys), and whose the selected
             // tower is in co-op (another player's shows their name and no pencil).
             {

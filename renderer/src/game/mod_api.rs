@@ -179,12 +179,12 @@ impl Game {
             let seq = { self.effect_seq += 1; self.effect_seq };
             let b = &mut self.bloons[i];
             if let Some(e) = b.effects.iter_mut().find(|e| *e.id == slow.id) {
-                e.kind = EffectKind::Slow { mult: slow.mult, glue: 0, bonus: 0.0 };
+                e.kind = EffectKind::Slow { mult: slow.mult, glue: 0, bonus: 0.0, tm: None };
                 e.frames_left = frames;
                 e.total = frames;
             } else {
                 b.effects.push(Effect { glue: 0,
-                    kind: EffectKind::Slow { mult: slow.mult, glue: 0, bonus: 0.0 },
+                    kind: EffectKind::Slow { mult: slow.mult, glue: 0, bonus: 0.0, tm: None },
                     id: slow.id.clone().into(),
                     frames_left: frames,
                     total: frames,

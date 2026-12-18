@@ -120,6 +120,8 @@
 mod coop_state;
 #[path = "game/coop_cash.rs"]
 mod coop_cash;
+#[path = "game/double_cash.rs"]
+mod double_cash;
 #[path = "game/continue_game.rs"]
 mod continue_game;
 #[path = "game/track_arrows.rs"]
@@ -1271,7 +1273,8 @@ const KEPT_ON_MOAB_POP: [&str; 19] = [
 #[derive(Clone)]
 pub enum EffectKind {
     /// bonus: IncreaseDamageFromType amount on this mutator (GameData.effect_type_bonus masks).
-    Slow { mult: f32, glue: u32, bonus: f32 },
+    /// tm: its SlowMutator's tag modifiers, when it has any (P-SLOWMUTATETAGS).
+    Slow { mult: f32, glue: u32, bonus: f32, tm: Option<std::sync::Arc<SlowTagMods>> },
     /// FreezeModel.Mutator; `immune`: its damageModel's immuneBloonProperties.
     Freeze { immune: u32 },
     /// DamageOverTime: `interval` in frames; `tick` is lastTick on the round clock (whole frames).
@@ -1480,6 +1483,36 @@ fn mutator_slot_p(effects: &[Effect], p: i32) -> usize {
             hi = mid;
         }
     }
+}
+
+/// VERIFIED-DECOMP P-SLOWMUTATETAGS: a SlowMutator's SlowModifierForTagModels. SlowMutator.Mutate
+/// (58.0 @0x18154c560) tests them with BloonModel.HasTag on the model it mutates, and
+/// Mutable.ApplyMutation runs it again on every model the mutator goes on: a degrade's children
+/// (the parent object's new model too) are tested by their own tags, not the bloon hit's.
+/// Recording update58/mp_quad_mortar rt 880: a Mortar 4-2-0's Shockwave (prevent for Black /
+/// Zebra) hits a Black; the Black pops in that Damage and its Pinks are stunned (the clone kept
+/// the Black's "prevented" x1 and the in-place Pink moved on). RRBTD6_NO_SLOWMUTATETAGS.
+pub struct SlowTagMods {
+    /// The multiplier before the modifiers.
+    pub base: f32,
+    pub id: std::sync::Arc<str>,
+    pub mods: Vec<crate::data::EffectMod>,
+}
+
+/// SlowMutator.Mutate's multiplier on a model with `tags` (the same test as apply_effects').
+fn slow_tag_mult(tm: &SlowTagMods, tags: &[String]) -> f32 {
+    let mut mult = tm.base;
+    let mut any = false;
+    for m in &tm.mods {
+        any = true;
+        if tm.id.contains(m.id.as_str()) && m.tags.iter().any(|t| tags.contains(t)) != m.not_tag {
+            if m.prevent || m.reset {
+                return 1.0;
+            }
+            mult *= m.mult;
+        }
+    }
+    if any && mult >= 1.0 { 1.0 } else { mult }
 }
 
 /// What a popped layer's mutators pass on to its children (`moab_pop`: a MOAB-class pop, which
@@ -2846,6 +2879,8 @@ pub struct Tower {
     pub fan: Option<(crate::data::FanClub, f32)>,
     /// The round clock of the fan countdown's last count (P-FANROUNDTIME).
     pub fan_counted: i64,
+    /// The round clock of the Overclock countdown's last count (P-OCROUNDTIME).
+    pub overclock_counted: i64,
     /// Total Transformation: the tier and model it's turned into, and frames left.
     pub morph: Option<(std::sync::Arc<Tier>, Option<String>, f32)>,
     /// ActivateAbilityAfterInterval.lastActivatedAt (round time; Initialise sets it far back).
@@ -3428,6 +3463,10 @@ pub struct AirUnit {
     pub pm_t: f32,
     pub pm_tpf: f32,
     pub pm_takeoff: bool,
+    /// PathMovement.onTheMove / beforeOnTheMovePos (P-PMONTHEMOVE): the tower's position when an
+    /// area move without updateThrowCache first carried it (clone coordinates).
+    pub pm_otm: bool,
+    pub pm_otm_pos: [f32; 2],
     pub pm_ttpf: f32,
     pub pm_rot: f32,
     pub pm_cur: i32,
@@ -6198,6 +6237,16 @@ pub struct Game {
     pub health_mods: Shared<Vec<crate::data::HealthMod>>,
     /// ModifyAllCashModModel multiplier on every income.
     pub cash_mult: f64,
+    /// Double Cash (P-DOUBLECASH, docs/dev/research/double-cash-fast-track.md): GameModel
+    /// .doubleCashAllowed (+0x7e) and the player's CashManager.doubleCash (+0x18) together, set
+    /// by `apply_double_cash` as the match starts; single player.
+    pub double_cash: bool,
+    /// The same for each co-op player slot (each peer's own PlayerInfo.doubleCash).
+    pub coop_double: [bool; 4],
+    /// Fast Track's HeroXpInjectionModel("FastTrackXp") amount (`apply_fast_track`), and the
+    /// players whose first hero has had it (bit = slot).
+    pub fast_track_xp: Option<f32>,
+    pub fast_track_injected: u8,
     /// Sandbox mode (the sandbox panel's tools are available).
     pub sandbox: bool,
     /// A local single-player game (not a co-op room or official event): RustTD6 Utility's switches
@@ -6675,10 +6724,21 @@ macro_rules! collide_pass {
                 if pr.spec.refresh_pierce_rate {
                     if let Some(t) = $s.towers.iter().position(|t| t.id == pr.owner) {
                         // (The first weapon state: model_rate is its WeaponModel rate.)
-                        let m = $s.towers[t].weapons.first().map_or(1.0f32, |st| {
+                        let mut m = $s.towers[t].weapons.first().map_or(1.0f32, |st| {
                             let br = st.buff_rate;
                             if br.is_nan() || br == 1.0 { 1.0 } else { (st.model_rate * br) / st.model_rate }
                         });
+                        // P-OCREFRESHTICK (VERIFIED-DECOMP order, as P-OCLASTTICK): the tower's own RootObject entry runs before its
+                        // projectiles'; on the tick its Overclock comes off (Mutable.ProcessMute @0x181276ef0
+                        // -> ApplyMutation) the tower model GetTotalRateModifier reads is already unboosted.
+                        // The clone's projectiles act before the towers' countdown, so take the boost out
+                        // here (recording oc_sub_druid_vines: the vine's 0.3 s refresh unboosted at rt 6359,
+                        // the tick it comes off: 6349 -> 6367). RRBTD6_NO_OCREFRESHTICK.
+                        if let Some(o) = $s.towers[t].overclock.filter(|o| o.3 <= 1.0 && o.0 > 0.0 && !env_flag!("RRBTD6_NO_OCREFRESHTICK")) {
+                            if $s.towers[t].overclock_counted != $s.round_clock || env_flag!("RRBTD6_NO_OCROUNDTIME") {
+                                m /= o.0;
+                            }
+                        }
                         frames = (m * frames as f32) as i32;
                     }
                 }
@@ -7351,7 +7411,8 @@ macro_rules! collide_pass {
                 if town_e && (pay != 0.0 || hc.1 != 0.0) {
                     let extra = layers_e * inc_e * (hc.0 as f32 - 1.0) + hc.1 as f32;
                     if extra > 0.0 {
-                        $s.earn(extra as f64);
+                        // (P-DOUBLECASH: CashIncrease.OnBloonDamaged @0x181030eb0, allowDoubleCash true in every model.)
+                        $s.earn_x2(extra as f64);
                     }
                 }
                 let len0 = $s.bloons.len();
@@ -9790,6 +9851,7 @@ impl Game {
                     blockers: Vec::new(),
                     is_disabled: false,
                     is_blocker: false,
+                    is_input_blocking: false,
                     holes: Vec::new(),
                     buffs: Vec::new(),
                 };
@@ -9990,6 +10052,10 @@ impl Game {
                 l
             },
             cash_mult: mode.cash_mult,
+            double_cash: false,
+            coop_double: [false; 4],
+            fast_track_xp: None,
+            fast_track_injected: 0,
             sandbox: mode.sandbox,
             utility_local: false,
             util_cash: false,
@@ -13107,6 +13173,12 @@ impl Game {
     }
 
     pub(crate) fn terrain_z(&self, p: [f32; 2]) -> f32 {
+        self.terrain_height(p, false)
+    }
+
+    /// Map.GetTerrainHeight (VERIFIED-DECOMP 58.2 @0x18129aa70 -> GetAreaAtPoint @0x18129cc90) with
+    /// its skip-isInputBlocking flag (see `terrain_z`).
+    pub(crate) fn terrain_height(&self, p: [f32; 2], skip_input_blocking: bool) -> f32 {
         // Unplaceable areas count (recording map_coveredgarden_dart_205_r40: the probe's RT line puts
         // a tower inside WindowLowerLeft, type 3, at z 200; skipping them is QueryPlacementPosition's
         // (@0x180f83240) preview, not the tower's). The clone's base land is areas[0]; the game's
@@ -13122,7 +13194,7 @@ impl Game {
             if i == base {
                 continue;
             }
-            if a.kind == 5 {
+            if a.kind == 5 || (skip_input_blocking && a.is_input_blocking) {
                 continue;
             }
             if Self::in_area(p, a) {
@@ -14158,6 +14230,7 @@ impl Game {
             place_due: None,
             fan: None,
             fan_counted: i64::MIN,
+            overclock_counted: i64::MIN,
             morph: None,
             auto_t: -1.0e9,
             focus: false,
@@ -14271,6 +14344,17 @@ impl Game {
                     let max = self.hero_def(def).map_or(20, |h| h.levels.iter().map(|l| l.level).max().unwrap_or(20));
                     self.towers[t].tiers[0] = (1 + x.0).dmin(max);
                     self.towers[t].xp += x.1;
+                }
+            }
+            // P-FASTTRACK: the "FastTrackXp" HeroXpInjection (VERIFIED-DECOMP 58.2 @0x181251aa0, after
+            // the knowledge's: GameModel.behaviors order), levels 0, subtractHeroCost: amount - the
+            // hero's TowerModel.cost (Hero.tower.towerModel +0x60), added when the amount is above 0.
+            if self.fast_track_injected & owner == 0 {
+                if let Some(xp) = self.fast_track_xp.filter(|x| *x > 0.0) {
+                    self.fast_track_injected |= owner;
+                    // (Hero.AddXp, VERIFIED-DECOMP @0x180d2e210: x xpScale x xpBonus, then CheckForLevelUp:
+                    // recording extras_fast_hero, a level-up pierce at rt 23.)
+                    self.add_hero_xp(t, xp - self.tower_defs[def].1.cost as f32);
                 }
             }
         }
@@ -14636,6 +14720,8 @@ impl Game {
                 pm_t: 0.0,
                 pm_tpf: 0.0,
                 pm_takeoff: true,
+                pm_otm: false,
+                pm_otm_pos: [0.0; 2],
                 pm_ttpf: 0.0,
                 pm_rot: 0.0,
                 pm_cur: PM_NONE,
@@ -16833,7 +16919,7 @@ impl Game {
                     }
                     b.held = true;
                     if !b.effects.iter().any(|e| *e.id == *"BeastGrab") {
-                        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0 }, id: "BeastGrab".into(), frames_left: 2.0, total: 2.0, added: 0, layers: 1, owner: 0, distribute: (true, false), keep: false });
+                        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: 0.0, glue: 0, bonus: 0.0, tm: None }, id: "BeastGrab".into(), frames_left: 2.0, total: 2.0, added: 0, layers: 1, owner: 0, distribute: (true, false), keep: false });
                     }
                 }
             }
@@ -17130,7 +17216,7 @@ impl Game {
                 self.effect_seq += 1;
                 let f = (secs * 60.0).floor();
                 let seq = self.effect_seq;
-                let e = Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: g[3], glue: 0, bonus: 0.0 }, id: "GalvanizedStun".into(), frames_left: f, total: f, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false };
+                let e = Effect { glue: 0, src: 0, overlay: Default::default(), seq, kind: EffectKind::Slow { mult: g[3], glue: 0, bonus: 0.0, tm: None }, id: "GalvanizedStun".into(), frames_left: f, total: f, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false };
                 // (Stun puts it on with Mutable.AddMutator, no layer count: the children of a
                 // degrade keep it (recording sky_050 rt 346: the stunned Ceramics' Rainbows stay
                 // put).)
@@ -18147,7 +18233,14 @@ impl Game {
         }
         let tw = &mut self.towers[t];
         let target = tw.target;
-        let (tpos, point, reversed) = ([tw.pos[0], -tw.pos[1]], tw.point.map(|p| [p[0], -p[1]]), tw.air_reverse);
+        // PathMovement.Process (VERIFIED-DECOMP 58.2 @0x1810a57a0): on the move the path is laid
+        // from beforeOnTheMovePos, not the tower's position (P-PMONTHEMOVE, see
+        // Game::pm_tower_repositioned).
+        let tp = match tw.air.as_ref() {
+            Some(a) if a.pm_otm && !env_flag!("RRBTD6_NO_PMONTHEMOVE") => a.pm_otm_pos,
+            _ => tw.pos,
+        };
+        let (tpos, point, reversed) = ([tp[0], -tp[1]], tw.point.map(|p| [p[0], -p[1]]), tw.air_reverse);
         let a = tw.air.as_mut().unwrap();
         a.pm_moved = self.sim_elapsed;
         let len = |p: &crate::data::AirPattern| match TargetMode::parse(&p.mode) {
@@ -18444,6 +18537,7 @@ impl Game {
             place_due: None,
             fan: None,
             fan_counted: i64::MIN,
+            overclock_counted: i64::MIN,
             morph: None,
             auto_t: -1.0e9,
             focus: false,
@@ -20840,6 +20934,27 @@ impl Game {
                     }
                 }
             }
+            // P-OCAIRRESET: the boost's mutator updates the tower's model (Tower.UpdatedModel ->
+            // AirUnit.UpdatedModel @0x18100d5b0: Entity.AddBehaviorsOrUpdateModels, the display scale ->
+            // PathMovement.UpdatedModel @0x1810a6a90 only stores the new model), so its plane's path
+            // supplier is picked again at its next move, a catch-up step, as after an upgrade
+            // (recordings pending/overclock oc_ace_000 / ub_ace_*: the plane 1.2 then 0.8 at rt 2760, its
+            // PM scale 0.956 -> 1). RRBTD6_NO_OCAIRRESET.
+            if !env_flag!("RRBTD6_NO_OCAIRRESET") {
+                let pid = self.towers[target].id;
+                for k in 0..self.towers.len() {
+                    if k != target && !(oc.include_subs && self.towers[k].sub.as_ref().is_some_and(|s| s.parent == pid && !s.spec.no_parent_mutators)) {
+                        continue;
+                    }
+                    if self.tier(k).and_then(|tr| tr.air.as_ref()).is_some_and(|a| !a.patterns.is_empty()) {
+                        if let Some(a) = self.towers[k].air.as_mut() {
+                            if !a.pm_takeoff && a.pm_cur >= 0 {
+                                a.pm_cur = PM_NONE;
+                            }
+                        }
+                    }
+                }
+            }
             // (Activate: Simulation.SpawnEffect(initialEffect) at the picked tower.)
             if let Some(fx) = oc.fx.clone() {
                 let p = self.towers[target].pos;
@@ -20897,7 +21012,8 @@ impl Game {
             for t in 0..self.towers.len() {
                 let s = self.tier(t).map_or(0.0, |tr| tr.skim);
                 if s > 0.0 {
-                    self.earn(s as f64);
+                    // (P-DOUBLECASH: SkimBloons.OnBloonCreate @0x1810c0e60, allowDoubleCash 1.)
+                    self.earn_x2(s as f64);
                     self.towers[t].cash_earned += s as f64;
                 }
             }
@@ -22278,7 +22394,8 @@ impl Game {
         if town && (v != 0.0 || ta != 0.0) {
             let extra = self.hit_layers as f32 * inc * tm + ta;
             if extra > 0.0 {
-                self.earn(extra as f64);
+                // (P-DOUBLECASH: CashIncrease.OnBloonDamaged, allowDoubleCash true in every model.)
+                self.earn_x2(extra as f64);
             }
         }
     }
@@ -22314,7 +22431,8 @@ impl Game {
         }
         let inc = self.income_mult_for(round);
         let v = self.hit_layers as f32 * inc * mult + flat;
-        let added = if v > 0.0 { self.earn(v as f64) } else { 0.0 };
+        // (P-DOUBLECASH: GiveCashOnPopModel.allowDoubleCash, true in all 56 models.)
+        let added = if v > 0.0 { self.earn_x2(v as f64) } else { 0.0 };
         if !fx.is_empty() {
             self.text_fx.push((pos, fx.to_string(), format!("${added}"), life, 0.0));
         }
@@ -22335,7 +22453,8 @@ impl Game {
         if env_flag!("RRBTD6_REC_POPS") {
             eprintln!("DBGAIM UNSTAGED rt {} tower {:?} towers {:?} v {}", self.round_clock, tower, self.towers.iter().map(|t| t.id).collect::<Vec<_>>(), v);
         }
-        self.earn(v);
+        // (P-DOUBLECASH: DistributeCash.PostDegrade @0x181328e30, AddSharedCash allowDoubleCash 1.)
+        self.earn_x2(v);
     }
 
     /// Simulation.UpdateStagedCash (VERIFIED-DECOMP @0x180b50f80; Simulate calls it after every
@@ -22358,7 +22477,8 @@ impl Game {
             eprintln!("DBGAIM STAGED rt {} sum {}", self.round_clock, sum);
         }
         if sum > 0.0 {
-            self.earn(sum);
+            // (P-DOUBLECASH: UpdateStagedCash @0x180bfc570, AddSharedCash allowDoubleCash 1.)
+            self.earn_x2(sum);
         }
     }
 
@@ -24745,7 +24865,14 @@ impl Game {
                     b.rate_mult *= rate;
                     b.range_mult += range;
                 }
-                if let Some((rate, vr, range, _)) = self.towers[t].overclock {
+                // P-OCLASTTICK (VERIFIED-DECOMP order: Mutable's ctor @0x181277a80 adds ProcessMute first to the tower's
+                // RootObject process list; Simulation.process runs RootObjects in creation order, @0x180bf99d0):
+                // Mutable.ProcessMute (@0x181276ef0) takes the mutator off in the
+                // tower's own Process, before its weapons, on the roundTime tick its removeAt reaches 0;
+                // the clone's buffs are taken at the frame's start, so on the last tick (1 left) the boost
+                // is already gone (recording oc_dartling_500: the Ray's rate 7 -> 12 at rt 4559, no throw
+                // at 4552 + 7). RRBTD6_NO_OCLASTTICK.
+                if let Some((rate, vr, range, _)) = self.towers[t].overclock.filter(|o| o.3 > 1.0 || env_flag!("RRBTD6_NO_OCLASTTICK")) {
                     b.rate_mult *= rate;
                     b.range_mult += range - 1.0;
                     if village {
@@ -25382,6 +25509,10 @@ impl Game {
                         uids.clear();
                         self.carry_pending.set(true);
                     }
+                }
+                // P-SLOWMUTATETAGS: Mutate again on the child's model.
+                if let EffectKind::Slow { mult, tm: Some(tm), .. } = &mut e.kind {
+                    *mult = slow_tag_mult(tm, child_tags);
                 }
                 e
             })
@@ -27662,7 +27793,7 @@ impl Game {
         self.projectiles[p].target = Some(id);
         let now = self.sim_elapsed;
         let b = &mut self.bloons[i];
-        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: latch.speed, glue: 0, bonus: 0.0 }, id: "LatchToBloon".into(), frames_left: 999_999_999.0, total: 999_999_999.0, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
+        b.effects.push(Effect { glue: 0, src: 0, overlay: Default::default(), seq: 0, kind: EffectKind::Slow { mult: latch.speed, glue: 0, bonus: 0.0, tm: None }, id: "LatchToBloon".into(), frames_left: 999_999_999.0, total: 999_999_999.0, added: now, layers: u32::MAX, owner: 0, distribute: (true, false), keep: false });
     }
 
     /// LatchToBloon.Process (VERIFIED-DECOMP @0x180cc7200), each latched projectile, after the
@@ -27834,12 +27965,14 @@ impl Game {
             // GetIncomeMultiplierForRound x cashMultiplier + flat, paid again; decoded 58.1 data: 5
             // "MoabTakeDownCash", multiplier 1, flat 0). None in CHIMPS (bucc_050_danger_r102 pays the plain
             // worth). HYPOTHESIS: attached by the x-5-x hooks (hooks > 1: the five models). RRBTD6_NO_TAKEDOWN58.
+            // (P-DOUBLECASH: the worth as a pop's (DistributeCash, doubled; INFERRED path), the
+            // MoabTakeDownCash GiveCashOnPop's allowDoubleCash true.)
             if env_flag!("RRBTD6_NO_TAKEDOWN58") {
-                self.earn(if plain { cash } else { cash * h.mult + h.add });
+                self.earn_x2(if plain { cash } else { cash * h.mult + h.add });
             } else {
-                self.earn(cash);
+                self.earn_x2(cash);
                 if h.give_cash && !self.chimps() {
-                    self.earn(cash);
+                    self.earn_x2(cash);
                 }
             }
             if let Some(tw) = self.towers.iter_mut().find(|x| x.id == h.owner) {
@@ -29078,12 +29211,29 @@ impl Game {
                         tw.blood = None;
                     }
                 }
-                if let Some((_, _, _, f)) = &mut tw.overclock {
+                // P-OCROUNDTIME: Overclock's mutator is a timed one (AddMutatorIncludeSubTowers with
+                // lifespanFrames), counted on roundTime as Turbo's / Fan Club's are (P-TURBOROUNDTIME):
+                // recordings pending/overclock oc_ace_000 / oc_ace_500: on at rt 2760, off at 6359 / 4559
+                // (3599 / 1799 roundTime frames; F 2764 -> 6367 / 4566 over the round ends).
+                // RRBTD6_NO_OCROUNDTIME.
+                let oc_rc = self.round_clock;
+                let oc_count = tw.overclock_counted != oc_rc || env_flag!("RRBTD6_NO_OCROUNDTIME");
+                if let Some((_, _, _, f)) = tw.overclock.as_mut().filter(|_| oc_count) {
+                    tw.overclock_counted = oc_rc;
                     *f -= 1.0;
                     if *f <= 0.0 {
                         tw.overclock = None;
                         tw.overclock_fx = None;
                         tw.overclock_icon = None;
+                        // P-OCAIRRESET: the mutator's removal updates the model too (Tower.RemoveMutator ->
+                        // UpdatedModel): the plane re-picks its supplier (oc_ace_000 rt 6359).
+                        if !env_flag!("RRBTD6_NO_OCAIRRESET") {
+                            if let Some(a) = tw.air.as_mut() {
+                                if !a.pm_takeoff && a.pm_cur >= 0 {
+                                    a.pm_cur = PM_NONE;
+                                }
+                            }
+                        }
                     }
                 }
                 if let Some((_, _, f)) = &mut tw.range_up {
@@ -30937,6 +31087,32 @@ impl Game {
                 // the ability turning the tower from 122).
                 if attack.rotate_always && attack.turn_body && attack.offset_rot.is_none() {
                     let held = best.filter(|b| b.2 != 0).and_then(|(_, aim, id)| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).map(|b| (id, [aim[0] - b.pos[0], aim[1] - b.pos[1]])));
+                    // P-ROTDROPTURN: RotateToTarget.Process (@0x180dd80d0) turns the tower to the Target
+                    // the attack still holds while Attack.HasValidTarget (@0x180daeee0: the bloon not
+                    // destroyed, same id), as the cooldown path above does (where it is now, plus the
+                    // offset as found); the attack's own Process lets it go after (INFERRED order):
+                    // recording _scrapper_582/scrapper_501 rt 88, the MoabCloseAttack's AT -1 and the
+                    // tower turned to the released MOAB 446 once more (-66.74579 -> -66.65286); the clone
+                    // dropped it unturned. RRBTD6_NO_ROTDROPTURN.
+                    let dropped = if held.is_none() && best.is_none_or(|b| b.2 == 0) && !env_flag!("RRBTD6_NO_ROTDROPTURN") {
+                        self.towers[t].rot_held.get(&attack.model_name).copied().and_then(|(id, off)| bloon_idx(&self.bloons, &self.bidx, id).map(|j| &self.bloons[j]).map(|b| [b.pos[0] + off[0], b.pos[1] + off[1]]))
+                    } else {
+                        None
+                    };
+                    if let Some(q) = dropped {
+                        let tp = self.towers[t].pos;
+                        let from = [tp[0], aim_origin_y(tp[1], self.stand_z(tp), DISPLAY_TOWER_HEIGHT)];
+                        let r = RAD2DEG * crt_atan2(q[0] - from[0], -(q[1] - from[1])) + attack.extra_rotation;
+                        let r = if tier.base_rotation {
+                            let tw = &mut self.towers[t];
+                            tw.turret_rel = r - tw.base_rot;
+                            tw.base_rot + tw.turret_rel
+                        } else {
+                            r
+                        };
+                        self.towers[t].game_rot = Some(r);
+                        self.towers[t].angle = (r - 90.0) * DEG2RAD;
+                    }
                     match held {
                         Some(h) => { self.towers[t].rot_held.insert(attack.model_name.clone(), h); }
                         None => { self.towers[t].rot_held.remove(&attack.model_name); }
@@ -35079,7 +35255,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 let v = self.income_mult_for(r) * self.cash_in_paid(k, low) as f32 * m;
                 let v = v * self.sim_cash_modifier() as f32;
                 if v > 0.0 {
-                    self.earn(v as f64);
+                    // (P-DOUBLECASH: VigilanteTowerBehavior.OnBloonLeaked @0x1810eb180, allowDoubleCash 1.)
+                    self.earn_x2(v as f64);
                 }
             }
         }
@@ -38148,7 +38325,7 @@ impl Game {
                                 }
                                 let mult = if d.is_moab { cn.moab_mult } else { cn.mult };
                                 self.effect_seq += 1;
-                                let e = Effect { glue: 0, src: 0, overlay: Default::default(), seq: self.effect_seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0 }, id: "Skywarden:ChilledRadius".into(), frames_left: f, total: f, added: now, layers: 2, owner: 0, distribute: (true, false), keep: false };
+                                let e = Effect { glue: 0, src: 0, overlay: Default::default(), seq: self.effect_seq, kind: EffectKind::Slow { mult, glue: 0, bonus: 0.0, tm: None }, id: "Skywarden:ChilledRadius".into(), frames_left: f, total: f, added: now, layers: 2, owner: 0, distribute: (true, false), keep: false };
                                 let b = &mut self.bloons[k];
                                 b.effects.retain(|x| *x.id != *"Skywarden:ChilledRadius");
                                 b.effects.push(e);
@@ -38301,7 +38478,7 @@ impl Game {
                 continue;
             }
             b.effects.retain(|e| *e.id != *sr.freeze_id.as_str());
-            let kind = if moab { EffectKind::Slow { mult: 1.0, glue: 0, bonus: 0.0 } } else { EffectKind::Freeze { immune: sr.immune } };
+            let kind = if moab { EffectKind::Slow { mult: 1.0, glue: 0, bonus: 0.0, tm: None } } else { EffectKind::Freeze { immune: sr.immune } };
             // (The hit bloon gets the freezeLayers charges (AddMutatorForNumLayers); a copy it
             // cascades to has none, never depleted: recording silas_l10_r40, copy 1510 frozen at
             // 2788 stays put after losing 3 layers at 2821 (its source 1419 moves on after 3).)
@@ -38384,6 +38561,7 @@ impl Game {
             }
             let (mut mult, mut lifespan) = (e.mult, e.lifespan);
             let mut maim_bad = false;
+            let mut slow_tm: Option<std::sync::Arc<SlowTagMods>> = None;
             // (SilasApplyRimeModel.Mutator keeps the five speed modifiers: recording silas_l10_r40
             // rt 98, a rimed MOAB at x0.95. HYPOTHESIS P-RIMEBAD: a BAD takes speedModifier.)
             if let Some(m) = moab_class(&self.names[self.bloons[i].kind]).and_then(|k| e.mult_by_class.get(k)) {
@@ -38451,6 +38629,10 @@ impl Game {
                 // it changes nothing, else the multiplier x slowMultiplier; with modifiers it only
                 // slows below 1 (recording ice_500: Super Brittle's Permafrost, 1 x 0.75 on a MOAB,
                 // its x 0.5 for the rest).
+                // P-SLOWMUTATETAGS: kept with the mutator, Mutate runs again on each model it goes on.
+                if !maim_bad && e.mult_by_class.is_empty() && e.by_class.is_empty() && mods.clone().next().is_some() && !env_flag!("RRBTD6_NO_SLOWMUTATETAGS") {
+                    slow_tm = Some(std::sync::Arc::new(SlowTagMods { base: mult, id: e.id.as_str().into(), mods: mods.clone().cloned().collect() }));
+                }
                 let mut any = false;
                 let mut affects = true;
                 for m in mods {
@@ -38470,7 +38652,7 @@ impl Game {
                 }
             }
             let kind = match e.kind.as_str() {
-                "slow" => EffectKind::Slow { mult, glue: e.glue, bonus: e.bonus },
+                "slow" => EffectKind::Slow { mult, glue: e.glue, bonus: e.bonus, tm: slow_tm },
                 "freeze" => EffectKind::Freeze { immune: e.immune },
                 // DamageOverTime.Initialise (VERIFIED-DISASM @0x1003e50): lastTick = the clock +
                 // initialDelayFrames, or -999999999 with triggerImmediate (recording glue_005: Super
@@ -38614,7 +38796,7 @@ impl Game {
         let b = &mut self.bloons[i];
         // The same model's mutator: a slow is told by its multiplier, glue level and lifespan.
         let same_model = |x: &Effect, e: &Effect| match (&x.kind, &e.kind) {
-            (EffectKind::Slow { mult: a, glue: g, bonus: p }, EffectKind::Slow { mult: m, glue: h, bonus: q }) => a == m && g == h && p == q && x.total == e.total,
+            (EffectKind::Slow { mult: a, glue: g, bonus: p, .. }, EffectKind::Slow { mult: m, glue: h, bonus: q, .. }) => a == m && g == h && p == q && x.total == e.total,
             _ => true,
         };
         for (eff, refresh, (replace, unique, dup_slow)) in add {
@@ -40609,12 +40791,17 @@ impl Game {
                 curvy_inc = (self.synced_double() * 2147483647.0).round() as i64 % 2 == 0;
             }
             self.create_seq += 1;
-            // FallToGround.SetStartPosition (VERIFIED-DECOMP @0x180cbce30): groundHeight =
-            // Map.GetTerrainHeight (0 here: no area heights) + groundOffset + 2, speed = (z -
-            // (groundOffset + 2)) / timeToTake.
+            // FallToGround.SetStartPosition (VERIFIED-DECOMP @0x180cbce30; 58.2 @0x180fe2d00): groundHeight =
+            // Map.GetTerrainHeight(start, skipInputBlocking true, false) + groundOffset + 2, speed = (z -
+            // (groundOffset + 2)) / timeToTake (the terrain not in the speed).
+            // P-FALLTERRAIN: the terrain under the start, not 0: update58 rt_0015 / lg_91 / lg_93 /
+            // rt_0016, an Exploding Pineapple over a 24 / 50 / 8 / 34.65-high area expires (FallToGround
+            // expireOnContact) at z 26.8 / 53.67 / 10.27 / 37.13, 12-26 frames before its Age.
+            // RRBTD6_NO_FALLTERRAIN: ground at 0 + offset.
+            let fall_terrain = if spec.fall.is_some() && !env_flag!("RRBTD6_NO_FALLTERRAIN") { self.terrain_height(pos, true) } else { 0.0 };
             let fall = spec.fall.map(|(time, off, _)| {
                 let o = off + 2.0;
-                ((self.emit_height() - o) / time, 0.0 + o)
+                ((self.emit_height() - o) / time, fall_terrain + o)
             });
             let su = spec.effects.iter().any(|e| e.single_first).then(|| self.single_free.pop().unwrap_or(false));
             if let Some(f) = su {
@@ -42810,7 +42997,12 @@ impl Game {
                 if v > 0.0 {
                     if self.coop_wallets.is_some(){
                         let shared=self.tier(t).map_or(0.0,|tr|tr.round_cash_shared)*self.buffs.get(t).map_or(1.0,|b|b.income_mult) as f64;
-                        self.earn_for(self.towers[t].id,v-shared);self.earn(shared);
+                        // (P-DOUBLECASH: PerRoundCashBonusTower @0x1810a6c60, the shared part's
+                        // AddSharedCash doubled, the owner's AddCash not.)
+                        self.earn_for(self.towers[t].id,v-shared);self.earn_x2(shared);
+                    }else if self.double_cash {
+                        let shared=self.tier(t).map_or(0.0,|tr|tr.round_cash_shared)*self.buffs.get(t).map_or(1.0,|b|b.income_mult) as f64;
+                        self.earn(v-shared);self.earn_x2(shared);
                     }else{self.earn(v);}
                     self.towers[t].cash_earned += v;
                     self.cash_pops.push((self.towers[t].pos, v));
@@ -42848,7 +43040,8 @@ impl Game {
             self.expire_subs(true);
             // BonusCashPerRoundModModel: baseCash + roundMultiple x round (CHIMPS too).
             if let Some([base, per]) = self.round_bonus {
-                self.earn(base + per * self.round as f64);
+                // (P-DOUBLECASH: BonusCashPerRound.OnRoundEnd @0x181245c70, allowDoubleCash 1.)
+                self.earn_x2(base + per * self.round as f64);
             }
             // P-PASTENDWIN (recording more_combo1/cmb0752_farm_tack: Medium Standard set to round 71
             // (endRound 59); round 71 ends at frame 1904 and the game's frame count stops there for
@@ -43992,6 +44185,10 @@ mod tests {
         // SimRecorder's `# golden` (GameModel.goldenBloonActive), or, in older recordings, its
         // buffered GoldenBloonManager.Init draws (`RES r 20 30 ...`).
         let mut golden = false;
+        // SimRecorder's `# double_cash 1` (the profile's Double Cash on for the run).
+        let mut rec_double = false;
+        // `# fast_track 1 ...` (the run's Fast Track applied).
+        let mut rec_fast = false;
         // SimRecorder's `# boss <family> <elite> <spawnRounds> gameType ...`.
         let mut boss: Option<BossGame> = None;
         let mut map_difficulty: Option<usize> = None;
@@ -44152,6 +44349,8 @@ mod tests {
                 Some("#") if f.get(1) == Some(&"save_continue") => save_continue = true,
                 Some("#") if f.get(1) == Some(&"save_start_round") => save_start_round = true,
                 Some("#") if f.get(1) == Some(&"golden") => golden = true,
+                Some("#") if f.get(1) == Some(&"double_cash") => rec_double = f.get(2) == Some(&"1"),
+                Some("#") if f.get(1) == Some(&"fast_track") => rec_fast = f.get(2) == Some(&"1"),
                 Some("#") if f.get(1) == Some(&"boss") => {
                     boss = Some(BossGame {
                         family: f[2].to_string(),
@@ -44365,6 +44564,12 @@ mod tests {
         }
         g.boss_game = boss;
         g.map_difficulty = map_difficulty;
+        if rec_fast {
+            g.apply_fast_track(true, 1);
+        }
+        if rec_double {
+            g.apply_double_cash(true, [false; 4]);
+        }
         // The recorder raises the lives cap so leaks don't end the run (SimRecorder).
         g.lives = 1e6;
         // `# lives <v>` (SimRecorder `lives`: SetHealth(v, ignoreSoftCaps) before the first round)
@@ -44704,7 +44909,15 @@ mod tests {
                         }
                         g = ng;
                         // (SimRecorder's `# save_start_round`: StartRound as the loaded game opens.)
-                        if save_start_round {
+                        // P-SAVESTARTIDLE (harness): the loaded game's first frame is the between-rounds
+                        // frame (roundTime repeats), the round's first bloon the frame after, as without
+                        // the exit: recording _save/save_boss_bloonarius, Black 2716 at rt 2085 after the
+                        // continue (and 2632 at 2085 before the exit); starting the round as the save
+                        // loads sent it at 2084. RRBTD6_NO_SAVESTARTIDLE.
+                        if save_start_round && !env_flag!("RRBTD6_NO_SAVESTARTIDLE") {
+                            // (Not idled yet: the loop idles this frame and starts the round at the next.)
+                            idled = false;
+                        } else if save_start_round {
                             g.start_round();
                             idled = false;
                         }

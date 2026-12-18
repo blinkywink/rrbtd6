@@ -1077,6 +1077,17 @@
   (game 2062 / 5062, clone 990 / 3990) is DroneSwarm.IsActive (+0x74, same stub), set by Activate @0x181160c70 and
   cleared only when the drones are back (Process @0x181161350 / StartMovingBack @0x181162390), 1662 frames after
   the forced 400; needs the return flight (P-SWARMACTIVE from the visuals session is on master: check whether
+- Bloonscrapper 5-x-x suction centre (2026-12-18, 45 min; the biggest position-only cluster in the types / xpath sets,
+  about 20 recordings: scrapper_500_t42/t44/t46, scrapper_502_* / scrapper_520_*, first diff a held bloon's y 1-2 ulps
+  at rt 15-73). ScrapperBloonBehavior.Move (58.2 @0x1812ffe90) is the clone's step op for op (centre - position via
+  @0x180514a00; Vector3.Normalized @0x181287b00 -> @0x181287a60: magnitude (x*x + y*y) + z*z, sqrtss @0x1812884d0,
+  three divss; x suctionSpeed @0x1812886c0; Vector3Boxed + @0x181286af0). The inputs differ: scrapper_500_t46 bloon
+  446 grabbed at rt 13, the game's steps rt 14-16 are reproduced exactly (f32) with centre (-135.50346, -27.164967, 10);
+  the clone's centre is (-135.50346, -27.16497, 10) through rt 17 and becomes -27.164967 at rt 18 (DBGSUCK trace). So
+  the rotation get_SuctionCentre turns the (0, 24.6, 10) offset by lags in the clone by a few frames. Next: trace the
+  clone's tw.game_rot over rt 10-20 and read which rotation BloonscrapperDisplayBehavior.get_SuctionCentre
+  (@0x181024890) uses and when the game's changes (the attack's RotateToTarget, rate 0.05 s at 5-x-x).
+- Bloonscrapper 0-5-0 round-end ScrapToCash short (2026-12-18, 45 min, not fixed): gaps_boss vortex / blasta / dread / phayze _scrapper_050 at the round-40 end, game +774 vs clone +262 (vortex: clone scrap 122). 58.2 adds AddToScrapper.OnBloonDegrade (VERIFIED-DISASM @0x180fa9dc0; Initialise @0x180fa9a30 subscribes it when giveScrapOnDamage (+0x50) is off, OnBloonDamaged when on; no 58.2 model has it on): from Bloon.Degrade (@0x1812f0160) -> BloonManager.BloonDegrade(projectile, bloon, tower, damageResult), with isScrapMode (+0x48) and the projectile its own: tower's Bloonscrapper.AddScrap(scrapPerLayer (+0x4c) x damageResult.nonRegrowDamage (+0x2c)). The clone has no such hook. Tried in the hit macro (scrapPerLayer x the damage tally when n > 0): no match changed over 60 scrapper 0-3..0-5 recordings and blasta overshot (game 757, clone 457 -> 883), so the tally is not nonRegrowDamage here or another projectile carries the model; check which projectiles of 0-5-0 have the AddToScrapperModel and the per-degrade nonRegrowDamage before retrying. (2026-12-18 later: only attacks[0].weapons[0]'s secondary emission has it, isScrapMode, scrapPerLayer 2. 58.2 Collide (@0x180fa9490, disasm 0x180fa9903 / 0x180fa9956) = the clone's: non-MOAB (1 + camo/regrow stripped) x scrapPerLayer, MOAB (+0x92) scrapPerLayer. So the overshoot is in the degrade side: which hits raise Bloon.Degrade with that projectile (the held bloons' shredding may not run through the hit macro) and its nonRegrowDamage.)
   what's left is the flight itself). scrapper_050: game AB 4619 (ScrapCash only), clone 1485 for both abilities.
   The game's 0-5-0 ScrapCash cast times vary with play: mkt_military 906 (no forced cast), r33 1484, types_t42
   1299, t44 1403, t60 3163, t62 3044; ScrapProjectile is never auto-cast in bad/types. The clone lacks
@@ -1418,12 +1429,9 @@
 - Clusters at 8f521b9a (first divergence of the 1,253 DIFFs, `~/cmbfirst` on the Mac): 37 Reverse at rt <= 2 (bloon spawn
   spots), ~60 more at rt <= 10 (projectiles, mostly CHIMPS), the rest spread from rt 60 on.
 - Reverse rt 1 (2026-12-16): (a) FIXED by P-REVSPLITTER (sim-fixes-done.md, +23 of the 426 Reverse recordings). P-REVSPAWNPOINT (sim-fixes-done.md) fixes the spawn distance on maps with a LeakPoint
-  (Midnight Mansion, Dark Dungeons, Dark Castle). Still open: (a) the reversed spawn PATH order. SpawnerModel has a
-  forward and a reverse splitter (ReverseModel.Mutate @0x18112d0c0 swaps MapModel.spawner +0x28 / +0x30), and
-  export_map.py exports only the forward one. Balance's first Green spawns on reversed PathLHEnd (x +160) in the game
-  and on PathRHEnd (x -160) in the clone. The same happens on Dark Dungeons (PathRight, not PathMiddle) and
-  probably Luminous Cove, Bloonarius Prime, Chutes and Last Resort (~25 recordings). Fix: export the reverse
-  splitter (needs a game_data bump and a re-export). (b) Midnight Mansion reversed speeds (cmb0353 / 1201 / 3887,
+  (Midnight Mansion, Dark Dungeons, Dark Castle). (a) was the reversed spawn PATH order (Balance's first Green on
+  reversed PathLHEnd, Dark Dungeons PathRight): the reverse splitter is now exported and used (commit 5a0e1ed1).
+  Still open: (b) Midnight Mansion reversed speeds (cmb0353 / 1201 / 3887,
   rt 12): from rt 11 the game's Zebra keeps a constant 1.1199 a frame past reversed point 4 (speed 5 -> 1), and
   the clone slows to 0.9375. Not explained by the point speeds; ruled out a shifted speed table.
 - Other clusters (2026-12-16, first projectile owner at the first position difference, `~/cmbpid` on the Mac):
@@ -1471,3 +1479,53 @@
   boss damage lands from rt 181 in 13 other recordings. Not yet read: why 182 / 183 are invalid in the game.
   Overheat (PerformHeatActions: 4 s stun, OverheatMutator burnup AgeModel 0.2 s on TravelStrait / FollowPath /
   TravelCurvy shots, ability cooldowns) is still unported; no first diff traced to it yet.
+### UPDATE58 (2026-12-18)
+- update58 926/1179 after P-SLOWMUTATETAGS. Remaining DIFFs by name: lg_* 64, rt_* 43, hr_*_team ~50 (see "UPDATE58
+  hr_*_team" above), bucc 10, druid 8, ice 6, engineer 4, ninja / dartling 3, mode_hard_magiconly_wizard 2, desperado /
+  boomerang / alchemist 2 (alchemist_015/025: 4 position frames only), mp_sanctuary_sub (rt 741: one extra clone
+  projectile, throw #2 game 747 vs clone 738). lg_42 / rt_0011 / rt_0024 give no result (also before).
+- lg / rt grouping (2026-12-18, at 44e01398, 110 DIFFs; owner of the first clone-only projectile at the first position
+  difference, from a temporary DBGFIRSTPID print, removed): no projectile (bloon / state / cash first, mostly rt > 100)
+  36; MonkeyAce 13; Alchemist 10; Dartling 7; Wizard 7; Ice / Super 4 each; Engineer / Bloonscrapper / Sub 3; the
+  rest 1-2. By frame: rt 1-2 9, rt 7 7 (Alchemist x6 + Bloonscrapper rt_0021), rt 17 3 (Alchemist), the rest spread.
+  - PARTLY DONE 2026-12-18 (P-AIRATTACH / P-PMONTHEMOVE, sim-fixes-done.md): rt_0026 now first differs at rt 4
+    (another tower), rt_0030 at rt 2; lg_29 (Heli-102 at (8, 86) on Sanctuary: plane 8.0 vs game 7.982911), rt_0017
+    and rt_0044 still at rt 1: a non-PathMovement air unit (HeliMovement) on a moved area; extend air_follow_unattached
+    (map_logic.rs) once its Attatched timing is checked.
+  - Ace rt 1 (lg_29, rt_0017, rt_0026, rt_0030, rt_0044; Ace with a 0-0-x weapon placed before the round): its 8
+    radial MainProjectiles start from a different spot. rt_0026: tower at (19.97561, -106), plane (19.976686, 106); the
+    game's darts start at (19.97561, 88.0356) (tower x), the clone's at (20.0, 88.0356). rt_0044: y 89.28 game vs
+    121.88 clone; lg_29: (92.32, 68.18) vs (92, 68.04). Looks like the clone emits from an older / unsnapped spot (the
+    placement input?) rather than the tower's final position; not traced (find the 0-0-x radial weapon's origin).
+  - Alchemist rt 7 / 17 (lg_17, 22, 57, 64, 75, rt_0000, rt_0018, rt_0035, rt_0053; lg_37 rt 6015): the first
+    potion's first move, the MORE_COMBO "Alchemist rt 7" lead above (ruled out once after 45 min).
+- "No projectile" 36 regrouped (2026-12-18, at 5adb29a12, update58 926/1179; first state / bloon diff <= first position
+  diff, from `compare.sh --one` per recording on the Mac). Groups by the first state line:
+  - A. DONE 2026-12-18 (P-FALLTERRAIN, sim-fixes-done.md): not the Age; FallToGround's groundHeight is
+    Map.GetTerrainHeight under the start + offset + 2 (58.2 @0x180fe2d00), the clone had 0. Was: Ace Exploding Pineapple bursts early in the game (4): lg_91 rt 265, lg_93 362, rt_0015 399, rt_0016 537 ("pierce
+    game 40/52/32/40 clone [1.0]", then a clone-only proj). The game's pierce-1 pineapple (PineappleWeapon, lifespan 2.0,
+    on_exhaust Explosion) is replaced by its Explosion while its last P field (falls 250 -> 0 by 2.0667 a frame) is still
+    53.67 (lg_91) / 26.80 (rt_0015), i.e. 26 / 12 frames before its 2 s lifespan; no bloon near (rt_0015). XS stack
+    (58.1 map, methods-58.1.jsonl): Projectile.Expire @0x180fb50c0 -> Projectile.Exhausted @0x180fb4ea0, called through a
+    delegate from RootObject.ProcessRootObject @0x181285f30 <- Simulation.Simulate (rt_0015 also TimeManager.Update
+    @0x180d231b0 below it). So a lifespan expiry, not a hit: something shortens the pineapple's lifespan / age (read
+    Projectile.Process's lifespan check and who writes Projectile lifespan/age; the 4 have Ace x-2+-x / x-3-x / x-5-x).
+  - B. Absolute Zero pulse spends pierce on its first frame (4): rt_0004 rt 118 (MOAB health 183/182), lg_25 139, lg_87 428,
+    lg_99 196: Ice x-5-x GlobalProjectile at the tower (y - 4.04) "game 999 clone [300, 996]" (the game's base 300 and pulse
+    999 both exist; the clone's pulse hits 1-16 bloons, the game's 0-1). The 58-leads.md 6d family (pulse collision
+    varies), not settled by the 58.2 ice set.
+    2026-12-18 (45 min, not settled): rt_0004 (Ice 0-5-2 at (-8, 14)). The game's blast (2318, 300) and pulse (2330, 999)
+    both appear at rt 117, neither spends pierce at 118, both spend 1 at 119; Moab 1751 (-14.6, 124.7) stays 183, Moabs 913
+    (y 77.8) / 1203 (y -109) take no pulse hit. The clone's pulse at 118 passes its filters for exactly those three Moabs
+    (DBGPULSE trace: no other bloon passes) and hits all three. The real 0-5-2 GlobalProjectile (decoded objects): radius
+    9999999, canCollideWithBloons, filters FilterInvisible (inactive) + FilterOveridingMutatedTarget only (no FilterFrozen /
+    damage-type filter at x-x-2), FreezeModel canFreezeMoabs false (collisionPass 1), DamageModel 1, immune Lead|White.
+    FilterOveridingMutatedTarget.FilterBloon (58.2 @0x180f31300) is the clone's overriding_mutated exactly. So nothing in
+    the model keeps it off Moabs: the next read is CollisionChecker's pass handling (collisionPass 0 / 1: does a projectile
+    whose pass-1 behaviour (the freeze) can't apply to a Moab still count the pass-0 collision?) and why the game's pulse
+    hits nothing at all at 118.
+  - C. "pierce game 1 clone [2.0 x5]", no position diff (2): lg_58 rt 5590, rt_0039 782 (both Skywarden + Sniper).
+  - D. one bloon's layer / child differs, cash +-1..7 (about 12): lg_01, lg_14, lg_15, lg_27, lg_35, lg_71, rt_0031,
+    lg_02, lg_46, lg_68, lg_70 (Ceramic, cash -95), rt_0040 / rt_0048 / rt_0054 (a bloon only in one side).
+  - E. bloon progress / position small offsets first (about 10): lg_06, lg_19, lg_23, lg_39 (rt 36), lg_47, lg_53, lg_87,
+    lg_98, rt_0059, lg_26 / lg_41 (pierce 12 vs [1, 16, 6] / 2 vs 3), lg_73 (rt 7419), rt_0017 (Ace rt 1, above).

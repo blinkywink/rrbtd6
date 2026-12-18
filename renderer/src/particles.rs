@@ -2036,11 +2036,18 @@ impl Particles {
 
     /// A map scene's own effect played once (PlayEffectOnRemoveableSold: Cracked's rock burst), at
     /// Unity position `at`: a scene object, not a display (no DisplayCategory, never scaled).
-    pub fn spawn_scene(&mut self, name: &str, at: [f32; 3]) -> bool {
+    /// `rot` (Unity x y z w): the prefab root's rotation as instantiated (replacing its own).
+    pub fn spawn_scene(&mut self, name: &str, at: [f32; 3], rot: Option<[f32; 4]>) -> bool {
         if !self.spawn(name, at, 1.0) {
             return false;
         }
-        if let Some(inst) = self.live.last_mut() { inst.cat = CAT_NONE; }
+        if let Some(inst) = self.live.last_mut() {
+            inst.cat = CAT_NONE;
+            if let Some(r) = rot {
+                let root = inst.def.nodes.first().map_or(Quat::IDENTITY, |n| n.rot);
+                inst.rot = Quat::from_array(r).normalize() * root.inverse();
+            }
+        }
         true
     }
 

@@ -1367,3 +1367,66 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
   2D Vector3Boxed.DistanceSquared @0x181285ee0), ApplyMovement skips the stayInTowerRange pull. The attacks take
   First (PathSupplier.GetTargets, as the Ace patterns). Data: hover.patrol (build_game_data.py / patch_hover.py).
   No recording yet: tools/mod/scenarios/scrapper_00{3,4,5}_patrol.json (target id "PatrolPoints" INFERRED).
+- P-SLOWMUTATETAGS (2026-12-18, VERIFIED-DECOMP SlowMutator.Mutate 58.0 @0x18154c560: BloonModel.HasTag on the model
+  being mutated, param_3; Mutable.ApplyMutation re-runs it on each model the mutator goes on): a slow's
+  SlowModifierForTagModels (prevent / reset / multiplier) are tested against each bloon model the mutator sits on, not
+  only the bloon hit. The clone fixed the multiplier at Collide on the hit bloon, so a Mortar 4-2-0 Shockwave
+  (prevent for Black / Zebra) that popped a Black left its Pinks with a x1 "Stun:Shockwave" (update58
+  mp_quad_mortar rt 880: the in-place Pink moved 1.823 on, the game's stays at 205.39). Clone: `EffectKind::Slow.tm`
+  (SlowTagMods: base multiplier, id, modifiers; only plain slows without mult_by_class / by_class / MaimBad) and
+  `slow_tag_mult` in child_effects. update58 905 -> 926/1179 (21 mp_*_mortar + lg_45), none newly differ; mortar 25/27,
+  glue 34/34, ice 26/26, bad 91/113, types_t17 377/387, types_t62 235/288, gaps_boss 333/594 unchanged.
+  `RRBTD6_NO_SLOWMUTATETAGS`.
+- P-AIRATTACH / P-PMONTHEMOVE (2026-12-18). P-PMONTHEMOVE VERIFIED-DECOMP PathMovement.TowerRepositioned 58.2
+  @0x1810a69e0 (Tower.towerRepositioned, fired by MoveTower / PositionTower with !updateThrowCache): going on the
+  move it stores the moved tower position as beforeOnTheMovePos; coming off, onPath and onTheMove go false;
+  PathMovement.Process @0x1810a57a0 lays the path from beforeOnTheMovePos while on the move. HYPOTHESIS P-AIRATTACH
+  (the copy is decomp: AirUnit.Attatched @0x18100c7d0 -> TransformBehavior.Set @0x181378d10 copies position and
+  rotation; Map.MoveArea / RotateArea move only towers and grounded air units, TryToGroundAirUnit is save-load /
+  Rosalia only): a PathMovement plane not yet moved (or made this frame) takes its tower's spot / rotation when an
+  area carries the tower, i.e. its Attatched copy comes after the first-frame platform move. Recording
+  update58/rt_0026 (Ace on Sanctuary's platform, 20 -> 19.97561): radial darts at rt 1 and the plane at rt 2
+  (19.981697) now match, first diff rt 4 (another tower); rt_0030 rt 1 -> 2. map_logic.rs air_follow_unattached /
+  pm_tower_repositioned, AirUnit.pm_otm / pm_otm_pos. Counts unchanged (update58 926/1179, ace 26/26, _place 27/30,
+  chinook 199/217, more_combo0-7, mkt_military 234/256, more_mk 587/708, _complex 54/159), none newly differ.
+  Open: lg_29 / rt_0017 / rt_0044 rt 1 (a Heli / non-pattern air unit on a moved area, HeliMovement not covered).
+- P-FALLTERRAIN (2026-12-18). VERIFIED-DECOMP FallToGround.SetStartPosition 58.2 @0x180fe2d00: groundHeight =
+  Map.GetTerrainHeight(start, true, false) (@0x18129aa70 -> GetAreaAtPoint @0x18129cc90: first active area holding the
+  point, type 5 skipped, isInputBlocking skipped with the true) + groundOffset + 2; speed = (z - (offset + 2)) /
+  timeToTake (no terrain). FallToGround.Process @0x180fe2c20: z - speed/60 <= groundHeight -> Expire (expireOnContact)
+  or land there. The clone used 0 for the terrain, so an Ace Exploding Pineapple over a raised area burst at its 2 s
+  Age instead of on the area: update58 rt_0015 (area 24 / 25, game bursts at z 26.80 / 28.87), lg_91 (50: 53.67),
+  lg_93 (8: 10.27), rt_0016 (34.65: 37.13); the recorder's Expire-from-ProcessRootObject stack was this, not the Age.
+  Only MonkeyAce models use FallToGround. rt_0015 first diff rt 399 -> 836 (Bucc grapple), lg_91 265 -> 302.
+  Counts unchanged (update58 926/1179, ace 26/26), none newly differ. Area.is_input_blocking added (data.rs).
+  game.rs fall setup / terrain_height. `RRBTD6_NO_FALLTERRAIN`.
+  `RRBTD6_NO_AIRATTACH`, `RRBTD6_NO_PMONTHEMOVE`.
+- P-OCAIRRESET (2026-12-18; VERIFIED-DECOMP up to the model update, the re-pick from recordings): the expiry
+  (Mutable.ProcessMute @0x181276ef0, below) and AddMutator both end in Mutable.ApplyMutation (@0x1812758b0), which
+  calls UpdatedModel (vtable +0x278, slot 20) -> Tower.UpdatedModel (@0x180d17cb0) -> AirUnit.UpdatedModel
+  (@0x18100d5b0: Entity.AddBehaviorsOrUpdateModels; PathMovement.UpdatedModel @0x1810a6a90 only stores the
+  model). That the plane then re-picks its supplier (PathMovement.Process @0x1810a57a0 -> SetupPathSuppliers
+  @0x1810a6570 -> FindCurrSupplier) with a catch-up step is the upgrade rule (recording ace_upgrades_r30 rt 201),
+  confirmed here by oc_ace_000 rt 2760 (on) and 6359 (off). RRBTD6_NO_OCAIRRESET.
+- P-OCROUNDTIME (2026-12-18, VERIFIED-DECOMP): Overclock.Activate (@0x18117e390) adds its mutator through the
+  virtual AddMutator with useRoundTime = 1 (Mutable.AddMutator @0x181275420 stores it at TimedMutator +0x1d).
+  Mutable.ProcessMute (@0x181276ef0, RemoveExpiredMutators inlined) counts such a mutator down only while
+  roundTime > lastRoundTimeElapsed (+0x78), so frames the round clock holds aren't counted (oc_ace_000 /
+  oc_ace_500: 3599 / 1799 roundTime frames, F 2764 -> 6367 / 4566). RRBTD6_NO_OCROUNDTIME.
+- P-OCLASTTICK (2026-12-18, VERIFIED-DECOMP order): Mutable's ctor (@0x181277a80) makes a ProcessDelegate from
+  ProcessMute (MethodInfo slot _DAT_185718508; ProcessMute(int) is Mutable's only method with ProcessDelegate's
+  (int elapsed) signature) and adds it to the object's own processInternal first (base ctor). RootObject.Create
+  (@0x181280bb0) / add_process (@0x181281750) append each RootObject once (processAdded) to Simulation.process,
+  a LockList, and Simulation.Simulate (@0x180bf99d0) runs ProcessRootObject (@0x181280dc0) over it in that
+  order. So a tower's mutator comes off in its own entry, before anything made after it (its weapons, its
+  projectiles) acts that frame (oc_dartling_500: W rateFrames 7 -> 12 at rt 4559, no throw at lastEmission
+  4552 + 7; druid W 40 -> 66 at 6359). The clone takes buffs at the frame's start, so they drop the boost on its
+  last tick (1 left). RRBTD6_NO_OCLASTTICK.
+  With the three: oc_ace_000/500, ub_ace_000/005, oc_sub_ace_flying, oc_dartling_000, ub_dartling_000/005,
+  oc_boomerang_500, oc_sub_dartling_aim, ub_sniper_005 newly MATCH.
+- P-OCREFRESHTICK (2026-12-18, VERIFIED-DECOMP order, as P-OCLASTTICK: the tower's RootObject, with ProcessMute,
+  runs before its later-made projectiles'): the clone's projectiles act before the towers' countdown, so on the
+  tick an Overclock comes off (Mutable.ProcessMute @0x181276ef0 -> ApplyMutation) RefreshPierce's GetTotalRateModifier factor (@0x180c0ef90)
+  leaves the boost out (oc_sub_druid_vines: the 0-3-0 vine's 0.3 s refresh, 10 frames boosted, comes 6349 ->
+  6367, unboosted at rt 6359; DBGVINE trace: the clone's check at 6359 ran with 1 frame of boost left).
+  oc_sub_druid_vines MATCH again. RRBTD6_NO_OCREFRESHTICK.

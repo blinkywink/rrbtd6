@@ -206,6 +206,14 @@ def export(key, env, out_dir):
         return tt(gos[tt(transforms[tid])["m_GameObject"]["m_PathID"]])["m_Name"]
 
     sold = em.sold_roots(env)
+    # HolidaySkin objects (export_model.EVENTS): shown by a Map Decorations setting, so exported
+    # when any setting shows them (their model parts carry "events").
+    em.EVENTS.clear()
+    em.EVENTS.update(em.event_rules(env))
+
+    def event_active(tid, active):
+        ev = em.event_visibility(af, tid) if em.EVENTS else None
+        return active if ev is None else bool(ev)
 
     def sold_root(tid):
         """The sold-animation root (export_model.SOLD_ROOTS: a removeable's inactive
@@ -327,6 +335,7 @@ def export(key, env, out_dir):
         if tid is None:
             continue
         path, active = info(tid)
+        active = event_active(tid, active)
         # (Inactive in the scene but shown by a removeable's sale: exported "inactive".)
         under_sold = sold_root(tid) if not active else None
         if not active and under_sold is None:
@@ -420,6 +429,7 @@ def export(key, env, out_dir):
                 continue
             rtid = go_tr.get(rr["m_GameObject"]["m_PathID"])
             rpath, ractive = info(rtid) if rtid else (None, False)
+            ractive = event_active(rtid, ractive) if rtid else ractive
             if not ractive and (r["sold"] is None or sold_root(rtid) != r["sold"]):
                 continue
             mesh_obj = em.resolve(r_obj.assets_file, rr["m_Mesh"])

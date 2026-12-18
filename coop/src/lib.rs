@@ -29,7 +29,9 @@ use serde::{Deserialize,Serialize};
 /// 31: `ModInput` carries presentation messages (`ModMessage`) from a mod's presentation module to the
 /// script's `on_message`, ordered with the other inputs; an older build can't decode it.
 /// 32: a Custom match's `Challenge` carries `mod_settings` (the match's own mod setting values).
-pub const VERSION:u32=32;
+/// 33: PlayerProfile.double_cash / fast_track change the match (Double Cash, Fast Track): a peer
+/// that ignores them would desync.
+pub const VERSION:u32=33;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -65,6 +67,8 @@ pub struct Challenge{
     pub ability_cooldown:u32,pub removable_cost:u32,
     pub all_camo:bool,pub all_regen:bool,
     pub disable_mk:bool,pub disable_selling:bool,pub disable_powers:bool,pub no_continues:bool,
+    /// DailyChallengeModel.disableDoubleCash (+0x74) / disableFastTrack (+0x75).
+    pub disable_double_cash:bool,pub disable_fast_track:bool,
     /// startRules: -1 not set (the mode's own).
     pub cash:i64,pub lives:i64,pub max_lives:i64,pub start_round:i32,pub end_round:i32,
     /// Special condition: 0 none, 1 least cash, 2 least tiers, and its amount.
@@ -91,7 +95,7 @@ pub struct ChallengeTower{
 pub const REMOVABLE_DISABLED:u32=1200;
 impl Default for Challenge{fn default()->Self{Self{towers:Vec::new(),max_towers:-1,max_paragons:-1,
     bloon_speed:100,moab_speed:100,bloon_health:100,moab_health:100,regrow_rate:100,ability_cooldown:100,removable_cost:100,
-    all_camo:false,all_regen:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,
+    all_camo:false,all_regen:false,disable_mk:false,disable_selling:false,disable_powers:false,no_continues:false,disable_double_cash:false,disable_fast_track:false,
     cash:-1,lives:-1,max_lives:-1,start_round:-1,end_round:-1,special:0,special_amount:-1,round_sets:Vec::new(),
     mod_settings:std::collections::BTreeMap::new()}}}
 impl Challenge{
@@ -166,7 +170,11 @@ pub struct PlayerProfile{pub hero:String,pub avatar:String,pub banner:String,pub
     /// matching sprite name. Left out when there are none, so an older client reads the entry as
     /// before (and one that doesn't know them shows the default art).
     #[serde(default,skip_serializing_if="String::is_empty")]pub avatar_pic:String,
-    #[serde(default,skip_serializing_if="String::is_empty")]pub banner_pic:String}
+    #[serde(default,skip_serializing_if="String::is_empty")]pub banner_pic:String,
+    /// Their Double Cash and Fast Track settings (PlayerInfo.doubleCash +0x60 / fastTrack +0x79,
+    /// from their profile): each player's own Double Cash doubles their own income; the first
+    /// player's Fast Track decides the match's (UI.ApplyFastTrack @0x18084b0c0).
+    #[serde(default)]pub double_cash:bool,#[serde(default)]pub fast_track:bool}
 impl PlayerProfile{
     fn valid(&self)->bool{
         (self.avatar_pic.is_empty()||pictures::valid_digest(&self.avatar_pic))&&(self.banner_pic.is_empty()||pictures::valid_digest(&self.banner_pic))&&

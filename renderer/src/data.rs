@@ -703,6 +703,10 @@ pub struct Area {
     /// AreaModel.isBlocker: projectiles that bounce off blockers bounce off its edges.
     #[serde(default, rename = "isBlocker")]
     pub is_blocker: bool,
+    /// AreaModel.isInputBlocking (+0x72): Map.GetTerrainHeight(.., true, ..) skips it (VERIFIED-DECOMP
+    /// Map.GetAreaAtPoint 58.2 @0x18129cc90; Covered Garden's windows).
+    #[serde(default, rename = "isInputBlocking")]
+    pub is_input_blocking: bool,
     /// AreaModel.buffs (the AreaBuff scripts on the Area's object; export_map_mechanics.py).
     #[serde(default)]
     pub buffs: Vec<AreaBuff>,

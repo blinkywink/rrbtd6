@@ -140,15 +140,56 @@ def euler_quat(e):
     return mul(mul(axis(1, e["y"]), axis(0, e["x"])), axis(2, e["z"]))
 
 
-def sold_display(c, display, components, nodes, key):
+def world_pose(go, nodes):
+    """The GameObject's world position and rotation ([x, y, z, w]) from mechanics.json's local
+    pos / rot / scale chain."""
+    def qmul(a, b):
+        ax, ay, az, aw = a
+        bx, by_, bz, bw = b
+        return [aw * bx + ax * bw + ay * bz - az * by_, aw * by_ - ax * bz + ay * bw + az * bx,
+                aw * bz + ax * by_ - ay * bx + az * bw, aw * bw - ax * bx - ay * by_ - az * bz]
+    def rotate(q, v):
+        r = qmul(qmul(q, [v[0], v[1], v[2], 0.0]), [-q[0], -q[1], -q[2], q[3]])
+        return r[:3]
+    pos, rot = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]
+    while go in nodes:
+        n = nodes[go]
+        sc = n.get("scale", [1.0, 1.0, 1.0])
+        pos = [a + b for a, b in zip(rotate(n.get("rot", [0, 0, 0, 1]), [pos[i] * sc[i] for i in range(3)]), n.get("pos", [0, 0, 0]))]
+        rot = qmul(n.get("rot", [0, 0, 0, 1]), rot)
+        go = n.get("parent")
+    return pos, rot
+
+
+def sold_scripts(c, display, components, by, nodes):
+    """Removeable `c`'s OnRemoveableSold scripts: those on its removeableObject or below it, then the
+    unity actions of MapEvents with a RemoveableSoldTrigger naming it. (Peninsula's surfer and splash
+    sit on children of the removeableObject; how the game reaches them is not decompiled, but recording
+    obstacle_buy_peninsula shows both.)"""
+    out = [s for s in components if display is not None and under(s["go"], display, nodes) and short(s).endswith("OnRemoveableSold")]
+    for e in components:
+        if short(e) != "MapEvent":
+            continue
+        if not any(t in by and short(by[t]) == "RemoveableSoldTrigger" and comp_id(by[t]["fields"].get("removeable")) == c["id"]
+                   for t in ids(e["fields"].get("triggers"))):
+            continue
+        out += [by[a] for a in ids(e["fields"].get("unityActions")) if a in by and short(by[a]).endswith("OnRemoveableSold") and by[a] not in out]
+    return out
+
+
+def sold_display(c, scripts, components, nodes, key):
     """The removeable's display-side sale scripts on its removeableObject (OnRemoveableSold, Unity
     map scripts; the sim has already destroyed it): "sold_anims" (PlayAnimationOnRemoveableSold:
     PerformAction @0x181829630 activates its animationPrefab in place, sets the world position and
     Euler rotation, plays its PlayableAnimatorSimple from 0; Update @0x181829ad0 deactivates it once
     clipLength has passed) and "sold_fx" (PlayEffectOnRemoveableSold: its effectPrefab, exported by
-    export_particles.py's scene job as map_<key>_fx<component id>, after its delay). Only the
-    authored placement (useGameObjectPosition 0) and an animationPrefab inactive in the scene (used
-    in place, not instantiated) are exported."""
+    export_particles.py's scene job as map_<key>_fx<component id>, after its delay). `scripts`: the
+    removeable's OnRemoveableSold scripts (on its removeableObject, or unity actions of a MapEvent
+    with its RemoveableSoldTrigger: MapEvent.Trigger @0x1812c68e0 performs them). Placement: the
+    authored position / rotation, or with useGameObjectPosition the script's own GameObject's world
+    position and rotation (PlayAnimationOnRemoveableSold.PerformAction @0x181829630,
+    PlayEffectOnRemoveableSold.PerformAction @0x181829e60). Only an animationPrefab inactive in the
+    scene (used in place, not instantiated) is exported."""
     def path(go):
         names = []
         while go is not None and go in nodes:
@@ -156,14 +197,13 @@ def sold_display(c, display, components, nodes, key):
             go = nodes[go].get("parent")
         return "/".join(reversed(names))
     anims, fx = [], []
-    for s in components:
-        if s["go"] != display or display is None:
-            continue
+    for s in scripts:
         f, k = s["fields"], short(s)
         if f.get("useGameObjectPosition"):
-            continue
-        pos = [f["position"][a] for a in "xyz"] if f.get("position") else None
-        rot = euler_quat(f["rotation"]) if f.get("rotation") else None
+            pos, rot = world_pose(s["go"], nodes)
+        else:
+            pos = [f["position"][a] for a in "xyz"] if f.get("position") else None
+            rot = euler_quat(f["rotation"]) if f.get("rotation") else None
         if k == "PlayAnimationOnRemoveableSold":
             go = (f.get("animationPrefab") or {}).get("go")
             if go in nodes and not nodes[go].get("active", True):
@@ -174,8 +214,8 @@ def sold_display(c, display, components, nodes, key):
     # after the sale (clips as {"file", "id"}; export_audio.py names them into audio/map_sounds.json).
     by_id = {x["id"]: x for x in components}
     sounds = []
-    for s in components:
-        if s["go"] != display or display is None or short(s) != "PlaySoundOnRemoveableSold":
+    for s in scripts:
+        if short(s) != "PlaySoundOnRemoveableSold":
             continue
         a = by_id.get(((s["fields"].get("playInteractableAudio") or {}).get("comp")))
         if a is None:
@@ -188,6 +228,13 @@ def sold_display(c, display, components, nodes, key):
             **({"sold_sounds": sounds} if sounds else {})}
 
 
+def created(scripts, parts, nodes):
+    """CreateObjectOnRemoveableSold: "show" (the map model's parts below its obj) and "show_delay"."""
+    makers = [s for s in scripts if short(s) == "CreateObjectOnRemoveableSold" and (s["fields"].get("obj") or {}).get("go")]
+    show = [i for i, g in enumerate(parts) if g and any(under(g, s["fields"]["obj"]["go"], nodes) for s in makers)]
+    return {"show": show, "show_delay": max(s["fields"].get("delay") or 0.0 for s in makers)} if show else {}
+
+
 def map_logic(by, components, nodes, parts, key=""):
     """map.json's "logic": removeables and map events (renderer/src/map_logic.rs). A trigger or action
     the runtime doesn't have is left out, so an event with only such triggers never fires."""
@@ -198,7 +245,8 @@ def map_logic(by, components, nodes, parts, key=""):
             continue
         f = c["fields"]
         display = (f.get("removeableObject") or {}).get("go")
-        hiders = [h for h in components if short(h) == "HideObjectOnRemoveableSold" and h["go"] == display]
+        scripts = sold_scripts(c, display, components, by, nodes)
+        hiders = [h for h in scripts if short(h) == "HideObjectOnRemoveableSold"]
         hide = [(h["fields"].get("obj") or {}).get("go") for h in hiders]
         roots = [g for g in hide if g] or ([display] if display else [])
         # No display of its own: what its sold event animates away. STAND-IN until prop clips play:
@@ -218,7 +266,14 @@ def map_logic(by, components, nodes, parts, key=""):
                             # HideObjectOnRemoveableSold.delay: a display-side wait (WaitUntilHide; the
                             # sim's Map.SellRemoveable @0x180f5e810 destroys the removeable at once).
                             "hide_delay": max([h["fields"].get("delay") or 0.0 for h in hiders] or [0.0]),
-                            **sold_display(c, display, components, nodes, key)})
+                            # The panel's text: Removeable.textKey ("Build Map Object" = "Build for
+                            # ${0}" on High Finance), else "Removable Cost" (recording
+                            # obstacle_buy_highfinance).
+                            **({"text_key": f["textKey"]} if f.get("textKey") else {}),
+                            # CreateObjectOnRemoveableSold: its obj (inactive in the scene, exported
+                            # "inactive") shown `delay` s after the sale (High Finance's BuildingDone).
+                            **created(scripts, parts, nodes),
+                            **sold_display(c, scripts, components, nodes, key)})
 
     def trigger(t):
         k, f = short(t), t["fields"]

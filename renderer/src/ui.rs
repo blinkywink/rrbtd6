@@ -1009,15 +1009,17 @@ mod font_chain_tests {
         let only_fallback = extras.keys().find(|c| g.get(c).is_some_and(|x| x.tex == 1)).copied();
         assert!(only_fallback.is_some(), "a CurrencyExtras glyph resolves through the fallback");
         // Every translation of ours draws in its language's fonts.
+        let mut gaps = Vec::new();
         for l in crate::lang::LANGUAGES.iter() {
             for kind in ["title", "body"] {
                 let g = chain_glyphs(&font_chain(&crate::lang::font_dir_for(&root, &format!("fonts/{kind}"), l)));
                 for (english, _) in crate::lang_ours::OURS {
                     let t = crate::lang::ours_in(english, l);
-                    let missing: String = t.chars().filter(|c| *c != ' ' && !g.contains_key(c)).collect();
-                    assert!(missing.is_empty(), "{} {kind}: {english:?} lacks {missing:?}", l.name);
+                    let missing: String = t.chars().filter(|c| !c.is_whitespace() && !g.contains_key(c)).collect();
+                    if !missing.is_empty() { gaps.push(format!("{} {kind}: {english:?} lacks {missing:?}", l.name)); }
                 }
             }
         }
+        assert!(gaps.is_empty(), "translations the fonts can't draw:\n{}", gaps.join("\n"));
     }
 }
