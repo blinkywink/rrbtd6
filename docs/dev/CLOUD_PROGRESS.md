@@ -18,7 +18,7 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 | 7 | Cross-platform setup edge cases | PR #75 | Launcher: pre-2021 libraryfolders.vdf, non-UTF-8 vdf, folder errors say why. Most edge cases (spaces/unicode, flatpak, path length) already tested on main |
 | 8 | Translations for RustTD6-only strings | PR #76 | Profile screen, mods popup title, save mod buttons, account/event texts in 19 langs; test that every lang::ours literal has a row. Merges cleanly with #65. |
 | 9 | Mod API docs check | PR #77 | Every SDK item documented (deny(missing_docs)); new Rust SDK reference page with compiled examples calling every function; test + mod-sdk CI job |
-| 10 | Website progress page: speed, mobile, layout | todo | |
+| 10 | Website progress page: speed, mobile, layout | in progress |  |
 | 11 | CI guard for recording scripts | todo | |
 | 12 | Saved games versioning (owner's new wording, 10:07 UTC: versioned saves, convert old ones on load, a clear "couldn't be loaded" message with start fresh, temp file + swap) | todo | |
 | 13 | cargo audit / deny in CI (warn only) | todo | |
