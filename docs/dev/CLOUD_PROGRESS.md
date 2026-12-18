@@ -13,7 +13,7 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 | 2 | Crash dialog never blocks non-interactive runs | PR #67 | message_box guarded by dialogs_allowed() (tests, CI, ssh, no display, RRBTD6_NO_DIALOG/REC/AUTOTEST); headless integration test. Covers #64's zenity once merged. |
 | 3 | Presets / Custom Match store tests | PR #68 | Per-preset recovery from a damaged file (copy kept), bare-list/older files, overwrite trims, Save on a gone preset asks for a name; 10 tests; .github/game-tests/presets.txt |
 | 4 | Co-op decode fuzz + VERSION handshake message | PR #69 | Wire decode fuzz + version refusal already on main (PR #51 hardening.rs); added fuzz for invites, room codes, saved secrets; fixed '+' in decode_secret |
-| 5 | Settings robustness (backups, partial writes) | todo | |
+| 5 | Settings robustness (backups, partial writes) | PR #70 | Backup/restore already on main (PR #49); fixed fs::copy backups that a full disk could cut short (profile, tower XP) and leftover .tmp on failed saves; /dev/full tests |
 | 6 | Clippy: launcher, coop, non-sim renderer | todo | |
 | 7 | Cross-platform setup edge cases | todo | |
 | 8 | Translations for RustTD6-only strings | todo | |
