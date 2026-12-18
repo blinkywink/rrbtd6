@@ -20,7 +20,7 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 | 9 | Mod API docs check | PR #77 | Every SDK item documented (deny(missing_docs)); new Rust SDK reference page with compiled examples calling every function; test + mod-sdk CI job |
 | 10 | Website progress page: speed, mobile, layout | PR #78 | Long row names wrapped instead of cut with ...; count column fits 905/1179 on phones; test: page current, same-site only, <220 KB. Header PNGs oversized (from tools/assets, not touched) |
 | 11 | CI guard for recording scripts | PR #79 | 4 tools/rec scripts now grep profile test:true (plain game bin would win once an integration test exists); tools/check_test_exe_pick.py + game-mods job runs it on the real build JSON |
-| 12 | Saved games versioning (owner's new wording, 10:07 UTC: versioned saves, convert old ones on load, a clear "couldn't be loaded" message with start fresh, temp file + swap) | in progress |  |
+| 12 | Saved games versioning (owner's new wording, 10:07 UTC: versioned saves, convert old ones on load, a clear "couldn't be loaded" message with start fresh, temp file + swap) | PR #80 | format 2 + 1->2 conversion, unreadable save -> message + Start Fresh (keeps .damaged.json), atomic writes |
 | 13 | cargo audit / deny in CI (warn only) | todo | |
 | 14 | Mods catalogue CI (rusttd6-mods) | todo | |
 | 15 | Co-op lobby logic tests | todo | |
