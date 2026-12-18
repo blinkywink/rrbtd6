@@ -57,6 +57,16 @@ Open https://rusttd6.com/progress/ (or `website/public/progress/index.html` from
 - [ ] Decide when to make it fail the build (drop `set +e` in .github/workflows/deps.yml), and what
   to do about `zip` 2.x (fixed only in a new major version; the launcher extracts its own release
   zips with it).
+## Rust SDK reference page and documented SDK (Claude, 2026-12-18)
+
+- Open the docs site's new Reference > Rust SDK reference page (`/docs/sdk-reference/`) on a desktop browser and
+  on a phone: the tables of functions are readable (long signatures wrap or scroll, nothing runs off the page)
+  and the examples show when the Rust (Wasm) language is picked.
+- On Windows, in PowerShell, build one example mod against the SDK (for example
+  `cargo build --release --target wasm32-unknown-unknown` in `tools\mod_examples\spike-drop`): it still builds
+  (the SDK now refuses to build if one of its own items has no doc comment; mods using it are not affected).
+- Skim a few of the new doc comments in `tools/modsdk-rs/src/lib.rs` (`input`, `entity`, `present::frame`) for
+  anything that reads wrong to you as the mod API's author.
 
 ## Co-op hardening (Claude, 2026-12-17)
 

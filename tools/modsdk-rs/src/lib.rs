@@ -1,6 +1,9 @@
 //! Guest side of RustTD6's WebAssembly mods (host: `renderer/src/mod_wasm.rs`). A hook is an
 //! exported `extern "C" fn()` named like the Rhai callback. Keep state in statics.
 #![no_std]
+// Every public item needs a doc comment: a new SDK function without one fails the build (CI builds
+// this crate in the tools job), and the website's SDK reference is generated from these comments.
+#![deny(missing_docs)]
 
 mod abi;
 /// Every field id, and typed entity accessors: generated from the engine's schema
@@ -76,7 +79,7 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 }
 
 macro_rules! numbers {
-    ($($name:ident = $field:expr),*) => { $(pub fn $name() -> f64 { unsafe { host_num($field) } })* };
+    ($($(#[$doc:meta])* $name:ident = $field:expr),* $(,)?) => { $($(#[$doc])* pub fn $name() -> f64 { unsafe { host_num($field) } })* };
 }
 /// `api_version: 2` only: the id of a field by name ("cash", "bloon.hp", "event.damage"), for
 /// `num` and `entity::get` / `set`. An unknown name gives `u32::MAX`, which reads 0 (NaN in
@@ -113,15 +116,63 @@ macro_rules! fields {
 pub fn num(field: u32) -> f64 { unsafe { host_num(field) } }
 
 /// The match, in any hook.
-pub mod ctx { use super::{host_num, abi::*}; numbers!(cash = CTX_CASH, lives = CTX_LIVES, round = CTX_ROUND, tick = CTX_TICK, popped = CTX_POPPED, tower_count = CTX_TOWER_COUNT, bloon_count = CTX_BLOON_COUNT, sandbox = CTX_SANDBOX);
+pub mod ctx { use super::{host_num, abi::*}; numbers!(
+    /// The acting player's cash.
+    cash = CTX_CASH,
+    /// Lives left.
+    lives = CTX_LIVES,
+    /// The round number.
+    round = CTX_ROUND,
+    /// Simulation steps so far.
+    tick = CTX_TICK,
+    /// Bloons popped.
+    popped = CTX_POPPED,
+    /// Towers placed.
+    tower_count = CTX_TOWER_COUNT,
+    /// Bloons on the map.
+    bloon_count = CTX_BLOON_COUNT,
+    /// 1 in sandbox mode, else 0.
+    sandbox = CTX_SANDBOX);
     /// api_version 2: the player whose action is running, -1 for the step's own work in co-op
     /// (always 0 in single player).
     pub fn player() -> i32 { unsafe { host_num(CTX_PLAYER) as i32 } }
 }
 /// The hit bloon, in `before_damage`.
-pub mod bloon { use super::{host_num, abi::*}; numbers!(id = BLOON_ID, layer = BLOON_LAYER, hp = BLOON_HP, x = BLOON_X, y = BLOON_Y, distance = BLOON_DISTANCE, path = BLOON_PATH, is_moab = BLOON_IS_MOAB); }
+pub mod bloon { use super::{host_num, abi::*}; numbers!(
+    /// Its id (`entity::bloon(id)` makes its reference).
+    id = BLOON_ID,
+    /// Its layer id (a write with a layer lands only on that layer).
+    layer = BLOON_LAYER,
+    /// Health of its current layer.
+    hp = BLOON_HP,
+    /// Its map x.
+    x = BLOON_X,
+    /// Its map y.
+    y = BLOON_Y,
+    /// How far along its track it is.
+    distance = BLOON_DISTANCE,
+    /// Its track.
+    path = BLOON_PATH,
+    /// 1 for a MOAB-class bloon, else 0.
+    is_moab = BLOON_IS_MOAB); }
 /// `before_damage` has `damage`; `before_fire` has all of these.
-pub mod event { use super::{host_num, abi::*}; numbers!(damage = EVENT_DAMAGE, owner = EVENT_OWNER, x = EVENT_X, y = EVENT_Y, direction = EVENT_DIRECTION, count = EVENT_COUNT, speed = EVENT_SPEED, pierce = EVENT_PIERCE); }
+pub mod event { use super::{host_num, abi::*}; numbers!(
+    /// The damage about to be dealt (`before_damage`).
+    damage = EVENT_DAMAGE,
+    /// The firing tower's id.
+    owner = EVENT_OWNER,
+    /// Where the emission starts: map x.
+    x = EVENT_X,
+    /// Where the emission starts: map y.
+    y = EVENT_Y,
+    /// The emission's direction (radians).
+    direction = EVENT_DIRECTION,
+    /// How many projectiles it makes.
+    count = EVENT_COUNT,
+    /// The projectiles' speed.
+    speed = EVENT_SPEED,
+    /// The projectiles' pierce.
+    pierce = EVENT_PIERCE); }
 
 /// `before_damage`: is the hit bloon this definition (e.g. "Red")?
 pub fn bloon_is(name: &str) -> bool { unsafe { host_is_name(name.as_ptr(), name.len()) != 0 } }
@@ -156,7 +207,20 @@ pub mod track {
     pub fn count() -> u32 { super::helpers::track_count().map_or(0, |n| n as u32) }
     /// The track point nearest a map position.
     #[derive(Clone, Copy, Debug)]
-    pub struct Closest { pub path: i32, pub distance: f64, pub x: f64, pub y: f64, pub heading: f64, pub dist_to_track: f64 }
+    pub struct Closest {
+        /// The track (path) it is on.
+        pub path: i32,
+        /// How far along that track it is.
+        pub distance: f64,
+        /// The point's map x.
+        pub x: f64,
+        /// The point's map y.
+        pub y: f64,
+        /// The track's direction there (radians, as `before_fire`'s).
+        pub heading: f64,
+        /// How far the point is from the position asked about.
+        pub dist_to_track: f64,
+    }
     /// The track point nearest (`x`, `y`): its track, distance along it, position, heading and
     /// how far it is from (`x`, `y`). `None` on a map without tracks.
     pub fn closest(x: f64, y: f64) -> Option<Closest> {
@@ -242,15 +306,23 @@ mod tests {
     }
 }
 
+/// Answers for the hook that is running (`before_damage`, `before_fire`, `before_leak`): what the game does with the event. The last call of each wins.
 pub mod decide {
     use super::{host_decide, abi::*};
     fn set(field: u32, value: f64) { unsafe { host_decide(field, value) } }
+    /// Cancels the event (no damage, no emission, no leak).
     pub fn cancel() { set(DECIDE_CANCEL, 1.0) }
+    /// Stops this hook being called for the rest of the match.
     pub fn unsubscribe() { set(DECIDE_UNSUBSCRIBE, 1.0) }
+    /// `before_damage`: the damage dealt instead.
     pub fn damage(v: f64) { set(DECIDE_DAMAGE, v) }
+    /// `before_fire`: how many projectiles this emission makes.
     pub fn count(v: u32) { set(DECIDE_COUNT, v as f64) }
+    /// `before_fire`: the projectiles' speed.
     pub fn speed(v: f64) { set(DECIDE_SPEED, v) }
+    /// `before_fire`: the projectiles' pierce.
     pub fn pierce(v: f64) { set(DECIDE_PIERCE, v) }
+    /// `before_fire`: the emission's direction (radians).
     pub fn direction(v: f64) { set(DECIDE_DIRECTION, v) }
     /// `before_leak` (api_version 2): the lives this leak costs (0 or more).
     pub fn lives(v: f64) { set(DECIDE_LIVES, v) }
@@ -269,25 +341,38 @@ pub mod events {
     use super::{host_num, abi::*};
     /// `source.cause`.
     pub const ATTACK: u32 = 0;
+    /// `cause()`: a tower ability.
     pub const ABILITY: u32 = 1;
+    /// `cause()`: damage over time (burn, poison and the like).
     pub const DAMAGE_OVER_TIME: u32 = 2;
+    /// `cause()`: a status's tick damage.
     pub const STATUS: u32 = 3;
+    /// `cause()`: a mod's `entity::damage`.
     pub const MOD: u32 = 4;
     /// `reason`: `on_bloon_gone` (popped, leaked, removed) and `on_projectile_end` (pierce,
     /// expired, removed).
     pub const POPPED: u32 = 0;
+    /// `on_bloon_gone`: it leaked.
     pub const LEAKED: u32 = 1;
+    /// `on_projectile_end`: its pierce ran out.
     pub const PIERCE: u32 = 0;
+    /// `on_projectile_end`: its lifetime ran out.
     pub const EXPIRED: u32 = 1;
+    /// `on_bloon_gone` / `on_projectile_end`: removed by the game or a mod.
     pub const REMOVED: u32 = 2;
     fn n(field: u32) -> f64 { unsafe { host_num(field) } }
     /// The hit's or the popped bloon's source (`on_hit`, `before_damage`, `on_bloon_gone`,
     /// `on_projectile_spawn`): references are 0 when unknown.
     pub fn cause() -> u32 { n(EVENT_CAUSE) as u32 }
+    /// The source's attacking entity reference (0 when unknown).
     pub fn attacker() -> i64 { n(EVENT_ATTACKER) as i64 }
+    /// The source tower's reference (0 when unknown).
     pub fn tower() -> i64 { n(EVENT_TOWER) as i64 }
+    /// The source projectile's reference (0 when unknown).
     pub fn projectile() -> i64 { n(EVENT_PROJECTILE) as i64 }
+    /// The source tower's upgrade tiers (top, middle, bottom path).
     pub fn tiers() -> [u8; 3] { [n(EVENT_TIER_TOP) as u8, n(EVENT_TIER_MIDDLE) as u8, n(EVENT_TIER_BOTTOM) as u8] }
+    /// The source tower is a paragon.
     pub fn paragon() -> bool { n(EVENT_PARAGON) != 0.0 }
     /// `on_hit`: an attack's effects without damage.
     pub fn status_only() -> bool { n(EVENT_STATUS_ONLY) != 0.0 }
@@ -314,18 +399,27 @@ pub mod input {
     fn n(field: u32) -> f64 { unsafe { host_num(field) } }
     /// Actions.
     pub const DOWN: u32 = INPUT_DOWN;
+    /// A key or button let go.
     pub const UP: u32 = INPUT_UP;
+    /// A held key repeating.
     pub const REPEAT: u32 = INPUT_REPEAT;
+    /// The mouse moved (the manifest's `input` must turn moves on).
     pub const MOVE: u32 = INPUT_MOVE;
+    /// The mouse wheel turned.
     pub const WHEEL: u32 = INPUT_WHEEL;
     /// Buttons.
     pub const LEFT: u32 = MOUSE_LEFT;
+    /// The right mouse button.
     pub const RIGHT: u32 = MOUSE_RIGHT;
+    /// The middle mouse button.
     pub const MIDDLE: u32 = MOUSE_MIDDLE;
     /// Modifier bits (`mods()`).
     pub const SHIFT: u32 = MOD_SHIFT;
+    /// Control held.
     pub const CTRL: u32 = MOD_CTRL;
+    /// Alt (Option on a Mac) held.
     pub const ALT: u32 = MOD_ALT;
+    /// The Windows / Command key held.
     pub const META: u32 = MOD_META;
     /// The player (co-op slot, 0 in single player) whose input this is.
     pub fn player() -> u32 { n(EVENT_PLAYER) as u32 }
@@ -333,33 +427,43 @@ pub mod input {
     pub fn action() -> u32 { n(EVENT_ACTION) as u32 }
     /// `on_key`: the key's code (`KEY_*`); `event_text(fields::id::EVENT_KEY, ..)` gives its name.
     pub fn key() -> u32 { n(EVENT_CODE) as u32 }
+    /// The modifier keys held (`SHIFT | CTRL | ALT | META` bits).
     pub fn mods() -> u32 { n(EVENT_MODS) as u32 }
+    /// Shift was held.
     pub fn shift() -> bool { mods() & SHIFT != 0 }
+    /// Control was held.
     pub fn ctrl() -> bool { mods() & CTRL != 0 }
+    /// Alt was held.
     pub fn alt() -> bool { mods() & ALT != 0 }
+    /// The Windows / Command key was held.
     pub fn meta() -> bool { mods() & META != 0 }
     /// `on_mouse` down / up: `LEFT`, `RIGHT` or `MIDDLE`; `None` for moves and the wheel.
     pub fn button() -> Option<u32> { let b = n(EVENT_BUTTON); (b >= 0.0).then_some(b as u32) }
     /// `on_mouse`: the map position (0, 0 when not over the map).
     pub fn mouse_x() -> f64 { n(EVENT_X) }
+    /// `on_mouse`: the map position's y (0 when not over the map).
     pub fn mouse_y() -> f64 { n(EVENT_Y) }
     /// `on_mouse`: the window position, in pixels.
     pub fn screen_x() -> f64 { n(EVENT_SCREEN_X) }
+    /// `on_mouse`: the window position's y, in pixels.
     pub fn screen_y() -> f64 { n(EVENT_SCREEN_Y) }
     /// `on_mouse`: over the map, not the game's HUD.
     pub fn over_map() -> bool { n(EVENT_OVER_MAP) != 0.0 }
     /// `on_mouse` `WHEEL`: the batch's scroll, summed.
     pub fn wheel_x() -> f64 { n(EVENT_WHEEL_X) }
+    /// `on_mouse` `WHEEL`: the batch's vertical scroll, summed.
     pub fn wheel_y() -> f64 { n(EVENT_WHEEL_Y) }
     /// Events of this player's batch dropped past the per-batch caps.
     pub fn dropped() -> u32 { n(EVENT_DROPPED) as u32 }
     /// `on_mouse` move: the pointer's movement since the last move, logical pixels (raw while the
     /// pointer is locked: `camera::pointer_lock`).
     pub fn dx() -> f64 { n(EVENT_DX) }
+    /// `on_mouse` move: the pointer's vertical movement (see `dx`).
     pub fn dy() -> f64 { n(EVENT_DY) }
     /// The mod-camera look (degrees; `camera::Camera::look`): `on_key` / `on_mouse` the event's
     /// player's, `on_tick` slot 0's (single player: the player). 0 without one.
     pub fn look_yaw() -> f64 { n(EVENT_LOOK_YAW) }
+    /// The mod-camera look's pitch (degrees; see `look_yaw`).
     pub fn look_pitch() -> f64 { n(EVENT_LOOK_PITCH) }
     /// `on_tick`: co-op slot `player`'s look (yaw, pitch), (0, 0) without one.
     pub fn look(player: u32) -> (f64, f64) {
@@ -368,98 +472,191 @@ pub mod input {
         (n(yaw), n(yaw + 1))
     }
     /// Key codes.
+    /// The A key.
     pub const KEY_A: u32 = abi::KEY_A;
+    /// The B key.
     pub const KEY_B: u32 = abi::KEY_B;
+    /// The C key.
     pub const KEY_C: u32 = abi::KEY_C;
+    /// The D key.
     pub const KEY_D: u32 = abi::KEY_D;
+    /// The E key.
     pub const KEY_E: u32 = abi::KEY_E;
+    /// The F key.
     pub const KEY_F: u32 = abi::KEY_F;
+    /// The G key.
     pub const KEY_G: u32 = abi::KEY_G;
+    /// The H key.
     pub const KEY_H: u32 = abi::KEY_H;
+    /// The I key.
     pub const KEY_I: u32 = abi::KEY_I;
+    /// The J key.
     pub const KEY_J: u32 = abi::KEY_J;
+    /// The K key.
     pub const KEY_K: u32 = abi::KEY_K;
+    /// The L key.
     pub const KEY_L: u32 = abi::KEY_L;
+    /// The M key.
     pub const KEY_M: u32 = abi::KEY_M;
+    /// The N key.
     pub const KEY_N: u32 = abi::KEY_N;
+    /// The O key.
     pub const KEY_O: u32 = abi::KEY_O;
+    /// The P key.
     pub const KEY_P: u32 = abi::KEY_P;
+    /// The Q key.
     pub const KEY_Q: u32 = abi::KEY_Q;
+    /// The R key.
     pub const KEY_R: u32 = abi::KEY_R;
+    /// The S key.
     pub const KEY_S: u32 = abi::KEY_S;
+    /// The T key.
     pub const KEY_T: u32 = abi::KEY_T;
+    /// The U key.
     pub const KEY_U: u32 = abi::KEY_U;
+    /// The V key.
     pub const KEY_V: u32 = abi::KEY_V;
+    /// The W key.
     pub const KEY_W: u32 = abi::KEY_W;
+    /// The X key.
     pub const KEY_X: u32 = abi::KEY_X;
+    /// The Y key.
     pub const KEY_Y: u32 = abi::KEY_Y;
+    /// The Z key.
     pub const KEY_Z: u32 = abi::KEY_Z;
+    /// The 0 key.
     pub const KEY_0: u32 = abi::KEY_0;
+    /// The 1 key.
     pub const KEY_1: u32 = abi::KEY_1;
+    /// The 2 key.
     pub const KEY_2: u32 = abi::KEY_2;
+    /// The 3 key.
     pub const KEY_3: u32 = abi::KEY_3;
+    /// The 4 key.
     pub const KEY_4: u32 = abi::KEY_4;
+    /// The 5 key.
     pub const KEY_5: u32 = abi::KEY_5;
+    /// The 6 key.
     pub const KEY_6: u32 = abi::KEY_6;
+    /// The 7 key.
     pub const KEY_7: u32 = abi::KEY_7;
+    /// The 8 key.
     pub const KEY_8: u32 = abi::KEY_8;
+    /// The 9 key.
     pub const KEY_9: u32 = abi::KEY_9;
+    /// The F1 key.
     pub const KEY_F1: u32 = abi::KEY_F1;
+    /// The F2 key.
     pub const KEY_F2: u32 = abi::KEY_F2;
+    /// The F3 key.
     pub const KEY_F3: u32 = abi::KEY_F3;
+    /// The F4 key.
     pub const KEY_F4: u32 = abi::KEY_F4;
+    /// The F5 key.
     pub const KEY_F5: u32 = abi::KEY_F5;
+    /// The F6 key.
     pub const KEY_F6: u32 = abi::KEY_F6;
+    /// The F7 key.
     pub const KEY_F7: u32 = abi::KEY_F7;
+    /// The F8 key.
     pub const KEY_F8: u32 = abi::KEY_F8;
+    /// The F9 key.
     pub const KEY_F9: u32 = abi::KEY_F9;
+    /// The F10 key.
     pub const KEY_F10: u32 = abi::KEY_F10;
+    /// The F11 key.
     pub const KEY_F11: u32 = abi::KEY_F11;
+    /// The F12 key.
     pub const KEY_F12: u32 = abi::KEY_F12;
+    /// The Space key.
     pub const KEY_SPACE: u32 = abi::KEY_SPACE;
+    /// The Enter key.
     pub const KEY_ENTER: u32 = abi::KEY_ENTER;
+    /// The Tab key.
     pub const KEY_TAB: u32 = abi::KEY_TAB;
+    /// The Backspace key.
     pub const KEY_BACKSPACE: u32 = abi::KEY_BACKSPACE;
+    /// The Escape key.
     pub const KEY_ESCAPE: u32 = abi::KEY_ESCAPE;
+    /// The Insert key.
     pub const KEY_INSERT: u32 = abi::KEY_INSERT;
+    /// The Delete key.
     pub const KEY_DELETE: u32 = abi::KEY_DELETE;
+    /// The Home key.
     pub const KEY_HOME: u32 = abi::KEY_HOME;
+    /// The End key.
     pub const KEY_END: u32 = abi::KEY_END;
+    /// The Page Up key.
     pub const KEY_PAGE_UP: u32 = abi::KEY_PAGE_UP;
+    /// The Page Down key.
     pub const KEY_PAGE_DOWN: u32 = abi::KEY_PAGE_DOWN;
+    /// The Up key.
     pub const KEY_UP: u32 = abi::KEY_UP;
+    /// The Down key.
     pub const KEY_DOWN: u32 = abi::KEY_DOWN;
+    /// The Left key.
     pub const KEY_LEFT: u32 = abi::KEY_LEFT;
+    /// The Right key.
     pub const KEY_RIGHT: u32 = abi::KEY_RIGHT;
+    /// The Minus key.
     pub const KEY_MINUS: u32 = abi::KEY_MINUS;
+    /// The Equal key.
     pub const KEY_EQUAL: u32 = abi::KEY_EQUAL;
+    /// The Comma key.
     pub const KEY_COMMA: u32 = abi::KEY_COMMA;
+    /// The Period key.
     pub const KEY_PERIOD: u32 = abi::KEY_PERIOD;
+    /// The Slash key.
     pub const KEY_SLASH: u32 = abi::KEY_SLASH;
+    /// The Semicolon key.
     pub const KEY_SEMICOLON: u32 = abi::KEY_SEMICOLON;
+    /// The Apostrophe key.
     pub const KEY_APOSTROPHE: u32 = abi::KEY_APOSTROPHE;
+    /// The left Bracket key.
     pub const KEY_LEFT_BRACKET: u32 = abi::KEY_LEFT_BRACKET;
+    /// The right Bracket key.
     pub const KEY_RIGHT_BRACKET: u32 = abi::KEY_RIGHT_BRACKET;
+    /// The Backslash key.
     pub const KEY_BACKSLASH: u32 = abi::KEY_BACKSLASH;
+    /// The Grave key.
     pub const KEY_GRAVE: u32 = abi::KEY_GRAVE;
+    /// The keypad 0 key.
     pub const KEY_NUM0: u32 = abi::KEY_NUM0;
+    /// The keypad 1 key.
     pub const KEY_NUM1: u32 = abi::KEY_NUM1;
+    /// The keypad 2 key.
     pub const KEY_NUM2: u32 = abi::KEY_NUM2;
+    /// The keypad 3 key.
     pub const KEY_NUM3: u32 = abi::KEY_NUM3;
+    /// The keypad 4 key.
     pub const KEY_NUM4: u32 = abi::KEY_NUM4;
+    /// The keypad 5 key.
     pub const KEY_NUM5: u32 = abi::KEY_NUM5;
+    /// The keypad 6 key.
     pub const KEY_NUM6: u32 = abi::KEY_NUM6;
+    /// The keypad 7 key.
     pub const KEY_NUM7: u32 = abi::KEY_NUM7;
+    /// The keypad 8 key.
     pub const KEY_NUM8: u32 = abi::KEY_NUM8;
+    /// The keypad 9 key.
     pub const KEY_NUM9: u32 = abi::KEY_NUM9;
+    /// The keypad Enter key.
     pub const KEY_NUM_ENTER: u32 = abi::KEY_NUM_ENTER;
+    /// The left Shift key.
     pub const KEY_LEFT_SHIFT: u32 = abi::KEY_LEFT_SHIFT;
+    /// The right Shift key.
     pub const KEY_RIGHT_SHIFT: u32 = abi::KEY_RIGHT_SHIFT;
+    /// The left Ctrl key.
     pub const KEY_LEFT_CTRL: u32 = abi::KEY_LEFT_CTRL;
+    /// The right Ctrl key.
     pub const KEY_RIGHT_CTRL: u32 = abi::KEY_RIGHT_CTRL;
+    /// The left Alt key.
     pub const KEY_LEFT_ALT: u32 = abi::KEY_LEFT_ALT;
+    /// The right Alt key.
     pub const KEY_RIGHT_ALT: u32 = abi::KEY_RIGHT_ALT;
+    /// The left Meta key.
     pub const KEY_LEFT_META: u32 = abi::KEY_LEFT_META;
+    /// The right Meta key.
     pub const KEY_RIGHT_META: u32 = abi::KEY_RIGHT_META;
 }
 
@@ -561,6 +758,7 @@ impl Cursor {
 /// directly for a command your SDK doesn't know yet: the ids are in `mods/FIELDS.md`).
 pub struct Op { c: Cursor, count_at: usize, count: u16 }
 impl Op {
+    /// Starts command `id` (`mods/FIELDS.md`); add fields, then `send` it.
     pub fn new(id: u16) -> Op {
         // SAFETY: as `rtd6_commands`.
         let mut c = Cursor { at: unsafe { COMMAND_HEADER.len } as usize, bad: false };
@@ -571,10 +769,15 @@ impl Op {
         Op { c, count_at, count: 0 }
     }
     fn key(&mut self, id: u16) { self.count += 1; self.c.raw(&id.to_le_bytes()); }
+    /// Field `id`: a number.
     pub fn num(mut self, id: u16, v: f64) -> Self { self.key(id); self.c.raw(&[4]); self.c.raw(&v.to_le_bytes()); self }
+    /// Field `id`: an integer.
     pub fn int(mut self, id: u16, v: i64) -> Self { self.key(id); self.c.raw(&[3]); self.c.raw(&v.to_le_bytes()); self }
+    /// Field `id`: true or false.
     pub fn bool(mut self, id: u16, v: bool) -> Self { self.key(id); self.c.raw(&[1 + v as u8]); self }
+    /// Field `id`: text.
     pub fn str(mut self, id: u16, v: &str) -> Self { self.key(id); self.c.raw(&[5]); self.c.raw(&(v.len() as u32).to_le_bytes()); self.c.raw(v.as_bytes()); self }
+    /// Field `id`: a list of numbers.
     pub fn nums(mut self, id: u16, v: &[f64]) -> Self {
         self.key(id);
         self.c.raw(&[6]);
@@ -582,6 +785,7 @@ impl Op {
         for x in v { self.c.raw(&[4]); self.c.raw(&x.to_le_bytes()); }
         self
     }
+    /// Field `id`: a list of small integers (bytes).
     pub fn u8s(mut self, id: u16, v: &[u8]) -> Self {
         self.key(id);
         self.c.raw(&[6]);
@@ -632,9 +836,13 @@ impl Value {
         let (at, n, _) = self.open[self.depth];
         self.c.patch(at as usize, &n.to_le_bytes());
     }
+    /// Item `k` (empty in a list): a number.
     pub fn num(mut self, k: &str, v: f64) -> Self { self.item(k, 4); self.c.raw(&v.to_le_bytes()); self }
+    /// Item `k` (empty in a list): an integer.
     pub fn int(mut self, k: &str, v: i64) -> Self { self.item(k, 3); self.c.raw(&v.to_le_bytes()); self }
+    /// Item `k` (empty in a list): true or false.
     pub fn bool(mut self, k: &str, v: bool) -> Self { self.item(k, 1 + v as u8); self }
+    /// Item `k` (empty in a list): text.
     pub fn str(mut self, k: &str, v: &str) -> Self { self.item(k, 5); self.c.raw(&(v.len() as u32).to_le_bytes()); self.c.raw(v.as_bytes()); self }
     /// A list of numbers.
     pub fn nums(self, k: &str, v: &[f64]) -> Self { v.iter().fold(self.list(k), |c, &x| c.num("", x)).end() }
@@ -656,6 +864,7 @@ impl Value {
 #[derive(Clone)]
 pub struct Spec { buf: [u8; 256], len: usize, count: u16, bad: bool }
 impl Spec {
+    /// Starts spec `id` (`cmd::spec`); add fields, then read `bytes`.
     pub fn new(id: u16) -> Self {
         let mut s = Spec { buf: [0; 256], len: 0, count: 0, bad: false };
         s.put(&[8]);
@@ -665,9 +874,13 @@ impl Spec {
     }
     fn put(&mut self, b: &[u8]) { match self.buf.get_mut(self.len..self.len + b.len()) { Some(d) => { d.copy_from_slice(b); self.len += b.len(); } None => self.bad = true } }
     fn key(&mut self, id: u16, tag: u8) { self.count += 1; self.put(&id.to_le_bytes()); self.put(&[tag]); }
+    /// Field `id`: a number.
     pub fn num(mut self, id: u16, v: f64) -> Self { self.key(id, 4); self.put(&v.to_le_bytes()); self }
+    /// Field `id`: an integer.
     pub fn int(mut self, id: u16, v: i64) -> Self { self.key(id, 3); self.put(&v.to_le_bytes()); self }
+    /// Field `id`: text.
     pub fn str(mut self, id: u16, v: &str) -> Self { self.key(id, 5); self.put(&(v.len() as u32).to_le_bytes()); self.put(v.as_bytes()); self }
+    /// Field `id`: a list of numbers.
     pub fn nums(mut self, id: u16, v: &[f64]) -> Self {
         self.key(id, 6);
         self.put(&(v.len() as u32).to_le_bytes());
@@ -704,12 +917,17 @@ pub mod camera {
     #[derive(Clone, Copy, Debug)]
     pub struct Camera { eye: [f64; 3], yaw: Option<f64>, pitch: Option<f64>, fov: f64, near: f64, far: f64, player: Option<u32>, blend_ticks: u32, look: Option<(f64, f64, f64)> }
     impl Camera {
+        /// A camera with its eye at `eye` ([map x, height, map y]).
         pub fn new(eye: [f64; 3]) -> Self { Camera { eye, yaw: None, pitch: None, fov: 60.0, near: 1.0, far: 5000.0, player: None, blend_ticks: 1, look: None } }
+        /// Turns the view to `degrees` (0 toward +z, 90 toward +x).
         pub fn yaw(mut self, degrees: f64) -> Self { self.yaw = Some(degrees); self }
+        /// Tilts the view to `degrees` (positive looks up).
         pub fn pitch(mut self, degrees: f64) -> Self { self.pitch = Some(degrees); self }
         /// Vertical field of view, 20-120 degrees.
         pub fn fov(mut self, degrees: f64) -> Self { self.fov = degrees; self }
+        /// The near clip distance (default 1).
         pub fn near(mut self, near: f64) -> Self { self.near = near; self }
+        /// The far clip distance (default 5000).
         pub fn far(mut self, far: f64) -> Self { self.far = far; self }
         /// Only this co-op slot's view (default: every player's).
         pub fn player(mut self, slot: u32) -> Self { self.player = Some(slot); self }
@@ -719,6 +937,7 @@ pub mod camera {
         /// Look mode: the mouse turns the view every frame (`sensitivity` degrees a pixel, pitch
         /// within `pitch_min`..`pitch_max`); set yaw / pitch only to snap the look.
         pub fn look(mut self, sensitivity: f64, pitch_min: f64, pitch_max: f64) -> Self { self.look = Some((sensitivity, pitch_min, pitch_max)); self }
+        /// Queues the `camera` command: false if the command buffer is full.
         pub fn send(&self) -> bool {
             let mut c = cmd::camera(self.eye).fov(self.fov).near(self.near).far(self.far).blend_ticks(self.blend_ticks);
             if let Some(v) = self.yaw { c = c.yaw(v); }
@@ -749,35 +968,55 @@ pub mod entity {
     use super::*;
     /// Kind in bits 48-50, id below; 0 is none. Exact as an f64 (`num(field("event.ref"))`).
     pub type Ref = i64;
+    /// `kind`: a bloon.
     pub const BLOON: u8 = 1;
+    /// `kind`: a tower.
     pub const TOWER: u8 = 2;
+    /// `kind`: a projectile.
     pub const PROJECTILE: u8 = 3;
+    /// A reference from a kind and an id (0 for id 0 or one past 48 bits).
     pub fn make(kind: u8, id: u64) -> Ref { if id == 0 || id >= 1 << 48 { 0 } else { ((kind as i64) << 48) | id as i64 } }
+    /// A bloon's reference from its id.
     pub fn bloon(id: u64) -> Ref { make(BLOON, id) }
+    /// A tower's reference from its id.
     pub fn tower(id: u64) -> Ref { make(TOWER, id) }
+    /// A projectile's reference from its id.
     pub fn projectile(id: u64) -> Ref { make(PROJECTILE, id) }
     /// The entity an event is about (`on_timer`'s, `before_damage`'s bloon).
     pub fn event_ref() -> Ref { num(field("event.ref")) as Ref }
+    /// A reference's kind (`BLOON`, `TOWER`, `PROJECTILE`; 0 for none).
     pub fn kind(r: Ref) -> u8 { (r >> 48) as u8 }
+    /// A reference's id.
     pub fn id(r: Ref) -> u64 { r as u64 & ((1 << 48) - 1) }
     /// Statuses: done (or queued), the entity is gone, the arguments are refused.
     pub const OK: u32 = 0;
+    /// The entity is gone.
     pub const GONE: u32 = 1;
+    /// The arguments are refused.
     pub const INVALID: u32 = 2;
     /// `query` and `bloon.properties` bits: native BloonProperties (a Zebra is BLACK | WHITE), then
     /// these.
     pub const LEAD: u32 = 1;
+    /// Black bloon property (immune to explosions).
     pub const BLACK: u32 = 2;
+    /// White bloon property (immune to freezing).
     pub const WHITE: u32 = 4;
+    /// Purple bloon property (immune to energy, fire and plasma).
     pub const PURPLE: u32 = 8;
+    /// Frozen bloon property.
     pub const FROZEN: u32 = 16;
+    /// Camo: only towers that see camo can target it.
     pub const CAMO: u32 = 32;
+    /// Fortified.
     pub const FORTIFIED: u32 = 64;
+    /// Regrow.
     pub const REGROW: u32 = 128;
+    /// A MOAB-class bloon.
     pub const MOAB: u32 = 256;
 
     /// A native field (`field("bloon.hp")`); None if the entity is gone or has no such field.
     pub fn get(r: Ref, field: u32) -> Option<f64> { let v = unsafe { host_entity_get(r, field) }; (!v.is_nan()).then_some(v) }
+    /// Writes a native field (queued for the next simulation boundary): `OK`, `GONE` or `INVALID`.
     pub fn set(r: Ref, field: u32, value: f64) -> u32 { unsafe { host_entity_set(r, field, value, 0) } }
     /// A bloon's property bits now (`bloon.properties`: what native immunity checks, plus CAMO,
     /// FORTIFIED, REGROW, MOAB); None if it is gone. `properties(r)? & LEAD != 0`.
@@ -787,12 +1026,14 @@ pub mod entity {
     /// This mod's bytes on `r` into `out`: their length (all of them are there only if it fits),
     /// or None if `r` is gone. At most 512.
     pub fn data(r: Ref, out: &mut [u8]) -> Option<usize> { let n = unsafe { host_data(r, out.as_mut_ptr(), out.len()) }; (n >= 0).then_some(n as usize) }
+    /// Replaces this mod's bytes on `r` (at most 512): `OK`, `GONE` or `INVALID`.
     pub fn set_data(r: Ref, bytes: &[u8]) -> u32 { unsafe { host_set_data(r, bytes.as_ptr(), bytes.len()) } }
     /// Calls `on_timer` `ticks` simulation steps from now; 0 cancels. Up to 8 names per entity.
     pub fn timer(r: Ref, name: &str, ticks: u32) -> u32 { unsafe { host_timer(r, name.as_ptr(), name.len(), ticks as i64) } }
     /// Damages a bloon (queued). `tag` reaches `before_damage` as `event.tag`; `credit` is a tower
     /// reference (or 0) that gets the pops.
     pub fn damage(r: Ref, amount: u32, tag: &str, credit: Ref) -> u32 { unsafe { host_damage(r, amount as i64, tag.as_ptr(), tag.len(), credit, 0) } }
+    /// `damage` that is refused if the bloon is no longer on `layer`.
     pub fn damage_on_layer(r: Ref, amount: u32, tag: &str, credit: Ref, layer: u64) -> u32 {
         unsafe { host_damage(r, amount as i64, tag.as_ptr(), tag.len(), credit, layer as i64) }
     }
@@ -804,14 +1045,20 @@ pub mod entity {
     pub struct Query { s: crate::Spec, limit: bool }
     impl Query {
         fn new(kind: &str) -> Self { Query { s: crate::Spec::new(crate::cmd::spec::QUERY).str(q::KIND, kind), limit: false } }
+        /// A query for bloons.
         pub fn bloons() -> Self { Self::new("bloon") }
+        /// A query for towers.
         pub fn towers() -> Self { Self::new("tower") }
+        /// A query for projectiles.
         pub fn projectiles() -> Self { Self::new("projectile") }
         fn with(self, f: impl FnOnce(crate::Spec) -> crate::Spec) -> Self { Query { s: f(self.s), ..self } }
+        /// Only entities within `radius` of (`x`, `y`), nearest first.
         pub fn circle(self, x: f64, y: f64, radius: f64) -> Self { self.with(|s| s.nums(q::CIRCLE, &[x, y, radius])) }
         /// Bloons on `path` from `from` to `to` along it.
         pub fn path(self, path: u32, from: f64, to: f64) -> Self { self.with(|s| s.nums(q::PATH, &[path as f64, from, to])) }
+        /// Only bloons with all of these property bits.
         pub fn has(self, bits: u32) -> Self { self.with(|s| s.int(q::HAS, bits as i64)) }
+        /// Only bloons with none of these property bits.
         pub fn lacks(self, bits: u32) -> Self { self.with(|s| s.int(q::LACKS, bits as i64)) }
         /// A bloon's (e.g. "Red") or tower's (e.g. "DartMonkey") definition.
         pub fn name(self, name: &str) -> Self { self.with(|s| s.str(q::NAME, name)) }
@@ -819,6 +1066,7 @@ pub mod entity {
         pub fn tag(self, tag: &str) -> Self { self.with(|s| s.str(q::TAG, tag)) }
         /// Bloons or towers with this status (this mod's id, or `mod:id` another's).
         pub fn status(self, id: &str) -> Self { self.with(|s| s.str(q::STATUS, id)) }
+        /// Leaves `r` out.
         pub fn exclude(self, r: Ref) -> Self { self.with(|s| s.int(q::EXCLUDE, r)) }
         /// At most this many (1-256); `run` uses `out`'s length otherwise.
         pub fn limit(self, n: u32) -> Self { Query { s: self.s.int(q::LIMIT, n as i64), limit: true } }
@@ -855,17 +1103,21 @@ pub mod visual {
     use super::*;
     /// A look to show: `Look::new().tint(0x80ff80).bar(0.5).seconds(2.0).show(r)`.
     use crate::cmd::spec::{look as f, LOOK};
+    /// A look to show on an entity (see the line above).
     pub struct Look(Spec);
     impl Look {
+        /// An empty look.
         pub fn new() -> Self { Look(Spec::new(LOOK)) }
         fn rgb(self, k: u16, rgb: u32) -> Self {
             let mut s = *b"#000000";
             for (i, c) in s[1..].iter_mut().enumerate() { *c = b"0123456789abcdef"[(rgb >> (20 - 4 * i) & 15) as usize]; }
             Look(self.0.str(k, core::str::from_utf8(&s).unwrap_or("")))
         }
+        /// Tints the entity.
         pub fn tint(self, rgb: u32) -> Self { self.rgb(f::TINT, rgb) }
         /// The bar's and effect's colour.
         pub fn color(self, rgb: u32) -> Self { self.rgb(f::COLOR, rgb) }
+        /// An icon over the entity (a path the manifest's icons hold).
         pub fn icon(self, path: &str) -> Self { Look(self.0.str(f::ICON, path)) }
         /// A bar filled this far (0-1).
         pub fn bar(self, fill: f64) -> Self { Look(self.0.num(f::BAR, fill)) }
@@ -887,6 +1139,7 @@ pub mod visual {
             crate::present::command_show(r, b)
         }
     }
+    /// Removes this mod's look from `r`: 0 done, 1 gone.
     pub fn hide(r: Ref) -> u32 { unsafe { host_visual_hide(r) } }
     /// Text rising from `r` (at most 48 characters).
     pub fn float_text(r: Ref, text: &str, rgb: u32) -> u32 { unsafe { host_float_text(r, text.as_ptr(), text.len(), rgb) } }
@@ -903,6 +1156,7 @@ pub mod shader {
     /// that does not move between `flush` calls).
     pub struct Data<const N: usize> { bytes: [u8; N], lo: usize, hi: usize, id: u32 }
     impl<const N: usize> Data<N> {
+        /// An empty buffer, nothing dirty.
         pub const fn new() -> Self { Data { bytes: [0; N], lo: usize::MAX, hi: 0, id: u32::MAX - 1 } }
         /// Texel `i`'s RGBA; widens the dirty range.
         pub fn texel(&mut self, i: usize, rgba: [u8; 4]) {
@@ -955,6 +1209,7 @@ pub mod shader {
     }
     /// Little-endian bytes for `rtd6_u16` / `rtd6_unorm16` in the hook.
     pub fn pack_u16(v: u16) -> [u8; 2] { v.to_le_bytes() }
+    /// `v` (0-1) as little-endian bytes for `rtd6_unorm16` in the hook.
     pub fn pack_unorm16(v: f32) -> [u8; 2] { ((v.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16).to_le_bytes() }
 }
 
@@ -967,6 +1222,7 @@ pub mod status {
     use super::*;
     /// `apply`'s further results: the bloon is immune, the entity has 16 of this mod's statuses.
     pub const IMMUNE: u32 = 3;
+    /// `apply`: the entity already has 16 of this mod's statuses.
     pub const FULL: u32 = 4;
     /// Applies `stacks` for `secs` seconds (0: the declared duration), credited to tower `source`
     /// (or 0); a status already on follows its `reapply` rule.
@@ -1017,9 +1273,11 @@ pub mod present {
     /// Bytes of each buffer the module registers in its block (the host fills the inbox and published
     /// buffer, takes the outbox and commands).
     pub const PUBLISHED_BYTES: usize = 16 << 10;
+    /// Bytes of the inbox (`frame::messages`).
     pub const INBOX_BYTES: usize = 8 << 10;
     /// 16 messages of 256 bytes, with their lengths.
     pub const OUTBOX_BYTES: usize = 16 * (256 + 4);
+    /// Bytes of the command array (looks, text, props).
     pub const COMMAND_ARRAY_BYTES: usize = 16 << 10;
     static mut BLOCK: PresentBlock = PresentBlock::new();
     static mut PUBLISHED: [u8; PUBLISHED_BYTES] = [0; PUBLISHED_BYTES];
@@ -1070,20 +1328,27 @@ pub mod present {
         use super::*;
         /// Done, refused, full.
         pub const OK: u32 = 0;
+        /// Refused.
         pub const INVALID: u32 = 2;
+        /// Full.
         pub const FULL: u32 = 3;
         /// A debug line for the mod's author, as the sim's `log` (this machine only).
         pub fn log(line: &str) { let line = crate::log_cut(line); unsafe { present_log(line.as_ptr(), line.len()); } }
+        /// Seconds since the last frame.
         pub fn dt() -> f64 { block().nums[FRAME_DT as usize] }
+        /// Seconds since the match started, on this machine.
         pub fn time() -> f64 { block().nums[FRAME_TIME as usize] }
         /// The local look (degrees), None without look mode.
         pub fn look() -> Option<(f64, f64)> { let n = &block().nums; let (y, p) = (n[FRAME_YAW as usize], n[FRAME_PITCH as usize]); (!y.is_nan()).then_some((y, p)) }
+        /// This machine's co-op slot (0 in single player).
         pub fn slot() -> u32 { block().nums[FRAME_SLOT as usize] as u32 }
         /// The step the published buffer is from, None before the first.
         pub fn published_tick() -> Option<u64> { let t = block().nums[FRAME_PUBLISHED_TICK as usize]; (!t.is_nan()).then_some(t as u64) }
+        /// How many simulation steps a second the game runs now.
         pub fn steps_per_second() -> f64 { block().nums[FRAME_STEPS_PER_SECOND as usize] }
         /// The window's logical size, for `overlay_text`.
         pub fn screen() -> (f64, f64) { let n = &block().nums; (n[FRAME_SCREEN_W as usize], n[FRAME_SCREEN_H as usize]) }
+        /// Key `code` (`input::KEY_*`) is held on this machine.
         pub fn key_held(code: u32) -> bool { code < 128 && block().keys[(code >> 6) as usize] >> (code & 63) & 1 != 0 }
         /// The last buffer the sim published, in place (no copy): None if nothing was published yet, or it
         /// is bigger than `PUBLISHED_BYTES` (then `published_len` says how big).
@@ -1109,6 +1374,7 @@ pub mod present {
             // SAFETY: the host wrote `inbox_len` bytes of whole records into INBOX.
             Messages { rest: unsafe { core::slice::from_raw_parts((&raw const INBOX) as *const u8, (b.inbox_len as usize).min(INBOX_BYTES)) } }
         }
+        /// The sim's messages this frame (`messages()`): each item is one message's bytes.
         pub struct Messages { rest: &'static [u8] }
         impl Iterator for Messages {
             type Item = &'static [u8];
@@ -1167,6 +1433,7 @@ pub mod present {
         /// What reads the game, from here (the sim module's calls of these names, read only: the
         /// game as this machine has it between steps; the sim never agrees on what is read here).
         pub fn field(name: &str) -> u32 { unsafe { present_field(name.as_ptr(), name.len()) } }
+        /// Native field `field` of `r` (as `entity::get`), None if it is gone or has no such field.
         pub fn entity_get(r: crate::entity::Ref, field: u32) -> Option<f64> { let v = unsafe { present_entity_get(r, field) }; (!v.is_nan()).then_some(v) }
         /// Status `id` on `r`: its stacks, None if gone or absent.
         pub fn status_stacks(r: crate::entity::Ref, id: &str) -> Option<u32> { let v = unsafe { present_status_get(r, id.as_ptr(), id.len(), 0) }; (!v.is_nan()).then_some(v as u32) }
@@ -1195,6 +1462,7 @@ pub mod present {
         /// entity: a look on one that is gone does nothing): a look on `r`, floating text, hide. 0 queued,
         /// 2 refused (a look too big), 3 the array is full (16 KiB a frame).
         pub fn show(r: crate::entity::Ref, look: crate::visual::Look) -> u32 { look.show_present(r) }
+        /// Removes this module's look from `r`.
         pub fn hide(r: crate::entity::Ref) -> u32 { command(CMD_HIDE, &[&r.to_le_bytes()]) }
         /// Text rising from `r`, colour 0xRRGGBB. The block takes up to 128 bytes, but the host drops text of
         /// more than 48 characters, or empty or with control characters, without a result.
@@ -1218,9 +1486,13 @@ pub mod present {
         #[must_use]
         pub struct Prop<'a> { id: &'a str, asset: &'a str, pos: [f64; 3], rot: f64, scale: f64, anim: &'a str, visible: bool }
         impl<'a> Prop<'a> {
+            /// Turns it (degrees).
             pub fn rot(mut self, v: f64) -> Self { self.rot = v; self }
+            /// Scales it (0-50).
             pub fn scale(mut self, v: f64) -> Self { self.scale = v; self }
+            /// Plays this animation of the model.
             pub fn anim(mut self, v: &'a str) -> Self { self.anim = v; self }
+            /// Shows or hides it.
             pub fn visible(mut self, v: bool) -> Self { self.visible = v; self }
             /// Queues it: 0, 2 refused (bad id, asset, number or an animation name over 64 bytes), 3 the array is full.
             pub fn send(self) -> u32 {

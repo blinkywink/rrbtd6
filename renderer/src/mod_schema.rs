@@ -309,7 +309,7 @@ pub fn sdk_rust() -> String {
             if ["ref", "type", "move", "match", "loop", "self", "use", "mod", "fn", "impl", "where", "in", "as"].contains(&short.as_str()) { short.insert_str(0, "r#"); }
             let k = ident(f.name).to_uppercase();
             out += &format!("    /// {}\n    pub fn {short}(r: Ref) -> Option<f64> {{ get(r, super::id::{k}) }}\n", f.doc);
-            if f.settable { out += &format!("    pub fn set_{short}(r: Ref, v: f64) -> u32 {{ set(r, super::id::{k}, v) }}\n"); }
+            if f.settable { out += &format!("    /// Writes `{short}` (queued, like `entity::set`): `entity::OK`, `GONE` or `INVALID`.\n    pub fn set_{short}(r: Ref, v: f64) -> u32 {{ set(r, super::id::{k}, v) }}\n"); }
         }
         out += "}\n";
     }
@@ -347,20 +347,22 @@ pub fn sdk_commands() -> String {
         let args: Vec<String> = required.iter().map(|f| format!("{}: {}", rust_name(f.name), sdk_arg(f.ty).0)).collect();
         let mut body = format!("Op::new({})", c.id);
         for f in &required { body += &format!(".{}", sdk_arg(f.ty).1.replace("{id}", &f.id.to_string()).replace("{v}", &rust_name(f.name))); }
-        if !c.doc.is_empty() { for l in c.doc.trim().lines() { out += &format!("\n///{l}"); } } else { out += "\n"; }
+        if !c.doc.is_empty() { for l in c.doc.trim().lines() { out += &format!("\n///{l}"); } } else { out += &format!("\n/// The `{op}` command."); }
         out += &format!("\npub fn {}({}) -> {v} {{ {v}({body}) }}\n", rust_name(&op), args.join(", "));
         out += &format!("/// The `{op}` command (id {}); `send` it.\n#[must_use]\npub struct {v}(Op);\nimpl {v} {{\n", c.id);
         for f in c.fields.iter().filter(|f| !f.required) {
             let (arg, call) = sdk_arg(f.ty);
-            for l in f.doc.trim().lines().filter(|l| !l.is_empty()) { out += &format!("    ///{l}\n"); }
+            let doc: Vec<&str> = f.doc.trim().lines().filter(|l| !l.is_empty()).collect();
+            if doc.is_empty() { out += &format!("    /// Sets `{}` (optional; it has a default).\n", f.name); }
+            for l in doc { out += &format!("    ///{l}\n"); }
             out += &format!("    pub fn {}(self, v: {arg}) -> Self {{ {v}(self.0.{}) }}\n", rust_name(f.name), call.replace("{id}", &f.id.to_string()).replace("{v}", "v"));
         }
         out += "    /// Queues it; false (nothing queued) if the command buffer is full.\n    pub fn send(self) -> bool { self.0.send() }\n}\n";
     }
     out += "\n/// Spec ids (`query`, `visual_show`): the record's, then each field's.\npub mod spec {\n";
     for c in crate::mod_commands::SPECS {
-        out += &format!("    pub const {}: u16 = {};\n    pub mod {} {{\n", c.op().to_uppercase(), c.id, c.op());
-        for f in c.fields { out += &format!("        pub const {}: u16 = {};\n", f.name.to_uppercase(), f.id); }
+        out += &format!("    /// The `{0}` spec's id.\n    pub const {1}: u16 = {2};\n    /// The `{0}` spec's field ids.\n    pub mod {0} {{\n", c.op(), c.op().to_uppercase(), c.id);
+        for f in c.fields { out += &format!("        /// `{}`.\n        pub const {}: u16 = {};\n", f.name, f.name.to_uppercase(), f.id); }
         out += "    }\n";
     }
     out += "}\n";
@@ -381,10 +383,10 @@ pub fn sdk_helpers() -> String {
             out += &format!("pub fn {}({}) -> Option<f64> {{ run::<1>({}, &[{}]).map(|o| o[0]) }}\n", h.name, args.join(", "), h.id, pass.join(", "));
         } else {
             let st: String = h.name.split('_').map(|w| { let mut c = w.chars(); c.next().map_or(String::new(), |f| f.to_ascii_uppercase().to_string() + c.as_str()) }).collect();
-            let fields: Vec<String> = h.outputs.iter().map(|o| format!("pub {o}: f64")).collect();
+            let fields: Vec<String> = h.outputs.iter().map(|o| format!("\n    /// `{o}`.\n    pub {o}: f64,")).collect();
             let fill: Vec<String> = h.outputs.iter().enumerate().map(|(i, o)| format!("{o}: o[{i}]")).collect();
             out += &format!("pub fn {}({}) -> Option<{st}> {{ run::<{n}>({}, &[{}]).map(|o| {st} {{ {} }}) }}\n", h.name, args.join(", "), h.id, pass.join(", "), fill.join(", "));
-            out += &format!("/// `{}`'s answer.\n#[derive(Clone, Copy, Debug, PartialEq)]\npub struct {st} {{ {} }}\n", h.name, fields.join(", "));
+            out += &format!("/// `{}`'s answer.\n#[derive(Clone, Copy, Debug, PartialEq)]\npub struct {st} {{{}\n}}\n", h.name, fields.concat());
         }
     }
     out
