@@ -1,6 +1,6 @@
 use super::*;
 use iroh::{Endpoint,endpoint::{Connection,RecvStream,SendStream,presets}};
-use std::{collections::{HashMap,VecDeque},path::PathBuf,sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,SyncSender}},time::{Duration,Instant}};
+use std::{collections::{HashMap,VecDeque},path::PathBuf,sync::{Arc,atomic::{AtomicBool,AtomicU8,Ordering},mpsc::{self,Receiver,SyncSender}},time::{Duration,Instant}};
 use tokio::{io::{AsyncRead,AsyncReadExt,AsyncWrite,AsyncWriteExt},sync::{mpsc as channel,oneshot}};
 
 #[derive(Clone)]
@@ -24,7 +24,13 @@ impl Options{pub fn new(name:impl Into<String>,identity:impl Into<String>)->Self
         #[cfg(not(test))]{VERSION}
     }
 }
-pub struct Client{tx:channel::Sender<Command>,rx:Receiver<Event>,stop:Arc<AtomicBool>,
+/// The worker's stop signal (Client.stop): running, leaving (a Leave was sent: the worker gets
+/// LEAVE_GRACE to say goodbye and finish on its own), or stop now.
+const RUNNING:u8=0;const LEAVING:u8=1;const STOP:u8=2;
+/// How long a leaving worker may take to tell the others before it is cut off: the host waits
+/// 300 ms after its goodbyes so they go out before the connection closes.
+const LEAVE_GRACE:Duration=Duration::from_millis(1500);
+pub struct Client{tx:channel::Sender<Command>,rx:Receiver<Event>,stop:Arc<AtomicU8>,
     /// The worker is done, its last event (why it stopped) already sent.
     finished:Arc<AtomicBool>,
     /// Closed without leaving the match (suspend).
@@ -48,7 +54,7 @@ impl Client{
     }
     fn spawn(options:Options,role:Role)->Self{
         let (tx,commands)=channel::channel(64);let (events,rx)=mpsc::sync_channel(256);
-        let stop=Arc::new(AtomicBool::new(false));let shutdown=stop.clone();let failed=events.clone();
+        let stop=Arc::new(AtomicU8::new(RUNNING));let shutdown=stop.clone();let failed=events.clone();
         let finished=Arc::new(AtomicBool::new(false));let done=Finished(finished.clone());let spawn_failed=finished.clone();
         let parked=Arc::new(std::sync::Mutex::new(None));let held=parked.clone();
         if std::thread::Builder::new().name("private-coop".into()).spawn(move||{
@@ -72,8 +78,11 @@ impl Client{
 }
 impl Drop for Client{fn drop(&mut self){
     if self.quiet&&let Ok(mut parked)=self.parked.lock(){*parked=Some(self.tx.clone());}
-    self.stop.store(true,Ordering::Relaxed);
-    if !self.quiet{let _=self.tx.try_send(Command::Leave);}
+    // Leaving: the worker says goodbye first (the host tells its guests the room closed) and is
+    // only cut off if that takes too long. Cutting it off at once could close the connection
+    // before the goodbye went out, and the guests would read it as a lost connection.
+    let leaving=!self.quiet&&self.tx.try_send(Command::Leave).is_ok();
+    self.stop.store(if leaving{LEAVING}else{STOP},Ordering::Release);
 }}
 fn emit(events:&SyncSender<Event>,event:Event){let _=events.try_send(event);}
 /// Marks the worker finished when dropped (after its last event).
@@ -111,7 +120,7 @@ async fn write<W:AsyncWrite+Unpin>(send:&mut W,message:&Wire)->Result<(),String>
 }
 /// What a client does: host a room, join one (by invite or short code), or rejoin a match.
 enum Role{Host(Settings),Join(Invite),Code(String),Rejoin(Invite,Ticket),Check(Invite,Ticket,SyncSender<bool>)}
-async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,events:&SyncSender<Event>,stop:Arc<AtomicBool>)->Result<(),String>{
+async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,events:&SyncSender<Event>,stop:Arc<AtomicU8>)->Result<(),String>{
     {
         let files:Vec<&std::path::Path>=options.identity_files.iter().map(PathBuf::as_path).collect();
         options.identity=crate::identity::identity(&options.identity,&options.build,&files)?;
@@ -127,6 +136,8 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
     let endpoint=builder.bind().await.map_err(|_|"Could not open the peer connection".to_owned())?;
     #[cfg(test)]
     tests::LOCAL.add_endpoint_info(endpoint.addr());
+    // (A rejoin check has no one to say goodbye to: it stops at once.)
+    let grace=!matches!(role,Role::Check(..));
     let work=async{
         #[cfg(not(test))]
         tokio::time::timeout(Duration::from_secs(25),endpoint.online()).await.map_err(|_|"Relay service could not be reached. Check your internet connection.".to_owned())?;
@@ -168,7 +179,13 @@ async fn run(mut options:Options,role:Role,commands:channel::Receiver<Command>,e
             };
         }
     };
-    let cancelled=async{while !stop.load(Ordering::Relaxed){tokio::time::sleep(Duration::from_millis(50)).await;}};
+    let cancelled=async{
+        while stop.load(Ordering::Acquire)==RUNNING{tokio::time::sleep(Duration::from_millis(50)).await;}
+        if grace&&stop.load(Ordering::Acquire)==LEAVING{
+            let end=tokio::time::Instant::now()+LEAVE_GRACE;
+            while stop.load(Ordering::Acquire)==LEAVING&&tokio::time::Instant::now()<end{tokio::time::sleep(Duration::from_millis(50)).await;}
+        }
+    };
     let result=tokio::select!{result=work=>result,_=cancelled=>Ok(())};
     let _=tokio::time::timeout(Duration::from_secs(2),endpoint.close()).await;
     result
