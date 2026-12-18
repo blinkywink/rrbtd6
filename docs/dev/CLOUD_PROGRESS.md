@@ -79,3 +79,4 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 - 13:15 UTC: PRs 69, 70, 75-77, 82-89 all merged. #79 (recording scripts' JSON picker) is the only open PR of mine besides 71-73 (held by owner); main merged into it twice to clear conflicts, CI running.
 - 13:40 UTC: #79's game-mods failure is a test that fails on main too (headless crash test looked for the old RustTD6-crash.log; 0.874 moved reports to logs/crash-*.txt). Fixed in #90 (test-only). Commented on #79.
 - 13:19 UTC: #79 merged. Open: #90 (test fix, green), 71-73 held.
+- 13:45 UTC: owner asked on #71 to rebase now the release is out: rebased (kept main's control_button), clippy --fix rerun on its 19 files, 670 tests pass / same 9 data tests fail. 72, 73 still waiting.
