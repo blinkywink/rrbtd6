@@ -648,10 +648,26 @@ fn folder_problem(folder: &Path) -> Option<String> {
             }
         }
     }
-    if fs::create_dir_all(folder).and_then(|_| fs::write(folder.join(".write-test"), b"ok")).and_then(|_| fs::remove_file(folder.join(".write-test"))).is_err() {
-        return Some("RustTD6 can't write to that folder.".into());
+    if let Err(e) = fs::create_dir_all(folder).and_then(|_| fs::write(folder.join(".write-test"), b"ok")).and_then(|_| fs::remove_file(folder.join(".write-test"))) {
+        return Some(format!("RustTD6 can't write to that folder: {}.", write_problem(&e, folder)));
     }
     None
+}
+
+/// Why a folder can't be written, in words a player can act on.
+fn write_problem(e: &std::io::Error, folder: &Path) -> String {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        PermissionDenied => "you don't have permission to change files there".into(),
+        ReadOnlyFilesystem => "that drive is read-only".into(),
+        StorageFull => "that drive is full".into(),
+        // A file (not a folder) somewhere along the path.
+        NotADirectory | AlreadyExists => match folder.ancestors().find(|a| a.is_file()) {
+            Some(file) => format!("{} is a file, not a folder", file.display()),
+            None => "a file is in the way".into(),
+        },
+        _ => e.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -680,6 +696,36 @@ mod folder_tests {
             assert!(problem.is_some_and(|p| p.contains("Windows limits file paths")));
         } else {
             assert_eq!(problem, None);
+        }
+    }
+
+    #[test]
+    fn a_file_in_the_way_is_named() {
+        let base = std::env::temp_dir().join(format!("rrbtd6 file in the way {}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("Games"), b"not a folder").unwrap();
+        let problem = folder_problem(&base.join("Games").join("RustTD6")).expect("a file can't hold a folder");
+        let _ = fs::remove_dir_all(&base);
+        assert!(problem.starts_with("RustTD6 can't write to that folder: "), "{problem}");
+        if !cfg!(windows) || problem.contains("is a file") {
+            assert!(problem.contains("Games is a file, not a folder"), "{problem}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("rrbtd6-read-only-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o555)).unwrap();
+        // (An administrator, as in some containers, can write anyway: nothing to check then.)
+        let writable = fs::write(base.join("probe"), b"").is_ok();
+        let problem = folder_problem(&base.join("RustTD6"));
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = fs::remove_dir_all(&base);
+        if !writable {
+            assert_eq!(problem.as_deref(), Some("RustTD6 can't write to that folder: you don't have permission to change files there."));
         }
     }
 

@@ -57,6 +57,13 @@ Open https://rusttd6.com/progress/ (or `website/public/progress/index.html` from
 - [ ] Decide when to make it fail the build (drop `set +e` in .github/workflows/deps.yml), and what
   to do about `zip` 2.x (fixed only in a new major version; the launcher extracts its own release
   zips with it).
+## Setup: older Steam library lists and folder errors (Claude, 2026-12-18)
+
+Tested on Linux only:
+
+- [ ] Windows: in setup's "Choose another folder", pick a folder inside C:\\Program Files: the message still says only administrators can change files there.
+- [ ] Pick a folder on a read-only or full USB stick: the message says the drive is read-only or full, not just "can't write".
+- [ ] With BTD6 in a second Steam library (another drive), setup still finds it.
 
 ## Co-op hardening (Claude, 2026-12-17)
 
