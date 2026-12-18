@@ -152,6 +152,17 @@ widget field is named in the docs; the Rhai example mods run with no game data);
 - [ ] Docs > Fields: the note on the Rust SDK's typed helpers (`rtd6_mod::fields::tower_ref::point_x`) matches what the SDK offers.
 - [ ] With game data: `cargo test -p btd6-game mod_example` still passes (the full example runs in `game/mod_example_tests.rs`).
 
+## Mod download safety (Claude, 2026-12-18)
+
+Tested in the cloud on Linux with crafted and randomly damaged zips; not run in the game, on Windows or on macOS:
+
+- [ ] Mods screen > Browse: install RustTD6 Utility from the catalogue, then uninstall it and install it again: it installs
+      as before, and no `.installing-…` folder is left in `local_extracted/mods`.
+- [ ] Windows: same, and the mod's files open in the game (names are unchanged; nothing in the real catalogue is refused).
+- [ ] Co-op: join a room with a mod you don't have: its art and pictures download and the match starts.
+- [ ] Co-op (Linux or macOS): replace a room-downloaded mod's `assets` folder with a link to another folder, join the room
+      again: the lobby says "the mod's folder has a link in the way" and nothing is written through the link.
+
 ## Linux picture chooser through the desktop portal (Claude, 2026-12-17)
 
 Tested in the cloud on Ubuntu 24.04 with the real xdg-desktop-portal and its GTK dialog on a virtual screen (a file
@@ -168,6 +179,15 @@ chosen, Escape, no session bus, a bus with no portal); not seen on a real deskto
 - By hand without the game: `cargo test -p btd6-game portal_dialog_by_hand -- --ignored --nocapture` opens the dialog
   and prints the chosen path.
 
+## Mod Editor: damaged package files (Claude, 2026-12-18)
+
+Tested in the cloud on Linux with made-up files; not run in the game:
+
+- [ ] Mod Editor: open a mod you made, change a value, save, close and reopen it: the change is there, as before.
+- [ ] Close the game, cut a file in `mods_btd6_created` in half (or empty it), start the game and open the Mod Editor: the game
+      doesn't crash, and the log has a line "Mod Editor: <file>: the file is cut short …" (or "is empty").
+- [ ] A package saved by Notepad with a byte order mark opens like any other.
+
 ## Damaged settings file recovery (Claude, 2026-12-17)
 
 Tested in the cloud on Linux with made-up files; not run in the game, on Windows or on macOS:
@@ -178,6 +198,22 @@ Tested in the cloud on Linux with made-up files; not run in the game, on Windows
 - [ ] Change a setting in the game (a volume slider, a hotkey): it is still there after a restart, and no
       `settings.json.tmp` is left in the folder.
 - [ ] Delete `settings.json` (leave the backup): the game starts with default settings, as before.
+
+## Crash reports (Claude, 2026-12-18)
+
+Cloud tests cover the report's text, the log tail, file names and pruning, and the issue link (no
+paths, user name or log lines in it). Never seen on a real machine:
+
+- [ ] Start through the launcher and play a little: `logs/game.log` beside the game fills with the
+      game's output; starting again moves it to `game.prev.log`.
+- [ ] Force a crash (for example a debug build with a `panic!` in a menu): the crash dialog names
+      `logs/crash-<number>.txt`, and that file has the version, OS, graphics card, backtrace and the
+      log's last lines.
+- [ ] Start again through the launcher: the "RustTD6 closed unexpectedly" notice shows once.
+      Open folder opens `logs`; Report on GitHub opens the bug report form with the version, system
+      and first backtrace lines filled in, and nothing with your user name or a folder path. The
+      third start shows no notice.
+- [ ] Windows, macOS and Linux each open the folder and the browser.
 
 ## Website: downloads, Progress and What's new pages (Claude, 2026-12-13)
 
@@ -192,6 +228,17 @@ Built and link-checked in the cloud; no page was opened in a browser:
 - [ ] The home page's Progress section is now the summary card and a "See every tower, hero and map" button.
 - [ ] `tools/publish.sh` still commits the progress update (it now adds `website/public/progress/index.html` too).
 - Home page about text: reads as a real semi-bold (Inter 600, white, 18px) in a browser, and `/fonts/InterVariable.woff2` loads.
+
+## Settings from older versions (Claude, 2026-12-18)
+
+Cloud tests load one saved "advanced" object for each of the 18 versions of the settings struct in
+the git history and check every field is kept or defaulted, and that keys from a newer version
+survive a save. On a real machine:
+
+- [ ] Copy a `settings.json` from an older install (or back up yours), start this build: volumes,
+      language, hero, Accessibility toggles and Window Size are as they were.
+- [ ] Add `"from_a_newer_version": 1` inside `"advanced"` in `settings.json`, change any
+      Accessibility toggle in game, close: the key is still there.
 
 ## Docs site upgrades (Claude, 2026-12-13)
 
@@ -208,6 +255,17 @@ Generated and link-checked in the cloud; no page was opened in a browser:
       (needs the site deployed, or point `url` at the local `mods/mod.schema.json`).
 - [ ] A Python SDK mod using `mod.setting`, `mod.upgrade_rules` and `mod.generate_tiers` loads and its slider works in Mods.
 
+## Launcher scaling and keyboard (Claude, 2026-12-18)
+
+The setup window (launcher) on high-DPI and small screens, and with the keyboard only.
+
+- [ ] Windows at 100%, 150% and 200% display scale: the setup window, its text and its buttons are sharp and the same size relative to the screen; nothing is cut off.
+- [ ] A 1366x768 screen (or a window resolution set to it): a long message (for example the "Your game data needs updating" one, or any with tick boxes) fits above the taskbar; when it's too long, its text ends with "..." and the buttons are still shown.
+- [ ] Linux at 150% or 200% (Xft.dpi 144 / 192): the window opens big enough for what's drawn in it (it used to show only the top-left part until it resized).
+- [ ] macOS (Retina and not): window size unchanged from before.
+- [ ] Keyboard, on each OS, on a message with tick boxes and buttons: Tab moves a ring over each tick box, then each button, and wraps round; Shift+Tab goes back; the arrows move too; Space ticks the ringed box or presses the ringed button; Enter presses the ringed button (the first, blue one when nothing is ringed); Esc picks the last button (the same as closing the window).
+- [ ] macOS / Linux, while setup is working: Esc asks "Stop setting up RustTD6?"; Esc again (or Enter) keeps going.
+
 ## Mod debug lines (Claude, 2026-12-13)
 
 Tested in the cloud with unit tests and built example modules only; not run in the game or on Windows:
@@ -216,6 +274,17 @@ Tested in the cloud with unit tests and built example modules only; not run in t
       "Mod log <mod>:<script>: hi" shows. Without the variable nothing shows in the game.
 - [ ] `$env:RRBTD6_MOD_LOG = "mod_log.txt"`: the lines are added to that file (in the folder the game was started from).
 - [ ] A Rust module that calls `rtd6_mod::log` in `on_round_end` does the same, and a co-op match with it stays in sync.
+
+## Graphics fallback (Claude, 2026-12-18)
+
+When the game's graphics can't start, a dialog says so, names the graphics card and driver, and suggests a driver update.
+
+- [ ] Windows: start the game with `RRBTD6_FORCE_GRAPHICS_FAILURE=context` set (PowerShell: `$env:RRBTD6_FORCE_GRAPHICS_FAILURE="context"; .\btd6-game.exe`): a "RustTD6: graphics driver needed" box opens; its "Graphics:" line names your card and driver version (compare with Device Manager > Display adapters); the update tip names your card's maker (nvidia.com, amd.com or intel.com).
+- [ ] The same with `=shader`.
+- [ ] macOS: the same two; the alert names the Mac's graphics (Chipset Model in System Information).
+- [ ] Linux: the same two in a desktop session with zenity (GNOME) or kdialog (KDE) installed: a dialog appears (before, nothing showed outside a terminal); the "Graphics:" line names the vendor and driver.
+- [ ] Without the variable the game starts as before.
+- [ ] If you can: a real failure (a PC with only the basic display driver, a virtual machine without 3D, or Remote Desktop) shows the same dialog.
 
 ## Website (Claude, 2026-12-13)
 
@@ -227,6 +296,18 @@ Built and link-checked from files only; nobody has looked at these in a browser:
       the choice is kept from page to page. With JavaScript off every page shows everything.
 - [ ] Docs: the 13 new pages (WebAssembly mods to Shaders) open from the sidebar, and the longer sidebar scrolls.
 - [ ] Docs: Players & versus, "A whole mod: Versus Lanes": the sends table fits on a phone.
+
+## RustTD6's own texts in every language (Claude, 2026-12-18)
+
+Needs the game data. Set Language in Settings, then restart where the game asks.
+
+- [ ] Welcome popup (`RRBTD6_WELCOME=1`, each page with `RRBTD6_WELCOME_PAGE=0..3`) shows translated titles, rows, choices, buttons and the name error in German, Japanese and Arabic.
+- [ ] Co-op lobby: "Not connected", Powers, Monkey Knowledge, rules dropdown, "+ N Mods" and the room statuses (opening, connecting, reconnecting with its count, downloading with its %) are translated.
+- [ ] Co-op mods popup ("The host is using these mods") is translated; mod names stay as written.
+- [ ] Every Korean, Japanese, Simplified and Traditional Chinese text draws with no missing boxes: run `cargo test -p btd6-game exported_cjk_fonts_draw_their_tables_and_ours` with `local_extracted` present.
+- [ ] Arabic reads right to left, and numbers in statuses (reconnect count, download %) read correctly.
+- [ ] English and Monkey Cipher show the English texts; a language with a missing text falls back to English.
+- [ ] Texts fit their boxes in German and Finnish (the longest languages).
 
 ## Setup and install (Claude, 2026-11-01)
 

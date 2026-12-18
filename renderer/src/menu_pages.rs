@@ -940,6 +940,9 @@ fn social_edits(node:&mut Node){
         // Removed by the owner (DEVIATIONS.md 14): Team Events, the co-op events line, Featured.
         "Content/LeftGroup/Teams","Content/LeftGroup/Social/Content/Events","Content/LeftGroup/Social/Content/NoCoopEvents",
         "Content/ContentBrowserPanel/Content/FeaturedGroup",
+        // Quick Match (public matchmaking) has no RustTD6 counterpart and never will (the owner,
+        // 2026-12-17): Create and Join fill the row like the Custom Content panel's two cards.
+        "Content/LeftGroup/Social/Content/Buttons/QuickMatch",
         // No team (My Team) and everything unlocked (no editor lock).
         "JewelBar/MyTeamBtn","Content/ContentBrowserPanel/Content/TopButtons/Create/LockVisuals"] {
         node.set_active(&format!("{BASE}/{path}"),false);
@@ -975,7 +978,11 @@ fn social_edits(node:&mut Node){
         if let Some(row)=node.find_mut(path){
             row.rt.pos=Vec2::ZERO;row.rt.size=vec2(-54.662,-(H-HEADER-card_h));
             row.rt.amin=Vec2::ZERO;row.rt.amax=Vec2::ONE;
-            if path==SOCIAL_BUTTONS{for card in &mut row.children{card.le_flex.x=0.0;card.le_pref.x=480.0;}}
+            if path==SOCIAL_BUTTONS{
+                // Two cards (Create, Join) since Quick Match went: each takes half the row, like the
+                // Custom Content panel's two wide cards beside it.
+                for card in &mut row.children{card.le_flex.x=1.0;card.le_pref.x=480.0;}
+            }
         }
     }
     // Keep the three normal cards fixed. A confirmed match gets its own action below them.
@@ -1330,14 +1337,13 @@ mod catalog_tests {
         // The game's three panels and the co-op cards, none of ours placed by hand.
         for p in ["Content/LeftGroup/Social","Content/ContentBrowserPanel",
             "Content/ContentBrowserPanel/Content/TopButtons/Play","Content/ContentBrowserPanel/Content/TopButtons/Create",
-            "Content/LeftGroup/Social/Content/Buttons/QuickMatch",
             "Content/LeftGroup/Social/Content/Buttons/CreateMatch","Content/LeftGroup/Social/Content/Buttons/JoinMatch",
             "TopInfo/Inner/AccoladeNexusBtnGroup/NotificationsButton"] {
             assert_eq!(on(p),Some(true),"{p}");
         }
         // Team Events, the co-op events line and Featured are gone (the owner, 2026-12-09).
         for p in ["Content/LeftGroup/Teams","Content/LeftGroup/Social/Content/Events","Content/LeftGroup/Social/Content/NoCoopEvents",
-            "Content/ContentBrowserPanel/Content/FeaturedGroup"] {assert_eq!(on(p),Some(false),"{p}");}
+            "Content/ContentBrowserPanel/Content/FeaturedGroup","Content/LeftGroup/Social/Content/Buttons/QuickMatch"] {assert_eq!(on(p),Some(false),"{p}");}
         // The two panels side by side, centred, the same size and scale.
         let (l,r)=(node.find(&format!("{base}/Content/LeftGroup")).unwrap(),node.find(&format!("{base}/Content/ContentBrowserPanel")).unwrap());
         assert_eq!((l.rt.size,l.rt.scale),(r.rt.size,r.rt.scale));assert_eq!(l.rt.pos.x,-r.rt.pos.x);assert!(l.layout.is_none()&&r.layout.is_none());

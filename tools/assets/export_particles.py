@@ -22,6 +22,7 @@ import functools
 import gc
 import glob
 import json
+import math
 import os
 import re
 import sys
@@ -841,6 +842,39 @@ def export_scene(key):
         placed.append({"effect": name, "object": go.m_Name, "pos": p, "toggle": toggled(tr)})
     json.dump(placed, open(os.path.join(OUT, f"map_{key}.json"), "w"), indent=1)
     print(key, "->", len(placed), "ambient effects")
+    # A removeable's PlayEffectOnRemoveableSold.effectPrefab (Cracked's RemoveableRockExplosion), as
+    # map_<key>_fx<script path id>: export_map_mechanics.py's map.json sold_fx names it with its
+    # position and delay. Placed with the script's authored Euler rotation.
+    n = 0
+    for o in env.objects:
+        if o.type.name != "MonoBehaviour" or o.assets_file.name.lower() not in own or o.assets_file.name.endswith(".sharedAssets"):
+            continue
+        try:
+            t = o.read_typetree()
+            if not all(k in t for k in ("effectPrefab", "useGameObjectPosition", "delay")) or not t["effectPrefab"]["m_PathID"]:
+                continue
+            fx = _pptr(o.assets_file, t["effectPrefab"])
+            if fx is None or fx.type.name != "GameObject":
+                continue
+            go = fx.read()
+            tr = transform(go)
+            e = t.get("rotation") or {"x": 0, "y": 0, "z": 0}
+            rot = qmul(qmul(axis_quat(1, e["y"]), axis_quat(0, e["x"])), axis_quat(2, e["z"]))
+            export_root(env, go, f"map_{key}_fx{o.path_id}", {"pos": [0, 0, 0], "rot": rot,
+                        "scale": [tr.m_LocalScale.x, tr.m_LocalScale.y, tr.m_LocalScale.z]})
+            n += 1
+        except Exception as ex:
+            print("skip sold effect", o.path_id, type(ex).__name__, ex)
+    if n:
+        print(key, "->", n, "removeable sale effects")
+
+
+def axis_quat(i, deg):
+    """A rotation of `deg` degrees about axis `i` (0 x, 1 y, 2 z), [x, y, z, w]."""
+    q = [0.0, 0.0, 0.0, math.cos(math.radians(deg) / 2)]
+    q[i] = math.sin(math.radians(deg) / 2)
+    return q
+
 
 
 ENVS = {}

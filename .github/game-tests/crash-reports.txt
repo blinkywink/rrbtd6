@@ -1,0 +1,2 @@
+# Crash reports (renderer/src/crash_report.rs); the launcher's side runs with the launcher's tests.
+crash_report::

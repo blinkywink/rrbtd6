@@ -68,7 +68,9 @@ struct Rotation {
     parts: Vec<(usize, Vec<Vec3>)>,
 }
 #[derive(serde::Deserialize)]
-pub(crate) struct Channels { pub(crate) attribute: u32, pub(crate) curves: Vec<Vec<[f32;5]>> }
+pub(crate) struct Channels { pub(crate) attribute: u32, pub(crate) curves: Vec<Vec<[f32;5]>>,
+    /// Map motion's material curves (attribute 7): the property and its component (0-3 r g b a, -1 a float).
+    #[serde(default)] pub(crate) prop: Option<String>, #[serde(default)] pub(crate) comp: i32 }
 #[derive(serde::Deserialize)]
 pub(crate) struct RigidNodeData {
     pub(crate) path:String, pub(crate) parent:Option<usize>, pub(crate) position:[f32;3], pub(crate) rotation:[f32;4], pub(crate) scale:[f32;3],
@@ -117,7 +119,7 @@ pub(crate) fn skin_position(vertex:&SkinVertex,matrices:&[Mat4])->Vec3 {
     }
     position
 }
-fn sample(keys:&[[f32;5]], time:f32) -> Option<f32> {
+pub(crate) fn sample(keys:&[[f32;5]], time:f32) -> Option<f32> {
     let key=keys.iter().rev().find(|k|k[0]<=time).or_else(||keys.first())?;
     let dt=(time-key[0]).max(0.0);
     Some(((key[1]*dt+key[2])*dt+key[3])*dt+key[4])

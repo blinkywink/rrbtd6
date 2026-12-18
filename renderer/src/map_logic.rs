@@ -60,6 +60,17 @@ pub struct ClickHandlerDef {
     pub till: i32,
     pub lock: f32,
     pub interval: f32,
+    /// PlayAnimationOnClick (VERIFIED-DECOMP 58.2 OnActivate @0x180525090): on activation,
+    /// SetTrigger(trigger) on each Animator under it (map_clicks.rs `anims`, map_motion.rs).
+    #[serde(default)]
+    pub anim: Option<ClickAnimDef>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct ClickAnimDef {
+    pub trigger: String,
+    /// The Animators' scene paths (map_motion.rs rigs by path).
+    pub paths: Vec<String>,
 }
 
 /// A name Map.InteractableClicked gets: an InteractableClick's (its wired handler flattened in), or
@@ -210,7 +221,28 @@ pub struct RemoveableDef {
     pub areas: Vec<i64>,
     /// Parts of the map's model that go when it's sold.
     pub hide: Vec<usize>,
+    /// Seconds the display keeps them after the sale (HideObjectOnRemoveableSold.delay, display
+    /// only: Map.SellRemoveable VERIFIED-DECOMP @0x180f5e810 destroys the removeable at once).
+    #[serde(default)]
+    pub hide_delay: f32,
+    /// Display-side sale scripts (Unity map scripts on OnRemoveableSold; nothing in the sim):
+    /// PlayAnimationOnRemoveableSold (Cracked's pickaxe worker) and PlayEffectOnRemoveableSold.
+    #[serde(default)]
+    pub sold_anims: Vec<SoldAnim>,
+    #[serde(default)]
+    pub sold_fx: Vec<SoldFx>,
 }
+
+/// PlayAnimationOnRemoveableSold (PerformAction VERIFIED-DECOMP @0x181829630, Update @0x181829ad0):
+/// the scene's inactive object at `path` is activated at world `pos` / rotation `rot` (Unity space,
+/// quaternion x y z w), its PlayableAnimatorSimple clip played from 0, and deactivated once
+/// `length` seconds have passed.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct SoldAnim { pub path: String, pub pos: [f32; 3], pub rot: [f32; 4], pub length: f32 }
+
+/// PlayEffectOnRemoveableSold: the effect (effects/<effect>) at world `pos` after `delay` seconds.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct SoldFx { pub effect: String, pub pos: [f32; 3], pub delay: f32 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct EventDef {
@@ -313,6 +345,17 @@ pub enum Action {
     MovingPlatform { id: i64 },
     /// PlayMusicUnityAction: InGameMusicFactory.SwitchNewMusicTrack(id) (`LogicState::music`).
     Music { id: String },
+    /// PlayAnimationAction (VERIFIED-DECOMP 58.2): PerformAction (@0x181829480) is the Animator at
+    /// `path` SetTrigger(trigger); GotoPostAction (@0x1818293f0, an event caught up at the start:
+    /// MapEvent.PostTrigger -> MapEventModel.GotoPostActions) SetTrigger(post). Cosmetic: only
+    /// `LogicState::anims` (the renderer's map_motion.rs plays it).
+    Anim { id: i64, path: String, trigger: String, post: String },
+    /// CycleAnimationsAction (VERIFIED-DECOMP 58.2 PerformAction @0x181823450, GotoPostAction
+    /// @0x181823330): index i = (currentRound [- startRound with fromStartingRound] - 1) /
+    /// Max(1, roundsPerRotate); unchanged from lastRotationIndex (-1 at first, .ctor @0x181823560),
+    /// nothing; else animations[i % m].SetTrigger(triggers[i % n]) (posts when caught up). The
+    /// round is `LogicState::anim_round`. Cosmetic: only `LogicState::anims`.
+    CycleAnim { id: i64, paths: Vec<Option<String>>, triggers: Vec<String>, posts: Vec<String>, from_start: bool, per: i32 },
     /// EmitProjectileAction (`logic_emit`): game.json map_projectiles[proj] at `pos` (clone frame,
     /// height `z`) after `delay` frames; setDirection / emitRotationDegrees; targetPriority and
     /// targetRange.
@@ -368,6 +411,9 @@ pub struct LogicState {
     pub hide_parts: Vec<usize>,
     /// The music track a PlayMusicUnityAction last switched to (the renderer follows it).
     pub music: Option<String>,
+    /// Every Animator.SetTrigger the map's PlayAnimationActions made, (animator path, label), in
+    /// order: the renderer plays the ones it hasn't (map_motion.rs). Nothing in the simulation reads it.
+    pub anims: Vec<(String, String)>,
     /// Lives leaked since the last step's check (a leak happens while its bloon is borrowed).
     pub lives_lost: f64,
     /// RotateAreaAction per action id: (area, pivot, rotationPerFrame (radians), durationFrames,
@@ -385,6 +431,16 @@ pub struct LogicState {
     inactive: Vec<i64>,
     /// CycleAreasAction.lastRotationIndex per action (keyed by its first area id).
     cycle_last: Vec<(i64, i32)>,
+    /// CycleAnimationsAction.currentRound / startRound (every one gets the same: MapLoader.UpdateRound
+    /// / SetStartRound @0x181811dd0 / @0x181811590 call each MapUnityAction's): at load
+    /// GameModel.startRound for both (_LoadGameEnumerator_d__8.MoveNext @0x180841fd0, a new game);
+    /// InGame.RoundEnd (@0x180dddb60) sets highestCompletedRound + 2 (UI.UpdateRoundForMap
+    /// @0x18084c2f0, isSet false), after the map's AfterRound events ran: Simulation.RoundEnd
+    /// (@0x180bf7d60) runs the map triggers before its (round, highestCompletedRound) event.
+    anim_round: i32,
+    anim_start: i32,
+    /// CycleAnimationsAction.lastRotationIndex per action id.
+    anim_last: Vec<(i64, i32)>,
     /// While logic_round_end runs.
     in_round_end: bool,
     /// Areas SetAreaActiveAction turned off (Area.isActive false): out of `Game::areas` (every
@@ -413,6 +469,11 @@ pub struct LogicState {
 }
 
 impl LogicState {
+    /// Removeable `i` (of def.removeables) has been sold (the display's sale scripts).
+    pub fn removeable_sold(&self, i: usize) -> bool {
+        self.removeables.get(i).is_some_and(|r| r.sold)
+    }
+
     pub fn new(map: &crate::data::MapData, paths: Vec<MapPath>, splitter_ids: Vec<i64>, reversed: bool) -> Self {
         let def = map.logic.clone().unwrap_or_default();
         LogicState {
@@ -426,6 +487,9 @@ impl LogicState {
             ship_states: (0, 0),
             inactive: Vec::new(),
             cycle_last: Vec::new(),
+            anim_round: -1,
+            anim_start: -1,
+            anim_last: Vec::new(),
             in_round_end: false,
             area_off: Vec::new(),
             regen_active: def.regens.iter().map(|r| (r.id, r.active)).collect(),
@@ -446,6 +510,7 @@ impl LogicState {
             reversed,
             hide_parts: Vec::new(),
             music: None,
+            anims: Vec::new(),
             lives_lost: 0.0,
             def: def.into(),
         }
@@ -635,6 +700,10 @@ impl Game {
     /// StartMapTrigger and the catch-up of AfterRoundTrigger.CheckIfTriggered at a later start round.
     pub(super) fn logic_start(&mut self) {
         let round = self.round as i32;
+        // MapLoader.SetStartRound(GameModel.startRound) / UpdateRound(the round loaded at: startRound,
+        // a save's round; 1-based) at load.
+        self.logic.anim_start = self.start_round as i32 + 1;
+        self.logic.anim_round = self.round as i32 + 1;
         // MovingPlatformAction (on by default since 2026-12-10: every Sanctuary recording is no
         // worse with it; RRBTD6_NO_PLATFORMS: off).
         if !env_flag!("RRBTD6_NO_PLATFORMS") {
@@ -700,6 +769,8 @@ impl Game {
         self.logic.in_round_end = true;
         self.logic_trigger_at(|e, i, _| hits.contains(&(e, i)));
         self.logic.in_round_end = false;
+        // InGame.RoundEnd -> UpdateRoundForMap(highestCompletedRound + 2, false) (VERIFIED-DECOMP 58.2).
+        self.logic.anim_round = self.round as i32 + 2;
     }
 
     /// AfterRoundTrigger.OnRoundSet (VERIFIED-DECOMP @0x180f7a500): the round set (a later start,
@@ -1440,6 +1511,36 @@ impl Game {
                 }
             }
             Action::Music { id } => self.logic.music = Some(id),
+            Action::Anim { id, path, trigger, post } => {
+                // Caught up at the start (like RotateArea's GotoPostAction below): the post label.
+                let ev = self.logic.def.events.iter().find(|e| e.actions.iter().any(|x| matches!(x, Action::Anim { id: i, .. } if *i == id))).map(|e| e.id);
+                let caught = self.logic.catch_up.as_ref().is_some_and(|c| c.iter().any(|x| Some(x.0) == ev));
+                let label = if caught { post } else { trigger };
+                if !label.is_empty() {
+                    self.logic.anims.push((path, label));
+                }
+            }
+            Action::CycleAnim { id, paths, triggers, posts, from_start, per } => {
+                let ev = self.logic.def.events.iter().find(|e| e.actions.iter().any(|x| matches!(x, Action::CycleAnim { id: i, .. } if *i == id))).map(|e| e.id);
+                let caught = self.logic.catch_up.as_ref().is_some_and(|c| c.iter().any(|x| Some(x.0) == ev));
+                let labels = if caught { posts } else { triggers };
+                if labels.is_empty() || paths.is_empty() {
+                    return;
+                }
+                let r = self.logic.anim_round - if from_start { self.logic.anim_start } else { 0 };
+                let idx = (r - 1) / per.max(1);
+                match self.logic.anim_last.iter_mut().find(|c| c.0 == id) {
+                    Some(c) if c.1 == idx => return,
+                    Some(c) => c.1 = idx,
+                    None if idx == -1 => return,
+                    None => self.logic.anim_last.push((id, idx)),
+                }
+                // (C# %: a negative index throws there, nothing plays.)
+                let (Ok(l), Ok(a)) = (usize::try_from(idx % labels.len() as i32), usize::try_from(idx % paths.len() as i32)) else { return };
+                if let Some(path) = paths[a].clone() {
+                    self.logic.anims.push((path, labels[l].clone()));
+                }
+            }
             Action::Emit { .. } if env_flag!("RRBTD6_NO_MAPEMIT") => {}
             a @ Action::Emit { .. } => self.logic_emit_perform(a),
             Action::AreaActive { id, active } => self.logic_area_active(id, active),
@@ -2135,7 +2236,7 @@ mod tests {
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn selling_takes_the_cash_and_the_areas_and_fires_events() {
-        let tree = RemoveableDef { id: 1, name: "Tree".into(), cost: 500, active: true, destroy_area: true, areas: vec![10], hide: vec![3] };
+        let tree = RemoveableDef { id: 1, name: "Tree".into(), cost: 500, active: true, destroy_area: true, areas: vec![10], hide: vec![3], hide_delay: 0.0, sold_anims: vec![], sold_fx: vec![] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Area { ids: vec![11], create: false }] };
         let mut g = game_with(LogicDef { removeables: vec![tree], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0), area(11, 1.0)]);
         assert_eq!(g.removeable_at([5.0, 5.0]), Some(0));
@@ -2156,7 +2257,7 @@ mod tests {
     fn a_play_music_action_switches_the_map_music_when_its_event_fires() {
         // Skull Peak: selling the volcano's removeable erupts it, and its PlayMusicUnityAction
         // switches the music (SwitchNewMusicTrack).
-        let volcano = RemoveableDef { id: 1, name: "Volcano".into(), cost: 10, active: true, destroy_area: false, areas: vec![10], hide: vec![] };
+        let volcano = RemoveableDef { id: 1, name: "Volcano".into(), cost: 10, active: true, destroy_area: false, areas: vec![10], hide: vec![], hide_delay: 0.0, sold_anims: vec![], sold_fx: vec![] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::RemoveableSold { id: 1 }], actions: vec![Action::Music { id: "MusicTribesJaloonMix".into() }] };
         let mut g = game_with(LogicDef { removeables: vec![volcano], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0)]);
         assert_eq!(g.logic.music, None);
@@ -2170,7 +2271,7 @@ mod tests {
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn after_round_fires_at_the_end_of_that_round_index() {
-        let hidden = RemoveableDef { id: 1, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
+        let hidden = RemoveableDef { id: 1, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![], hide_delay: 0.0, sold_anims: vec![], sold_fx: vec![] };
         let event = EventDef { id: 2, once: true, all: false, active: true, triggers: vec![Trigger::AfterRound { round: 39, nth: 0, primes: false, missed: false }], actions: vec![Action::Removeable { id: 1, active: true }] };
         let mut g = game_with(LogicDef { removeables: vec![hidden], events: vec![event], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None }, vec![area(10, 1.0)]);
         g.round = 36;
@@ -2255,7 +2356,7 @@ mod tests {
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
     fn start_round_and_lives_triggers_fire_at_their_moment() {
-        let hidden = |id| RemoveableDef { id, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![] };
+        let hidden = |id| RemoveableDef { id, name: "Late".into(), cost: 1, active: false, destroy_area: false, areas: vec![10], hide: vec![], hide_delay: 0.0, sold_anims: vec![], sold_fx: vec![] };
         let event = |id, trigger, target| EventDef { id, once: true, all: false, active: true, triggers: vec![trigger], actions: vec![Action::Removeable { id: target, active: true }] };
         let logic = LogicDef { removeables: vec![hidden(1)], events: vec![event(2, Trigger::StartRound { round: 5, nth: 0, primes: false, from_start: false }, 1)], target_zones: vec![], ship_capture: None, regens: vec![], platforms: vec![], clicks: vec![], gizmos: vec![], tower_freeze: None };
         let mut g = game_with(logic, vec![area(10, 1.0)]);

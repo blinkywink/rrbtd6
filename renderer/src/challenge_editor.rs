@@ -10,6 +10,7 @@
 
 use crate::uitree::{draw_tree, Ctx, Node, R};
 use macroquad::prelude::*;
+use crate::community_index::CHOSEN_HERO;
 use rrbtd6_coop::{Challenge, ChallengeTower, REMOVABLE_DISABLED};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -57,9 +58,21 @@ const SLOT_ROW: f32 = 245.0;
 const PRESETS_BTN: &str = "PresetsBtn";
 const PRESETS_SAVE_BTN: &str = "PresetsSaveBtn";
 const PRESETS_SCREEN: &str = "PresetsScreen";
-/// The presets list's rows shown at once, and a row's pitch.
-const PRESET_ROWS: usize = 6;
-const PRESET_PITCH: f32 = 185.0;
+/// A mod's settings for this match (ours), over the dimmed editor as its sub-screens open.
+const MOD_SETTINGS_SCREEN: &str = "ModSettingsScreen";
+/// The gear on a mod's cell (the game's settings button, Ui/SettingsBtn) that opens it.
+const GEAR_SPRITE: &str = "SettingsBtn";
+/// The presets list: rows shown at once, a row's box (width, height) and pitch (height + gap),
+/// the panel's top and its padding round the rows (canvas units, from the screen's centre).
+const PRESET_ROWS: usize = 5;
+const PRESET_W: f32 = 2500.0;
+const PRESET_ROW_H: f32 = 220.0;
+const PRESET_GAP: f32 = 28.0;
+const PRESET_PITCH: f32 = PRESET_ROW_H + PRESET_GAP;
+const PRESET_TOP: f32 = 560.0;
+/// The toolbar over the panel: its buttons' height.
+const PRESET_BAR: f32 = 180.0;
+const PRESET_PAD: f32 = 60.0;
 
 /// The editor's sliders: panel name and its (min, max) in percent (server editor settings).
 const SLIDER_RANGES: [(&str, u32, u32); 7] = [
@@ -93,6 +106,9 @@ enum Sub {
     Restrictions,
     /// The presets list (ours): apply, save, rename and delete setups.
     Presets,
+    /// A mod's settings for this match only (ours: `Challenge::mod_settings`), opened by the gear
+    /// on its cell in the Mods row; the mod is `setting_mod` (an index into `mods`).
+    ModSettings,
 }
 
 /// What closing the editor did.
@@ -136,6 +152,8 @@ pub struct ChallengeEditor {
     mod_row: &'static str,
     mods_scroll: f32,
     mod_icons: bool,
+    /// The mod whose settings Sub::ModSettings shows (index into `mods`).
+    setting_mod: usize,
     tower_sets: HashMap<String, u8>,
     tower_upgrades: HashMap<String, Vec<RestrictionUpgrade>>,
     upgrade_icons: HashMap<String, String>,
@@ -148,7 +166,10 @@ pub struct ChallengeEditor {
     /// match's map key (saved into a preset) and a map a preset applied for the screen to take.
     root: PathBuf,
     presets: crate::presets::Presets,
-    presets_scroll: usize,
+    presets_scroll: f32,
+    /// A press on the presets list: the pointer's y and the scroll then, whether it has moved
+    /// (a drag scrolls; a press that doesn't move applies the row), and that row's preset.
+    preset_drag: Option<(f32, f32, bool, Option<String>)>,
     map_key: String,
     map_change: Option<String>,
     /// The preset buttons' prototypes (blue, green, red) and the list panel's background.
@@ -164,6 +185,13 @@ pub struct ChallengeEditor {
     popup: Option<Node>,
     /// The mods of the preset last applied (those installed later join the match).
     wanted: Vec<String>,
+    /// The preset being renamed in place: its name, the text typed, and whether Enter was refused
+    /// (an empty or taken name).
+    renaming: Option<(String, String, bool)>,
+    /// The presets screen's background: the menu backdrop the screen under the editor drew (the
+    /// Custom Match screen's), or a blurred snapshot when there is none.
+    blur: Option<crate::menus::Backdrop>,
+    backdrop: Option<crate::menus::Backdrop>,
 }
 
 /// What the presets' popup is asking.
@@ -196,6 +224,11 @@ pub struct ModEntry {
     pub issue: Option<String>,
     /// The round sets the mod makes (its `round_set` content edits): the match can play one.
     pub round_sets: Vec<String>,
+    /// The mod's own settings (its manifest's `settings`, less Sandbox's starting cash and lives,
+    /// which a Custom match doesn't use) and the player's values for them (Mod Manager): what a
+    /// match plays with unless its rules set their own (`Challenge::mod_settings`).
+    pub settings: crate::modding::SandboxSettings,
+    pub values: std::collections::BTreeMap<String, f64>,
 }
 
 /// The round sets the mods added to the match offer: (set id, what the button shows), one per set,
@@ -238,18 +271,36 @@ pub fn mod_entries(root: &Path, room: Option<&[rrbtd6_coop::ModPackage]>) -> Vec
         return packages.iter().map(|p| {
             let m = crate::modding::Manifest::parse(p.manifest.as_bytes()).ok();
             ModEntry { id: p.id.clone(), name: m.as_ref().map_or_else(|| p.id.clone(), |m| m.name.clone()), description: m.as_ref().map(|m| m.description.clone()).unwrap_or_default(),
-                icon: icon(&p.id, m.as_ref().and_then(|m| m.icon.as_deref())), issue: None, round_sets: m.as_ref().map(manifest_round_sets).unwrap_or_default() }
+                icon: icon(&p.id, m.as_ref().and_then(|m| m.icon.as_deref())), issue: None, round_sets: m.as_ref().map(manifest_round_sets).unwrap_or_default(),
+                // (A guest only looks: the host's values aren't in the room's packages.)
+                settings: Default::default(), values: Default::default() }
         }).collect();
     }
     let catalog = crate::modding::Catalog::scan(&dir);
+    let overrides = crate::modding::overrides(root);
     let mut out: Vec<ModEntry> = catalog.entries.iter().filter_map(|e| e.manifest.as_ref().ok().map(|m| ModEntry {
-        id: m.id.clone(), name: m.name.clone(), description: m.description.clone(), icon: icon(&e.folder, m.icon.as_deref()), issue: None, round_sets: manifest_round_sets(m) })).collect();
+        id: m.id.clone(), name: m.name.clone(), description: m.description.clone(), icon: icon(&e.folder, m.icon.as_deref()), issue: None, round_sets: manifest_round_sets(m),
+        settings: crate::modding::SandboxSettings { custom: m.settings.custom.clone(), ..Default::default() },
+        values: m.resolved(&overrides).map(|r| r.values).unwrap_or_else(|_| m.default_values()) })).collect();
     out.sort_by_key(|a| a.name.to_lowercase());
     for s in crate::official_mods::skipped(&dir) {
-        out.push(ModEntry { id: format!("btd6:{}", s.source), name: s.name, description: String::new(), icon: None, round_sets: Vec::new(),
+        out.push(ModEntry { id: format!("btd6:{}", s.source), name: s.name, description: String::new(), icon: None, round_sets: Vec::new(), settings: Default::default(), values: Default::default(),
             issue: Some(format!("Made with BTD6's Mod Editor; RustTD6 can't import it yet: {}.", s.why.join("; "))) });
     }
     out
+}
+/// A mod's setting as this match plays it: the match's own value, else the player's.
+fn match_setting(rules: &Challenge, m: &ModEntry, key: &str) -> Option<f64> {
+    rules.mod_settings.get(&m.id).and_then(|v| v.get(key)).copied().or_else(|| m.values.get(key).copied())
+}
+/// The settings page's - / +: the match's copy of the value moves one step (the player's own
+/// settings, `m.values` and settings.json, never change).
+fn step_match_setting(rules: &mut Challenge, m: &ModEntry, key: &str, direction: f64) {
+    let (Some(control), Some(value)) = (m.settings.control(key), match_setting(rules, m, key)) else { return };
+    let next = control.adjust(value, direction);
+    if next != value {
+        rules.mod_settings.entry(m.id.clone()).or_default().insert(key.to_owned(), next);
+    }
 }
 fn place(n: &mut Node, anchor: Vec2, pivot: Vec2, pos: Vec2, size: Vec2) {
     n.rt.amin = anchor;
@@ -396,6 +447,17 @@ fn blue_button(proto: &Node, name: &str, icon: Option<&str>) -> Node {
     b
 }
 
+/// A square button of the game's editor lists: `plate` (its square button sprite) with `icon` on it.
+fn icon_button(name: &str, plate: &str, icon: &str, pos: Vec2, size: f32) -> Node {
+    let inner = size * 0.6;
+    Node::from_json(&serde_json::json!({"name": name, "active": true,
+        "rect": {"anchor_min": [0.5, 0.5], "anchor_max": [0.5, 0.5], "pos": [pos.x, pos.y], "size": [size, size], "pivot": [0.5, 0.5], "scale": [1.0, 1.0]},
+        "comps": [{"type": "Image", "enabled": true, "sprite": plate, "m_Type": 1}],
+        "children": [{"name": "Icon", "active": true,
+            "rect": {"anchor_min": [0.5, 0.5], "anchor_max": [0.5, 0.5], "pos": [0.0, 0.0], "size": [inner, inner], "pivot": [0.5, 0.5], "scale": [1.0, 1.0]},
+            "comps": [{"type": "Image", "enabled": true, "sprite": icon, "m_PreserveAspect": 1}], "children": []}]}))
+}
+
 /// A button of the presets UI: `proto` (a blue_button, the Play button or the Reset button) at
 /// `pos` with `size`, centre anchored, reading `label`; its hit area is the node itself.
 fn small_button(proto: &Node, name: &str, label: &str, pos: Vec2, size: Vec2) -> Node {
@@ -416,7 +478,7 @@ fn small_button(proto: &Node, name: &str, label: &str, pos: Vec2, size: Vec2) ->
 
 /// The map select screen's Custom buttons, in the Mod Manager button's style (the foreground's
 /// ModManagerButton: brown plate, icon left, text right) with the challenge editor's own icon
-/// (clipboard and pencil), anchored to the bottom right `above` units above the corner.
+/// (clipboard and pencil), stacked at the bottom left `above` units above the corner, above the Mod Manager button.
 pub fn corner_button(mod_manager: &Node, name: &str, label: &str, above: f32) -> Node {
     let mut btn = mod_manager.clone();
     btn.name = "Btn".into();
@@ -426,7 +488,7 @@ pub fn corner_button(mod_manager: &Node, name: &str, label: &str, above: f32) ->
     if let Some(i) = btn.find_mut("Icon").and_then(|x| x.img.as_mut()) { i.preserve = true; }
     btn.set_text("Text", label);
     let mut wrapper = Node::from_json(&serde_json::json!({"name": name, "active": true,
-        "rect": {"anchor_min": [1.0, 0.0], "anchor_max": [1.0, 0.0], "pos": [-60.0, above], "size": [520.0, 150.0], "pivot": [1.0, 0.0], "scale": [1.0, 1.0]}, "comps": []}));
+        "rect": {"anchor_min": [0.0, 0.0], "anchor_max": [0.0, 0.0], "pos": [-19.0, above], "size": [400.0, 150.0], "pivot": [0.0, 0.0], "scale": [1.0, 1.0]}, "comps": []}));
     wrapper.children.push(btn);
     wrapper
 }
@@ -444,8 +506,7 @@ impl ChallengeEditor {
             // No saved challenges or map choice here: the lobby has the map.
             for p in ["TopArea/Title", "TopArea/RandomBtn", "TopArea/UndoChangesBtn",
                       "TopArea/GameModeRules/SpecialConditionInputGroup/SpecialConditionAutoToggle",
-                      "TopArea/GameModeRules/SpecialConditionInputGroup/SpecialConditionAutoLabel",
-                      "TopArea/GameModeRules/DifficultyDropdown/Arrow", "TopArea/GameModeRules/GameModeDropdown/Arrow"] {
+                      "TopArea/GameModeRules/SpecialConditionInputGroup/SpecialConditionAutoLabel"] {
                 n.set_active(&format!("{MAIN}/{p}"), false);
             }
             for p in ["ChallengeMapSelect", "MapSelect", "TopInfo/Panel"] {
@@ -587,9 +648,13 @@ impl ChallengeEditor {
                 b
             }).collect();
             if let Some(root_node) = n.find_mut(ROOT) {
-                root_node.children.extend(buttons);
-                root_node.children.push(Node::from_json(&serde_json::json!({"name":PRESETS_SCREEN,"active":false,
-                    "rect":{"anchor_min":[0.5,0.5],"anchor_max":[0.5,0.5],"pos":[0.0,0.0],"size":[10.0,10.0],"pivot":[0.5,0.5],"scale":[1.0,1.0]},"comps":[]})));
+                // (Beside Play and Reset, under the sub-screens' Lightbox.)
+                let at = root_node.children.iter().position(|c| c.name == "TopInfo").map_or(root_node.children.len(), |i| i + 1);
+                root_node.children.splice(at..at, buttons);
+                for screen in [PRESETS_SCREEN, MOD_SETTINGS_SCREEN] {
+                    root_node.children.push(Node::from_json(&serde_json::json!({"name":screen,"active":false,
+                        "rect":{"anchor_min":[0.0,0.0],"anchor_max":[1.0,1.0],"pos":[0.0,0.0],"size":[0.0,0.0],"pivot":[0.5,0.5],"scale":[1.0,1.0]},"comps":[]})));
+                }
             }
         }
         let mut tower_sets = HashMap::new();
@@ -627,10 +692,10 @@ impl ChallengeEditor {
         let upgrade_abilities: HashSet<String> = std::fs::read_to_string(root.join("ui/runtime/upgrade_abilities.json")).ok()
             .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         Self { node, open: false, sub: Sub::Main, rules: Challenge::default(), focus: None, drag: None, towers: Vec::new(), restricting: 0, loc, view: None, scroll: 0.0, strip_tile,
-            mods: Vec::new(), picked: Vec::new(), view_mods: None, mod_tile, mod_cell, mod_row, mods_scroll: 0.0, mod_icons: false,
+            mods: Vec::new(), picked: Vec::new(), view_mods: None, mod_tile, mod_cell, mod_row, mods_scroll: 0.0, mod_icons: false, setting_mod: 0,
             tower_sets, tower_upgrades, upgrade_icons, upgrade_abilities, map_label: String::new(), map_sprite: None,
-            root: root.to_owned(), presets: crate::presets::Presets::load(root), presets_scroll: 0, map_key: String::new(), map_change: None, preset_protos, preset_bg,
-            catalog: crate::mod_catalog::Worker::new(root), catalogue: None, installing: Vec::new(), ask: None, popup: None, wanted: Vec::new() }
+            root: root.to_owned(), presets: crate::presets::Presets::load(root), presets_scroll: 0.0, preset_drag: None, map_key: String::new(), map_change: None, preset_protos, preset_bg,
+            catalog: crate::mod_catalog::Worker::new(root), catalogue: None, installing: Vec::new(), ask: None, popup: None, wanted: Vec::new(), renaming: None, blur: None, backdrop: None }
     }
 
     /// The map's name for the Map button (set before `open`).
@@ -660,18 +725,26 @@ impl ChallengeEditor {
         self.mods_scroll = 0.0;
         self.mod_icons = false;
         self.presets = crate::presets::Presets::load(&self.root);
-        self.presets_scroll = 0;
+        self.presets_scroll = 0.0;
+        self.preset_drag = None;
+        self.renaming = None;
         self.ask = None;
         if !view_only && self.catalogue.is_none() { self.catalog.fetch_index(); }
         // (A shop entry without an icon: its MonkeyIcons sprite by id.)
-        self.towers = towers.into_iter().map(|(id, icon, hero)| { let icon = icon.or_else(|| Some(format!("{id}Icon"))); (id, icon, hero) }).collect();
+        self.towers = towers.into_iter().map(|(id, icon, hero)| { let icon = icon.or_else(|| (id != CHOSEN_HERO).then(|| format!("{id}Icon"))); (id, icon, hero) }).collect();
         // Heroes have no upgrade paths: the restrictions open on the first tower.
         self.restricting = self.towers.iter().position(|t| !t.2).unwrap_or(0);
         self.open = true;
         self.sub = Sub::Main;
-        // Autotest: RRBTD6_CHALLENGE_SUB=modifiers|towers|restrictions opens on that screen.
+        // Autotest: RRBTD6_CHALLENGE_SUB=modifiers|towers|restrictions|modsettings opens on that
+        // screen; RRBTD6_CHALLENGE_MODS=<id,id> adds those mods (modsettings: the first with settings).
         if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+            if let Ok(ids) = std::env::var("RRBTD6_CHALLENGE_MODS") {
+                self.picked = ids.split(',').filter(|id| self.mods.iter().any(|m| m.id == *id)).map(str::to_owned).collect();
+            }
+            self.setting_mod = self.mods.iter().position(|m| self.picked.contains(&m.id) && !m.settings.is_empty()).unwrap_or(0);
             self.sub = match std::env::var("RRBTD6_CHALLENGE_SUB").as_deref() {
+                Ok("modsettings") => Sub::ModSettings,
                 Ok("modifiers") => Sub::Modifiers,
                 Ok("towers") => Sub::Towers,
                 Ok("restrictions") => Sub::Restrictions,
@@ -680,14 +753,20 @@ impl ChallengeEditor {
                 _ => Sub::Main,
             };
         }
+        // Autotest: RRBTD6_PRESET_RENAME=<name> opens that preset's name field; RRBTD6_PRESET_DELETE=<name>
+        // asks to delete it (screenshots).
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+            self.renaming = std::env::var("RRBTD6_PRESET_RENAME").ok().map(|n| (n.clone(), n, false));
+            // RRBTD6_PRESET_SCROLL=<canvas units>: the list scrolled that far.
+            if let Some(v) = std::env::var("RRBTD6_PRESET_SCROLL").ok().and_then(|v| v.parse().ok()) { self.presets_scroll = v; }
+            if let Ok(n) = std::env::var("RRBTD6_PRESET_DELETE") { self.ask = Some(Ask::Delete(n)); }
+        }
         self.focus = None;
         self.drag = None;
         self.scroll = if std::env::var_os("RRBTD6_AUTOTEST").is_some() { std::env::var("RRBTD6_CHALLENGE_SCROLL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0) } else { 0.0 };
         if let Some(n) = self.node.as_mut() {
             n.set_text(&format!("{RULES}/DifficultyDropdown/Text"), difficulty);
             n.set_text(&format!("{RULES}/GameModeDropdown/Text"), mode);
-            n.set_interactable(&format!("{RULES}/DifficultyDropdown"), false);
-            n.set_interactable(&format!("{RULES}/GameModeDropdown"), false);
             n.set_text(&format!("{ROOT}/Play/PlayBtn/Label"), if view_only { "Close" } else { "Done" });
             n.set_active(&format!("{ROOT}/Reset"), !view_only);
             n.set_text(&format!("{MOD_SCREEN}/Content/InfoPanel/Description"), if view_only { MODS_VIEW_HINT } else { MODS_HINT });
@@ -727,20 +806,53 @@ impl ChallengeEditor {
         self.loc.get(id).cloned().unwrap_or_else(|| crate::spaced(id))
     }
 
-    /// The towers' current rules: listed ones (empty list: every tower, any number).
+    /// The towers' current rules: listed ones with a max other than 0 (AddRemoveTower leaves an
+    /// excluded one at max 0). An empty list is every tower, any number, and the player's own
+    /// hero (ChosenPrimaryHero): at most one hero is ever included.
     fn included(&self) -> Vec<usize> {
-        (0..self.towers.len()).filter(|&i| self.rules.towers.is_empty() || self.rules.towers.iter().any(|t| t.tower == self.towers[i].0)).collect()
+        (0..self.towers.len()).filter(|&i| {
+            let (id, _, hero) = &self.towers[i];
+            if self.rules.towers.is_empty() { !hero || id == CHOSEN_HERO } else { self.rules.towers.iter().any(|t| &t.tower == id && t.max != 0) }
+        }).collect()
+    }
+    /// (The first edit of "every tower" lists them all: towers any number, the chosen hero once.)
+    fn materialize(&mut self) {
+        if self.rules.towers.is_empty() {
+            self.rules.towers = self.towers.iter().filter(|t| !t.2 || t.0 == CHOSEN_HERO)
+                .map(|t| ChallengeTower { tower: t.0.clone(), max: if t.2 { 1 } else { -1 }, blocked: [0; 3] }).collect();
+        }
     }
     fn entry(&mut self, i: usize) -> &mut ChallengeTower {
-        // (The first edit of "every tower" lists them all, any number.)
-        if self.rules.towers.is_empty() {
-            self.rules.towers = self.towers.iter().map(|t| ChallengeTower { tower: t.0.clone(), max: -1, blocked: [0; 3] }).collect();
-        }
-        let id = self.towers[i].0.clone();
+        self.materialize();
+        let (id, hero) = (self.towers[i].0.clone(), self.towers[i].2);
         if !self.rules.towers.iter().any(|t| t.tower == id) {
-            self.rules.towers.push(ChallengeTower { tower: id.clone(), max: -1, blocked: [0; 3] });
+            self.rules.towers.push(ChallengeTower { tower: id.clone(), max: if hero { 1 } else { -1 }, blocked: [0; 3] });
         }
         self.rules.towers.iter_mut().find(|t| t.tower == id).unwrap()
+    }
+    /// ChallengeEditor.AddRemoveTower (@0x180c80ce0): an included tower goes to Excluded with
+    /// max 0 and no blocked tiers; an excluded one comes back with no blocked tiers and max -1
+    /// (a hero: 1, and any other hero included goes to Excluded: one hero at most).
+    fn add_remove(&mut self, i: usize) {
+        let include = !self.included().contains(&i);
+        let hero = self.towers[i].2;
+        let e = self.entry(i);
+        e.blocked = [0; 3];
+        e.max = if !include { 0 } else if hero { 1 } else { -1 };
+        if include && hero {
+            let id = self.towers[i].0.clone();
+            let heroes: Vec<String> = self.towers.iter().filter(|t| t.2 && t.0 != id).map(|t| t.0.clone()).collect();
+            for t in self.rules.towers.iter_mut().filter(|t| heroes.contains(&t.tower)) {
+                t.max = 0;
+                t.blocked = [0; 3];
+            }
+        }
+        // (Rules keep only the towers available: an excluded one is simply not listed; every
+        // tower excluded keeps a max-0 entry so the list isn't "every tower".)
+        self.rules.towers.retain(|t| t.max != 0 && !t.tower.is_empty());
+        if self.rules.towers.is_empty() {
+            self.rules.towers.push(ChallengeTower { tower: String::new(), max: 0, blocked: [0; 3] });
+        }
     }
 
     fn style_tower_card(&self, t: &mut Node, id: &str, icon: Option<&str>, is_hero: bool, blocked: [u8; 3]) {
@@ -752,33 +864,50 @@ impl ChallengeEditor {
             (_, 8) => "Support",
             _ => "Primary",
         };
+        // (The strip's and restrictions' tiles carry the frame on the tile itself; the tower-select
+        // TowerPrefab on its BG / GamepadBG children, the prefab's TowerContainerPrimary.)
+        let frame = format!("TowerContainer{category}");
         if let Some(img) = t.img.as_mut() {
-            img.sprite = Some(format!("TowerContainer{category}"));
+            img.sprite = Some(frame.clone());
+        }
+        for bg in ["BG", "GamepadBG"] {
+            if t.find(bg).is_some() {
+                t.set_sprite(bg, Some(&frame));
+            }
         }
         t.set_sprite("Icon", icon);
         t.set_active("Icon", icon.is_some());
+        // (TowerData.GetPathDisplayText(emptyStringForMax: true) @0x181406e30: nothing when no
+        // tier is blocked; a hero's is empty.)
         t.set_active("PathNumber", !is_hero);
-        t.set_text("PathNumber", &format!("{}-{}-{}", 5 - blocked[0], 5 - blocked[1], 5 - blocked[2]));
+        let text = if blocked == [0; 3] { String::new() } else { format!("{}-{}-{}", 5 - blocked[0], 5 - blocked[1], 5 - blocked[2]) };
+        t.set_text("PathNumber", &text);
     }
 
     /// The tiles of the towers in `group` (Included / Excluded grids), from the TowerPrefab.
     fn tiles(&self, n: &Node, include: bool) -> Vec<Node> {
         let Some(proto) = n.find(&format!("{ROOT}/TowerPrefab")).cloned() else { return Vec::new() };
+        let chosen = n.find(&format!("{ROOT}/SelectedHeroPrefab")).cloned();
         let inc = self.included();
         (0..self.towers.len()).filter(|i| inc.contains(i) == include).map(|i| {
             let (id, icon, is_hero) = &self.towers[i];
-            let mut t = proto.clone();
+            // (The player's chosen hero: SelectedHeroPrefab, DisplayTowers' IsChosenHero.)
+            let mut t = if id == CHOSEN_HERO { chosen.clone().unwrap_or_else(|| proto.clone()) } else { proto.clone() };
             t.name = format!("T{i}");
             t.active = true;
-            let max = self.rules.towers.iter().find(|x| &x.tower == id).map_or(-1, |x| x.max);
-            // (The count badge shows a limit; no badge: any number.)
-            t.set_active("TowerCountIcon", include && max >= 0);
-            t.set_text("TowerCountIcon/Text", &max.max(0).to_string());
-            t.set_active("PlusBtn", include);
-            t.set_active("MinusBtn", include);
+            let max = if self.rules.towers.is_empty() { -1 } else { self.rules.towers.iter().find(|x| &x.tower == id).map_or(0, |x| x.max) };
+            // DCModTowerDisplay.ShowTowerCounts / PlusClicked: an included tower's count, "∞" for
+            // any number; a hero has no count and no buttons (one at most).
+            let counts = include && !is_hero;
+            t.set_active("TowerCountIcon", counts);
+            t.set_text("TowerCountIcon/Text", &if max < 0 { "\u{221e}".to_owned() } else { max.to_string() });
+            t.set_active("PlusBtn", counts);
+            t.set_active("MinusBtn", counts);
             t.set_active("ExcludedIcon", !include);
             let b = self.rules.towers.iter().find(|x| &x.tower == id).map_or([0; 3], |x| x.blocked);
-            self.style_tower_card(&mut t, id, icon.as_deref(), *is_hero, b);
+            if id != CHOSEN_HERO {
+                self.style_tower_card(&mut t, id, icon.as_deref(), *is_hero, b);
+            }
             t
         }).collect()
     }
@@ -791,7 +920,6 @@ impl ChallengeEditor {
         let restricting = self.restricting;
         let tiles = self.node.as_ref().map(|n| (self.tiles(n, true), self.tiles(n, false))).unwrap_or_default();
         let mod_tiles = if sub == Sub::Mods { Some(self.mod_tiles()) } else { None };
-        let preset_nodes = if sub == Sub::Presets { self.preset_screen() } else { Vec::new() };
         let mods_title = if self.mod_row == GAME_MOD_ROW { "Mods".to_owned() } else { mods_title(&self.mods, &self.picked) };
         let view = self.view.is_some();
         // The round set button: shown while a mod added makes sets (a guest sees the host's pick).
@@ -807,6 +935,15 @@ impl ChallengeEditor {
             c.set_sprite("Icon", Some(&mod_sprite(m)));
             c.set_text("Name", &m.name);
             c.set_active("RemoveBtn", !view);
+            // (A mod with settings of its own: the gear opens them for this match; the host's.)
+            c.children.retain(|x| x.name != "Gear");
+            if !view && !m.settings.is_empty() {
+                let mut gear = Node::from_json(&serde_json::json!({"name":"Gear","active":true,
+                    "rect":{"anchor_min":[0.0,1.0],"anchor_max":[0.0,1.0],"pos":[8.0,-8.0],"size":[80.0,80.0],"pivot":[0.0,1.0],"scale":[1.0,1.0]},
+                    "comps":[{"type":"Image","enabled":true,"sprite":GEAR_SPRITE,"m_PreserveAspect":1}]}));
+                gear.active = true;
+                c.children.push(gear);
+            }
             c
         }).collect());
         let mod_row = self.mod_row;
@@ -825,17 +962,28 @@ impl ChallengeEditor {
             t
         }).collect()).unwrap_or_default();
         // The main screen's strip: each tower available, with its count limit and paths.
+        let chosen_tile = self.node.as_ref().and_then(|n| n.find(&format!("{ROOT}/SelectedHeroPrefab")).cloned());
         let strip: Vec<Node> = self.strip_tile.as_ref().map(|proto| inc.iter().map(|&i| {
             let (id, icon, is_hero) = &self.towers[i];
-            let mut t = proto.clone();
+            // (DisplayTowers: the chosen hero from selectedHeroDisplayPrefab, in the tile's place.)
+            let mut t = match chosen_tile.clone().filter(|_| id == CHOSEN_HERO) {
+                Some(mut c) => { c.rt = proto.rt.clone(); c }
+                None => proto.clone(),
+            };
             t.name = format!("S{i}");
             t.active = true;
             t.set_active("ExcludedIcon", false);
             let max = rules.towers.iter().find(|x| &x.tower == id).map_or(-1, |x| x.max);
-            t.set_active("TowerCountIcon", max >= 0);
+            // (ChallengeEditor.DisplayTowers: the count only for a limit, max >= 0; none on a hero.)
+            t.set_active("TowerCountIcon", max >= 0 && !is_hero);
             t.set_text("TowerCountIcon/Text", &max.max(0).to_string());
             let b = rules.towers.iter().find(|x| &x.tower == id).map_or([0; 3], |x| x.blocked);
-            self.style_tower_card(&mut t, id, icon.as_deref(), *is_hero, b);
+            if id == CHOSEN_HERO {
+                t.set_active("PlusBtn", false);
+                t.set_active("MinusBtn", false);
+            } else {
+                self.style_tower_card(&mut t, id, icon.as_deref(), *is_hero, b);
+            }
             t
         }).collect()).unwrap_or_default();
         let restrict_ups = self.tower_upgrades.get(&restrict_id).cloned().unwrap_or_default();
@@ -909,25 +1057,29 @@ impl ChallengeEditor {
         if let (Some(cells), Some(strip)) = (cells, n.find_mut(MOD_STRIP)) {
             strip.children = cells;
         }
-        // (A sub-screen hides the main rules, not the editor's background.)
-        n.set_active(&format!("{ROOT}/Container/ScrollArea"), sub == Sub::Main);
-        n.set_active(&format!("{ROOT}/Play"), sub == Sub::Main);
-        n.set_active(&format!("{ROOT}/Reset"), sub == Sub::Main && !view);
+        // A sub-screen (TowerSelect, TowerRestrictions, the modifiers' and mods' screens) opens
+        // over the whole editor: ChallengeEditor.TowerSelectClicked @0x180c86af0 only sets the
+        // screen active, and its Bg Lightbox dims the rules, title and buttons under it (they take
+        // no input while it shows). Only the presets (ours) replace the rules panel.
+        n.set_active(&format!("{ROOT}/Container/ScrollArea"), true);
+        n.set_active(&format!("{ROOT}/Play"), sub != Sub::Presets);
+        n.set_active(&format!("{ROOT}/Reset"), sub != Sub::Presets && !view);
         // The map panel: the map's picture and name (a guest sees the room's; only the host picks).
         n.set_text(&format!("{MAP_PANEL}/MapName"), &self.map_label);
         n.set_sprite(&format!("{MAP_PANEL}/MapMask/MapImage"), Some(self.map_sprite.as_deref().unwrap_or(CUSTOM_MAP_ICON)));
         if let Some(i) = n.find_mut(&format!("{MAP_PANEL}/MapMask/MapImage")).and_then(|x| x.img.as_mut()) { i.preserve = self.map_sprite.is_none(); }
         n.set_active(&format!("{MAP_PANEL}/MapPlus"), !view);
         n.set_active(&format!("{MAP_PANEL}/{CUSTOM_MAP_BTN}"), !view);
-        n.set_active(&format!("{ROOT}/TopInfo"), !matches!(sub, Sub::Towers | Sub::Restrictions));
+        n.set_active(&format!("{ROOT}/TopInfo"), sub != Sub::Presets);
         n.set_active(&format!("{ROOT}/ChallengeModifierSettings"), sub == Sub::Modifiers);
         n.set_active(MOD_SCREEN, sub == Sub::Mods);
         n.set_active(&format!("{ROOT}/{PRESETS_SCREEN}"), sub == Sub::Presets);
+        n.set_active(&format!("{ROOT}/{MOD_SETTINGS_SCREEN}"), sub == Sub::ModSettings);
+        // (The presets are a screen of their own: the rules panel steps aside.)
+        n.set_active(&format!("{ROOT}/Container"), sub != Sub::Presets);
+        n.set_text(&format!("{ROOT}/TopInfo/Title"), if sub == Sub::Presets { "Presets" } else { "Custom Rules" });
         for b in [PRESETS_BTN, PRESETS_SAVE_BTN] {
-            n.set_active(&format!("{ROOT}/{b}"), sub == Sub::Main && !view);
-        }
-        if sub == Sub::Presets {
-            if let Some(screen) = n.find_mut(&format!("{ROOT}/{PRESETS_SCREEN}")) { screen.children = preset_nodes; }
+            n.set_active(&format!("{ROOT}/{b}"), sub != Sub::Presets && !view);
         }
         if let Some((inc, exc)) = mod_tiles {
             if let Some(g) = n.find_mut(&format!("{MOD_SLOTS}/IncludedSlots")) {
@@ -1091,26 +1243,212 @@ impl ChallengeEditor {
         }
     }
 
-    /// The presets list's nodes: the panel, then each visible preset's buttons (the applied one
-    /// highlighted green with Save; every row Rename and Delete), and the bottom buttons.
-    fn preset_screen(&self) -> Vec<Node> {
-        let (Some((blue, green, red)), Some(bg)) = (&self.preset_protos, &self.preset_bg) else { return Vec::new() };
-        let mut panel = bg.clone();
-        panel.name = "Bg".into();
-        place(&mut panel, vec2(0.5, 0.5), vec2(0.5, 0.5), vec2(0.0, -60.0), vec2(2500.0, 1650.0));
-        let mut out = vec![panel];
-        for (k, p) in self.presets.list.iter().enumerate().skip(self.presets_scroll).take(PRESET_ROWS) {
-            let y = 480.0 - (k - self.presets_scroll) as f32 * PRESET_PITCH;
-            let selected = self.presets.selected.as_deref() == Some(p.name.as_str());
-            let mut apply = small_button(if selected { green } else { blue }, &format!("Apply{k}"), &p.name, vec2(-520.0, y), vec2(1000.0, 150.0));
-            if self.preset_unavailable(p) { apply.alpha = 0.5; }
-            out.push(apply);
-            if selected { out.push(small_button(green, &format!("Save{k}"), "Save", vec2(190.0, y), vec2(340.0, 150.0))); }
-            out.push(small_button(blue, &format!("Ren{k}"), "Rename", vec2(560.0, y), vec2(340.0, 150.0)));
-            out.push(small_button(red, &format!("Del{k}"), "Delete", vec2(930.0, y), vec2(340.0, 150.0)));
+    /// The presets list's visible height and its content's (canvas units): as tall as the rows
+    /// when they fit, else a little over PRESET_ROWS rows (the cut row shows it scrolls).
+    fn preset_heights(&self) -> (f32, f32) {
+        let n = self.presets.list.len();
+        let content = n.max(1) as f32 * PRESET_PITCH - PRESET_GAP;
+        let view = if n <= PRESET_ROWS { content } else { (PRESET_ROWS as f32 + 0.45) * PRESET_PITCH - PRESET_GAP };
+        (view, content)
+    }
+
+    /// The presets screen's nodes: the title; the toolbar over the panel's left edge (back arrow,
+    /// New, Rename); the game's blue panel whose list (clipped, scrolled) has a row per preset: an
+    /// inset box, as the editor's own fields, with the name, the summary under it, Save on the
+    /// applied one and the red trash can at the right.
+    fn preset_screen(&self, fonts: &crate::ui::Fonts) -> Vec<Node> {
+        let Some((blue, green, _)) = &self.preset_protos else { return Vec::new() };
+        let centre = vec2(0.5, 0.5);
+        let image = |name: &str, sprite: &str, pos: Vec2, size: Vec2, sliced: bool, color: Color| {
+            let mut n = Node::from_json(&serde_json::json!({"name": name, "active": true,
+                "rect": {"anchor_min": [0.5, 0.5], "anchor_max": [0.5, 0.5], "pos": [pos.x, pos.y], "size": [size.x, size.y], "pivot": [0.5, 0.5], "scale": [1.0, 1.0]},
+                "comps": [{"type": "Image", "enabled": true, "sprite": sprite, "m_Type": if sliced { 1 } else { 0 }, "m_PreserveAspect": if sliced { 0 } else { 1 }}], "children": []}));
+            if let Some(i) = n.img.as_mut() { i.color = color; }
+            n
+        };
+        // A square plate with a white icon on it (the game's Btn Square sprites).
+        let plate = |name: &str, sprite: &str, icon: &str, pos: Vec2, size: f32| {
+            let mut b = image(name, sprite, pos, vec2(size, size), false, WHITE);
+            b.children.push(image("Icon", icon, vec2(0.0, 6.0), vec2(size * 0.58, size * 0.58), false, WHITE));
+            b
+        };
+        let label = blue.children.first().and_then(|b| b.find("Label")).cloned();
+        // A line of the game's font: left aligned at `left` (its pivot), `size` high, shrunk to
+        // `max_w`.
+        let line = |name: &str, s: &str, left: Vec2, size: f32, max_w: f32, color: Color| -> Option<Node> {
+            let mut l = label.clone()?;
+            l.name = name.into();
+            let t = l.txt.as_mut()?;
+            t.text = s.to_owned();
+            t.auto = false;
+            t.wrap = false;
+            t.h = 1;
+            t.margin = [0.0; 4];
+            t.color = color;
+            let w = fonts.line_size(&t.font, &t.shown(), size, t.spacing).x;
+            let size = if w > max_w && w > 0.0 { size * max_w / w } else { size };
+            t.size = size;
+            place(&mut l, centre, vec2(0.0, 0.5), left, vec2(w.min(max_w) + 20.0, size * 1.4));
+            Some(l)
+        };
+        let mut out = Vec::new();
+        if let Some(mut t) = label.clone() {
+            t.name = "Title".into();
+            place(&mut t, centre, centre, vec2(0.0, PRESET_TOP + PRESET_BAR + 230.0), vec2(1800.0, 220.0));
+            if let Some(x) = t.txt.as_mut() { x.text = "Presets".into(); x.auto = true; x.min = 24.0; x.max = 170.0; x.h = 2; x.color = WHITE; }
+            out.push(t);
         }
-        out.push(small_button(blue, "New", "Save current as new", vec2(-420.0, -700.0), vec2(1300.0, 150.0)));
-        out.push(small_button(red, "Back", "Back", vec2(760.0, -700.0), vec2(700.0, 150.0)));
+        // The toolbar, left aligned with the panel: the back arrow (the foreground's BackBtn), New
+        // (the game's green button, a plus) and Rename (blue, a pencil; faded with no preset applied).
+        let panel_w = PRESET_W + 2.0 * PRESET_PAD;
+        let (bar_y, bar_h) = (PRESET_TOP + 30.0 + PRESET_BAR / 2.0, PRESET_BAR);
+        let mut x = -panel_w / 2.0;
+        let mut back = image("Back", "BackBtn", vec2(x + bar_h / 2.0, bar_y), vec2(bar_h, bar_h), false, WHITE);
+        if let Some(i) = back.img.as_mut() { i.preserve = true; }
+        out.push(back);
+        x += bar_h + 40.0;
+        let with_icon = |proto: &Node, name: &str, text: &str, icon: &str, x: f32, w: f32| {
+            let size = vec2(w, bar_h);
+            let mut b = small_button(proto, name, text, vec2(x + size.x / 2.0, bar_y), size);
+            if let Some(inner) = b.children.first_mut() {
+                inner.children.push(Node::from_json(&serde_json::json!({"name": "Icon", "active": true,
+                    "rect": {"anchor_min": [0.0, 0.5], "anchor_max": [0.0, 0.5], "pos": [80.0, 4.0], "size": [112.0, 112.0], "pivot": [0.5, 0.5], "scale": [1.0, 1.0]},
+                    "comps": [{"type": "Image", "enabled": true, "sprite": icon, "m_PreserveAspect": 1}]})));
+                if let Some(l) = inner.find_mut("Label") { l.rt.pos.x += 70.0; l.rt.size.x -= 170.0; }
+            }
+            b
+        };
+        out.push(with_icon(green, "New", "New", "AddMoreBtn", x, 470.0));
+        x += 470.0 + 40.0;
+        // (Wider: its label as big as New's.)
+        let mut rename = with_icon(blue, "Rename", "Rename", "EditBtnSmall", x, 600.0);
+        if self.presets.selected.is_none() { rename.alpha = 0.45; }
+        out.push(rename);
+        // The list's panel (the editor's own MainBGPanelBlue, Container/Background), its viewport
+        // (clipped; a little inside the panel, room for the applied row's rim and tick) and the
+        // rows' content, moved up by the scroll.
+        let (view_h, _) = self.preset_heights();
+        let panel_h = view_h + 2.0 * PRESET_PAD;
+        let mut panel = image("Panel", "MainBGPanelBlue", vec2(0.0, PRESET_TOP - panel_h / 2.0), vec2(panel_w, panel_h), true, WHITE);
+        let inset = 16.0;
+        let (vw, vh) = (panel_w - 2.0 * inset, panel_h - 2.0 * inset);
+        let mut viewport = Node::from_json(&serde_json::json!({"name": "View", "active": true,
+            "rect": {"anchor_min": [0.5, 0.5], "anchor_max": [0.5, 0.5], "pos": [0.0, 0.0], "size": [vw, vh], "pivot": [0.5, 0.5], "scale": [1.0, 1.0]},
+            "comps": [{"type": "RectMask2D", "enabled": true}], "children": []}));
+        let mut content = Node::from_json(&serde_json::json!({"name": "Content", "active": true,
+            "rect": {"anchor_min": [0.5, 0.5], "anchor_max": [0.5, 0.5], "pos": [0.0, self.presets_scroll], "size": [vw, vh], "pivot": [0.5, 0.5], "scale": [1.0, 1.0]},
+            "comps": [], "children": []}));
+        if self.presets.list.is_empty() {
+            if let Some(mut t) = label.clone() {
+                t.name = "Empty".into();
+                place(&mut t, centre, centre, Vec2::ZERO, vec2(PRESET_W - 200.0, vh));
+                if let Some(x) = t.txt.as_mut() { x.text = "No presets yet. New saves the current setup as one.".into(); x.auto = true; x.min = 24.0; x.max = 70.0; x.h = 2; x.wrap = true; x.color = WHITE; }
+                content.children.push(t);
+            }
+        }
+        let half = PRESET_W / 2.0;
+        let (trash_x, save_x, button) = (half - 40.0 - 80.0, half - 40.0 - 80.0 - 190.0, 160.0);
+        let left = -half + 70.0;
+        for (k, p) in self.presets.list.iter().enumerate() {
+            let y = vh / 2.0 - (PRESET_PAD - inset) - PRESET_ROW_H / 2.0 - k as f32 * PRESET_PITCH;
+            let selected = self.presets.selected.as_deref() == Some(p.name.as_str());
+            // The applied preset: a gold rim round its box and a tick on its corner.
+            if selected {
+                content.children.push(image(&format!("Rim{k}"), "SmallSquareWhiteRound", vec2(0.0, y), vec2(PRESET_W + 22.0, PRESET_ROW_H + 22.0), true, Color::new(1.0, 0.8, 0.12, 1.0)));
+            }
+            let mut row = image(&format!("Row{k}"), "BlueInsertPanelRound", vec2(0.0, y), vec2(PRESET_W, PRESET_ROW_H), true, WHITE);
+            let right_end = save_x - button / 2.0 - 40.0;
+            if let Some((_, text, refused)) = self.renaming.as_ref().filter(|r| r.0 == p.name) {
+                // The name field: the editor's own input box (TowerSelect's MaxTowersInput).
+                let tint = if *refused { Color::new(0.95, 0.45, 0.45, 1.0) } else { Color::new(0.5538, 0.7045, 0.8962, 1.0) };
+                let field_w = (right_end - left + 30.0).min(1500.0);
+                let mut field = image("NameField", "BlueInsertPanelRound", vec2(left - 30.0 + field_w / 2.0, 40.0), vec2(field_w, 124.0), true, tint);
+                let caret = if (get_time() * 2.0) as i64 % 2 == 0 { "|" } else { "" };
+                if let Some(mut t) = line("Text", &format!("{text}{caret}"), vec2(-field_w / 2.0 + 30.0, 0.0), 72.0, field_w - 60.0, WHITE) {
+                    t.rt.size.x = field_w - 40.0;
+                    field.children.push(t);
+                }
+                row.children.push(field);
+            } else if let Some(name) = line("Name", &p.name, vec2(left, 42.0), 80.0, right_end - left, WHITE) {
+                row.children.push(name);
+            }
+            let map = if p.map.is_empty() { "Map unchanged".to_owned() } else if let Some(code) = crate::custom_maps::code_of(&p.map) { format!("Custom Map {code}") } else { crate::spaced(&p.map) };
+            let mods = match p.mods.len() { 0 => "No mods".to_owned(), 1 => "1 mod".to_owned(), n => format!("{n} mods") };
+            if let Some(s) = line("Summary", &format!("{map}  -  {mods}"), vec2(left, -52.0), 50.0, right_end - left, Color::new(0.8, 0.9, 1.0, 1.0)) {
+                row.children.push(s);
+            }
+            if selected {
+                row.children.push(plate("Save", "GreenBtnSquare", "SaveIcon", vec2(save_x, 0.0), button));
+            }
+            row.children.push(plate("Delete", "RedBtnSquare", "TrashcanRemove", vec2(trash_x, 0.0), button));
+            // (A preset whose mods can't be had: its name and summary faded, the box kept.)
+            if self.preset_unavailable(p) {
+                for c in row.children.iter_mut().filter(|c| c.name == "Name" || c.name == "Summary") { c.alpha = 0.5; }
+            }
+            content.children.push(row);
+            if selected {
+                content.children.push(image(&format!("Tick{k}"), "SelectedTick", vec2(-half + 8.0, y + PRESET_ROW_H / 2.0 - 8.0), vec2(96.0, 96.0), false, WHITE));
+            }
+        }
+        viewport.children.push(content);
+        panel.children.push(viewport);
+        out.push(panel);
+        out
+    }
+
+    /// Sub::ModSettings: the mod's settings as the Mod Manager shows them (mod_browser's
+    /// `setting_rows`, in the editor's font and buttons) on the modifiers screen's panel over its
+    /// dimmed Bg, each at the match's value (else the player's). Back (the foreground's BackBtn)
+    /// at the panel's corner; Use My Settings (faded while the match has none) under the rows.
+    fn mod_settings_screen(&self, n: &Node) -> Vec<Node> {
+        let Some(m) = self.mods.get(self.setting_mod) else { return Vec::new() };
+        let Some(btn) = self.preset_protos.as_ref().and_then(|p| p.0.children.first()) else { return Vec::new() };
+        let Some(label) = btn.find("Label").cloned() else { return Vec::new() };
+        // (The Mod Manager's button: the image with its label at `Text`.)
+        let mut button = btn.clone();
+        for c in &mut button.children {
+            if c.name == "Label" { c.name = "Text".into(); c.rt.amin = vec2(0.5, 0.5); c.rt.amax = vec2(0.5, 0.5); c.rt.pivot = vec2(0.5, 0.5); c.rt.pos = Vec2::ZERO; }
+        }
+        let protos = crate::frontend::mod_browser::RowProtos { title: &label, body: &label, button: &button };
+        let controls = m.settings.controls();
+        let rows = protos.setting_rows(&controls, &|k| match_setting(&self.rules, m, k), WHITE);
+        let (w, pad, gap) = (crate::frontend::mod_browser::SETTINGS_W + 200.0, 90.0, 24.0);
+        let mut title = protos.text("Title", &format!("{} Settings", m.name), 150.0, true);
+        if let Some(t) = title.txt.as_mut() { t.h = 2; t.size = 96.0; t.auto = true; t.min = 40.0; t.max = 96.0; }
+        let mut hint = protos.para("Hint", "For this match only: your own settings in the Mod Manager don't change.", 46.0, 0.0);
+        if let Some(t) = hint.txt.as_mut() { t.h = 2; }
+        let mut use_mine = protos.button("UseMine", "Use My Settings", vec2(820.0, 170.0));
+        if !self.rules.mod_settings.contains_key(&m.id) { use_mine.alpha = 0.45; }
+        let mut column = vec![title, hint];
+        column.extend(rows);
+        column.push(use_mine);
+        let h = (column.iter().map(|c| c.rt.size.y + gap).sum::<f32>() + 2.0 * pad).min(2000.0);
+        let mut out = Vec::new();
+        // (The sub-screens' Bg Lightbox: 0.069, 0.080, 0.088, 0.498 over the whole editor.)
+        let mut dim = Node::from_json(&serde_json::json!({"name":"Bg","active":true,
+            "rect":{"anchor_min":[0.0,0.0],"anchor_max":[1.0,1.0],"pos":[0.0,0.0],"size":[0.0,0.0],"pivot":[0.5,0.5],"scale":[1.0,1.5]},
+            "comps":[{"type":"Image","enabled":true,"sprite":"SmallSquareWhite","color":[0.069,0.080,0.088,0.498]}]}));
+        dim.active = true;
+        out.push(dim);
+        let mut panel = n.find(&format!("{MODS}/Content/InfoPanel")).cloned().unwrap_or_else(|| Node::from_json(&serde_json::json!({"name":"Panel","active":true})));
+        panel.name = "Panel".into();
+        panel.active = true;
+        panel.children.clear();
+        place(&mut panel, vec2(0.5, 0.5), vec2(0.5, 0.5), Vec2::ZERO, vec2(w, h));
+        let centre = vec2(0.5, 0.5);
+        let mut y = h / 2.0 - pad;
+        for mut c in column {
+            let size = c.rt.size;
+            place(&mut c, centre, vec2(0.5, 1.0), vec2(0.0, y), size);
+            y -= size.y + gap;
+            panel.children.push(c);
+        }
+        let mut back = Node::from_json(&serde_json::json!({"name":"Back","active":true,
+            "rect":{"anchor_min":[0.0,1.0],"anchor_max":[0.0,1.0],"pos":[-40.0,40.0],"size":[170.0,170.0],"pivot":[0.5,0.5],"scale":[1.0,1.0]},
+            "comps":[{"type":"Image","enabled":true,"sprite":"BackBtn","m_PreserveAspect":1}]}));
+        back.active = true;
+        panel.children.push(back);
+        out.push(panel);
         out
     }
 
@@ -1131,7 +1469,7 @@ impl ChallengeEditor {
         let (title, body, ok, cancel) = match self.ask.as_ref() {
             Some(Ask::Name { rename, text }) => (if rename.is_some() { "Rename Preset" } else { "Save Preset" }, format!("Name:\n{text}|"), "Ok", Some("Cancel")),
             Some(Ask::Overwrite(p)) => ("Overwrite preset?", format!("A preset named {} already exists. Replace it with the current setup?", p.name), "Ok", Some("Cancel")),
-            Some(Ask::Delete(name)) => ("Delete preset?", format!("Delete the preset {name}? This can't be undone."), "Delete", Some("Cancel")),
+            Some(Ask::Delete(name)) => ("Delete Preset", format!("Delete '{name}'? This can't be undone."), "Delete", Some("Back")),
             Some(Ask::Download(ids)) => ("Missing mods", format!("This preset uses mods you don't have: {}. Download them from the mod catalogue?", ids.join(", ")), "Download", Some("Skip")),
             Some(Ask::Note(text)) => ("Presets", text.clone(), "Ok", None),
             None => return,
@@ -1141,6 +1479,13 @@ impl ChallengeEditor {
         node.set_text(&format!("{BASE}/Banner/Title"), title);
         node.set_text(&format!("{BASE}/Body"), &body);
         node.set_text(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText"), ok);
+        // (Delete is the game's red button; the popup node is reused, so the green comes back.)
+        let confirm_sprite = if matches!(self.ask, Some(Ask::Delete(_))) { "RedBtnLong" } else { "GreenBtnLong" };
+        node.set_sprite(&format!("{BASE}/Buttons/ConfirmButton"), Some(confirm_sprite));
+        // (Its text's outline: the editor's red Reset button's black, else CommonPopup's green.)
+        if let Some(t) = node.find_mut(&format!("{BASE}/Buttons/ConfirmButton/ConfirmText")).and_then(|x| x.txt.as_mut()) {
+            t.style.outline = if confirm_sprite == "RedBtnLong" { Color::new(0.0, 0.0, 0.0, 1.0) } else { Color::new(0.0471, 0.2902, 0.0, 1.0) };
+        }
         if let Some(c) = cancel { node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"), c); }
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.45));
         crate::uitree::block_input(false);
@@ -1171,7 +1516,6 @@ impl ChallengeEditor {
             }
             Ask::Delete(name) => {
                 let _ = self.presets.delete(&name);
-                self.presets_scroll = self.presets_scroll.min(self.presets.list.len().saturating_sub(1));
                 self.save_presets();
             }
             Ask::Download(ids) => {
@@ -1184,6 +1528,23 @@ impl ChallengeEditor {
             }
             Ask::Note(_) => {}
         }
+    }
+
+    /// Ends the in-place rename: the typed name is saved unless it's empty or taken; then
+    /// (`keep_refused`, Enter) the field stays open marked refused, else the old name stays.
+    fn commit_rename(&mut self, keep_refused: bool) {
+        let Some((old, text, _)) = self.renaming.take() else { return };
+        match self.presets.rename(&old, &text) {
+            Ok(()) => { if text.trim() != old { self.save_presets(); } }
+            Err(_) if keep_refused => self.renaming = Some((old, text, true)),
+            Err(_) => {}
+        }
+    }
+
+    /// The menu background the screen under the editor drew (the Custom Match screen's blurred
+    /// backdrop): the presets screen shows it too. Set before `draw`.
+    pub fn set_backdrop(&mut self, backdrop: Option<crate::menus::Backdrop>) {
+        self.backdrop = backdrop;
     }
 
     fn commit_focus(&mut self) {
@@ -1218,9 +1579,39 @@ impl ChallengeEditor {
             }
         }
         self.poll_catalogue();
+        // The preset name being edited in place: typing, Backspace; Enter saves (an empty or taken
+        // name is refused), Esc leaves it as it was.
+        let mut rename_keys = false;
+        if self.sub == Sub::Presets && self.ask.is_none() {
+            if let Some((_, text, refused)) = self.renaming.as_mut() {
+                rename_keys = true;
+                while let Some(c) = get_char_pressed() {
+                    if !c.is_control() && text.chars().count() < 24 { text.push(c); *refused = false; }
+                }
+                if crate::text_input::backspace_repeat() { text.pop(); *refused = false; }
+                if is_key_pressed(KeyCode::Escape) {
+                    self.renaming = None;
+                } else if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
+                    self.commit_rename(true);
+                }
+            }
+        }
         self.bind();
+        // Every screen of the editor: the menus' own background (a GameMenu over MainBGCanvas,
+        // as the Custom Match screen draws it), so the screen under the editor doesn't show through;
+        // without one, a snapshot of what was behind it when it opened.
+        if self.backdrop.is_none() && self.blur.is_none() { self.blur = Some(crate::menus::Backdrop::capture()); }
+        if let Some(b) = self.backdrop.as_ref().or(self.blur.as_ref()) { b.draw(); }
         let Some(mut node) = self.node.take() else { return None };
         let n = &mut node;
+        if self.sub == Sub::Presets {
+            let nodes = self.preset_screen(ctx.fonts);
+            if let Some(screen) = n.find_mut(&format!("{ROOT}/{PRESETS_SCREEN}")) { screen.children = nodes; }
+        }
+        if self.sub == Sub::ModSettings {
+            let nodes = self.mod_settings_screen(n);
+            if let Some(screen) = n.find_mut(&format!("{ROOT}/{MOD_SETTINGS_SCREEN}")) { screen.children = nodes; }
+        }
         // The main screen scrolls (ScrollArea): the wheel, within the content's height.
         if self.sub == Sub::Main {
             let wheel = crate::hud::wheel_notches();
@@ -1269,10 +1660,19 @@ impl ChallengeEditor {
         let asking = self.ask.is_some();
         self.draw_popup(full, ctx);
         if self.sub == Sub::Presets && !asking {
+            // The list scrolls: the wheel, or a drag on it (canvas units: screen px / ctx.scale).
             let wheel = crate::hud::wheel_notches();
-            let last = self.presets.list.len().saturating_sub(PRESET_ROWS);
-            if wheel > 0.0 { self.presets_scroll = self.presets_scroll.saturating_sub(1); }
-            if wheel < 0.0 { self.presets_scroll = (self.presets_scroll + 1).min(last); }
+            if wheel != 0.0 { self.presets_scroll -= wheel * PRESET_PITCH; }
+            let y = mouse_position().1;
+            if let Some((y0, s0, moved, _)) = self.preset_drag.as_mut() {
+                if (y - *y0).abs() > 12.0 { *moved = true; }
+                if *moved && ctx.scale > 0.0 { self.presets_scroll = *s0 - (y - *y0) / ctx.scale; }
+            }
+            if !is_mouse_button_down(MouseButton::Left) {
+                if let Some((_, _, false, Some(name))) = self.preset_drag.take() { self.apply_preset(&name); }
+            }
+            let (view, content) = self.preset_heights();
+            self.presets_scroll = self.presets_scroll.clamp(0.0, (content - view).max(0.0));
         }
         let (mx, my) = mouse_position();
         let at = vec2(mx, my);
@@ -1369,6 +1769,10 @@ impl ChallengeEditor {
                         }
                     } else if main_view && (hit(n, &format!("{}/EditBtn", self.mod_row)) || hit(n, &format!("{}/AddBtn", self.mod_row))) {
                         self.sub = Sub::Mods;
+                    } else if let Some(i) = (main_view && self.view.is_none()).then(|| (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_STRIP}/C{i}/Gear")))).flatten() {
+                        self.commit_focus();
+                        self.setting_mod = i;
+                        self.sub = Sub::ModSettings;
                     } else if let Some(i) = main_view.then(|| (0..self.mods.len()).find(|i| hit(n, &format!("{MOD_STRIP}/C{i}/RemoveBtn")))).flatten() {
                         let id = self.mods[i].id.clone();
                         self.picked.retain(|p| *p != id);
@@ -1413,23 +1817,39 @@ impl ChallengeEditor {
                 }
                 Sub::Presets => {
                     let screen = format!("{ROOT}/{PRESETS_SCREEN}");
-                    let visible: Vec<(usize, String)> = self.presets.list.iter().enumerate().skip(self.presets_scroll).take(PRESET_ROWS).map(|(k, p)| (k, p.name.clone())).collect();
-                    if hit(n, &format!("{screen}/New")) {
+                    let view = format!("{screen}/Panel/View");
+                    let in_list = n.in_view(&view, at) && hit(n, &view);
+                    let names: Vec<String> = self.presets.list.iter().map(|p| p.name.clone()).collect();
+                    let row = |k: usize, part: &str| format!("{view}/Content/Row{k}{part}");
+                    let row_hit = |part: &str| if in_list { names.iter().enumerate().find(|(k, _)| hit(n, &row(*k, part))).map(|(_, s)| s.clone()) } else { None };
+                    if self.renaming.is_some() {
+                        // A click off the name field saves it (a refused name is left as it was).
+                        let field = row_hit("/NameField").is_some_and(|s| self.renaming.as_ref().is_some_and(|r| r.0 == s));
+                        if !field { self.commit_rename(false); }
+                    } else if hit(n, &format!("{screen}/New")) {
                         self.ask = Some(Ask::Name { rename: None, text: String::new() });
                     } else if hit(n, &format!("{screen}/Back")) {
                         self.sub = Sub::Main;
-                    } else if let Some((k, name)) = visible.iter().find(|(k, _)| hit(n, &format!("{screen}/Apply{k}"))) {
-                        let _ = k;
-                        self.apply_preset(name);
-                    } else if let Some((_, name)) = visible.iter().find(|(k, name)| self.presets.selected.as_deref() == Some(name.as_str()) && hit(n, &format!("{screen}/Save{k}"))) {
-                        let _ = name;
+                    } else if hit(n, &format!("{screen}/Rename")) {
+                        // Rename: the applied preset's name, in place (scrolled into view).
+                        if let Some(name) = self.presets.selected.clone() {
+                            if let Some(k) = names.iter().position(|s| *s == name) {
+                                let (view_h, _) = self.preset_heights();
+                                let top = k as f32 * PRESET_PITCH;
+                                self.presets_scroll = self.presets_scroll.clamp((top + PRESET_ROW_H - view_h).max(0.0), top);
+                            }
+                            self.renaming = Some((name.clone(), name, false));
+                        }
+                    } else if let Some(name) = row_hit("/Delete") {
+                        self.ask = Some(Ask::Delete(name));
+                    } else if row_hit("/Save").is_some() {
+                        // Save (the applied preset's): the current setup written into it.
                         let (rules, map, mods) = (self.rules.clone(), self.map_key.clone(), { let mut m = self.picked.clone(); m.sort(); m });
                         let _ = self.presets.update_selected(rules, map, mods);
                         self.save_presets();
-                    } else if let Some((_, name)) = visible.iter().find(|(k, _)| hit(n, &format!("{screen}/Ren{k}"))) {
-                        self.ask = Some(Ask::Name { rename: Some(name.clone()), text: name.clone() });
-                    } else if let Some((_, name)) = visible.iter().find(|(k, _)| hit(n, &format!("{screen}/Del{k}"))) {
-                        self.ask = Some(Ask::Delete(name.clone()));
+                    } else if in_list {
+                        // A press on the list: a drag scrolls it; let go without moving, the row's preset applies.
+                        self.preset_drag = Some((at.y, self.presets_scroll, false, row_hit("")));
                     }
                 }
                 Sub::Mods => {
@@ -1446,6 +1866,26 @@ impl ChallengeEditor {
                         self.picked.clear();
                     } else if !hit(n, &format!("{MOD_SCREEN}/Content")) {
                         self.sub = Sub::Main;
+                    }
+                }
+                Sub::ModSettings => {
+                    // - / + move the match's copy of a value; Use My Settings drops the match's
+                    // values; Back or a click outside the panel returns to the rules.
+                    let base = format!("{ROOT}/{MOD_SETTINGS_SCREEN}/Panel");
+                    match self.mods.get(self.setting_mod).cloned() {
+                        Some(m) if self.view.is_none() => {
+                            let step = m.settings.controls().into_iter().find_map(|(key, _, _)| {
+                                [("Minus", -1.0), ("Plus", 1.0)].into_iter().find(|(b, _)| hit(n, &format!("{base}/{key}/{b}"))).map(|(_, d)| (key, d))
+                            });
+                            if let Some((key, d)) = step {
+                                step_match_setting(&mut self.rules, &m, &key, d);
+                            } else if hit(n, &format!("{base}/UseMine")) {
+                                self.rules.mod_settings.remove(&m.id);
+                            } else if hit(n, &format!("{base}/Back")) || !hit(n, &base) {
+                                self.sub = Sub::Main;
+                            }
+                        }
+                        _ => self.sub = Sub::Main,
                     }
                 }
                 Sub::Towers => {
@@ -1469,27 +1909,18 @@ impl ChallengeEditor {
                         self.commit_focus();
                         let g = grid_of(i);
                         let path = format!("{base}/{g}/T{i}");
-                        if inc.contains(&i) && hit(n, &format!("{path}/PlusBtn")) {
+                        if inc.contains(&i) && !self.towers[i].2 && hit(n, &format!("{path}/PlusBtn")) {
                             let e = self.entry(i);
                             e.max = if e.max < 0 { 1 } else { (e.max + 1).min(99) };
-                        } else if inc.contains(&i) && hit(n, &format!("{path}/MinusBtn")) {
+                        } else if inc.contains(&i) && !self.towers[i].2 && hit(n, &format!("{path}/MinusBtn")) {
                             let e = self.entry(i);
                             e.max = if e.max <= 1 { -1 } else { e.max - 1 };
                         } else if inc.contains(&i) && !self.towers[i].2 && is_key_down(KeyCode::LeftShift) {
                             // (Shift-click: its path limits.)
                             self.restricting = i;
                             self.sub = Sub::Restrictions;
-                        } else if inc.contains(&i) {
-                            self.entry(i);
-                            let id = self.towers[i].0.clone();
-                            self.rules.towers.retain(|t| t.tower != id);
-                            // (Excluding the last one leaves "every tower": keep one out.)
-                            if self.rules.towers.is_empty() {
-                                self.rules.towers.push(ChallengeTower { tower: String::new(), max: 0, blocked: [0; 3] });
-                            }
                         } else {
-                            self.rules.towers.retain(|t| !t.tower.is_empty());
-                            self.entry(i);
+                            self.add_remove(i);
                         }
                     } else if !hit(n, &format!("{base}/IncludedBg")) && !hit(n, &format!("{base}/ExcludedBg")) && !hit(n, &format!("{base}/MaxMonkeysBanner")) {
                         self.commit_focus();
@@ -1528,7 +1959,7 @@ impl ChallengeEditor {
                 }
             }
         }
-        if is_key_pressed(KeyCode::Escape) {
+        if is_key_pressed(KeyCode::Escape) && !asking && !rename_keys {
             if self.sub != Sub::Main {
                 self.commit_focus();
                 self.sub = Sub::Main;
@@ -1547,11 +1978,13 @@ impl ChallengeEditor {
         }
         if closed.is_some() {
             self.open = false;
+            self.blur = None;
             // (An empty "keep one out" marker is no tower.)
             if let Some(Closed::Done(c, _) | Closed::Map { rules: c, .. }) = closed.as_mut() {
-                // (A round set whose mod was taken out of the match isn't kept.)
+                // (A round set whose mod was taken out of the match isn't kept, nor its settings.)
                 let options = round_set_options(&self.mods, &self.picked);
                 c.round_sets.retain(|s| options.iter().any(|o| o.0 == *s));
+                c.mod_settings.retain(|id, _| self.picked.contains(id));
                 let single = c.towers.len() == 1;
                 c.towers.retain(|t| !t.tower.is_empty() || single);
             }
@@ -1564,6 +1997,33 @@ impl ChallengeEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_matchs_mod_setting_edits_change_only_the_challenges_copy_and_round_trip() {
+        let control = |min: f64, max: f64, default: f64| serde_json::from_value::<crate::modding::NumberSetting>(
+            serde_json::json!({"min": min, "max": max, "step": 1.0, "default": default, "label": "Max tiers"})).unwrap();
+        let m = ModEntry { id: "ultimate-crosspathing".into(), name: "Crosspathing".into(), description: String::new(), icon: None, issue: None, round_sets: Vec::new(),
+            settings: crate::modding::SandboxSettings { custom: [("max_tiers".to_owned(), control(5.0, 15.0, 7.0))].into(), ..Default::default() },
+            values: [("max_tiers".to_owned(), 12.0)].into() };
+        let players = m.clone();
+        let mut rules = Challenge::default();
+        assert_eq!(match_setting(&rules, &m, "max_tiers"), Some(12.0), "no match value: the player's");
+        step_match_setting(&mut rules, &m, "max_tiers", -1.0);
+        step_match_setting(&mut rules, &m, "max_tiers", -1.0);
+        assert_eq!(rules.mod_settings[&m.id]["max_tiers"], 10.0);
+        assert_eq!(m, players, "the player's own values are untouched");
+        // (At the control's end nothing changes; an unknown key is ignored.)
+        let mut top = Challenge::default();
+        top.mod_settings.insert(m.id.clone(), [("max_tiers".to_owned(), 15.0)].into());
+        step_match_setting(&mut top, &m, "max_tiers", 1.0);
+        step_match_setting(&mut top, &m, "nope", 1.0);
+        assert_eq!(top.mod_settings[&m.id], [("max_tiers".to_owned(), 15.0)].into());
+        // The copy survives the match's / room's file and the co-op message.
+        let back: Challenge = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
+        assert_eq!(back.mod_settings, rules.mod_settings);
+        assert_eq!(match_setting(&back, &m, "max_tiers"), Some(10.0));
+        assert!(back.valid());
+    }
 
     #[test]
     fn text_fields_follow_the_editors_rules() {
@@ -1587,7 +2047,7 @@ mod tests {
 
     #[test]
     fn mods_row_names_the_mods_added() {
-        let entry = |id: &str, name: &str| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: Vec::new() };
+        let entry = |id: &str, name: &str| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: Vec::new(), settings: Default::default(), values: Default::default() };
         let mods = [entry("a", "Alpha"), entry("b", "Beta")];
         assert_eq!(mods_title(&mods, &[]), "Mods Included: none");
         assert_eq!(mods_title(&mods, &["b".into(), "a".into()]), "Mods Included: Alpha, Beta");
@@ -1596,7 +2056,7 @@ mod tests {
 
     #[test]
     fn round_set_button_cycles_the_sets_of_the_mods_added() {
-        let mk = |id: &str, name: &str, sets: &[&str]| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: sets.iter().map(|s| s.to_string()).collect() };
+        let mk = |id: &str, name: &str, sets: &[&str]| ModEntry { id: id.into(), name: name.into(), description: String::new(), icon: None, issue: None, round_sets: sets.iter().map(|s| s.to_string()).collect(), settings: Default::default(), values: Default::default() };
         let mods = [mk("a", "Alpha", &["mod_rs_1"]), mk("b", "Beta", &["x", "bad id", "y"]), mk("c", "Gamma", &["z"])];
         assert!(round_set_options(&mods, &[]).is_empty());
         let o = round_set_options(&mods, &["a".into(), "b".into()]);
@@ -1630,8 +2090,9 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
         if !root.join("ui/prefabs/ChallengeEditor.json").exists() { return; }
         let mut ed = ChallengeEditor::load(&root, crate::menus::load_loc(&root.join("text/English.xml")));
+        let t = |id: &str, max: i32| ChallengeTower { tower: id.into(), max, blocked: [0; 3] };
         ed.open(
-            Challenge::default(),
+            Challenge { towers: vec![t("Geraldo", 1), t("DartMonkey", -1), t("SniperMonkey", -1), t("BananaFarm", -1)], ..Default::default() },
             false,
             "Medium",
             "Standard",
@@ -1657,6 +2118,63 @@ mod tests {
         let u1 = n.find(&format!("{RESTRICT}/Paths/Path 1/Handle Slide Area/Upgrades/Upgrade (1)/UpgradeButton")).unwrap();
         assert!(u1.find("UpgradeIcon").unwrap().active, "restriction upgrade icon must be bound");
         assert!(u1.find("UpgradeIcon").unwrap().img.as_ref().and_then(|i| i.sprite.as_deref()).is_some());
+    }
+
+    fn towers_editor() -> ChallengeEditor {
+        let mut ed = ChallengeEditor::load(Path::new("."), HashMap::new());
+        ed.open(Challenge::default(), false, "Medium", "Standard", vec![
+            ("DartMonkey".into(), None, false), ("TackShooter".into(), None, false),
+            (CHOSEN_HERO.into(), None, true), ("Quincy".into(), None, true), ("Adora".into(), None, true),
+        ], Vec::new(), Vec::new());
+        ed
+    }
+
+    #[test]
+    fn removing_a_tower_takes_it_out_of_the_rules() {
+        // (AddRemoveTower: excluded, max 0, no blocked tiers; back in: any number.)
+        let mut ed = towers_editor();
+        assert_eq!(ed.included(), vec![0, 1, 2], "every tower and the chosen hero by default");
+        ed.entry(1).blocked = [1, 0, 0];
+        ed.add_remove(1);
+        assert!(!ed.included().contains(&1));
+        assert!(ed.rules.towers.iter().all(|t| t.tower != "TackShooter"), "an excluded tower isn't listed: not buyable");
+        ed.add_remove(1);
+        let e = ed.rules.towers.iter().find(|t| t.tower == "TackShooter").unwrap();
+        assert_eq!((e.max, e.blocked), (-1, [0; 3]));
+        // Every tower out: still not "every tower".
+        for i in ed.included() { ed.add_remove(i); }
+        assert!(ed.included().is_empty() && !ed.rules.towers.is_empty() && ed.rules.towers.iter().all(|t| t.max == 0));
+    }
+
+    #[test]
+    fn one_hero_at_most_with_no_count() {
+        let mut ed = towers_editor();
+        ed.add_remove(3);
+        assert_eq!(ed.included(), vec![0, 1, 3], "adding Quincy excludes the chosen hero");
+        assert_eq!(ed.rules.towers.iter().find(|t| t.tower == "Quincy").unwrap().max, 1);
+        ed.add_remove(4);
+        assert_eq!(ed.included(), vec![0, 1, 4], "one hero at most");
+        assert!(ed.rules.towers.iter().filter(|t| ["Quincy", "Adora", CHOSEN_HERO].contains(&t.tower.as_str())).count() == 1);
+    }
+
+    #[test]
+    fn tower_counts_follow_plus_and_minus() {
+        // (DCModTowerDisplay.PlusClicked / MinusClicked: -1 ("∞") <-> 1..99.)
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted");
+        if !root.join("ui/prefabs/ChallengeEditor.json").exists() { return; }
+        let mut ed = ChallengeEditor::load(&root, HashMap::new());
+        ed.open(Challenge::default(), false, "Medium", "Standard", vec![("DartMonkey".into(), None, false), ("Quincy".into(), None, true)], Vec::new(), Vec::new());
+        ed.add_remove(1);
+        ed.sub = Sub::Towers;
+        ed.bind();
+        let n = ed.node.as_ref().unwrap();
+        let grid = format!("{SELECT}/IncludedBg/ScrollRect/Viewport/Content/IncludedTowers");
+        let dart = n.find(&format!("{grid}/T0")).unwrap();
+        assert!(dart.find("TowerCountIcon").unwrap().active && dart.find("PlusBtn").unwrap().active);
+        assert_eq!(dart.find("TowerCountIcon/Text").unwrap().txt.as_ref().map(|t| t.text.as_str()), Some("\u{221e}"));
+        assert_eq!(dart.find("PathNumber").unwrap().txt.as_ref().map(|t| t.text.as_str()), Some(""), "no blocked tiers: no path text");
+        let hero = n.find(&format!("{grid}/T1")).unwrap();
+        assert!(!hero.find("TowerCountIcon").unwrap().active && !hero.find("PlusBtn").unwrap().active, "a hero has no count");
     }
 
     #[test]

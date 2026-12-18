@@ -27,7 +27,7 @@ mod profile_browser;
 #[path = "jukebox.rs"]
 pub(crate) mod jukebox;
 #[path = "mod_browser.rs"]
-mod mod_browser;
+pub(crate) mod mod_browser;
 #[path = "save_warning.rs"]
 mod save_warning;
 #[path = "button_motion.rs"]
@@ -113,8 +113,42 @@ pub struct SoloCustom {
 }
 /// The overwrite popup's map for a Custom match (a token, not a map: save_warning's Play outcome).
 const CUSTOM_OVERWRITE: &str = "\u{1}custom-match";
+/// What Start does on the Custom Match screen: a saved Custom match is replaced only after the
+/// game's overwrite popup is confirmed.
+enum CustomStart { Play(crate::community_index::Planned), Confirm(crate::community_index::Planned) }
+fn start_custom(saved: bool, planned: crate::community_index::Planned) -> CustomStart {
+    if saved { CustomStart::Confirm(planned) } else { CustomStart::Play(planned) }
+}
+
+/// The Custom Match screen's own parts on the difficulty screen: a title, the setup summary,
+/// and Edit Match / Start (the game's long blue and green buttons).
+fn custom_match_nodes(m: &mut Node) {
+    if m.find(&format!("{DIFF}/EditMatch")).is_some() { return; }
+    let Some(text) = m.find(&format!("{DIFF}/ContinueSavedGame/Title")).cloned() else { return };
+    let rect = |pos: [f32; 2], size: [f32; 2]| serde_json::json!({"anchor_min": [0.5, 0.5], "anchor_max": [0.5, 0.5], "pos": pos, "size": size, "pivot": [0.5, 0.5], "scale": [1.0, 1.0]});
+    let label = |name: &str, s: &str, pos: [f32; 2], size: [f32; 2], max: f32| {
+        let mut t = text.clone();
+        t.name = name.into();
+        t.active = true;
+        t.rt.amin = vec2(0.5, 0.5); t.rt.amax = vec2(0.5, 0.5); t.rt.pivot = vec2(0.5, 0.5);
+        t.rt.pos = vec2(pos[0], pos[1]); t.rt.size = vec2(size[0], size[1]);
+        if let Some(x) = t.txt.as_mut() { x.text = s.to_owned(); x.auto = true; x.min = 30.0; x.max = max; x.h = 2; }
+        t
+    };
+    let button = |name: &str, sprite: &str, s: &str, pos: [f32; 2]| {
+        let mut b = Node::from_json(&serde_json::json!({"name": name, "active": true, "rect": rect(pos, [900.0, 300.0]),
+            "comps": [{"type": "Image", "enabled": true, "sprite": sprite, "m_Type": 1}]}));
+        b.children.push(label("Label", s, [0.0, 0.0], [760.0, 160.0], 110.0));
+        b
+    };
+    let Some(screen) = m.find_mut(DIFF) else { return };
+    screen.children.push(label("CustomTitle", "Custom Match", [0.0, 760.0], [1800.0, 200.0], 170.0));
+    screen.children.push(label("CustomSummary", "", [0.0, 580.0], [2200.0, 120.0], 90.0));
+    screen.children.push(button("EditMatch", "BlueBtnLong", "Edit Match", [-520.0, 260.0]));
+    screen.children.push(button("StartMatch", "GreenBtnLong", "Start", [520.0, 260.0]));
+}
+
 const CUSTOM_BTN: &str = "CustomMatchBtn";
-const CUSTOM_CONTINUE_BTN: &str = "CustomContinueBtn";
 
 pub enum FrontAction {
     /// Start a game: map directory key and game.json mode name.
@@ -674,6 +708,8 @@ fn scene_node(mut n: Node) -> Node {
     n
 }
 
+/// The lobby's hero slot for a hero the room's rules leave out (OdysseyNoHeroIcon).
+const BLOCKED_HERO_ICON:&str="OdysseyNoHeroIcon";
 /// CoopPlayerPanel: each player's hero (or none), rank, banner and info button, from the
 /// profile they sent (PlayerProfile). Returns the info popup to show when one was clicked.
 /// (Its own function: inlined, the front end's draw grows past LLVM's stack.)
@@ -689,6 +725,9 @@ fn bind_lobby_players(m:&mut Node,net:&coop_session::Session,hero_data:&serde_js
         let none=std::collections::HashMap::new();
         let skins=if net.slot==Some(player.slot){hero_skins}else{&none};
         let icon=(!pr.hero.is_empty()).then(||selected_skin(hero_data,skins,&pr.hero)["icon"].as_str()).flatten().map(|s|s.strip_suffix(".png").unwrap_or(s).to_owned());
+        // A hero the room's Custom rules leave out: the no-hero mark (ours, the owner's choice;
+        // Room::hero_blocked, alike on every peer). Their hero stays picked; it can't be placed.
+        let icon=if room.hero_blocked(player.slot){Some(BLOCKED_HERO_ICON.to_owned())}else{icon};
         m.set_active(&format!("{path}/HeroIcon"),icon.is_some());
         m.set_sprite(&format!("{path}/HeroIcon"),icon.as_deref());
         m.set_active(&format!("{path}/NoHeroIcon"),icon.is_none());
@@ -897,6 +936,14 @@ pub fn map_key(id: &str) -> String {
 }
 
 impl FrontEnd {
+    /// RRBTD6_FRONT=custommatch: the Custom Match screen with a default setup (screenshots).
+    pub fn preview_custom_match(&mut self) {
+        let map = self.list.first().map(|(_, k)| k.clone()).unwrap_or_default();
+        self.solo_custom = Some(SoloCustom { rules: rrbtd6_coop::Challenge::default(), mods: Vec::new(), map });
+        self.screen = Screen::Difficulty;
+        // RRBTD6_CHALLENGE_EDITOR=1: straight into its rules editor (screenshots).
+        if std::env::var_os("RRBTD6_CHALLENGE_EDITOR").is_some() { self.solo_open = true; }
+    }
     /// A map save that can't be continued: the note, over the front end.
     /// A saved game made with another mod setup: the player picks (FrontAction::Continue's mods).
     pub fn saved_game_mod_choice(&mut self,map:String,body:&str,saved_available:bool){let root=self.root.clone();self.save_warning.open_mod_choice(&root,map,body,saved_available);}
@@ -1831,7 +1878,10 @@ impl Hud {
                         if let Some((rules,mods))=self.challenge_done.take(){
                             let sorted=|mut v:Vec<String>|{v.sort();v};
                             let current=sorted(fe.net.room.as_ref().map_or_else(||fe.net.queued_mods.clone(),|r|r.mods.iter().map(|m|m.id.clone()).collect()));
-                            let mods=if mods==current{mods}else{match crate::modding::room_packages(&fe.root,&mods){
+                            // (The match's own mod settings: the room's mods are rebuilt with them.)
+                            let settings_changed=rules.mod_settings!=fe.net.match_mod_settings;
+                            fe.net.match_mod_settings=rules.mod_settings.clone();
+                            let mods=if mods==current&&!settings_changed{mods}else{match crate::modding::match_packages(&fe.root,&mods,&rules.mod_settings){
                                 Ok(_)=>{if fe.net.active(){fe.net.select_mods(&fe.root,mods.clone());}else{fe.net.queued_mods=mods.clone();}mods},
                                 Err(e)=>{self.welcome.show("",&e);current},
                             }};
@@ -2256,25 +2306,20 @@ impl Hud {
                         // (added once the foreground, whose button it copies, is loaded).
                         if m.find(&format!("{MAPS}/{CUSTOM_BTN}")).is_none() {
                             let mod_manager = fe.fore.as_ref().and_then(|f| f.find(&format!("{FORE}/ButtonsLayoutGroup/ModManager/ModManagerButton")).cloned());
-                            for (name, label, above) in [(CUSTOM_BTN, "Custom", 343.0), (CUSTOM_CONTINUE_BTN, "Continue Custom", 523.0)] {
+                            for (name, label, above) in [(CUSTOM_BTN, "Custom Match", 514.0)] {
                                 if let (Some(base), Some(screen)) = (mod_manager.as_ref(), m.find_mut(MAPS)) {
                                     screen.children.push(crate::challenge_editor::corner_button(base, name, label, above));
                                 }
                             }
                         }
-                        let saved=crate::saved_games::summary(&fe.root,crate::saved_games::CUSTOM_KEY);
-                        let shown=fe.adv.custom_match_button;
+                        // (Not while its map is being picked.)
+                        let shown=fe.adv.custom_match_button&&fe.solo_custom.is_none();
                         m.set_active(&format!("{MAPS}/{CUSTOM_BTN}"),shown);
-                        m.set_active(&format!("{MAPS}/{CUSTOM_CONTINUE_BTN}"),shown&&saved.is_some());
-                        if let Some(round)=saved.as_ref().and_then(|v|v["round"].as_u64()){
-                            m.set_text(&format!("{MAPS}/{CUSTOM_CONTINUE_BTN}/Btn/Text"),&format!("Continue Custom: Round {}",round+1));
-                        }
                         if shown&&m.clicked(&format!("{MAPS}/{CUSTOM_BTN}")){
                             let map=fe.list.get(fe.map).map(|(_,key)|key.clone()).unwrap_or_default();
                             fe.solo_custom=Some(SoloCustom{rules:rrbtd6_coop::Challenge::default(),mods:Vec::new(),map});
-                            fe.solo_open=true;
+                            next=Some(Screen::Difficulty);
                         }
-                        if shown&&saved.is_some()&&m.clicked(&format!("{MAPS}/{CUSTOM_CONTINUE_BTN}")){out=Some(FrontAction::ContinueCustom);}
                     }
                     for (t, name) in TIERS.iter().enumerate() {
                         let p = format!("{MAPS}/MapDifficulties/{name}");
@@ -2398,8 +2443,53 @@ impl Hud {
                     next = Some(if fe.coop_setup{Screen::Menu(if fe.net.active(){MenuPage::CoopLobby}else{MenuPage::Social})}else{Screen::Main});
                 }
             }
+            Screen::Difficulty if fe.solo_custom.is_some() => {
+                // The single-player Custom Match screen (ours, DEVIATIONS.md): the difficulty
+                // screen's layout and its Continue Saved Game panel, with Edit Match and Start.
+                let saved=crate::saved_games::summary(&fe.root,crate::saved_games::CUSTOM_KEY);
+                let sc=fe.solo_custom.clone().unwrap_or_else(||unreachable!("checked"));
+                let map_name=match crate::custom_maps::code_of(&sc.map){
+                    Some(code)=>format!("Custom Map {code}"),
+                    None=>fe.list.iter().find(|(_,k)|*k==sc.map).map(|(e,_)|loc.get(&e.id).cloned().unwrap_or_else(||crate::spaced(&e.id))).unwrap_or_default(),
+                };
+                let mods=match sc.mods.len(){0=>"no mods".to_owned(),1=>"1 mod".to_owned(),n=>format!("{n} mods")};
+                if let Some(m)=fe.diff.as_mut(){
+                    custom_match_nodes(m);
+                    m.set_active(&format!("{DIFF}/Difficulties"),false);
+                    for n in ["CustomTitle","CustomSummary","EditMatch","StartMatch"]{m.set_active(&format!("{DIFF}/{n}"),true);}
+                    m.set_text(&format!("{DIFF}/CustomSummary"),&format!("{map_name}  -  {mods}"));
+                    let base=format!("{DIFF}/ContinueSavedGame");
+                    m.set_active(&base,saved.is_some());
+                    if let Some(saved)=saved.as_ref(){
+                        let raw_mode=saved["modeName"].as_str().unwrap_or("Standard");
+                        let raw_diff=saved["mapDifficulty"].as_str().unwrap_or("");
+                        let mode_key=if raw_mode=="Clicks"{"Mode Clicks".to_owned()}else{format!("Mode {raw_mode}")};
+                        let mode_txt=loc.get(&mode_key).or_else(||loc.get(raw_mode)).map(String::as_str).unwrap_or(raw_mode);
+                        let diff_txt=loc.get(raw_diff).map(String::as_str).unwrap_or(raw_diff);
+                        let round_txt=loc.get("Continue Round").map(String::as_str).unwrap_or("Round {0}").replace("{0}",&saved["round"].as_u64().unwrap_or(0).to_string());
+                        m.set_text(&format!("{base}/Body"),&format!("{mode_txt} - {diff_txt}\n{round_txt}"));
+                        if m.clicked(&format!("{base}/Continue")){out=Some(FrontAction::ContinueCustom);}
+                    }
+                    if m.clicked(&format!("{DIFF}/EditMatch")){fe.solo_open=true;}
+                    if m.clicked(&format!("{DIFF}/StartMatch")){
+                        let mode=crate::community_index::mode_name("Medium","Standard").unwrap_or_else(||"Medium".into());
+                        let planned=crate::community_index::Planned{map:sc.map.clone(),mode,challenge:sc.rules.clone(),mods:sc.mods.clone()};
+                        match start_custom(saved.is_some(),planned){
+                            CustomStart::Play(p)=>{out=Some(FrontAction::PlayCustom(p));fe.solo_custom=None;}
+                            CustomStart::Confirm(p)=>{
+                                let t=|k:&str,d:&str|loc.get(k).cloned().unwrap_or_else(||d.to_owned());
+                                if fe.save_warning.open_overwrite(&fe.root,CUSTOM_OVERWRITE.into(),String::new(),&t("Overwrite save heading","Overwrite save?"),
+                                    "Starting will erase your current custom match save. Are you sure?",&t("Ok","Ok"),&t("Cancel","Cancel")){fe.solo_pending=Some(p);}
+                            }
+                        }
+                    }
+                }
+                if back{fe.solo_custom=None;next=Some(Screen::Maps);}
+            }
             Screen::Difficulty => {
                 if let Some(m) = fe.diff.as_mut() {
+                    m.set_active(&format!("{DIFF}/Difficulties"),true);
+                    for n in ["CustomTitle","CustomSummary","EditMatch","StartMatch"]{m.set_active(&format!("{DIFF}/{n}"),false);}
                     if let Some((entry,_))=fe.list.get(fe.map){
                         let own=(!fe.coop_setup).then(||crate::saved_games::summary(&fe.root,&fe.list[fe.map].1)).flatten();
                         let saved=own.clone().or_else(||(!fe.coop_setup).then(||account_preview::saved_game(&entry.id)).flatten());
@@ -2899,7 +2989,9 @@ impl Hud {
             // MainMenuUI CommonPanel shows Monkey Money (showMonkeyMoney 1) and nothing else.)
             let main_panel=crate::uitree::CommonPanel{heading:String::new(),money:true,buy_money:true,knowledge:false,buy_knowledge:false,back:false,change_hero:false,extras:false,mod_manager:false};
             let panel=n.common_panel().cloned().or_else(||(fe.screen==Screen::Main).then_some(main_panel));
-            let editing=self.challenge_editor.is_open()||self.mod_editor.is_open();
+            // (The Custom rules editor's map pick: the maps screen only chooses a map, no hero,
+            // Double Cash / Fast Track or Mod Manager.)
+            let editing=self.challenge_editor.is_open()||self.mod_editor.is_open()||(fe.screen==Screen::Maps&&fe.solo_custom.is_some());
             if let (Some(panel), Some(fore)) = (panel, fe.fore.as_mut()) {
                 // CommonForegroundScreen: Monkey Money (showMonkeyMoney) and, under it, the Monkey
                 // Knowledge points (showKnowledge: the Knowledge screens). No buying more with real
@@ -2914,7 +3006,7 @@ impl Hud {
                     ("ButtonsLayoutGroup/ModManager",panel.mod_manager&&fe.adv.show_mods&&!editing),
                     // (Its pip: PipEventChecker event 8, a newer mod version the Mod Manager hasn't shown.)
                     ("ButtonsLayoutGroup/ModManager/ModManagerButton/UpdatePip",panel.mod_manager&&fe.adv.show_mods&&crate::mod_updates::unseen(&fe.root)),
-                    ("ExtraSettings",panel.extras),("ExtraSettings/Mods",false),("ButtonsLayoutGroup/Perks",false),("Heading",!panel.heading.is_empty()&&!editing)] {
+                    ("ExtraSettings",panel.extras&&!editing),("ExtraSettings/Mods",false),("ButtonsLayoutGroup/Perks",false),("Heading",!panel.heading.is_empty()&&!editing)] {
                     fore.set_active(&format!("{FORE}/{path}"),on);
                 }
                 fore.set_active(&format!("{FORE}/CashInfo/DEBUGBtn"),false);
@@ -2995,7 +3087,7 @@ impl Hud {
             }
         }
         match fe.save_warning.draw(full,&mut ctx){
-            Some(save_warning::Outcome::Play(map,_)) if map==CUSTOM_OVERWRITE=>out=fe.solo_pending.take().map(FrontAction::PlayCustom),
+            Some(save_warning::Outcome::Play(map,_)) if map==CUSTOM_OVERWRITE=>{fe.solo_custom=None;out=fe.solo_pending.take().map(FrontAction::PlayCustom)}
             Some(save_warning::Outcome::Play(map,mode))=>out=Some(FrontAction::Play{map,mode}),
             Some(save_warning::Outcome::ContinueMods(map,saved))=>out=Some(FrontAction::Continue{map,mods:Some(saved)}),
             Some(save_warning::Outcome::StartFresh(key))=>{crate::saved_games::set_aside(&fe.root,&key);}
@@ -3027,9 +3119,9 @@ impl Hud {
                 self.challenge_editor.set_map_sprite(fe.list.iter().find(|(_, key)| *key == sc.map).and_then(|(e, _)| e.sprite.as_deref()));
                 let mods = crate::challenge_editor::mod_entries(&fe.root, None);
                 self.challenge_editor.open(sc.rules.clone(), false, "Medium", "Standard", self.challenge_towers.clone(), mods, sc.mods.clone());
-                self.challenge_editor.set_done_label("Play");
             }
         }
+        if self.challenge_editor.is_open() { self.challenge_editor.set_backdrop(fe.backdrop.as_ref().map(|b| b.2.clone())); }
         let editor_closed = self.challenge_editor.draw(full, &mut ctx);
         // A preset applied a map (the editor shows the host's setup only): the match's map is
         // set as its own buttons would, when the map exists here.
@@ -3052,26 +3144,16 @@ impl Hud {
         }
         match editor_closed {
             Some(crate::challenge_editor::Closed::Done(rules, mods)) if fe.solo_custom.is_some() => {
-                // Play: the match as set up; a saved Custom match asks before it is replaced.
-                let sc = fe.solo_custom.take().unwrap_or_else(|| unreachable!("checked"));
-                let mode = crate::community_index::mode_name("Medium", "Standard").unwrap_or_else(|| "Medium".into());
-                let planned = crate::community_index::Planned { map: sc.map, mode, challenge: rules, mods };
-                if crate::saved_games::custom_saved(&fe.root) {
-                    let t = |k: &str, d: &str| self.menus.loc.get(k).cloned().unwrap_or_else(|| d.to_owned());
-                    if fe.save_warning.open_overwrite(&fe.root, CUSTOM_OVERWRITE.into(), String::new(), &t("Overwrite save heading", "Overwrite save?"),
-                        "Playing a new Custom Match will replace your saved Custom Match. Are you sure you want to continue?", &t("Ok", "Ok"), &t("Cancel", "Cancel")) {
-                        fe.solo_pending = Some(planned);
-                    }
-                } else {
-                    out = Some(FrontAction::PlayCustom(planned));
-                }
+                // Done: back to the Custom Match screen with the setup kept.
+                if let Some(sc) = fe.solo_custom.as_mut() { sc.rules = rules; sc.mods = mods; }
+                next = Some(Screen::Difficulty);
             }
             Some(crate::challenge_editor::Closed::Map { rules, mods, custom }) if fe.solo_custom.is_some() => {
                 if let Some(sc) = fe.solo_custom.as_mut() { sc.rules = rules; sc.mods = mods; }
                 // (Custom Map: the Content Browser's Maps tab; else the maps screen itself picks.)
-                if custom { fe.mods_room = false; fe.mods_entry = 1; fe.mods_from = Some(Screen::Maps); next = Some(Screen::Menu(MenuPage::Mods)); }
+                if custom { fe.mods_room = false; fe.mods_entry = 1; fe.mods_from = Some(Screen::Maps); next = Some(Screen::Menu(MenuPage::Mods)); } else { next = Some(Screen::Maps); }
             }
-            Some(crate::challenge_editor::Closed::Cancel) if fe.solo_custom.is_some() => { fe.solo_custom = None; }
+            Some(crate::challenge_editor::Closed::Cancel) if fe.solo_custom.is_some() => { next = Some(Screen::Difficulty); }
             Some(crate::challenge_editor::Closed::Done(rules, mods)) => { self.challenge_done = Some((rules, mods)); }
             Some(crate::challenge_editor::Closed::Map { rules, mods, custom }) => { self.challenge_done = Some((rules, mods)); self.coop_map_request = Some(custom); }
             _ => {}
@@ -3150,7 +3232,7 @@ impl Hud {
         // Backing out of the Custom Map browser (to the lobby) leaves the lobby's map as it was.
         if fe.coop_custom_pick && next.is_some() && next != Some(Screen::Menu(MenuPage::Mods)) { fe.coop_custom_pick = false; }
         // The Custom match being set up lives on the maps screen (and its Custom Map browser).
-        if fe.solo_custom.is_some() && next.is_some_and(|n| !matches!(n, Screen::Maps | Screen::Menu(MenuPage::Mods))) { fe.solo_custom = None; }
+        if fe.solo_custom.is_some() && next.is_some_and(|n| !matches!(n, Screen::Maps | Screen::Difficulty | Screen::Menu(MenuPage::Mods))) { fe.solo_custom = None; }
         if fe.custom_map.is_some() && fe.screen == Screen::Difficulty && next == Some(Screen::Maps) {
             fe.mods_room = false; fe.mods_entry = 1; fe.mods_from = None;
             next = Some(Screen::Menu(MenuPage::Mods));
@@ -3280,3 +3362,16 @@ mod scroll_tests {
 }
 
 
+
+#[cfg(test)]
+mod custom_match_tests {
+    use super::*;
+    fn planned() -> crate::community_index::Planned {
+        crate::community_index::Planned { map: "m".into(), mode: "Medium".into(), challenge: Default::default(), mods: Vec::new() }
+    }
+    #[test]
+    fn start_asks_to_overwrite_only_when_a_custom_save_exists() {
+        assert!(matches!(start_custom(false, planned()), CustomStart::Play(_)));
+        assert!(matches!(start_custom(true, planned()), CustomStart::Confirm(_)));
+    }
+}

@@ -157,9 +157,25 @@ pub(super) fn apply_variants(d: &mut GameData, c: &Challenge) {
     }
 }
 
+/// The challenge's entry for a tower: its own, or for a hero the ChosenPrimaryHero entry
+/// (DailyChallengeExtensions.IsChosenHero: the player's own hero). Max 0: excluded.
+pub(crate) fn challenge_entry<'a>(c: &'a Challenge, id: &str, hero: bool) -> Option<&'a rrbtd6_coop::ChallengeTower> {
+    c.towers.iter().find(|t| t.tower == id && t.max != 0)
+        .or_else(|| hero.then(|| c.towers.iter().find(|t| t.tower == crate::community_index::CHOSEN_HERO && t.max != 0)).flatten())
+}
+
+/// ShopMenu.RebuildTowerSet (@0x180e39d90) makes buttons only for the towers in
+/// UnityToSimulation.GetTowerInventoryMaxes (SetTowerMaxes from the challenge's towers): a tower
+/// the challenge doesn't make available has no shop button at all.
+pub(crate) fn challenge_shop_allows(c: &Challenge, id: &str, hero: bool) -> bool {
+    c.towers.is_empty() || challenge_entry(c, id, hero).is_some()
+}
+
 impl Game {
     /// TowerInventory.SetTowerMaxes with the challenge's towers: how many of `def` may still be
-    /// placed (None: no limit). A tower not listed can't be placed; heroes: the chosen one, once.
+    /// placed (None: no limit). A tower not listed (or listed with max 0, as the Challenge
+    /// Editor's AddRemoveTower leaves an excluded one) can't be placed; a hero: its own entry, or
+    /// the editor's ChosenPrimaryHero entry for the player's hero.
     pub(crate) fn challenge_room(&self, def: usize) -> Option<usize> {
         let c = self.challenge.as_ref()?;
         let id = &self.tower_defs[def].0;
@@ -168,7 +184,7 @@ impl Game {
         let mut room = if c.towers.is_empty() {
             usize::MAX
         } else {
-            match c.towers.iter().find(|t| &t.tower == id) {
+            match challenge_entry(c, id, self.hero_def(def).is_some()) {
                 None => 0,
                 Some(t) if t.max < 0 => usize::MAX,
                 Some(t) => (t.max as usize).saturating_sub(placed),
@@ -184,7 +200,18 @@ impl Game {
     pub(crate) fn challenge_max_tier(&self, def: usize, path: usize) -> u8 {
         let Some(c) = self.challenge.as_ref() else { return 5 };
         let id = &self.tower_defs[def].0;
-        c.towers.iter().find(|t| &t.tower == id).map_or(5, |t| 5u8.saturating_sub(t.blocked[path].min(5)))
+        challenge_entry(c, id, self.hero_def(def).is_some()).map_or(5, |t| 5u8.saturating_sub(t.blocked[path].min(5)))
+    }
+
+    /// UpgradeButton.CheckDcLocked (@0x180b99790): the path's next tier is past the challenge's
+    /// tier restriction (UpgradeStatus.DcLocked: "Upgrade Restricted" with the restricted icon).
+    pub fn challenge_path_locked(&self, t: usize, path: usize) -> bool {
+        let Some(tw) = self.towers.get(t) else { return false };
+        if self.challenge.is_none() || path >= 3 || tw.sub.is_some() || tw.paragon.is_some() || self.hero_def(tw.def).is_some() {
+            return false;
+        }
+        let cur = tw.tiers[path];
+        cur < 5 && cur >= self.challenge_max_tier(tw.def, path)
     }
 
     /// maxParagons (UpgradeButton.GetUpgradeStatus): -1 any, 0 none, else at most that many.
@@ -299,5 +326,58 @@ mod tests {
         // Least cash 2000: what's spent counts; nothing past it.
         assert!(g.challenge_cash() < 2000.0);
         assert!(!g.challenge_paragon_ok());
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn removed_tower_isnt_in_the_shop_or_placeable() {
+        let mut d = data();
+        d.challenge = Some(Challenge { towers: vec![ChallengeTower { tower: "DartMonkey".into(), max: -1, blocked: [0; 3] }], ..Default::default() });
+        let mut g = Game::new(d);
+        g.cash = 1e9;
+        assert!(g.shop.iter().all(|s| s.id == "DartMonkey"), "only the towers available have a shop button");
+        let tack = g.tower_defs.iter().position(|(x, _)| x == "TackShooter").unwrap();
+        let c = g.track.pos(300.0);
+        assert!(!g.place(tack, [c[0] + 30.0, c[1]]) && g.towers.is_empty(), "an excluded tower can't be placed");
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn max_count_and_blocked_path_hold_in_game() {
+        let mut d = data();
+        d.challenge = Some(Challenge { towers: vec![ChallengeTower { tower: "DartMonkey".into(), max: 1, blocked: [0, 3, 5] }], ..Default::default() });
+        let mut g = Game::new(d);
+        g.cash = 1e9;
+        let dart = g.tower_defs.iter().position(|(x, _)| x == "DartMonkey").unwrap();
+        let a = place_near(&mut g, dart, 200.0);
+        let c = g.track.pos(500.0);
+        assert!(!g.place(dart, [c[0] + 30.0, c[1]]), "one at most");
+        assert!(g.challenge_path_locked(a, 2) && g.next_upgrade(a, 2).is_none(), "path 3 blocked: shown restricted");
+        assert!(g.upgrade(a, 1) && g.upgrade(a, 1));
+        assert!(g.challenge_path_locked(a, 1) && g.next_upgrade(a, 1).is_none(), "path 2 stops at tier 2");
+        assert!(!g.challenge_path_locked(a, 0));
+    }
+
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn chosen_hero_is_one_hero_once() {
+        let mut d = data();
+        d.challenge = Some(Challenge { towers: vec![
+            ChallengeTower { tower: "DartMonkey".into(), max: -1, blocked: [0; 3] },
+            ChallengeTower { tower: crate::community_index::CHOSEN_HERO.into(), max: 1, blocked: [0; 3] },
+        ], ..Default::default() });
+        let mut g = Game::new(d);
+        g.cash = 1e9;
+        let hero = g.shop.iter().find(|s| s.hero).map(|s| s.id.clone()).expect("the player's hero stays in the shop");
+        let h = g.tower_defs.iter().position(|(x, _)| *x == hero).unwrap();
+        assert_eq!(g.challenge_room(h), Some(1));
+        place_near(&mut g, h, 250.0);
+        assert_eq!(g.challenge_room(h), Some(0), "one hero at most");
+        // A rule naming another hero: that hero takes the shop's hero slot.
+        let mut d = data();
+        let other = d.heroes.iter().map(|x| x.id.clone()).find(|x| *x != hero).unwrap();
+        d.challenge = Some(Challenge { towers: vec![ChallengeTower { tower: other.clone(), max: 1, blocked: [0; 3] }], ..Default::default() });
+        let g = Game::new(d);
+        assert_eq!(g.shop.iter().filter(|s| s.hero).map(|s| s.id.clone()).collect::<Vec<_>>(), vec![other]);
     }
 }

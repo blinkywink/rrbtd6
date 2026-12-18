@@ -255,6 +255,34 @@ impl Fx {
         Some(Fx { shader, regs: std::cell::RefCell::new(regs), textures, queue })
     }
 
+    /// A material property's component (`comp` 0-3, a float -1) as the material set it, if a
+    /// constant buffer reads it.
+    pub fn prop(&self, name: &str, comp: i32) -> Option<f32> {
+        let c = comp.max(0) as usize;
+        let all = self.regs.borrow();
+        for (cb, regs) in self.shader.vs.iter().chain(&self.shader.fs).zip(all.iter()) {
+            if let Some((_, off, _)) = cb.vectors.iter().find(|(n, _, dim)| n == name && c < *dim) {
+                let o = off / 4 + c;
+                return regs.get(o / 4).map(|r| r[o % 4]);
+            }
+        }
+        None
+    }
+
+    /// A material property's component (`comp` 0-3, a float -1) set to `value` in every constant
+    /// buffer that reads it (an AnimationClip's material curve, map_motion.rs).
+    pub fn set_prop(&self, name: &str, comp: i32, value: f32) {
+        let c = comp.max(0) as usize;
+        let mut all = self.regs.borrow_mut();
+        for (cb, regs) in self.shader.vs.iter().chain(&self.shader.fs).zip(all.iter_mut()) {
+            for (n, off, dim) in &cb.vectors {
+                if n == name && c < *dim {
+                    put(regs, off + c * 4, &[value]);
+                }
+            }
+        }
+    }
+
     /// Draws `mesh` with this material. `vp`: the camera's view-projection in Unity world space.
     pub fn draw(&self, mesh: &Mesh, vp: Mat4, time: f32) {
         let t = [time, time.sin(), time.cos(), 0.0];

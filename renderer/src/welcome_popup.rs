@@ -243,6 +243,8 @@ fn paint_switch(toggle: &mut Node, on: bool) {
 /// card the text over the switch rows.
 fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICES.len()]) -> Vec<Node> {
     let (title, words, _) = PAGES[page];
+    let (title, words) = (crate::lang::ours(title), crate::lang::ours(words));
+    let (title, words) = (title.as_str(), words.as_str());
     let mut out = Vec::new();
     let mut head = text(body, "Title", title, 2, 96.0, 64.0, false);
     place(&mut head, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, TITLE_Y), vec2(ROW_W, TITLE_H));
@@ -277,7 +279,7 @@ fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICE
             let mut icon = picture("Icon", sprite);
             place(&mut icon, vec2(0.0, 0.5), vec2(0.5, 0.5), vec2(115.0, 0.0), vec2(160.0, 160.0));
             row.children.push(icon);
-            let mut l = text(body, "Line", line, 1, 54.0, 36.0, true);
+            let mut l = text(body, "Line", &crate::lang::ours(line), 1, 54.0, 36.0, true);
             place(&mut l, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(230.0, 0.0), vec2(ROW_W - 270.0, 175.0));
             row.children.push(l);
             out.push(row);
@@ -310,7 +312,7 @@ fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICE
             place(&mut icon, vec2(0.0, 0.5), vec2(0.5, 0.5), vec2(115.0, 0.0), vec2(140.0, 140.0));
             row.children.push(icon);
         }
-        let mut name = text(body, "Label", label, 1, 60.0, 40.0, false);
+        let mut name = text(body, "Label", &crate::lang::ours(label), 1, 60.0, 40.0, false);
         place(&mut name, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(240.0, 0.0), vec2(ROW_W - 640.0, 150.0));
         row.children.push(name);
         let mut toggle = Node::from_json(&serde_json::json!({"name":"Toggle","active":true}));
@@ -415,8 +417,8 @@ impl WelcomePopup {
         let Some(n) = self.node.as_mut() else { return };
         let (title, _, confirm) = PAGES[page];
         Self::set_mode(n, true);
-        n.set_text(&format!("{LAYOUT}/Banner/Title"), title);
-        n.set_text(&format!("{LAYOUT}/Buttons/ConfirmButton/ConfirmText"), confirm);
+        n.set_text(&format!("{LAYOUT}/Banner/Title"), &crate::lang::ours(title));
+        n.set_text(&format!("{LAYOUT}/Buttons/ConfirmButton/ConfirmText"), &crate::lang::ours(confirm));
         // (The arrows move between cards; the one button only finishes, on the last.)
         n.set_active(&format!("{LAYOUT}/Buttons/ConfirmButton"), page + 1 == PAGES.len());
         // (The arrows go back; the one button goes on.)
@@ -438,7 +440,7 @@ impl WelcomePopup {
         let Some(n) = self.node.as_mut() else { return };
         n.set_text(&format!("{NAME_BOX}/Text"), &format!("{name}{}", if caret { "|" } else { "" }));
         // (Only a problem is spelled out: the card stays uncluttered.)
-        n.set_text(NAME_HINT, if error { "Enter a name of 1 to 24 characters." } else { "" });
+        n.set_text(NAME_HINT, &if error { crate::lang::ours("Enter a name of 1 to 24 characters.") } else { String::new() });
         n.set_text_color(NAME_HINT, if error { Color::from_rgba(255, 176, 92, 255) } else { Color::from_rgba(212, 230, 250, 255) });
     }
 
@@ -475,7 +477,7 @@ impl WelcomePopup {
     pub fn show(&mut self, title: &str, body: &str) {
         if let Some(n) = self.node.as_mut() {
             Self::set_mode(n, false);
-            n.set_text(&format!("{LAYOUT}/Banner/Title"), title);
+            n.set_text(&format!("{LAYOUT}/Banner/Title"), &crate::lang::ours(title));
             n.set_text(&format!("{LAYOUT}/Body"), body);
             n.set_text(&format!("{LAYOUT}/Buttons/ConfirmButton/ConfirmText"), "OK");
         n.set_active(&format!("{LAYOUT}/Buttons/ConfirmButton"), true);
@@ -662,6 +664,17 @@ pub(crate) fn inside(a: Rect, outer: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_text_is_translated() {
+        let has = |s: &str| crate::lang_ours::OURS.iter().any(|(e, _)| *e == s);
+        let texts = PAGES.iter().flat_map(|(t, w, c)| [*t, *w, *c])
+            .chain(ROWS.iter().flat_map(|r| r.iter().map(|(_, l)| *l)))
+            .chain(CHOICES.iter().map(|(_, l)| *l));
+        for t in texts {
+            assert!(has(t), "{t:?} is not in lang_ours.rs");
+        }
+    }
 
     #[test]
     fn welcome_choices_turn_on_rusttd6_utility_switches() {

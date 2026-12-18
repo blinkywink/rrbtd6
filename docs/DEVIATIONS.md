@@ -451,8 +451,8 @@ This direction supersedes earlier login, cloud-sync and progression-unlock plans
 
 ### Social screen as the game's (2026-12-09)
 
-The Social screen is 58.2's PlaySocialScreen: title bar, **Play with friends** (Quick Match, Create
-Game, Join Game; plus a Rejoin Co-op card while the last match can be rejoined, ours) and
+The Social screen is 58.2's PlaySocialScreen: title bar, **Play with friends** (Create
+Game, Join Game; Quick Match removed 2026-12-17, it has no RustTD6 counterpart; plus a Rejoin Co-op card while the last match can be rejoined, ours) and
 **Custom Content** (Browse + Play, Create + Modify), each in the game's own panel, sprites and cards.
 Owner decisions (2026-12-09), intended differences: the **Team Events** section (header, Join a team /
 Find a Team, No Team Events running), the **No Co-op Events running** line and the **Featured**
@@ -964,3 +964,4 @@ claimed from the single final capture (concurrent asset work affects timings).
   Continue Custom on the map select screen brings the whole setup back with no mod choice. Starting
   a new Custom Match while one is saved asks "Overwrite save?". Docs: docs/dev/research/saved-games.md.
 - Custom rules editor (co-op and solo) keeps the game's challenge editor layout: its map panel (picture, name, plus button; click opens the map picker) with our Custom Map button under it, our mods strip right under the rules, then the game's monkeys, sliders and modifiers. Presets and Save sit top left (ours): Presets opens a list (apply on click; the applied one is green with Save; Rename and Delete per row; Save current as new), saved in `custom_presets.json` in the profile folder, shared by solo and co-op (only the host edits). A preset's mods that aren't installed are offered for download from the mod catalogue; ones the catalogue lacks grey the row.
+- Per-match mod settings (ours): a mod with RustTD6 settings gets a gear (the game's SettingsBtn) on its tile in the Custom rules editor's mods strip, opening its Mod Manager settings for that match only (Challenge::mod_settings, saved with the match and in presets; Use My Settings drops them). The player's own Mod Manager settings never change; in co-op only the host edits them. In a co-op Custom room, a player whose hero the rules leave out shows the no-hero icon (OdysseyNoHeroIcon) in the lobby and can't place that hero; their hero isn't switched.

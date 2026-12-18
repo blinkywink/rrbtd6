@@ -19,6 +19,7 @@ mod transaction;
 #[path = "../../coop/src/redact.rs"]
 mod redact;
 mod compatibility;
+mod crash_notice;
 mod system;
 mod ui;
 mod uninstall;
@@ -564,6 +565,8 @@ fn run(dir: &Path) -> Result<bool> {
             return Ok(installed_or_updated);
         }
     }
+    // A crash in an earlier run: said once, with the report's folder and a GitHub link.
+    crash_notice::offer(dir);
     say!("Starting rrbtd6...");
     if ui::is_open() {
         ui::stage("Starting RustTD6");
@@ -578,18 +581,27 @@ fn run(dir: &Path) -> Result<bool> {
         let me = std::env::current_exe().ok();
         if let Some(bundled) = macos_game_binary(me.as_deref()) {
             let mut cmd = Command::new(&bundled);
-            cmd.arg("--from-launcher").args(link.iter()).current_dir(dir)
-                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            cmd.arg("--from-launcher").args(link.iter()).current_dir(dir).stdin(Stdio::null());
+            game_output(&mut cmd, dir);
             use std::os::unix::process::CommandExt;
             let err = cmd.exec();
             say!("Couldn't start bundled {} ({err}); trying installed copy.", bundled.display());
         }
     }
     let mut game_process=Command::new(dir.join(GAME));
-    game_process.arg("--from-launcher").args(link).current_dir(dir)
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    game_process.arg("--from-launcher").args(link).current_dir(dir).stdin(Stdio::null());
+    game_output(&mut game_process, dir);
     game_process.spawn().map_err(|e| format!("Couldn't start {GAME} ({e})"))?;
     Ok(installed_or_updated)
+}
+
+/// The game's output goes to logs/game.log, and the game writes its crash reports beside it
+/// (crash_notice.rs); without a log folder, nowhere.
+fn game_output(cmd: &mut Command, dir: &Path) {
+    let log = crash_notice::game_log(dir);
+    let out = log.as_ref().and_then(|f| f.try_clone().ok());
+    cmd.stdout(out.map_or_else(Stdio::null, Stdio::from)).stderr(log.map_or_else(Stdio::null, Stdio::from))
+        .env("RRBTD6_LOG_DIR", crash_notice::dir(dir));
 }
 
 /// Whether extraction finished: assets_version.json is the last thing it writes. game.json alone

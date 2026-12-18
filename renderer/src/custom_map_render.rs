@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Bump when the picture's rules change (a cached bake older than this is made again).
-const BAKE_VERSION: u32 = 2;
+const BAKE_VERSION: u32 = 3;
 /// StandardTerrain's mesh (HalfSizeTerrain): x +-192.397888, z +-119.070801.
 const HALF_W: f32 = 192.397888;
 const HALF_H: f32 = 119.070801;
@@ -415,6 +415,9 @@ pub fn bake(root: &Path, map: &CustomMap, doc: &Value) -> Option<RgbaImage> {
     Some(out)
 }
 
+/// The baked picture's quad (x, file z, u, v); see ensure_model.
+const QUAD: [(f32, f32, f32, f32); 4] = [(-HALF_W, HALF_H, 0.0, 1.0), (-HALF_W, -HALF_H, 0.0, 0.0), (HALF_W, HALF_H, 1.0, 1.0), (HALF_W, -HALF_H, 1.0, 0.0)];
+
 /// The map model directory for map `key` (`custommap-<code>`): baked (once per document and
 /// BAKE_VERSION) when missing or stale. Errors are printed; the caller loads whatever is there.
 pub fn ensure_model(root: &Path, key: &str, code: &str) {
@@ -437,10 +440,11 @@ pub fn ensure_model(root: &Path, key: &str, code: &str) {
         let img = bake(root, &map, &doc).ok_or("the map editor textures aren't extracted")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         img.save(dir.join("bake.png")).map_err(|e| e.to_string())?;
-        // One quad over the terrain rectangle at y 0. Model files are Unity world mirrored in z
-        // (file z = sim y, as the towers are drawn), so the image's top (world +z, sim -y) is z -HALF_H.
+        // One quad over the terrain rectangle at y 0. Model files are Unity world (file z = world z
+        // = our map frame's y = -sim y, as the towers are drawn; render3d::gl turns it for GL), and
+        // UVs Unity's (v up), as CreateQuad @0x180e8c470: the image's top (world +z, sim -y) is v 1.
         let mut verts = Vec::new();
-        for (x, z, u, v) in [(-HALF_W, HALF_H, 0.0f32, 0.0f32), (-HALF_W, -HALF_H, 0.0, 1.0), (HALF_W, HALF_H, 1.0, 0.0), (HALF_W, -HALF_H, 1.0, 1.0)] {
+        for (x, z, u, v) in QUAD {
             for f in [x, 0.0, z, u, v] {
                 verts.extend_from_slice(&f.to_le_bytes());
             }
@@ -477,14 +481,15 @@ pub struct PropPose {
 /// PropManager.CreatePropFromCustomModelData @0x18127eeb0 / PropBase.SetTransform @0x18127c930 /
 /// SetRotation @0x18127c0a0: world position (x, heightOffset, z) (HYPOTHESIS: heightOffset is the
 /// display height, research §5), Quaternion.Euler(x, y, z) = Ry * Rx * Rz, uniform scale. Model
-/// files are that world mirrored in z (M = diag(1, 1, -1)); M Ry(a) Rx(b) Rz(c) M = Ry(-a) Rx(-b) Rz(c),
-/// and AnimModel turns by Ry(yaw) Rx(-pitch) Rz(roll): yaw = -y, pitch = x, roll = z.
+/// files and AnimModel positions are that Unity world as is (file z = world z, our map frame's y,
+/// as the towers are drawn; render3d::gl turns it for GL), and AnimModel turns by Ry(yaw)
+/// Rx(-pitch) Rz(roll): yaw = y, pitch = -x, roll = z.
 pub fn prop_pose(position: [f32; 3], rotation: [f32; 3], scale: f32, height_offset: f32) -> PropPose {
     PropPose {
-        pos: [position[0], height_offset, -position[2]],
-        pitch: rotation[0].to_radians(),
+        pos: [position[0], height_offset, position[2]],
+        pitch: -rotation[0].to_radians(),
         roll: rotation[2].to_radians(),
-        yaw: -rotation[1].to_radians(),
+        yaw: rotation[1].to_radians(),
         scale,
     }
 }
@@ -561,13 +566,13 @@ mod tests {
     }
 
     /// prop_pose through AnimModel's turn (scale, Rz(roll), Rx(-pitch), Ry(yaw); anim.rs
-    /// meshes_inner) equals Unity's Quaternion.Euler(x, y, z) * v in the world, mirrored in z.
+    /// meshes_inner) equals Unity's Quaternion.Euler(x, y, z) * v in the world (file frame = Unity's).
     #[test]
     fn prop_pose_matches_unity_euler() {
         let (rx, ry, rz) = (68f32, -5f32, 44f32);
-        let v = [1.0f32, 2.0, 3.0]; // a vertex in the model file (= Unity local mirrored in z)
+        let v = [1.0f32, 2.0, 3.0]; // a vertex in the model file (= Unity local)
         let s = 1.03;
-        // Unity: world = R * s * local, local = M v.
+        // Unity: world = R * s * local, local = v.
         let rot = |a: f32, axis: usize, p: [f32; 3]| -> [f32; 3] {
             let (sn, c) = a.to_radians().sin_cos();
             match axis {
@@ -576,9 +581,9 @@ mod tests {
                 _ => [p[0] * c - p[1] * sn, p[0] * sn + p[1] * c, p[2]],
             }
         };
-        let local = [v[0] * s, v[1] * s, -v[2] * s];
+        let local = [v[0] * s, v[1] * s, v[2] * s];
         let w = rot(ry, 1, rot(rx, 0, rot(rz, 2, local)));
-        let want = [w[0], w[1], -w[2]];
+        let want = w;
         // AnimModel.
         let p = prop_pose([0.0; 3], [rx, ry, rz], s, 0.0);
         let (sp, cp) = p.pitch.sin_cos();
@@ -591,6 +596,17 @@ mod tests {
         for i in 0..3 {
             assert!((got[i] - want[i]).abs() < 1e-4, "{got:?} vs {want:?}");
         }
+    }
+
+    /// The bake's top row (Canvas row 0, spline y -HALF_H = world +z) lands at file z +HALF_H, where
+    /// towers at map-frame y +HALF_H (sim y -HALF_H) stand: Unity v 1 there (the loader reads 1 - v).
+    #[test]
+    fn quad_puts_image_top_at_world_plus_z() {
+        for (_, z, _, v) in QUAD {
+            assert_eq!(v, if z > 0.0 { 1.0 } else { 0.0 });
+        }
+        let p = prop_pose([3.0, 0.0, -40.0], [0.0; 3], 1.0, 0.5);
+        assert_eq!(p.pos, [3.0, 0.5, -40.0]);
     }
 
     #[test]

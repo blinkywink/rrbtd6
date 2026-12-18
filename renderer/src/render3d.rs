@@ -494,6 +494,8 @@ impl Model {
         let mut part_mats: Vec<String> = Vec::new();
         let mut names = Vec::new();
         let mut scene_paths = Vec::new();
+        // Parts exported "inactive" (a removeable's sale shows them: map_motion.rs sold rigs).
+        let mut inactive = Vec::new();
         let mut grads = Vec::new();
         let mut fxs = Vec::new();
         // Every part texture decoded up front, in parallel.
@@ -610,6 +612,7 @@ impl Model {
                 names.push(p["name"].as_str().unwrap_or("").to_string());
                 part_mats.push(p["material"].as_str().unwrap_or("").to_string());
                 scene_paths.push(p["path"].as_str().unwrap_or("").to_string());
+                inactive.push(p["inactive"] == true);
                 grads.push(grad);
                 fxs.push(crate::fx::Fx::new(dir, p, |f| cache.get(f).cloned().flatten()));
                 budget.checkpoint().await;
@@ -622,7 +625,7 @@ impl Model {
         let dynamic: Vec<bool> = scene_paths.iter().map(|p| moving.contains(p)).collect();
         let mut transparent_order: Vec<usize> = (0..parts.len()).filter(|&i| fxs[i].as_ref().is_some_and(|f| f.shader.transparent)).collect();
         transparent_order.sort_by_key(|&i| fxs[i].as_ref().map_or(0, |f| f.queue));
-        let hidden = vec![false; parts.len()];
+        let hidden = inactive;
         let tweens = load_tweens(dir, &mesh_part);
         let mut model=Model { parts, names, paths: scene_paths, hidden, grads, fx: fxs, transparent_order,gpu_map:None, blend, dynamic, gpu_parts: Default::default(), tweens };
         if dir.file_name().is_some_and(|n|n.to_string_lossy().starts_with("map_")){

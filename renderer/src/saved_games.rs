@@ -130,6 +130,48 @@ pub struct TowerSave {
     pub tech_manual: bool,
     #[serde(default)]
     pub tech_spawn: Option<[f32; 2]>,
+    /// rotation (Tower.SetSaveData puts it back: @0x180d14270, TowerSaveDataModel+0x5c): the
+    /// game-frame rotation emissions start from, and the body's aim.
+    #[serde(default)]
+    pub rotation: Option<f32>,
+    #[serde(default)]
+    pub aim: f32,
+    /// HoverMovement's save metaData (P-SAVEHOVER): the hover's position, rotation, currentSpeed,
+    /// currentChargeCooldown.
+    #[serde(default)]
+    pub hover: Option<([f32; 2], f32, f32, i32)>,
+}
+
+/// A sub-tower (TowerSaveDataModel with parentTowerId: MapSaveLoader.LoadMapSaveData @0x1807b46a0
+/// makes it again under its parent): Engineer sentries, Beast Handler pets, Phoenix. Its model is
+/// found again in the parent's tier by name and baseId.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SubSave {
+    pub id: u64,
+    pub parent: u64,
+    pub name: String,
+    pub base: String,
+    pub pet: bool,
+    pub position: [f32; 2],
+    pub rotation: Option<f32>,
+    pub aim: f32,
+    pub target: u8,
+    pub damage: u64,
+    pub cash_earned: f64,
+    pub pops: u64,
+    pub cooldowns: Vec<(String, f32)>,
+    /// SubTower's state: frames left, age, rounds left, path index, height, birth round time
+    /// (createdAtRoundTime), orbit, merge power, flying back.
+    pub frames_left: f32,
+    pub age: f32,
+    pub rounds_left: u32,
+    pub path_index: Option<usize>,
+    pub z: f32,
+    pub born: i64,
+    pub orbit_turns: u32,
+    pub orbit_dir: [f32; 2],
+    pub power: i32,
+    pub back: bool,
 }
 
 /// BloonSaveDataModel's fields RustTD6 models (Bloon.SetSaveData): modelId, hp, pathId,
@@ -189,6 +231,13 @@ pub struct Save {
     /// The bloons on screen (rounds sent early), in order.
     #[serde(default)]
     pub bloons: Vec<BloonSave>,
+    /// Sub-towers, in creation order (P-SAVESUBS).
+    #[serde(default)]
+    pub subs: Vec<SubSave>,
+    /// syncedObjectId: the next object id (P-SAVESYNCID; save_hero_mid: the game's bloons after
+    /// Continue take ids from the saved 1056 on, in its path list order).
+    #[serde(default)]
+    pub next_id: u64,
 }
 
 /// What a single-player match's saves carry besides the game (main.rs builds it as the match
@@ -341,6 +390,9 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                 regrow_link: t.regrow_link,
                 tech_manual: t.tech_manual,
                 tech_spawn: t.tech_spawn,
+                rotation: t.game_rot,
+                aim: t.aim,
+                hover: t.hover.as_ref().map(|h| (h.pos, h.heading, h.speed, h.charge_cd)),
             }
         })
         .collect();
@@ -365,9 +417,50 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
         freeplay_seed: g.freeplay_seed,
         towers,
         removeables_sold: g.sold_removeables(),
+        next_id: g.next_id,
+        subs: g
+            .towers
+            .iter()
+            .filter_map(|t| {
+                let s = t.sub.as_ref()?;
+                let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).collect();
+                cooldowns.sort_by(|a, b| a.0.cmp(&b.0));
+                Some(SubSave {
+                    id: t.id,
+                    parent: s.parent,
+                    name: s.spec.name.clone(),
+                    base: s.spec.id.clone(),
+                    pet: s.pet,
+                    position: t.pos,
+                    rotation: t.game_rot,
+                    aim: t.aim,
+                    target: crate::coop_game::target_code(t.target),
+                    damage: t.damage,
+                    cash_earned: t.cash_earned,
+                    pops: t.pops,
+                    cooldowns,
+                    frames_left: s.frames_left,
+                    age: s.age,
+                    rounds_left: s.rounds_left,
+                    path_index: s.path_index,
+                    z: s.z,
+                    born: s.born,
+                    orbit_turns: s.orbit_turns,
+                    orbit_dir: s.orbit_dir,
+                    power: s.power,
+                    back: s.back,
+                })
+            })
+            .collect(),
+        // P-SAVENOBLOONS (VERIFIED-DECOMP 58.2 CreateMapSaveData @0x1807b1170): bloons go in the save
+        // only when GameModel.subGameType (+0x8c) is 4, 10, 11, 12 or 13 (boss events) and the
+        // bloon's BloonModel.isSaved (+0x9a). Recordings save_apop_* (Hard Apopalypse, 20 to 323
+        // bloons on screen at the save): `# save_clock ... bloons 0`, and none after Continue.
+        // RRBTD6_NO_SAVENOBLOONS: every bloon on screen.
         bloons: g
             .bloons
             .iter()
+            .filter(|_| g.boss_game.is_some() || std::env::var_os("RRBTD6_NO_SAVENOBLOONS").is_some())
             .filter_map(|b| {
                 Some(BloonSave { model: g.bloon_name(b.kind)?.to_owned(), path: b.path, dist: b.dist, hp: b.hp, decamo: b.decamo, camo_mut: b.camo_mut, grow_t: b.grow_t, grow_ceiling: b.grow_ceiling })
             })
@@ -390,10 +483,23 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
     }
     for t in &s.towers {
         let def = g.tower_defs.iter().position(|(id, _)| *id == t.kind).ok_or_else(|| format!("unknown tower {}", t.kind))?;
-        if !g.place(def, t.position) {
+        // P-SAVELOADDIRECT: the load makes each tower at its saved spot and tiered model in one go
+        // (MapSaveLoader -> CreateTower with the tiered model, no placement test and no upgrade
+        // purchases), as SimRecorder's CreateTowerAt (compare_recording's place_tower). Recordings
+        // save_farm_*: three farms 22.6 apart (CreateTowerAt, no overlap test) all back after the
+        // game's Continue; place() refused the second ("can't be placed again"); save_beast_*:
+        // BeastHandler-200 "can't reach tiers" through upgrade(). RRBTD6_NO_SAVELOADDIRECT: place +
+        // upgrade as before.
+        let direct = std::env::var_os("RRBTD6_NO_SAVELOADDIRECT").is_none();
+        let placed = if direct { g.place_at(def, t.position, false) } else { g.place(def, t.position) };
+        if !placed {
             return Err(format!("{} can't be placed again", t.kind));
         }
         let i = g.towers.iter().rposition(|x| x.sub.is_none()).ok_or("no tower")?;
+        if direct && g.hero_def(def).is_none() {
+            g.towers[i].tiers = t.tiers;
+            g.logic_tower_placed(i);
+        }
         // A hero: its level through the level-up path (Game::add_hero_xp with exactly the XP the
         // levels cost; the level-ups' unlocks, abilities and pets as in play), then its XP.
         if let Some(h) = g.hero_def(def).cloned() {
@@ -448,11 +554,68 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         x.regrow_link = t.regrow_link;
         x.tech_manual = t.tech_manual;
         x.tech_spawn = t.tech_spawn;
+        // P-SAVEROTATION. RRBTD6_NO_SAVEROTATION: the new tower's own.
+        if std::env::var_os("RRBTD6_NO_SAVEROTATION").is_none() {
+            x.game_rot = t.rotation;
+            x.aim = t.aim;
+        }
         if x.focus != t.focus {
             g.toggle_stance(i);
         }
+        // RRBTD6_NO_SAVEHOVER: the hover starts again from the tower's spot.
+        if let Some((p, heading, speed, cd)) = t.hover
+            && std::env::var_os("RRBTD6_NO_SAVEHOVER").is_none()
+        {
+            g.restore_hover(i, p, heading, speed, cd);
+        }
     }
-    g.next_id = g.next_id.max(s.towers.iter().map(|t| t.id + 1).max().unwrap_or(0));
+    // P-SAVESUBS: the sub-towers again under their parents (LoadMapSaveData makes each saved tower
+    // with a parentTowerId as a sub-tower of it). RRBTD6_NO_SAVESUBS: none (the parents make new ones).
+    if std::env::var_os("RRBTD6_NO_SAVESUBS").is_none() {
+        for u in &s.subs {
+            let Some(pi) = g.towers.iter().position(|x| x.id == u.parent) else {
+                eprintln!("saved game: sub-tower {} ({}): no parent {}", u.id, u.name, u.parent);
+                continue;
+            };
+            let Some(spec) = g.sub_spec_for(pi, &u.name, &u.base) else {
+                eprintln!("saved game: sub-tower {} ({}): not in its parent's tier", u.id, u.name);
+                continue;
+            };
+            let id0 = g.next_id;
+            g.spawn_sub(spec, u.position, u.parent, u.pet);
+            let Some(i) = g.towers.iter().position(|x| x.id == id0) else { continue };
+            let x = &mut g.towers[i];
+            x.id = u.id;
+            x.game_rot = u.rotation;
+            x.aim = u.aim;
+            if let Some(m) = crate::coop_game::target_from_code(u.target) {
+                x.target = m;
+            }
+            x.damage = u.damage;
+            x.cash_earned = u.cash_earned;
+            x.pops = u.pops;
+            for (name, cd) in &u.cooldowns {
+                x.ability_cd.insert(name.clone(), *cd);
+            }
+            if let Some(sb) = x.sub.as_mut() {
+                sb.frames_left = u.frames_left;
+                sb.age = u.age;
+                sb.rounds_left = u.rounds_left;
+                sb.path_index = u.path_index;
+                sb.z = u.z;
+                sb.born = u.born;
+                sb.orbit_turns = u.orbit_turns;
+                sb.orbit_dir = u.orbit_dir;
+                sb.power = u.power;
+                sb.back = u.back;
+            }
+        }
+    }
+    g.next_id = g.next_id.max(s.towers.iter().map(|t| t.id + 1).chain(s.subs.iter().map(|t| t.id + 1)).max().unwrap_or(0));
+    // RRBTD6_NO_SAVESYNCID: past the towers' ids only.
+    if std::env::var_os("RRBTD6_NO_SAVESYNCID").is_none() {
+        g.next_id = g.next_id.max(s.next_id);
+    }
     // Bloon.SetSaveData: each bloon on its path at its distance, with its health.
     for b in &s.bloons {
         let kind = g.bloon_kind(&b.model).ok_or_else(|| format!("unknown bloon {}", b.model))?;

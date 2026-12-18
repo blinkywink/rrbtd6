@@ -15,7 +15,7 @@ pub mod tiers;
 pub const API_VERSION:u32=2;
 const MAX_CONTENT_EDITS:usize=100_000;
 const MAX_SCRIPTS:usize=16;
-const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
+pub(crate) const MAX_MANIFEST:u64=4*1024*1024; // a converted BTD6 mod can hold thousands of edits (one real one: 260 KB)
 const MAX_MODS:usize=256;
 /// A mod's own settings (besides starting cash and lives): at most this many.
 pub const MAX_CUSTOM_SETTINGS:usize=16;
@@ -149,13 +149,13 @@ pub struct SandboxRules {
 /// The controls a mod offers in the Mods screen: starting cash and lives for new local Sandbox
 /// games, and the mod's own settings (`custom`, by name; each needs a `label` and a `default`),
 /// which its content uses as `{"$setting": "name"}`.
-#[derive(Clone,Debug,Default,Deserialize,Serialize)]
+#[derive(Clone,Debug,Default,Deserialize,Serialize,PartialEq)]
 pub struct SandboxSettings {
     #[serde(default,skip_serializing_if="Option::is_none")] pub starting_cash:Option<NumberSetting>,
     #[serde(default,skip_serializing_if="Option::is_none")] pub starting_lives:Option<NumberSetting>,
     #[serde(flatten)] pub custom:BTreeMap<String,NumberSetting>,
 }
-#[derive(Clone,Debug,Deserialize,Serialize)]
+#[derive(Clone,Debug,Deserialize,Serialize,PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NumberSetting {pub min:f64,pub max:f64,pub step:f64,
     /// A mod's own setting's value until the player changes it (starting cash and lives take
@@ -601,6 +601,21 @@ pub fn menu_edits(root:&Path,page:&str,node:&mut crate::uitree::Node){
 pub fn room_packages(root:&Path,ids:&[String])->Result<Vec<rrbtd6_coop::ModPackage>,String>{
     room_packages_with_assets(root,ids).map(|(packages,_)|packages)
 }
+/// A Custom match's mod settings: the player's own (settings.json `mod_settings`), each mod the
+/// match has values for taking those instead (Challenge::mod_settings). Nothing is saved.
+pub fn match_overrides(global:&Overrides,per_match:&BTreeMap<String,BTreeMap<String,f64>>)->Overrides{
+    let mut out=global.clone();
+    for (id,values) in per_match{
+        let mut entry=out.get(id).and_then(|v|v.as_object().cloned()).unwrap_or_default();
+        for (k,v) in values{entry.insert(k.clone(),serde_json::json!(v));}
+        out.insert(id.clone(),serde_json::Value::Object(entry));
+    }
+    out
+}
+/// The room's packages for a Custom match: its mods with the match's own setting values.
+pub fn match_packages(root:&Path,ids:&[String],per_match:&BTreeMap<String,BTreeMap<String,f64>>)->Result<Vec<rrbtd6_coop::ModPackage>,String>{
+    room_packages_with(root,ids,&match_overrides(&overrides(root),per_match)).map(|(packages,_)|packages)
+}
 /// What a mod folder ships, in bytes: mod.json plus every file under assets/ (art, models, sounds, Wasm
 /// modules) and the icon and gallery pictures the manifest names. Not counted: anything else in the folder
 /// (sources, build output), which the loader never reads. A mod must stay under MAX_MOD_BYTES.
@@ -652,14 +667,18 @@ fn mod_images(folder:&Path,m:&Manifest)->Vec<(rrbtd6_coop::AssetFile,Vec<u8>)>{
 }
 /// The room's packages and their art files (Command::Assets), from the host's mods folder.
 pub fn room_packages_with_assets(root:&Path,ids:&[String])->Result<(Vec<rrbtd6_coop::ModPackage>,rrbtd6_coop::AssetStore),String>{
-    let catalog=Catalog::scan(&directory(root));let overrides=overrides(root);let mut packages=Vec::new();
+    room_packages_with(root,ids,&overrides(root))
+}
+/// The room's packages with these setting values (a Custom match's: `match_overrides`).
+pub fn room_packages_with(root:&Path,ids:&[String],overrides:&Overrides)->Result<(Vec<rrbtd6_coop::ModPackage>,rrbtd6_coop::AssetStore),String>{
+    let catalog=Catalog::scan(&directory(root));let mut packages=Vec::new();
     let mut store=rrbtd6_coop::AssetStore::new();let mut folders=Vec::new();
     let mut sorted=ids.to_vec();sorted.sort();sorted.dedup();
     for id in sorted{
         let (folder,manifest)=catalog.entries.iter().find_map(|e|e.manifest.as_ref().ok().filter(|m|m.id==id).map(|m|(e.folder.clone(),m)))
             .ok_or_else(||format!("Missing or invalid room mod: {id}"))?;
         // (The host's setting values: every player compiles the same content.)
-        let mut rules=manifest.resolved(&overrides)?;
+        let mut rules=manifest.resolved(overrides)?;
         let mut manifest=manifest.with_settings(&rules.values)?;
         rules.values.clear();manifest.on_new_sandbox=rules;
         let (assets,files)=mod_art(&directory(root).join(&folder))?;
@@ -844,6 +863,43 @@ mod tests{
             assert!(m.resolved(&saved).unwrap_err().contains("Reset this mod's settings"),"{bad}");
         }
         assert!(m.with_settings(&BTreeMap::new()).unwrap_err().contains("Unknown setting"));
+    }
+    #[test]
+    fn a_custom_matchs_mod_settings_apply_to_it_only(){
+        // (Challenge::mod_settings: the match's copy over the player's own; nothing saved.)
+        let m=Manifest::parse(CROSSPATHING).unwrap();
+        let global=Overrides::from([(m.id.clone(),json!({"max_tiers":12}))]);
+        let before=global.clone();
+        let per_match=BTreeMap::from([(m.id.clone(),BTreeMap::from([("max_tiers".to_owned(),9.0)]))]);
+        let o=match_overrides(&global,&per_match);
+        assert_eq!(global,before,"the player's own settings stay as they were");
+        let rules=m.resolved(&o).unwrap();assert_eq!(rules.get("max_tiers"),Some(9.0),"the match's value reaches it");
+        let text=serde_json::to_string(&m.with_settings(&rules.values).unwrap().content).unwrap();
+        assert!(text.contains(r#""max_total":9"#),"{text}");
+        assert_eq!(m.resolved(&global).unwrap().get("max_tiers"),Some(12.0));
+        // A key the match doesn't set keeps the player's; no match values: the player's as before.
+        let o=match_overrides(&Overrides::from([(m.id.clone(),json!({"max_tiers":12,"scrap_mode":1}))]),&per_match);
+        assert_eq!(o[&m.id],json!({"max_tiers":9.0,"scrap_mode":1}));
+        assert_eq!(match_overrides(&global,&BTreeMap::new()),global);
+    }
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn a_custom_matchs_packages_carry_its_settings_and_leave_the_players(){
+        let dir=std::env::temp_dir().join(format!("rrbtd6-match-settings-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&dir);
+        let root=dir.join("data");std::fs::create_dir_all(root.join("game")).unwrap();
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../local_extracted/game/game.json"),root.join("game/game.json")).unwrap();
+        let folder=directory(&root).join("ultimate-crosspathing");std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("mod.json"),CROSSPATHING).unwrap();
+        let settings=json!({"mod_settings":{"ultimate-crosspathing":{"max_tiers":12}}}).to_string();
+        std::fs::write(root.join("settings.json"),&settings).unwrap();
+        let ids=["ultimate-crosspathing".to_owned()];
+        let per_match=BTreeMap::from([(ids[0].clone(),BTreeMap::from([("max_tiers".to_owned(),9.0)]))]);
+        let text=|p:&[rrbtd6_coop::ModPackage]|serde_json::to_string(&Manifest::parse(p[0].manifest.as_bytes()).unwrap().content).unwrap();
+        assert!(text(&match_packages(&root,&ids,&per_match).unwrap()).contains(r#""max_total":9"#));
+        assert!(text(&room_packages(&root,&ids).unwrap()).contains(r#""max_total":12"#),"a room without match values: the player's");
+        assert_eq!(std::fs::read_to_string(root.join("settings.json")).unwrap(),settings,"settings.json untouched");
+        let _=std::fs::remove_dir_all(&dir);
     }
     #[test]
     #[ignore = "requires locally extracted game data"]

@@ -1,0 +1,5 @@
+# Mod download safety: the catalogue zip unpacker (crafted and damaged zips), catalogue installs,
+# and saving co-op room mod files.
+mod_unpack::
+mod_catalog::
+coop_mods_popup::

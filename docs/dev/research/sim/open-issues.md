@@ -1434,7 +1434,13 @@
   526 one frame before the clone (arrival Move 32, shredRateFrames 30; Bloonscrapper.Process after the collisions;
   Trident-degrade boost ruled out); cmb3374 rt 2 the 0-0-3's shredHit projectile 103 shows the hover's previous-frame
   spot (-112.321434, 82.16258) in the clone; 1-ulp turns (scrapper_500_t42 rt 19, cmb3019 46, cmb2072 31, cmb0419
-  385; TAN60 and ucrt sinf/cosf ruled out); cmb0160 rt 43 projectile positions), Spike
+  385; TAN60 and ucrt sinf/cosf ruled out); cmb0160 rt 43 projectile positions;
+  2026-12-17 x-5-0-1 lead: _scrapper_582/scrapper_501 (and scrapper_5xx in gaps_boss, rt 88-93) differ only in
+  positions from rt 88: the game turns the tower once more (-66.74579 -> -66.65286) in the frame its
+  MoabCloseAttack lets the held MOAB 446 go (AT 393 1 -1), the clone keeps -66.74579, so the suction centre
+  (offset turned by the rotation) and the MOAB's pull drift 8e-4. The held-MOAB turns rt 79-87 don't come
+  from the P-ROTALWAYS block (a fallback to rot_held there turned to -70.35, reverted); find the clone path
+  that turns it while held and let it run on the release frame), Spike
   Factory x-5-0 ~18 at rt 1024 (the second Spike Storm volley: cmb0347, game 4 identical pairs, clone 4 at the game's
   spots + 4 at the spots the game uses at 1026), Geared rt 4 ~8 (P-STARTWROTAFTER fixed cmb0602 / 1954; cmb1205 / 1576 / 3073 / 0365 still 0.0005-0.4
   off at rt 4: the turn after rt 1 is 1.11771 in the clone and 1.11128 in the game (-89.582275 -> -88.47099), so some

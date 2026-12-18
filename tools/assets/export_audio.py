@@ -125,6 +125,31 @@ def main():
     # buttonClick2Sound: UIClick02; popups', chests', victory and defeat jingles).
     for b in glob.glob(os.path.join(AA, "ui_scenes_all_*.bundle"))[:1]:
         got |= export(b, table)
+    # The map scenes' clips a sold removeable plays (PlaySoundOnRemoveableSold; map.json removeables'
+    # "sold_sounds" {"file", "id", "delay"}, export_map_mechanics.py): audio/map_sounds.json
+    # {"<map key>/<removeable id>": [[clip, delay], ...]}, the scenes' own clips exported too.
+    wanted_maps = {}
+    for mp in sorted(glob.glob("local_extracted/maps/*/map.json")):
+        try:
+            rems = (json.load(open(mp, encoding="utf-8")).get("logic") or {}).get("removeables", [])
+        except (OSError, ValueError):
+            continue
+        rems = [r for r in rems if r.get("sold_sounds")]
+        if rems:
+            wanted_maps[Path(mp).parent.name] = rems
+    for key in wanted_maps:
+        for b in glob.glob(os.path.join(AA, f"map_{key}_scenes_all_*.bundle"))[:1]:
+            got |= export(b, table)
+    map_sounds = {}
+    for key, rems in wanted_maps.items():
+        for r in rems:
+            names = [[CLIP_INDEX.get(x["file"], {}).get(str(x["id"])), x["delay"]] for x in r["sold_sounds"]]
+            if any(n is None for n, _ in names):
+                print("map sound without a clip:", key, r["id"], names, flush=True)
+            map_sounds[f"{key}/{r['id']}"] = [[n, d] for n, d in names if n]
+    ms = Path(OUT) / "map_sounds.json"
+    ms.with_name(ms.name + ".pending").write_text(json.dumps(map_sounds, sort_keys=True), encoding="utf-8")
+    os.replace(ms.with_name(ms.name + ".pending"), ms)
     index = Path(OUT) / "clip_index.json"
     index.with_name(index.name + ".pending").write_text(json.dumps(CLIP_INDEX, sort_keys=True), encoding="utf-8")
     os.replace(index.with_name(index.name + ".pending"), index)

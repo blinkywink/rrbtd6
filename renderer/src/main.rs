@@ -63,6 +63,7 @@ mod mod_entities;
 mod mod_ui;
 mod mod_visual;
 mod mod_shaders;
+mod graphics_fallback;
 mod shader_guard;
 mod settings_recovery;
 mod save_file;
@@ -89,9 +90,11 @@ mod frontend;
 mod fx;
 mod advanced;
 mod keybinds;
+mod settings_migrations;
 mod menus;
 mod render3d;
 mod startup;
+mod crash_report;
 mod account_ui;
 mod local_profile;
 mod profile_backup;
@@ -107,9 +110,11 @@ mod insta;
 mod insta_collection;
 mod challenge_editor;
 mod mod_catalog;
+mod mod_unpack;
 mod coop_mods_popup;
 mod geraldo_shop;
 mod powers_menu;
+mod removable_panel;
 mod helper_message;
 mod mode_popup;
 mod ui;
@@ -392,7 +397,8 @@ fn restore_own_mods(root: &std::path::Path) -> bool {
 }
 fn save_setting(root: &std::path::Path, key: &str, value: serde_json::Value) {
     let mut v = read_settings(root);
-    v[key] = value;
+    // ("advanced" keeps the keys a newer version saved in it: settings_migrations.rs.)
+    settings_migrations::set(&mut v, key, value);
     // Through a temporary file that is on disk first: an interrupted write (power loss, a full
     // disk) keeps the old one.
     let _ = settings_recovery::write(&settings_path(root), &v);
@@ -961,24 +967,13 @@ fn main() {
     platform::compat_test_env();
     mem_guard::limit_process();
     platform::lock_math();
-    // A crash leaves its reason in ~/RustTD6-crash.log (a Mac app has no console to read), and on
-    // the main thread a dialog says so (the window would otherwise just disappear).
+    // A crash leaves a report in logs/crash-<seconds>.txt (crash_report.rs; the launcher offers it
+    // on the next start), and on the main thread a dialog says so (the window would otherwise just
+    // disappear). A panic off the main thread, in a loader or the simulation worker, gets a report
+    // too and the game goes on where it can.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let mut saved = None;
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            use std::io::Write;
-            let path = PathBuf::from(home).join("RustTD6-crash.log");
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-                // (With the thread: a panic off the main thread, in a loader or the simulation
-                // worker, is logged and the game goes on where it can.)
-                let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
-                // (Without the player's name, home folder, addresses or tokens: coop/src/redact.rs.)
-                let text = format!("RustTD6 {} (thread {thread}): {info}\ndata folder: {}\n{}\n", env!("RRBTD6_VERSION"), root().display(), std::backtrace::Backtrace::force_capture());
-                let _ = writeln!(f, "{}", rrbtd6_coop::redact::redact(&text));
-                saved = Some(path);
-            }
-        }
+        let saved = crash_report::save(&root(), info);
         default_hook(info);
         // (A mod's call that ran into a bug stops that mod and the game goes on: `mod_runtime::guarded`.)
         if !mod_runtime::in_guarded_call() { platform::crash_dialog(&platform::panic_reason(info), saved.as_deref()); }
@@ -987,12 +982,15 @@ fn main() {
     if std::env::var_os("RRBTD6_FRONT").is_none() && std::env::var_os("RRBTD6_AUTOTEST").is_none() && !menu_background_mode() {
         platform::hide_window_until_ready();
     }
+    // RRBTD6_FORCE_GRAPHICS_FAILURE: the graphics failing at start, to check its message.
+    graphics_fallback::forced();
     macroquad::Window::from_config(conf(),presentation_check::wrap(game_main()));
 }
 
 async fn game_main() {
     if std::env::var_os("RRBTD6_MENU_SNAPSHOT_CHECK").is_some(){menus::verify_menu_snapshot();return;}
     platform::tint_title_bar();      // as early as the window exists, not after the loading
+    crash_report::note_gpu();        // the graphics card, for a crash report
     let load_t0 = std::time::Instant::now();
     let mark = |what: &str| if std::env::var("RRBTD6_TIMING").is_ok() { eprintln!("load: {what} at {:.0} ms, {} MB", load_t0.elapsed().as_secs_f64() * 1e3, private_mb()) };
     let root = root();
@@ -1019,8 +1017,10 @@ async fn game_main() {
         .expect("The game data (local_extracted/game/game.json) is missing. Start RustTD6 through rrbtd6-launcher.exe: it extracts the data from your BTD6 install."));
     let mut hero: Option<String> = read_settings(&root)["hero"].as_str().map(str::to_string);
     let mut maps = map_keys(&root);
-    // (RRBTD6_MAP=<map>: an autotest's map, over the saved one.)
-    let env_map = std::env::var("RRBTD6_MAP").ok().filter(|m| maps.iter().any(|k| k == m));
+    // (RRBTD6_MAP=<map>: an autotest's map, over the saved one; also custommap-<code> for a
+    // downloaded community map.)
+    let env_map = std::env::var("RRBTD6_MAP").ok().filter(|m| maps.iter().any(|k| k == m)
+        || custom_maps::code_of(m).is_some_and(|c| custom_maps::folder(&root).join(format!("{c}.json")).is_file()));
     let mut map_key: String = env_map.or_else(|| read_settings(&root)["map"].as_str().filter(|m| maps.iter().any(|k| k == m)).map(String::from)).unwrap_or_else(|| "tutorial".to_string());
     let mut game = Game::new(game_data(&root, &json, hero.as_deref(), &map_key,true));
     game.hero_skin = hero_skin_of(&root, hero.as_deref());
@@ -1136,6 +1136,8 @@ async fn game_main() {
     // the effects': Unity's Animators run on scaled time (fast forward; paused behind a menu).
     let mut map_motion = map_model.as_ref().and_then(|m| map_motion::MapMotion::load(&mod_maps::model_dir(&root,&map_key), m));
     let mut map_motion_clock = 0.0f32;
+    // How many of game.logic.anims (PlayAnimationAction SetTriggers) map_motion has had.
+    let mut map_anims_seen = 0usize;
     // Tower base models load when first needed (placed, in hand) or one per frame between
     // rounds in the background, not all at startup (about 0.8 s for every tower).
     let ntowers = game.tower_defs.len();
@@ -1565,6 +1567,8 @@ const VINE_END_FRAMES: i32 = 23;
     let mut selected: Option<usize> = None;
     // The removeable clicked on the map, and the model parts hidden for those bought so far.
     let mut selected_removeable: Option<usize> = None;
+    // Where it was tapped (RemovablePanel sits on the selection's point).
+    let mut removeable_tap: [f32; 2] = [0.0, 0.0];
     // A selected map machine (MapGizmo) and, for Dark Dungeons' statue, each fire's lighting count
     // and the real time it was last seen lit (DarkDungeonsStatue.OnFireActivated's
     // realtimeSinceStartup).
@@ -1574,6 +1578,13 @@ const VINE_END_FRAMES: i32 = 23;
     let mut map_taps = map_clicks::MapClicks::default();
     let mut memory_guard = mem_guard::MemGuard::default();
     let mut hidden_parts: Vec<usize> = Vec::new();
+    // Parts of a just-bought removeable still shown, with the map clock they go at.
+    let mut hide_pending: Vec<(usize, f32)> = Vec::new();
+    // Removeables' sales the display has played (sold_anims / sold_fx), and what is still to come:
+    // a sold animation's end (its scene path) and effects (name, position) with their map clock.
+    let mut sold_seen: Vec<bool> = Vec::new();
+    let mut sold_stops: Vec<(String, f32)> = Vec::new();
+    let mut sold_fx_pending: Vec<(String, [f32; 3], f32)> = Vec::new();
     // "Set Target": the tower whose aim point the next map click sets.
     let mut picking: Option<usize> = None;
     // A Beast Handler pet move in progress: (handler id, leash slot) and whether its helper
@@ -1734,6 +1745,7 @@ const VINE_END_FRAMES: i32 = 23;
         Some("loading") => frontend::Screen::Loading,
         Some("monkeys") => frontend::Screen::Monkeys,
         Some("difficulty") => frontend::Screen::Difficulty,
+        Some("custommatch") => frontend::Screen::Difficulty,
         Some("modes") => frontend::Screen::Modes,
         Some("settings") => frontend::Screen::Settings,
         Some("advanced") => frontend::Screen::Advanced,
@@ -1746,6 +1758,7 @@ const VINE_END_FRAMES: i32 = 23;
         Some(name) => frontend::MenuPage::from_name(name).map(frontend::Screen::Menu).unwrap_or(frontend::Screen::Main),
         _ => frontend::Screen::Main,
     };
+    if front_shot.as_deref() == Some("custommatch") { front.preview_custom_match(); }
     let mut in_front = std::env::var("RRBTD6_AUTOTEST").is_err() || front_shot.is_some() || startup_test;
     if let Some(v) = saved_volumes {
         front.sliders[..3].copy_from_slice(&v);
@@ -2028,6 +2041,19 @@ const VINE_END_FRAMES: i32 = 23;
         }
         // (RRBTD6_NOSTART: stay before the round, for the track arrows.)
         if std::env::var_os("RRBTD6_NOSTART").is_none() { game.start_round(); }
+        // RRBTD6_MAP_ACTIONS="click:<name>;sell:<removeable name>;...": map props tapped (the name
+        // the simulation gets, Map.InteractableClicked) and obstacles bought, in order (map
+        // events and their prop animations, map_motion.rs).
+        if let Ok(s) = std::env::var("RRBTD6_MAP_ACTIONS") {
+            for entry in s.split(';').filter(|e| !e.trim().is_empty()) {
+                let ok = match entry.trim().split_once(':') {
+                    Some(("click", name)) => game.map_click(name),
+                    Some(("sell", name)) => (0..64).find(|&i| game.removeable(i).is_some_and(|r| r.name == name)).is_some_and(|i| game.sell_removeable(i)),
+                    _ => false,
+                };
+                eprintln!("autotest: map action {entry}: {ok}");
+            }
+        }
         // RRBTD6_SANDBOX=<bloon>: the sandbox menu open, RRBTD6_SANDBOX_COUNT (10) of that bloon sent
         // RRBTD6_SANDBOX_SPACING (0.3) apart.
         if let Ok(b) = std::env::var("RRBTD6_SANDBOX") {
@@ -2128,7 +2154,7 @@ const VINE_END_FRAMES: i32 = 23;
             let worker_local=coop_config.is_none();
             // (A solo community challenge with mods: those, in its reference order, instead of the player's.)
             let challenge_mods=match solo_challenge.as_ref().filter(|s|coop_config.is_none()&&!s.2.is_empty()){
-                Some(s)=>match modding::room_packages(&root,&s.2){Ok(p)=>p,Err(e)=>{eprintln!("Challenge mods not applied: {e}");Vec::new()}},
+                Some(s)=>match modding::match_packages(&root,&s.2,&s.1.mod_settings){Ok(p)=>p,Err(e)=>{eprintln!("Challenge mods not applied: {e}");Vec::new()}},
                 None=>Vec::new(),
             };
             // (A Custom match forces its own setup: its mods or none, never the player's.)
@@ -2164,6 +2190,7 @@ const VINE_END_FRAMES: i32 = 23;
             custom_props = match custom_maps::code_of(&map_key) { Some(c) => custom_map_render::Props::load(&root, &c).await, None => None };
             map_motion = map_model.as_ref().and_then(|m| map_motion::MapMotion::load(&mod_maps::model_dir(&root,&map_key), m));
             map_motion_clock = 0.0;
+            map_anims_seen = 0;
             particles.spawn_ambient(&map_key);
             if let Some(h) = hud.as_mut() { front.draw_loading(h); }
             next_frame().await;
@@ -3386,6 +3413,7 @@ const VINE_END_FRAMES: i32 = 23;
                 selected = if hit.is_some() && hit == was { None } else { hit };
                 selected_removeable = if selected.is_none() && hit.is_none() {
                     let rhit = game.removeable_at(mouse_world);
+                    if rhit.is_some() { removeable_tap = mouse_world; }
                     if rhit.is_some() && rhit == was_removeable { None } else { rhit }
                 } else {
                     None
@@ -3405,6 +3433,12 @@ const VINE_END_FRAMES: i32 = 23;
                             front.coop_input(rrbtd6_coop::Action::MapClick { index: i as u16 });
                         } else {
                             game.map_click(&defs[i].name);
+                        }
+                    }
+                    // PlayAnimationOnClick: the tapped props' own animation (this client only).
+                    for (path, trigger) in std::mem::take(&mut map_taps.anims) {
+                        if let Some(motion) = &mut map_motion {
+                            motion.set_trigger(&path, &trigger);
                         }
                     }
                 }
@@ -3772,15 +3806,79 @@ const VINE_END_FRAMES: i32 = 23;
             } else {
                 set_camera(&cam);
             }
-            // Parts of what has been bought; a new game gives them back.
+            // Parts of what has been bought; a new game gives them back. A sale just made keeps
+            // them for HideObjectOnRemoveableSold.delay (its WaitUntilHide; the sim has already
+            // destroyed the removeable): Cracked's rock stays 3 s.
             if hidden_parts != game.logic.hide_parts {
-                if let Some(m) = &mut map_model {
+                // (A save resumed on a map just loaded, clock 0, starts with them gone.)
+                if game.logic.hide_parts.starts_with(&hidden_parts) && map_motion_clock > 0.0 {
+                    for &p in &game.logic.hide_parts[hidden_parts.len()..] {
+                        let delay = game.logic.def.removeables.iter().find(|r| r.hide.contains(&p)).map_or(0.0, |r| r.hide_delay);
+                        if delay > 0.0 {
+                            hide_pending.push((p, map_motion_clock + delay));
+                        } else if let Some(m) = &mut map_model {
+                            m.set_part_hidden(p, true);
+                        }
+                    }
+                } else if let Some(m) = &mut map_model {
+                    hide_pending.clear();
                     hidden_parts.iter().for_each(|&p| m.set_part_hidden(p, false));
                     game.logic.hide_parts.iter().for_each(|&p| m.set_part_hidden(p, true));
                 }
                 hidden_parts = game.logic.hide_parts.clone();
             }
+            if let Some(m) = &mut map_model {
+                hide_pending.retain(|&(p, at)| map_motion_clock < at || { m.set_part_hidden(p, true); false });
+            }
+            // A removeable's display-side sale scripts (PlayAnimationOnRemoveableSold: Cracked's
+            // pickaxe worker for clipLength; PlayEffectOnRemoveableSold after its delay). A new game
+            // (a sale undone) stops them; a save resumed on a map just loaded skips them.
+            {
+                let defs = &game.logic.def.removeables;
+                let sold: Vec<bool> = (0..defs.len()).map(|i| game.logic.removeable_sold(i)).collect();
+                if sold.len() != sold_seen.len() || sold.iter().zip(&sold_seen).any(|(now, was)| *was && !*now) {
+                    if let (Some(m), Some(motion)) = (&mut map_model, &mut map_motion) {
+                        for (path, _) in sold_stops.drain(..) { motion.stop_sold(m, &path); }
+                    }
+                    sold_stops.clear();
+                    sold_fx_pending.clear();
+                    sold_seen = vec![false; sold.len()];
+                    if map_motion_clock <= 0.0 { sold_seen = sold.clone(); }
+                }
+                for (i, def) in defs.iter().enumerate() {
+                    if !sold[i] || sold_seen[i] { continue; }
+                    sold_seen[i] = true;
+                    audio::queue_removeable_sold(&map_key, def.id);
+                    for a in &def.sold_anims {
+                        if let (Some(m), Some(motion)) = (&mut map_model, &mut map_motion) {
+                            let played = motion.play_sold(m, &a.path, a.pos, a.rot, map_motion_clock);
+                            if autotest.is_some() { eprintln!("autotest: sold anim {} played {played} at {map_motion_clock}", a.path); }
+                            if played {
+                                sold_stops.retain(|(p, _)| p != &a.path);
+                                sold_stops.push((a.path.clone(), map_motion_clock + a.length));
+                            }
+                        }
+                    }
+                    for f in &def.sold_fx {
+                        sold_fx_pending.push((f.effect.clone(), f.pos, map_motion_clock + f.delay));
+                    }
+                }
+                if let (Some(m), Some(motion)) = (&mut map_model, &mut map_motion) {
+                    // (Update @0x181829ad0: SetActive(false) once Time.time - trigger > clipLength.)
+                    sold_stops.retain(|(path, at)| map_motion_clock <= *at || { motion.stop_sold(m, path); false });
+                }
+                sold_fx_pending.retain(|(name, at, when)| map_motion_clock < *when || { particles.spawn_scene(name, *at); false });
+            }
             if let (Some(m), Some(motion)) = (&mut map_model, &mut map_motion) {
+                // PlayAnimationAction SetTriggers since the last frame (a shorter list: a new game).
+                if game.logic.anims.len() < map_anims_seen {
+                    motion.reset();
+                    map_anims_seen = 0;
+                }
+                for (path, label) in &game.logic.anims[map_anims_seen..] {
+                    motion.set_trigger(path, label);
+                }
+                map_anims_seen = game.logic.anims.len();
                 motion.update(m, map_motion_clock);
             }
             macroquad::set_draw_tag("map");
@@ -5577,8 +5675,7 @@ const VINE_END_FRAMES: i32 = 23;
             // investmentEffectDestYOffset in y) until 1.5 s (serialized as effectsStartMovingAtFrame)
             // along start + dir * dist * e^((t - 1) * investmentEffectExponent), then shrink to
             // nothing over effectScaleDownTime. effectDuring plays on the Paragon until Finish,
-            // which plays endEffect. (Finish's degree text, ParagonDegree.prefab, isn't exported
-            // yet, so it isn't shown.)
+            // which plays endEffect, then the degree text (ParagonDegree.prefab, below).
             let disp = |p: [f32; 2], h: f32| [p[0], h, p[1] - h / tan60];
             for s in game.sacrifices.drain(..) {
                 let Some(fx) = game.towers.iter().find(|t| t.id == s.tower)
@@ -5898,8 +5995,10 @@ const VINE_END_FRAMES: i32 = 23;
             emote_fx_until.retain(|&(tag, end)| get_time() < end || { particles.kill(tag); false });
             if menu.is_none() {
                 particles.effects_scale = adv.effects_scale;
-                particles.update(get_frame_time().min(0.1) * speed as f32);
-                map_motion_clock += get_frame_time().min(0.1) * speed as f32;
+                // (An autotest advances a fixed 1/60 s a frame, so its shots line up with 60 fps recordings.)
+                let clock_dt = if autotest.is_some() { 1.0 / 60.0 } else { get_frame_time().min(0.1) };
+                particles.update(clock_dt * speed as f32);
+                map_motion_clock += clock_dt * speed as f32;
                 anim::set_spin_clock(map_motion_clock);
             }
             macroquad::set_draw_tag("particles");
@@ -6334,7 +6433,24 @@ const VINE_END_FRAMES: i32 = 23;
                 let ok = game.cash >= game.gizmo_cost(i) as f64 && game.gizmo_interactable(i) && (!game.gizmo_needs_fires(i) || lit);
                 (text, ok)
             });
-            h.removeable = selected_removeable.and_then(|i| game.removeable_price(i)).map(|c| (c, game.cash >= c as f64));
+            // RRBTD6_OBSTACLE_TEST="x,y,tap frame,press frame,confirm|cancel": the removeable at (x, y)
+            // tapped, then RemovablePanel's button pressed (the obstacle_ui_* recordings' script).
+            if autotest.is_some() {
+                if let Some(v) = std::env::var("RRBTD6_OBSTACLE_TEST").ok().map(|s| s.split(',').map(str::to_owned).collect::<Vec<_>>()).filter(|v| v.len() == 5) {
+                    let n = |i: usize| v[i].trim().parse::<f32>().unwrap_or(0.0);
+                    if frames == n(2) as u32 {
+                        removeable_tap = [n(0), n(1)];
+                        selected_removeable = game.removeable_at(removeable_tap);
+                        eprintln!("autotest: obstacle tap {:?}", selected_removeable);
+                    }
+                    // (The HUD draws before this: a press set here lands next frame, so one early.)
+                    if frames + 1 == n(3) as u32 {
+                        h.removable_panel.forced = match v[4].trim() { "confirm" => Some(removable_panel::Press::Confirm), "cancel" => Some(removable_panel::Press::Cancel), _ => None };
+                    }
+                }
+            }
+            let tap_at = if view3d { render3d::to_screen(&cam, [removeable_tap[0], 0.0, removeable_tap[1]], vw, vh) } else { view.to_screen(removeable_tap) };
+            h.removeable = selected_removeable.and_then(|i| game.removeable_price(i)).map(|c| (c, game.cash >= c as f64, tap_at));
             // Named Monkeys: each tower's key as it's made (named_monkeys), and whose the selected
             // tower is in co-op (another player's shows their name and no pencil).
             {
@@ -6471,6 +6587,7 @@ const VINE_END_FRAMES: i32 = 23;
                             if coop_runtime.is_some() { front.coop_input(rrbtd6_coop::Action::Gizmo { index: i as u16 }); } else { game.queued_gizmos.push((i, None)); }
                         }
                     }
+                    hud::Action::CancelRemoveable => selected_removeable = None,
                     hud::Action::SellRemoveable => {
                         if let Some(i) = selected_removeable.take() {
                             if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Removeable{index:i as u16});}else{game.sell_removeable(i);}
@@ -6848,9 +6965,9 @@ const VINE_END_FRAMES: i32 = 23;
                 if std::env::var_os("RRBTD6_NOSTART").is_none() { game.start_round(); }
             }
             // SPIKE debug: RRBTD6_PRESENT_SHOTS=a,b,...: also save those frames (<path>.<frame>.png).
-            // (Counted like RRBTD6_PRESENT_KEYS when that is set.)
+            // (Counted like RRBTD6_PRESENT_KEYS when that is set; from the start without a present.)
             let rel = frames - present_from.unwrap_or(0);
-            if present_from.is_some_and(|f| f <= frames) && std::env::var("RRBTD6_PRESENT_SHOTS").is_ok_and(|v| v.split(',').any(|f| f.parse::<u32>().ok() == Some(rel))) {
+            if present_from.is_none_or(|f| f <= frames) && std::env::var("RRBTD6_PRESENT_SHOTS").is_ok_and(|v| v.split(',').any(|f| f.parse::<u32>().ok() == Some(rel))) {
                 get_screen_data().export_png(&format!("{path}.{rel}.png"));
             }
             // RRBTD6_BURST=n: also save the n frames before the final one (<path>.<frame>.png).
@@ -6953,6 +7070,9 @@ const VINE_END_FRAMES: i32 = 23;
                 }
                 eprintln!("autotest: round {} active {} bloons {} popped {} lives {} cash {}",
                     game.round + 1, game.round_active, game.bloons.len(), game.popped, game.lives, game.cash);
+                for (path, label) in &game.logic.anims {
+                    eprintln!("autotest: map anim {path} <- {label}: state {:?}", map_motion.as_ref().and_then(|m| m.state_of(path)));
+                }
                 eprintln!("autotest: audio (loaded, missing, music) {:?}", audio.stats());
                 for t in game.towers.iter().filter(|t| t.air.is_some()) {
                     eprintln!("autotest: air unit at {:?} mode {:?} pointer {:?}", t.air.as_ref().map(|a| a.pos), t.target, game.pointer);

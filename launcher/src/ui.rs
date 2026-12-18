@@ -36,6 +36,8 @@ struct State {
     hits: Vec<(i32, i32, i32, i32)>,
     check_hits: Vec<(i32, i32, i32, i32)>,
     hover: Option<usize>,
+    // The keyboard's place among a message's controls (`key`); None until Tab or an arrow is used.
+    focus: Option<usize>,
     // The launcher's work is over (macOS / Linux: the window thread can end).
     done: bool,
 }
@@ -184,6 +186,7 @@ pub fn ask_checks(heading: &str, body: &str, checks: &[(&str, bool)], buttons: &
     s.checks = checks.iter().map(|(l, v)| (l.to_string(), *v)).collect();
     s.choice = None;
     s.hover = None;
+    s.focus = None;
     repaint(&s);
     #[cfg(windows)]
     win::bring_to_front(s.hwnd);
@@ -217,6 +220,93 @@ fn repaint(s: &State) {
     let _ = s;
 }
 
+/// A key that moves the keyboard focus over a message's controls or uses one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(windows, allow(dead_code))] // Left and Right: the Windows window maps them to Tab
+enum Key {
+    Tab,
+    BackTab,
+    Left,
+    Right,
+    Enter,
+    Space,
+    Escape,
+}
+
+/// What a key did.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum KeyResult {
+    Nothing,
+    Moved,
+    Toggle(usize),
+    Choose(usize),
+}
+
+/// Keyboard use of a message: its controls in Tab order are the tick boxes, then the buttons, and
+/// `focus` is a place in that order (None until Tab or an arrow is pressed). Tab and Shift+Tab
+/// (and the arrows) move around; Space ticks a box or presses a button; Enter presses the focused
+/// button, or the main (first) one; Esc is the last button, like closing the window.
+fn key(focus: &mut Option<usize>, checks: usize, buttons: usize, k: Key) -> KeyResult {
+    let n = checks + buttons;
+    if n == 0 {
+        return KeyResult::Nothing;
+    }
+    if focus.is_some_and(|f| f >= n) {
+        *focus = None;
+    }
+    match k {
+        Key::Tab | Key::Right => {
+            *focus = Some(focus.map_or(0, |f| (f + 1) % n));
+            KeyResult::Moved
+        }
+        Key::BackTab | Key::Left => {
+            *focus = Some(focus.map_or(n - 1, |f| (f + n - 1) % n));
+            KeyResult::Moved
+        }
+        Key::Enter if buttons > 0 => KeyResult::Choose(focus.filter(|&f| f >= checks).map_or(0, |f| f - checks)),
+        Key::Space => match *focus {
+            Some(f) if f < checks => KeyResult::Toggle(f),
+            Some(f) => KeyResult::Choose(f - checks),
+            None => KeyResult::Nothing,
+        },
+        Key::Escape if buttons > 0 => KeyResult::Choose(buttons - 1),
+        _ => KeyResult::Nothing,
+    }
+}
+
+/// Buttons laid out in right-aligned rows `avail` wide: the indexes in each row (a row takes
+/// buttons while they fit; a button wider than a row gets one to itself).
+fn button_rows<T: Copy + Into<f64>>(widths: &[T], avail: T, gap: T) -> Vec<Vec<usize>> {
+    let (avail, gap) = (avail.into(), gap.into());
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut used = 0.0;
+    for (i, w) in widths.iter().map(|&w| w.into()).enumerate() {
+        let empty = rows.last().is_none_or(Vec::is_empty);
+        let need = if empty { w } else { used + gap + w };
+        if need > avail && !empty {
+            rows.push(Vec::new());
+            used = w;
+        } else {
+            used = need;
+        }
+        rows.last_mut().unwrap().push(i);
+    }
+    rows
+}
+
+/// A message's body height so the whole window fits `max` (all in the same units): the body loses
+/// what doesn't fit (never all of it: `min` stays), everything else is always shown.
+fn body_fits(body: i32, rest: i32, max: i32, min: i32) -> i32 {
+    body.min((max - rest).max(min.min(body)))
+}
+
+/// The tallest client area (logical pixels, 96 per inch) that fits a screen's work area of
+/// `work` physical pixels at `dpi`, with `frame` physical pixels of title bar and borders.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn max_client_height(work: i32, frame: i32, dpi: u32) -> i32 {
+    ((work - frame).max(0) * 96 / dpi.max(96) as i32).max(200)
+}
+
 fn fallback_ask(heading: &str, body: &str, buttons: &[&str]) -> usize {
     // Two-choice questions as Yes / No; anything else as OK (the first button).
     let text = format!("{heading}\n\n{body}");
@@ -230,7 +320,7 @@ fn fallback_ask(heading: &str, body: &str, buttons: &[&str]) -> usize {
 
 #[cfg(windows)]
 mod win {
-    use super::{state, TIPS};
+    use super::{body_fits, button_rows, key, max_client_height, state, Key, KeyResult, TIPS};
     use std::ffi::c_void;
 
     type Hwnd = isize;
@@ -242,6 +332,8 @@ mod win {
     #[repr(C)]
     #[derive(Default, Clone, Copy)]
     struct Rect { l: i32, t: i32, r: i32, b: i32 }
+    #[repr(C)]
+    struct MonitorInfo { size: u32, monitor: Rect, work: Rect, flags: u32 }
     #[repr(C)]
     struct TrackMouse { size: u32, flags: u32, hwnd: Hwnd, hover: u32 }
     /// The "RustTD6" wordmark (assets/brand), flattened onto the header blue: raw RGBA, TITLE_W x TITLE_H (330 x 59).
@@ -299,6 +391,9 @@ mod win {
         fn MessageBoxW(h: *mut c_void, text: *const u16, title: *const u16, flags: u32) -> i32;
         fn TrackMouseEvent(t: *mut TrackMouse) -> i32;
         fn SetCursor(c: isize) -> isize;
+        fn MonitorFromWindow(h: Hwnd, flags: u32) -> isize;
+        fn GetMonitorInfoW(m: isize, info: *mut MonitorInfo) -> i32;
+        fn GetKeyState(key: i32) -> i16;
     }
     #[link(name = "gdi32")]
     unsafe extern "system" {
@@ -400,7 +495,28 @@ mod win {
             let (w, hh) = (r.r - r.l, r.b - r.t);
             let cx = (cur.l + cur.r) / 2;
             let cy = (cur.t + cur.b) / 2;
-            SetWindowPos(h, 0, cx - w / 2, cy - hh / 2, w, hh, 0x4 | 0x10); // NOZORDER | NOACTIVATE
+            let (mut x, mut y) = (cx - w / 2, cy - hh / 2);
+            // Kept inside the screen's work area (above the taskbar), top-left first.
+            let mut info = MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32, monitor: Rect::default(), work: Rect::default(), flags: 0 };
+            if GetMonitorInfoW(MonitorFromWindow(h, 2), &mut info) != 0 {
+                x = x.min(info.work.r - w).max(info.work.l);
+                y = y.min(info.work.b - hh).max(info.work.t);
+            }
+            SetWindowPos(h, 0, x, y, w, hh, 0x4 | 0x10); // NOZORDER | NOACTIVATE
+        }
+    }
+
+    /// The tallest client area (logical pixels) that fits the work area of this window's screen.
+    fn max_height(h: Hwnd) -> i32 {
+        unsafe {
+            let dpi = GetDpiForWindow(h).max(96);
+            let mut info = MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32, monitor: Rect::default(), work: Rect::default(), flags: 0 };
+            if GetMonitorInfoW(MonitorFromWindow(h, 2), &mut info) == 0 { // MONITOR_DEFAULTTONEAREST
+                return i32::MAX;
+            }
+            let mut frame = Rect::default();
+            AdjustWindowRectExForDpi(&mut frame, STYLE, 0, 0, dpi);
+            max_client_height(info.work.b - info.work.t, frame.b - frame.t, dpi)
         }
     }
 
@@ -461,6 +577,40 @@ mod win {
                             cv.notify_all();
                         }
                     }
+                    return 0;
+                }
+                0x0100 => {
+                    // WM_KEYDOWN: Tab / Shift+Tab, the arrows, Space, Enter and Esc over a message's controls.
+                    let shift = GetKeyState(0x10) < 0;
+                    let k = match w {
+                        0x09 if shift => Key::BackTab,
+                        0x09 | 0x27 | 0x28 => Key::Tab, // Tab, Right, Down
+                        0x25 | 0x26 => Key::BackTab,    // Left, Up
+                        0x0D => Key::Enter,
+                        0x20 => Key::Space,
+                        0x1B => Key::Escape,
+                        _ => return DefWindowProcW(h, m, w, l),
+                    };
+                    let (lock, cv) = state();
+                    let mut s = lock.lock().unwrap();
+                    let Some((_, _, buttons)) = &s.message else { return 0 };
+                    let (checks, buttons) = (s.checks.len(), buttons.len());
+                    let mut focus = s.focus;
+                    match key(&mut focus, checks, buttons, k) {
+                        KeyResult::Nothing => {}
+                        KeyResult::Moved => {}
+                        KeyResult::Toggle(i) => {
+                            if let Some(c) = s.checks.get_mut(i) {
+                                c.1 = !c.1;
+                            }
+                        }
+                        KeyResult::Choose(i) => {
+                            s.choice = Some(i);
+                            cv.notify_all();
+                        }
+                    }
+                    s.focus = focus;
+                    InvalidateRect(h, std::ptr::null(), 0);
                     return 0;
                 }
                 0x0010 => {
@@ -570,26 +720,45 @@ mod win {
             s.hits.clear();
             s.check_hits.clear();
             if let Some((heading, body, buttons)) = s.message.clone() {
+                let dpi = GetDpiForWindow(h).max(96) as i32;
+                // Sizes first: the heading, the body, the tick boxes and the button rows. When it
+                // all doesn't fit the screen (a small or high-DPI one), the body gives way.
                 let mut r = Rect { l: pad, t: px(86), r: cw - pad, b: px(120) };
                 text(mem, head_f, &heading, &mut r, INK, 0x10 | 0x400); // WORDBREAK | CALCRECT
                 let head_h = r.b - r.t;
-                let mut r = Rect { l: pad, t: px(86), r: cw - pad, b: px(86) + head_h };
-                text(mem, head_f, &heading, &mut r, INK, 0x10);
                 let body_top = px(86) + head_h + px(10);
                 let mut r = Rect { l: pad, t: body_top, r: cw - pad, b: body_top };
                 text(mem, body_f, &body, &mut r, MUTED, 0x10 | 0x400);
-                let body_h = r.b - r.t;
-                let mut r = Rect { l: pad, t: body_top, r: cw - pad, b: body_top + body_h };
-                text(mem, body_f, &body, &mut r, MUTED, 0x10);
-                // Buttons, right-aligned rows (wrapping when they don't fit on one); the first is
-                // the main one.
-                // Tick boxes, one per row, the whole row clickable.
-                let mut y = body_top + body_h + px(16);
+                let full_body_h = r.b - r.t;
                 let checks = s.checks.clone();
-                for (label, on) in &checks {
+                let bh = px(38);
+                let (gap, avail) = (px(10), cw - 2 * pad);
+                let widths: Vec<i32> = buttons.iter().map(|label| {
+                    let mut m = Rect { l: 0, t: 0, r: px(400), b: bh };
+                    text(mem, btn_f, label, &mut m, INK, 0x20 | 0x400);
+                    ((m.r - m.l) + px(32)).min(avail)
+                }).collect();
+                let rows = button_rows(&widths, avail, gap);
+                let checks_h = if checks.is_empty() { px(24) } else { px(16) + px(32) * checks.len() as i32 + px(12) };
+                let buttons_h = (bh + gap) * rows.len() as i32 - gap;
+                let rest = body_top + checks_h + buttons_h + px(26);
+                let max = max_height(h).saturating_mul(dpi) / 96;
+                let body_h = body_fits(full_body_h, rest, max, px(42));
+                // DrawText clips to the rectangle; a cut body ends with "..." (EDITCONTROL | END_ELLIPSIS).
+                let mut r = Rect { l: pad, t: px(86), r: cw - pad, b: px(86) + head_h };
+                text(mem, head_f, &heading, &mut r, INK, 0x10);
+                let mut r = Rect { l: pad, t: body_top, r: cw - pad, b: body_top + body_h };
+                text(mem, body_f, &body, &mut r, MUTED, 0x10 | if body_h < full_body_h { 0x2000 | 0x8000 } else { 0 });
+                // Tick boxes, one per row, the whole row clickable; the keyboard's one ringed.
+                let mut y = body_top + body_h + px(16);
+                for (i, (label, on)) in checks.iter().enumerate() {
                     let size = px(20);
                     let row = Rect { l: pad, t: y, r: cw - pad, b: y + px(30) };
                     let bx = Rect { l: pad, t: y + px(5), r: pad + size, b: y + px(5) + size };
+                    if s.focus == Some(i) {
+                        fill(mem, Rect { l: bx.l - px(3), t: bx.t - px(3), r: bx.r + px(3), b: bx.b + px(3) }, INK, px(9));
+                        fill(mem, Rect { l: bx.l - px(1), t: bx.t - px(1), r: bx.r + px(1), b: bx.b + px(1) }, WHITE, px(7));
+                    }
                     if *on {
                         fill(mem, bx, BLUE, px(6));
                         let mut t = bx;
@@ -603,26 +772,9 @@ mod win {
                     s.check_hits.push((row.l, row.t, row.r, row.b));
                     y += px(32);
                 }
+                // Buttons, right-aligned rows (wrapping when they don't fit on one); the first is
+                // the main one.
                 let by = if checks.is_empty() { body_top + body_h + px(24) } else { y + px(12) };
-                let bh = px(38);
-                let (gap, avail) = (px(10), cw - 2 * pad);
-                let widths: Vec<i32> = buttons.iter().map(|label| {
-                    let mut m = Rect { l: 0, t: 0, r: px(400), b: bh };
-                    text(mem, btn_f, label, &mut m, INK, 0x20 | 0x400);
-                    (m.r - m.l) + px(32)
-                }).collect();
-                let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
-                let mut used = 0;
-                for (i, w) in widths.iter().enumerate() {
-                    let need = if rows.last().unwrap().is_empty() { *w } else { used + gap + w };
-                    if need > avail && !rows.last().unwrap().is_empty() {
-                        rows.push(Vec::new());
-                        used = *w;
-                    } else {
-                        used = need;
-                    }
-                    rows.last_mut().unwrap().push(i);
-                }
                 let mut rects = Vec::new();
                 let mut y = by;
                 for row in &rows {
@@ -638,12 +790,16 @@ mod win {
                 for (i, b) in &rects {
                     let hover = s.hover == Some(*i);
                     let (bg, fg) = if *i == 0 { (if hover { BLUE_DARK } else { BLUE }, WHITE) } else { (if hover { TRACK } else { SOFT }, INK) };
+                    if s.focus == Some(checks.len() + *i) {
+                        fill(mem, Rect { l: b.l - px(3), t: b.t - px(3), r: b.r + px(3), b: b.b + px(3) }, INK, px(15));
+                        fill(mem, Rect { l: b.l - px(1), t: b.t - px(1), r: b.r + px(1), b: b.b + px(1) }, WHITE, px(13));
+                    }
                     fill(mem, *b, bg, px(12));
                     let mut t = *b;
-                    text(mem, btn_f, &buttons[*i], &mut t, fg, 0x1 | 0x20 | 0x4); // CENTER
+                    text(mem, btn_f, &buttons[*i], &mut t, fg, 0x1 | 0x20 | 0x4 | 0x8000); // CENTER, END_ELLIPSIS
                     s.hits.push((b.l, b.t, b.r, b.b));
                 }
-                want_height = (by + bh + px(26)) * 96 / (GetDpiForWindow(h).max(96) as i32);
+                want_height = (by + bh + px(26)) * 96 / dpi;
             } else {
                 let mut r = Rect { l: pad, t: px(88), r: cw - pad, b: px(116) };
                 text(mem, head_f, &s.stage, &mut r, INK, 0x20 | 0x4 | 0x8000); // END_ELLIPSIS
@@ -698,7 +854,7 @@ mod win {
 /// The macOS / Linux window, drawn with macroquad like the game: the same screens as the Windows one.
 #[cfg(not(windows))]
 mod mq {
-    use super::{state, TIPS};
+    use super::{body_fits, button_rows, key, state, Key, KeyResult, TIPS};
     use macroquad::prelude::*;
 
     const BLUE: Color = Color::new(0.184, 0.502, 0.961, 1.0);
@@ -708,6 +864,9 @@ mod mq {
     const INK: Color = Color::new(0.075, 0.188, 0.420, 1.0);
     const MUTED: Color = Color::new(0.290, 0.373, 0.525, 1.0);
     const WIDTH: f32 = 520.0;
+    /// The tallest the window gets (in the units the screens are drawn in): fits a 1366x768
+    /// screen at 150% with room for the title bar and a taskbar. A longer message is cut short.
+    const MAX_HEIGHT: f32 = 440.0;
 
     /// A system font that reads well at small sizes (macroquad's own is a pixel font).
     fn system_font() -> Option<Font> {
@@ -784,12 +943,22 @@ mod mq {
             cv.notify_all();
         }
         let mut confirm_stop = false;
-        let mut height = 250.0;
+        // Resized on the first frame: the window is first made WIDTH x 250 pixels, which on a
+        // scaled screen (Linux at 150% or 200%) is smaller than what's drawn at that scale.
+        let mut height = -1.0;
         loop {
             let (mx, my) = mouse_position();
             let mouse = vec2(mx, my);
             let clicked = is_mouse_button_pressed(MouseButton::Left);
             let quit = is_quit_requested();
+            let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+            let mut pressed_key = [
+                (KeyCode::Tab, if shift { Key::BackTab } else { Key::Tab }),
+                (KeyCode::Right, Key::Right), (KeyCode::Down, Key::Right),
+                (KeyCode::Left, Key::Left), (KeyCode::Up, Key::Left),
+                (KeyCode::Enter, Key::Enter), (KeyCode::KpEnter, Key::Enter),
+                (KeyCode::Space, Key::Space), (KeyCode::Escape, Key::Escape),
+            ].into_iter().find(|(c, _)| is_key_pressed(*c)).map(|(_, k)| k);
             // The state lock is held only while drawing this frame, never across next_frame().await, so
             // the download thread can update it between frames.
             let want = {
@@ -814,7 +983,14 @@ mod mq {
                         cv.notify_all();
                     } else {
                         confirm_stop = true;
+                        s.focus = None;
                     }
+                }
+                // Esc while working asks to stop, like closing the window.
+                if pressed_key == Some(Key::Escape) && s.message.is_none() && !confirm_stop {
+                    confirm_stop = true;
+                    s.focus = None;
+                    pressed_key = None;
                 }
                 let stopping = confirm_stop && s.message.is_none();
                 let message = if stopping {
@@ -825,18 +1001,49 @@ mod mq {
                     s.message.clone()
                 };
                 if let Some((heading, body, buttons)) = message {
+                    // Keyboard: Tab / Shift+Tab (or the arrows) move over the tick boxes, then the
+                    // buttons; Space uses the focused one; Enter presses the focused button (else the
+                    // first); Esc the last.
+                    let mut pressed = None;
+                    let mut toggled = None;
+                    if stopping && pressed_key == Some(Key::Escape) {
+                        pressed = Some(0); // Esc on "Stop setting up?" keeps going
+                    } else if let Some(k) = pressed_key {
+                        let mut focus = s.focus;
+                        match key(&mut focus, s.checks.len(), buttons.len(), k) {
+                            KeyResult::Nothing | KeyResult::Moved => {}
+                            KeyResult::Toggle(i) => toggled = Some(i),
+                            KeyResult::Choose(i) => pressed = Some(i),
+                        }
+                        s.focus = focus;
+                    }
+                    let focus = s.focus;
+                    let heading_lines = wrap(f, &heading, 20, WIDTH - 2.0 * pad);
+                    let mut body_lines = wrap(f, &body, 15, WIDTH - 2.0 * pad);
+                    let widths: Vec<f32> = buttons.iter().map(|b| (measure_text(b, f, 16, 1.0).width + 36.0).min(WIDTH - 2.0 * pad)).collect();
+                    let rows = button_rows(&widths, WIDTH - 2.0 * pad, 10.0);
+                    // Everything but the body, then as much of the body as still fits (a "..." line
+                    // marks the cut).
+                    let rest = 100.0 + 26.0 * heading_lines.len() as f32 + 4.0 + 6.0 + 32.0 * s.checks.len() as f32
+                        + 14.0 + 48.0 * rows.len() as f32 + 10.0;
+                    let fit = body_fits((21.0 * body_lines.len() as f32) as i32, rest as i32, MAX_HEIGHT as i32, 42) / 21;
+                    if (fit as usize) < body_lines.len() {
+                        body_lines.truncate(fit.max(1) as usize);
+                        if let Some(last) = body_lines.last_mut() {
+                            last.push_str(" ...");
+                        }
+                    }
                     let mut y = 100.0;
-                    for line in wrap(f, &heading, 20, WIDTH - 2.0 * pad) {
-                        text(f, &line, pad, y, 20, INK);
+                    for line in &heading_lines {
+                        text(f, line, pad, y, 20, INK);
                         y += 26.0;
                     }
                     y += 4.0;
-                    for line in wrap(f, &body, 15, WIDTH - 2.0 * pad) {
-                        text(f, &line, pad, y, 15, MUTED);
+                    for line in &body_lines {
+                        text(f, line, pad, y, 15, MUTED);
                         y += 21.0;
                     }
                     // Tick boxes, the whole row clickable.
-                    let mut toggled = None;
                     y += 6.0;
                     for (i, (label, on)) in s.checks.iter().enumerate() {
                         let row = Rect::new(pad, y, WIDTH - 2.0 * pad, 28.0);
@@ -849,31 +1056,20 @@ mod mq {
                             draw_rectangle_lines(b.x, b.y, b.w, b.h, 2.0, MUTED);
                         }
                         text(f, label, b.x + 30.0, y + 20.0, 16, INK);
+                        if focus == Some(i) {
+                            draw_rectangle_lines(row.x - 4.0, row.y, measure_text(label, f, 16, 1.0).width + 42.0, row.h, 2.0, INK);
+                        }
                         if clicked && row.contains(mouse) {
                             toggled = Some(i);
                         }
                         y += 32.0;
                     }
-                    if let Some(i) = toggled {
-                        s.checks[i].1 = !s.checks[i].1;
+                    if let Some(c) = toggled.and_then(|i| s.checks.get_mut(i)) {
+                        c.1 = !c.1;
                     }
                     // Buttons, right-aligned rows (wrapping when they don't fit); the first is the main one.
                     y += 14.0;
-                    let widths: Vec<f32> = buttons.iter().map(|b| measure_text(b, f, 16, 1.0).width + 36.0).collect();
-                    let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
-                    let mut used = 0.0;
-                    for (i, w) in widths.iter().enumerate() {
-                        let empty = rows.last().unwrap().is_empty();
-                        let need = if empty { *w } else { used + 10.0 + w };
-                        if need > WIDTH - 2.0 * pad && !empty {
-                            rows.push(Vec::new());
-                            used = *w;
-                        } else {
-                            used = need;
-                        }
-                        rows.last_mut().unwrap().push(i);
-                    }
-                    let mut pressed = None;
+                    let checks = s.checks.len();
                     for row in &rows {
                         let total: f32 = row.iter().map(|&i| widths[i]).sum::<f32>() + 10.0 * (row.len() as f32 - 1.0);
                         let mut x = WIDTH - pad - total;
@@ -882,8 +1078,11 @@ mod mq {
                             let hover = r.contains(mouse);
                             let (bg, fg) = if i == 0 { (if hover { BLUE_DARK } else { BLUE }, WHITE) } else { (if hover { TRACK } else { SOFT }, INK) };
                             draw_rectangle(r.x, r.y, r.w, r.h, bg);
+                            if focus == Some(checks + i) {
+                                draw_rectangle_lines(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 2.0, INK);
+                            }
                             let tw = measure_text(&buttons[i], f, 16, 1.0).width;
-                            text(f, &buttons[i], r.x + (r.w - tw) / 2.0, r.y + 25.0, 16, fg);
+                            text(f, &buttons[i], r.x + ((r.w - tw) / 2.0).max(6.0), r.y + 25.0, 16, fg);
                             if clicked && hover {
                                 pressed = Some(i);
                             }
@@ -899,12 +1098,13 @@ mod mq {
                                 std::process::exit(0);
                             }
                             confirm_stop = false;
+                            s.focus = None;
                         } else {
                             s.choice = Some(i);
                             cv.notify_all();
                         }
                     }
-                    want = y + 10.0;
+                    want = (y + 10.0).min(MAX_HEIGHT);
                 } else {
                     let stage = s.stage.clone();
                     text(f, &stage, pad, 106.0, 19, INK);
@@ -955,5 +1155,98 @@ mod tests {
         assert_eq!(download_text(25 << 20, 100 << 20), Some((25.0, "25.0 of 100.0 MB".into())));
         // Never past the end, whatever the server sends.
         assert_eq!(download_text(300 << 20, 100 << 20), Some((100.0, "100.0 of 100.0 MB".into())));
+    }
+
+    #[test]
+    fn tab_and_shift_tab_go_round_every_control() {
+        // Two tick boxes and three buttons: Tab order is box 0, box 1, button 0, 1, 2.
+        let mut f = None;
+        let seen: Vec<_> = (0..6).map(|_| { key(&mut f, 2, 3, Key::Tab); f.unwrap() }).collect();
+        assert_eq!(seen, [0, 1, 2, 3, 4, 0]);
+        let mut f = None;
+        let seen: Vec<_> = (0..6).map(|_| { key(&mut f, 2, 3, Key::BackTab); f.unwrap() }).collect();
+        assert_eq!(seen, [4, 3, 2, 1, 0, 4]);
+        // The arrows move the same way.
+        let mut f = Some(4);
+        assert_eq!(key(&mut f, 2, 3, Key::Right), KeyResult::Moved);
+        assert_eq!(f, Some(0));
+        assert_eq!(key(&mut f, 2, 3, Key::Left), KeyResult::Moved);
+        assert_eq!(f, Some(4));
+    }
+
+    #[test]
+    fn enter_space_and_esc_use_the_controls() {
+        // Nothing focused: Enter is the main (first) button, Esc the last, Space does nothing.
+        let mut f = None;
+        assert_eq!(key(&mut f, 1, 3, Key::Enter), KeyResult::Choose(0));
+        assert_eq!(key(&mut f, 1, 3, Key::Escape), KeyResult::Choose(2));
+        assert_eq!(key(&mut f, 1, 3, Key::Space), KeyResult::Nothing);
+        // A focused tick box: Space ticks it, Enter still presses the main button.
+        let mut f = Some(0);
+        assert_eq!(key(&mut f, 1, 3, Key::Space), KeyResult::Toggle(0));
+        assert_eq!(key(&mut f, 1, 3, Key::Enter), KeyResult::Choose(0));
+        // A focused button: Space and Enter press it.
+        let mut f = Some(2);
+        assert_eq!(key(&mut f, 1, 3, Key::Space), KeyResult::Choose(1));
+        assert_eq!(key(&mut f, 1, 3, Key::Enter), KeyResult::Choose(1));
+        // Esc is the last button wherever the focus is.
+        assert_eq!(key(&mut f, 1, 3, Key::Escape), KeyResult::Choose(2));
+        // A focus left over from a bigger message starts again.
+        let mut f = Some(9);
+        assert_eq!(key(&mut f, 0, 2, Key::Tab), KeyResult::Moved);
+        assert_eq!(f, Some(0));
+        // No controls: keys do nothing.
+        let mut f = None;
+        assert_eq!(key(&mut f, 0, 0, Key::Enter), KeyResult::Nothing);
+        assert_eq!(f, None);
+    }
+
+    #[test]
+    fn buttons_wrap_into_rows_that_fit() {
+        // One row when they fit; the next row when not; a too-wide button alone on its row.
+        assert_eq!(button_rows(&[100.0, 100.0, 100.0], 464.0, 10.0), vec![vec![0, 1, 2]]);
+        assert_eq!(button_rows(&[200.0, 200.0, 200.0], 464.0, 10.0), vec![vec![0, 1], vec![2]]);
+        assert_eq!(button_rows(&[500.0, 100.0], 464.0, 10.0), vec![vec![0], vec![1]]);
+        assert_eq!(button_rows::<f32>(&[], 464.0, 10.0), vec![Vec::<usize>::new()]);
+        // The Windows window lays out in physical pixels: at 100%, 150% and 200% the same
+        // buttons make the same rows, because the widths and the room scale together.
+        for scale in [1, 3, 2] {
+            let k = if scale == 3 { 1.5 } else { scale as f64 };
+            let w: Vec<i32> = [180.0, 150.0, 140.0].iter().map(|x| (x * k) as i32).collect();
+            assert_eq!(button_rows(&w, (464.0 * k) as i32, (10.0 * k) as i32), vec![vec![0, 1], vec![2]]);
+        }
+    }
+
+    #[test]
+    fn a_long_message_keeps_its_buttons_on_screen() {
+        // Room for everything: the body is whole.
+        assert_eq!(body_fits(100, 200, 460, 42), 100);
+        // Too long: the body is cut to what's left.
+        assert_eq!(body_fits(900, 200, 460, 42), 260);
+        // Even when the rest alone is too tall, a little of the body stays.
+        assert_eq!(body_fits(900, 450, 460, 42), 42);
+        assert_eq!(body_fits(20, 450, 460, 42), 20);
+    }
+
+    #[test]
+    fn the_window_fits_a_small_screen_at_any_scale() {
+        // 1366x768 with a 40 pixel taskbar (at 100%) leaves 728 pixels; the window is 520
+        // logical pixels wide and its frame about 40 pixels tall at 100%.
+        for dpi in [96u32, 144, 192] {
+            let k = dpi as i32;
+            let work = 768 - 40 * k / 96;
+            let frame = 40 * k / 96;
+            let max = max_client_height(work, frame, dpi);
+            // In physical pixels the tallest window fits the work area...
+            assert!(max * k / 96 + frame <= work, "dpi {dpi}: {max}");
+            // ...and still holds the 250-pixel progress screen up to 150%.
+            if dpi <= 144 {
+                assert!(max >= 250, "dpi {dpi}: {max}");
+            }
+            // The 520-wide window fits across.
+            assert!(520 * k / 96 <= 1366);
+        }
+        // Never less than a usable 200.
+        assert_eq!(max_client_height(100, 40, 192), 200);
     }
 }

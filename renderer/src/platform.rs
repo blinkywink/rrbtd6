@@ -132,9 +132,16 @@ pub fn message_box(title: &str, text: &str, error: bool) {
     }
     #[cfg(not(windows))]
     eprintln!("{title}: {text}");
-    // Only the Windows and macOS dialogs show the icon.
+    // Linux: a desktop dialog where zenity or kdialog is installed (the game has no console).
     #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = error;
+    {
+        let zenity = std::process::Command::new("zenity")
+            .args([if error { "--error" } else { "--warning" }, "--no-markup", "--title", title, "--text", text])
+            .status();
+        if zenity.is_err() {
+            let _ = std::process::Command::new("kdialog").args(["--title", title, if error { "--error" } else { "--sorry" }, text]).status();
+        }
+    }
     // A Mac app has no console: an alert (text through argv, so nothing in it needs quoting).
     #[cfg(target_os = "macos")]
     {
@@ -166,6 +173,10 @@ pub fn crash_dialog(reason: &str, log: Option<&std::path::Path>) {
         return;
     }
     let (title, text) = crash_text(reason, log);
+    if std::env::var_os("RRBTD6_AUTOTEST").is_some() {
+        eprintln!("crash dialog: {title}\n{text}");
+        return;
+    }
     message_box(title, &text, true);
 }
 
@@ -181,19 +192,12 @@ pub fn compat_test_env() {
     }
 }
 
-/// The crash dialog's title and text. A failed OpenGL context (WGL) or a GL function the driver
-/// lacks means the PC has no real graphics driver (fresh Windows, Remote Desktop, a virtual
-/// machine): that gets its own explanation.
+/// The crash dialog's title and text. A failed OpenGL context, a GL function the driver lacks or
+/// a shader it won't compile means the PC has no working graphics driver (fresh Windows, Remote
+/// Desktop, a virtual machine, an old driver): that gets its own explanation, naming the card.
 pub fn crash_text(reason: &str, log: Option<&std::path::Path>) -> (&'static str, String) {
-    if reason.starts_with("WGL:") || (reason.contains("miniquad") && (reason.contains("native\\gl.rs") || reason.contains("native/gl.rs"))) {
-        let text = format!(
-            "RustTD6 couldn't start its graphics.\n\nIt needs a graphics driver with OpenGL 3.1 or newer, which every PC that runs BTD6 has \
-             once its graphics driver is installed.\n\nWhat to do:\n\
-             \u{2022} Install the latest driver for your graphics card from NVIDIA, AMD or Intel (or through Windows Update).\n\
-             \u{2022} If you are connected through Remote Desktop or a virtual machine, start RustTD6 on the PC itself.\n\n\
-             Technical detail: {reason}"
-        );
-        return ("RustTD6: graphics driver needed", text);
+    if crate::graphics_fallback::is_graphics_failure(reason) {
+        return crate::graphics_fallback::text(reason, crate::graphics_fallback::gpu().as_deref());
     }
     let mut text = format!("RustTD6 {} stopped because of an error.\n\n{reason}", env!("RRBTD6_VERSION"));
     if let Some(log) = log {
