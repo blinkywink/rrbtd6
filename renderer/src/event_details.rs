@@ -174,3 +174,185 @@ impl Detail {
         node.set_active(&format!("{base}/RulesModDetailsTemplate"),false);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn text(name: &str) -> Value { json!({"name": name, "active": true, "comps": [{"type": "TextMeshProUGUI", "m_text": "?"}]}) }
+    fn image(name: &str, children: Value) -> Value { json!({"name": name, "active": true, "comps": [{"type": "Image", "sprite": "Old"}], "children": children}) }
+    fn group(name: &str, children: Value) -> Value { json!({"name": name, "active": true, "children": children}) }
+    fn row(name: &str) -> Value { group(name, json!([text("Value"), text("Lbl")])) }
+
+    /// The parts of ChallengeRulesScreen that `fill` writes to, under "Content".
+    fn screen(any_hero: bool) -> Node {
+        let tower = image("TowerPrefab", json!([image("Icon", json!([])), group("ExcludedIcon", json!([])),
+            group("TowerCountIcon", json!([text("Text")])), text("PathNumber")]));
+        let mut content = vec![image("Unrelated", json!([]))];
+        if any_hero { content.push(image("AnyHeroPrefab", json!([image("Icon", json!([]))]))); }
+        Node::from_json(&group("Root", json!([group("Content", json!([
+            group("StartingRules", json!([row("StartingCashDetail"), row("StartingLivesDetails"), row("StartRoundDetails"),
+                row("EndRoundDetails"), row("MaxMonkeysDetail"), row("LeastCashOrTierDetails")])),
+            image("RulesModDetailsTemplate", json!([group("Layout", json!([text("Lbl"), text("Value")])), image("Icon", json!([]))])),
+            group("RightPanel", json!([group("RulesScroll", json!([group("Viewport", json!([group("Rules", json!([text("OldRule")]))]))]))])),
+            group("ModifiersScroll", json!([group("Viewport", json!([group("Modifiers", json!([]))]))])),
+            group("Towers", json!([tower, group("TowerScrollRect", json!([group("TowerContainer", json!([group("TowerContent", Value::Array(content))]))]))]))]))])))
+    }
+
+    fn detail(key: &'static str) -> Detail {
+        // The tower catalogue (shared by every Detail, like game.json's shop and heroes).
+        CATALOG.get_or_init(|| json!({"shop": [{"id": "DartMonkey", "icon": "DartIcon", "set": 1}, {"id": "TackShooter", "set": 2},
+            {"id": "WizardMonkey", "icon": "WizardIcon", "set": 4}, {"id": "Quincy", "icon": "QuincyIcon"}]}));
+        Detail { key, root: PathBuf::new(), revision: None, second: 0, loc: Default::default(), tower_template: None, any_hero_template: None }
+    }
+
+    fn txt(n: &Node, path: &str) -> String { n.find(&format!("Content/{path}")).and_then(|n| n.txt.as_ref()).map(|t| t.text.clone()).unwrap_or_else(|| panic!("no text at {path}")) }
+    fn on(n: &Node, path: &str) -> bool { n.find(&format!("Content/{path}")).unwrap_or_else(|| panic!("nothing at {path}")).active }
+    fn sprite(n: &Node, path: &str) -> Option<String> { n.find(&format!("Content/{path}")).and_then(|n| n.img.as_ref()).and_then(|i| i.sprite.clone()) }
+    fn start(n: &Node, row: &str) -> String { txt(n, &format!("StartingRules/{row}/Value")) }
+    fn list<'a>(n: &'a Node, path: &str) -> &'a [Node] { &n.find(&format!("Content/{path}")).unwrap().children }
+    fn rows(n: &Node, path: &str) -> Vec<(String, String, String)> {
+        list(n, path).iter().map(|r| {
+            let t = |p: &str| r.find(p).and_then(|n| n.txt.as_ref()).unwrap().text.clone();
+            (t("Layout/Lbl"), t("Layout/Value"), r.find("Icon").and_then(|n| n.img.as_ref()).and_then(|i| i.sprite.clone()).unwrap())
+        }).collect()
+    }
+    fn fill(key: &'static str, challenge: Value, any_hero: bool) -> Node {
+        let mut n = screen(any_hero);
+        detail(key).fill(&mut n, "Content", &challenge);
+        n
+    }
+
+    #[test]
+    fn a_boss_events_starting_rules_come_from_the_challenge_or_its_start_rules() {
+        let n = fill("boss", json!({"startRules": {"cash": 21000, "lives": 150, "round": 3}, "startRound": 6, "maxTowers": 10, "leastTiersUsed": 12, "leastCashUsed": 500}), false);
+        assert_eq!(start(&n, "StartingCashDetail"), "21000");
+        assert_eq!(start(&n, "StartingLivesDetails"), "150");
+        assert_eq!(start(&n, "StartRoundDetails"), "6", "the challenge's own field wins over startRules");
+        assert_eq!(start(&n, "EndRoundDetails"), "Default");
+        assert_eq!(start(&n, "MaxMonkeysDetail"), "10");
+        assert!(on(&n, "StartingRules/LeastCashOrTierDetails"));
+        assert_eq!(txt(&n, "StartingRules/LeastCashOrTierDetails/Lbl"), "Least Tiers", "tiers come first for events");
+        assert_eq!(start(&n, "LeastCashOrTierDetails"), "12");
+    }
+
+    #[test]
+    fn a_boss_event_with_no_limits_shows_unlimited_and_hides_the_least_row() {
+        let n = fill("boss", json!({"leastTiersUsed": -1, "leastCashUsed": -1}), false);
+        for row in ["StartingCashDetail", "StartingLivesDetails", "StartRoundDetails", "EndRoundDetails"] { assert_eq!(start(&n, row), "Default", "{row}"); }
+        assert_eq!(start(&n, "MaxMonkeysDetail"), "Unlimited");
+        assert!(!on(&n, "StartingRules/LeastCashOrTierDetails"));
+        let n = fill("boss", json!({"maxTowers": 0, "leastCashUsed": 0}), false);
+        assert_eq!(start(&n, "MaxMonkeysDetail"), "0");
+        assert_eq!(txt(&n, "StartingRules/LeastCashOrTierDetails/Lbl"), "Least Cash");
+        assert_eq!(start(&n, "LeastCashOrTierDetails"), "0");
+    }
+
+    #[test]
+    fn a_community_challenge_formats_numbers_like_the_game() {
+        let n = fill("community", json!({"startingCash": 1234567, "lives": 1_000_000_000, "startRound": 0, "endRound": 120,
+            "maxTowers": 0, "leastCashUsed": 99_999_999, "leastTiersUsed": 4}), false);
+        assert_eq!(start(&n, "StartingCashDetail"), "1,234,567");
+        assert_eq!(start(&n, "StartingLivesDetails"), "\u{221e}");
+        assert_eq!(start(&n, "StartRoundDetails"), "Default", "below 1 reads Default");
+        assert_eq!(start(&n, "EndRoundDetails"), "120");
+        assert_eq!(start(&n, "MaxMonkeysDetail"), "Default");
+        assert_eq!(txt(&n, "StartingRules/LeastCashOrTierDetails/Lbl"), "Least Cash", "cash comes first for community challenges");
+        assert_eq!(start(&n, "LeastCashOrTierDetails"), "No Score Set");
+        let n = fill("community", json!({"lives": 999_999_998, "maxTowers": 1500, "leastCashUsed": 0, "leastTiersUsed": 0}), false);
+        assert_eq!(start(&n, "StartingLivesDetails"), "999,999,998");
+        assert_eq!(start(&n, "MaxMonkeysDetail"), "1,500");
+        assert!(!on(&n, "StartingRules/LeastCashOrTierDetails"), "0 means no least cash or tiers");
+    }
+
+    #[test]
+    fn rules_and_modifiers_become_rows_with_their_icons() {
+        let n = fill("boss", json!({"disableMK": true, "disablePowers": false, "disableSelling": true, "noContinues": "yes",
+            "abilityCooldownReductionMultiplier": 2.0, "removeableCostMultiplier": 1.0,
+            "bloonModifiers": {"speedMultiplier": 1.5, "moabSpeedMultiplier": 1.0, "bossSpeedMultiplier": 0.75, "allCamo": true, "allRegen": false,
+                "healthMultipliers": {"bloons": 1.0, "boss": 0.5}}}), false);
+        let r = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+        assert_eq!(rows(&n, "RightPanel/RulesScroll/Viewport/Rules"), [
+            r("Monkey Knowledge", "Disabled", "NoKnowledgeIcon"), r("Selling", "Disabled", "SellingDisabledIcon"), r("All camo", "On", "AllCamoIcon")]);
+        assert_eq!(rows(&n, "ModifiersScroll/Viewport/Modifiers"), [
+            r("Bloon speed", "150%", "FasterBloonsIcon"), r("Boss speed", "75%", "SlowerBossIcon"),
+            r("Boss health", "50%", "BossDecreaseHPIcon"), r("Ability cooldown", "200%", "AbilityCooldownReductionIncreaseIcon")]);
+        assert!(list(&n, "ModifiersScroll/Viewport/Modifiers").iter().all(|r| r.active));
+        assert_eq!(list(&n, "RightPanel/RulesScroll/Viewport/Rules").iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Rule0", "Rule1", "Rule2"]);
+        assert!(!on(&n, "RulesModDetailsTemplate"), "the template itself is hidden");
+    }
+
+    #[test]
+    fn open_data_modifiers_under_the_underscore_name_are_read_too() {
+        let n = fill("community", json!({"_bloonModifiers": {"regrowRateMultiplier": 0.5, "allRegen": true, "healthMultipliers": {"moabs": 3.0}}}), false);
+        assert_eq!(rows(&n, "ModifiersScroll/Viewport/Modifiers").iter().map(|r| r.2.as_str()).collect::<Vec<_>>(), ["RegrowRateDecreaseIcon", "MoabBoostIcon"]);
+        assert_eq!(rows(&n, "RightPanel/RulesScroll/Viewport/Rules").iter().map(|r| r.2.as_str()).collect::<Vec<_>>(), ["AllRegenIcon"]);
+    }
+
+    #[test]
+    fn no_rules_or_modifiers_empty_the_lists() {
+        let n = fill("boss", json!({"bloonModifiers": "odd", "disableMK": 1}), false);
+        assert!(list(&n, "RightPanel/RulesScroll/Viewport/Rules").is_empty(), "the old row is replaced");
+        assert!(list(&n, "ModifiersScroll/Viewport/Modifiers").is_empty());
+    }
+
+    #[test]
+    fn towers_get_their_icon_container_count_and_paths_and_banned_ones_are_left_out() {
+        let n = fill("boss", json!({"towers": [
+            {"tower": "DartMonkey", "max": -1, "path1NumBlockedTiers": 0, "path3NumBlockedTiers": 2},
+            {"tower": "TackShooter", "max": 3},
+            {"tower": "BannedMonkey", "max": 0},
+            {"tower": "ChosenPrimaryHero", "max": 1},
+            {"tower": "Mystery", "max": 1, "path2NumBlockedTiers": 5}]}), true);
+        let cards = list(&n, "Towers/TowerScrollRect/TowerContainer/TowerContent");
+        assert_eq!(cards.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["EventTower0", "EventTower1", "EventTower2", "EventTower3"]);
+        let icon = |i: usize| cards[i].find("Icon").and_then(|n| n.img.as_ref()).and_then(|i| i.sprite.clone()).unwrap();
+        let back = |i: usize| cards[i].img.as_ref().and_then(|i| i.sprite.clone()).unwrap();
+        let text = |i: usize, p: &str| cards[i].find(p).and_then(|n| n.txt.as_ref()).unwrap().text.clone();
+        let shown = |i: usize, p: &str| cards[i].find(p).unwrap().active;
+        assert_eq!((icon(0), back(0)), ("DartIcon".into(), "TowerContainerPrimary".into()));
+        assert!(!shown(0, "TowerCountIcon") && shown(0, "PathNumber") && !shown(0, "ExcludedIcon"));
+        assert_eq!(text(0, "PathNumber"), "5-5-3");
+        assert_eq!((icon(1), back(1)), ("000-TackShooter".into(), "TowerContainerMilitary".into()), "a shop row with no icon uses its portrait");
+        assert!(shown(1, "TowerCountIcon") && !shown(1, "PathNumber"));
+        assert_eq!(text(1, "TowerCountIcon/Text"), "3");
+        assert_eq!(icon(2), "AllHeroesIcon", "any hero uses its own card");
+        assert!(cards[2].find("PathNumber").is_none());
+        assert_eq!((icon(3), back(3)), ("Mystery".into(), "TowerContainerHero".into()), "an unknown tower keeps its id as the icon");
+        assert_eq!(text(3, "PathNumber"), "5-0-5");
+    }
+
+    #[test]
+    fn without_an_any_hero_card_the_chosen_hero_shows_as_quincy_and_underscore_towers_count() {
+        let n = fill("boss", json!({"_towers": [{"tower": "ChosenPrimaryHero", "max": 1}, {"tower": "WizardMonkey"}]}), false);
+        let cards = list(&n, "Towers/TowerScrollRect/TowerContainer/TowerContent");
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].find("Icon").and_then(|n| n.img.as_ref()).and_then(|i| i.sprite.clone()).as_deref(), Some("QuincyIcon"));
+        assert_eq!(cards[1].img.as_ref().and_then(|i| i.sprite.clone()).as_deref(), Some("TowerContainerMagic"));
+        assert!(!cards[1].find("TowerCountIcon").unwrap().active, "no max: no count");
+    }
+
+    #[test]
+    fn filling_again_replaces_the_previous_challenge() {
+        let mut n = screen(true);
+        let mut d = detail("boss");
+        d.fill(&mut n, "Content", &json!({"towers": [{"tower": "DartMonkey"}, {"tower": "TackShooter"}], "disableMK": true, "maxTowers": 4}));
+        d.fill(&mut n, "Content", &json!({"towers": [{"tower": "WizardMonkey"}]}));
+        assert_eq!(list(&n, "Towers/TowerScrollRect/TowerContainer/TowerContent").len(), 1);
+        assert!(list(&n, "RightPanel/RulesScroll/Viewport/Rules").is_empty());
+        assert_eq!(start(&n, "MaxMonkeysDetail"), "Unlimited");
+        assert_eq!(sprite(&n, "Towers/TowerScrollRect/TowerContainer/TowerContent/EventTower0/Icon").as_deref(), Some("WizardIcon"));
+    }
+
+    #[test]
+    fn odd_challenges_or_a_screen_without_its_parts_dont_crash() {
+        for challenge in [json!(null), json!(5), json!("x"), json!([1]), json!({"towers": "x", "startRules": 7, "bloonModifiers": {"healthMultipliers": 2}}),
+            json!({"towers": [null, 3, {"tower": 5, "max": "x"}]})] {
+            fill("boss", challenge.clone(), true);
+            fill("community", challenge.clone(), false);
+            let mut empty = Node::from_json(&json!({"name": "Root"}));
+            detail("boss").fill(&mut empty, "Content", &challenge);
+        }
+    }
+}
