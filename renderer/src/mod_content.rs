@@ -236,7 +236,7 @@ impl Edit {
                 }
                 if let Some(bad)=patch.as_object().into_iter().flat_map(|o|o.keys()).find(|k|!known.contains(*k)){return Err(format!("Unknown ability field {bad}"));}
                 let template=match from {
-                    Some(from)=>{let t=game.pointer(from).filter(|t|t.get("name").is_some()).ok_or("Unknown ability template")?.clone();t},
+                    Some(from)=>{game.pointer(from).filter(|t|t.get("name").is_some()).ok_or("Unknown ability template")?.clone()},
                     None=>json!({"name":name,"cooldown":30.0}),
                 };
                 let definitions=game["tower_tiers"].get_mut(tower).ok_or("Unknown ability tower")?;
@@ -285,9 +285,8 @@ impl Edit {
                     else if let Some(after)=after{list.iter().position(|v|v["id"]==*after).ok_or("Unknown shop anchor")?+1}
                     else{index.unwrap_or(at).min(list.len())};
                 if *visible!=Some(false){list.insert(target,item);}
-                if let Some(category)=category{
-                    if let Some(states)=game["tower_tiers"][tower]["tiers"].as_object_mut(){for state in states.values_mut(){state["set"]=json!(category);}}
-                }
+                if let Some(category)=category
+                    && let Some(states)=game["tower_tiers"][tower]["tiers"].as_object_mut(){for state in states.values_mut(){state["set"]=json!(category);}}
             },
             Self::Map{id,definition}=>{
                 if !game["mod_maps"][id].is_null(){return Err(format!("Duplicate map ID {id}"));}
@@ -305,7 +304,8 @@ impl Edit {
                     let level=definitions["hero"]["levels"].as_array_mut().ok_or("Hero has no levels")?.iter_mut()
                         .find(|l|l["level"].as_u64()==Some(*tier as u64));
                     match level {
-                        Some(level)=>{if let Some(name)=name{level["name"]=json!(name);}if let Some(xp)=xp{level["xp"]=json!(xp);}},
+                        Some(level)=>{if let Some(name)=name{level["name"]=json!(name);}
+                        if let Some(xp)=xp{level["xp"]=json!(xp);}},
                         None if *tier>1=>return Err("Hero level does not exist".into()),
                         None=>{},
                     }
@@ -332,9 +332,8 @@ impl Edit {
                         if !projectile.is_null(){
                             merge(&mut primary["projectile"],projectile)?;
                             // An explicit display replaces the inherited damage-stage graphics.
-                            if projectile.get("display").is_some() && projectile.get("pierce_sprites").is_none(){
-                                if let Some(sprites)=primary["projectile"].get_mut("pierce_sprites"){*sprites=json!([]);}
-                            }
+                            if projectile.get("display").is_some() && projectile.get("pierce_sprites").is_none()
+                                && let Some(sprites)=primary["projectile"].get_mut("pierce_sprites"){*sprites=json!([]);}
                         }
                         if let Some(m)=muzzle{primary["eject"]=json!([-m[0],m[2],m[1]]);}
                         if let Some(release)=release{primary["animation_offset"]=json!(release);}
@@ -430,7 +429,7 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         let manifest=if manifest.uses_settings(){filled=manifest.with_settings(&manifest.default_values())?;&filled}else{manifest};
         for edit in &manifest.content {
             let key=match edit{Edit::Set{path,..}|Edit::Copy{path,..}=>Some(path.clone()),_=>None};
-            if let Some(key)=key{if !writes.insert(key.clone()){return Err(format!("Conflicting content edits at {key}"));}}
+            if let Some(key)=key&& !writes.insert(key.clone()){return Err(format!("Conflicting content edits at {key}"));}
             edit.apply(&mut game).map_err(|e|format!("{}: {e}",manifest.name))?;
             if let Edit::Script{id,..}=edit{
                 let key=format!("script:{}:{id}",manifest.id);
@@ -501,7 +500,8 @@ pub(super) fn validate_data(data: &crate::data::GameData) -> Result<(), String> 
     }
     // A cycle in the child tree would recurse forever during RBE construction.
     fn visit<'a>(id:&'a str,d:&'a crate::data::GameData,visiting:&mut HashSet<&'a str>,done:&mut HashSet<&'a str>)->Result<(),String>{
-        if done.contains(id){return Ok(());}if !visiting.insert(id){return Err(format!("Bloon child cycle at {id}"));}
+        if done.contains(id){return Ok(());}
+        if !visiting.insert(id){return Err(format!("Bloon child cycle at {id}"));}
         for child in &d.bloons[id].children{visit(child,d,visiting,done)?;}
         visiting.remove(id);done.insert(id);Ok(())
     }

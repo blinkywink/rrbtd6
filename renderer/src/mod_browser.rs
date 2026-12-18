@@ -188,7 +188,7 @@ fn rules_page(root:&Path,card:&Node)->Option<Node>{
     play.name="PlayChallenge".into();play.active=true;
     for (p,on) in [("ContinueBtn",false),("ReplayBtn",false),("PlayBtn",true),("LoadingIcon",false)]{play.set_active(p,on);}
     play.rt.amin=vec2(1.0,0.0);play.rt.amax=vec2(1.0,0.0);play.rt.pivot=vec2(1.0,0.0);play.rt.pos=vec2(-90.0,90.0);play.rt.scale=Vec2::splat(1.6);
-    if let Some(l)=play.find_mut("LoadingIcon"){l.spin_rate=-270.0;}
+    if let Some(l)=play.find_mut("LoadingIcon"){l.spin_rate= -270.0;}
     let mut info=card.find("Background/ChalNameTxt")?.clone();
     info.name="ChallengeInfo".into();info.active=true;info.children.clear();
     info.rt.amin=vec2(0.0,0.0);info.rt.amax=vec2(1.0,0.0);info.rt.pivot=vec2(0.0,0.0);info.rt.pos=vec2(120.0,70.0);info.rt.size=vec2(-900.0,150.0);info.rt.scale=Vec2::ONE;
@@ -486,7 +486,7 @@ fn short_preview(text:&str,limit:usize)->String{
     let text=text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count()<=limit{return text;}
     let mut preview:String=text.chars().take(limit.saturating_sub(1)).collect();
-    if let Some(space)=preview.rfind(' '){if space>preview.len()/2{preview.truncate(space);}}
+    if let Some(space)=preview.rfind(' ')&& space>preview.len()/2{preview.truncate(space);}
     preview.push('\u{2026}');preview
 }
 /// How far left of the panel's centre the header's icon and title sit (clear of Create Mod).
@@ -526,14 +526,13 @@ fn native_theme(node:&mut Node){
         }
     }
     // Create Mod (RustTD6's Mod Editor) left of Reload Mods.
-    if let Some(side)=node.find_mut(&format!("{BASE}/Playlist")){
-        if let Some(mut b)=side.children.iter().find(|c|c.name=="RemoveAllBtn").cloned(){
+    if let Some(side)=node.find_mut(&format!("{BASE}/Playlist"))
+        && let Some(mut b)=side.children.iter().find(|c|c.name=="RemoveAllBtn").cloned(){
             b.name="CreateModBtn".into();b.rt.pos.x-=700.0;
             if let Some(inner)=b.find_mut("RemoveAllBtn"){inner.name="CreateModBtn".into();}
             text_all(&mut b,"Create Mod");
             side.children.retain(|c|c.name!="CreateModBtn");side.children.push(b);
         }
-    }
     if let Some(footer)=node.find_mut(FOOTER){place(footer,centre,centre,vec2(0.0,FOOTER_Y),vec2(PANEL.x-100.0,120.0));}
     if let Some(base)=node.find_mut(BASE){
         base.children.retain(|c|c.name!="ModsIcon");
@@ -573,7 +572,7 @@ impl RowProtos<'_>{
         place(&mut button,vec2(0.5,1.0),vec2(0.5,1.0),Vec2::ZERO,size);
         text_all(&mut button,text);
         native_button(&mut button);
-        if matches!(name,"Minus"|"Plus"){if let Some(img)=&mut button.img{img.sprite=Some("BlueBtnSquareSmall".into());}}
+        if matches!(name,"Minus"|"Plus")&& let Some(img)=&mut button.img{img.sprite=Some("BlueBtnSquareSmall".into());}
         if let Some(label)=button.find_mut("Text") {
             label.rt.size=vec2(size.x-40.0,size.y-20.0);
             if let Some(t)=&mut label.txt{t.size=64.0;t.min=42.0;t.max=64.0;t.auto=true;}
@@ -701,9 +700,8 @@ impl Browser {
         browser.fit(node,vec2(4622.0,2600.0));
         browser.rebuild(node);
         // Autotest: RRBTD6_MODS_BLOCKED shows the first greyed mod's blocked-reason popup.
-        if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_MODS_BLOCKED").is_some(){
-            if let Some(card)=browser.rows.iter().find(|c|c.btd6&&c.blocked()&&!c.pending){show_blocked(node,card);}
-        }
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_MODS_BLOCKED").is_some()
+            && let Some(card)=browser.rows.iter().find(|c|c.btd6&&c.blocked()&&!c.pending){show_blocked(node,card);}
         // Autotest: RRBTD6_MODS_HUB opens the Creator Hub.
         if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_MODS_HUB").is_some(){browser.show_hub(node);}
         Some(browser)
@@ -734,7 +732,7 @@ impl Browser {
         // (No tab row: the list starts right under the search box.)
         if self.entry==3{
             let from=TITLE_H+20.0+110.0+20.0;
-            if let Some(n)=node.find_mut(&format!("{BASE}/AvailableTracks/Scroll")){n.rt.pos.y=-from;n.rt.size.y=PANE_H-from-25.0;}
+            if let Some(n)=node.find_mut(&format!("{BASE}/AvailableTracks/Scroll")){n.rt.pos.y= -from;n.rt.size.y=PANE_H-from-25.0;}
         }
         if self.entry==3&&self.room.is_none(){
             self.set_view(node,false);self.filter=ModFilter::RustTD6;self.reset_list=true;
@@ -901,7 +899,7 @@ impl Browser {
             row.set_sprite(&format!("{b}/Content/ImageGroup/Mask/Img"),Some(if loading{"ModLoadingImage"}else{icon.as_str()}));
             if let Some(img)=row.find_mut(&format!("{b}/Content/ImageGroup/Mask/Img")).and_then(|n|n.img.as_mut()){img.preserve=true;}
             row.set_active(&format!("{b}/Content/ImageGroup/Mask/LoadingSpinner"),loading||card.pending);
-            if let Some(n)=row.find_mut(&format!("{b}/Content/ImageGroup/Mask/LoadingSpinner")){n.spin_rate=-270.0;}
+            if let Some(n)=row.find_mut(&format!("{b}/Content/ImageGroup/Mask/LoadingSpinner")){n.spin_rate= -270.0;}
             // (No likes offline; the notice pip is the game's play-blocked button: why it can't apply.)
             row.set_active(&format!("{b}/Content/FavouriteIcon"),false);
             row.set_active(&format!("{b}/Content/NotificationPip"),card.blocked()&&!card.pending);
@@ -915,7 +913,7 @@ impl Browser {
             let usable=card.id.is_some()&&(card.error.is_none()||on);
             row.set_active(&format!("{b}/ActionButtons/ModEnabledToggle/InsertImage/Tick"),on);
             row.set_text(&format!("{b}/ActionButtons/ModEnabledToggle/Text"),if on{"Enabled"}else{"Enable"});
-            if let Some(t)=row.find_mut(&format!("{b}/ActionButtons/ModEnabledToggle")){if !usable{t.alpha=0.45;if let Some(img)=&mut t.img{img.gray=true;}}}
+            if let Some(t)=row.find_mut(&format!("{b}/ActionButtons/ModEnabledToggle"))&& !usable{t.alpha=0.45;if let Some(img)=&mut t.img{img.gray=true;}}
             for (name,allowed) in [("MoveUpButton",k>0&&self.rows[ids[k-1]].btd6==card.btd6),("MoveDownButton",k+1<ids.len()&&self.rows[ids[k+1]].btd6==card.btd6)]{
                 if let Some(n)=row.find_mut(&format!("{b}/ListOrderButtons/{name}")){n.button=allowed;if !allowed{n.alpha=0.4;}}
             }
@@ -1073,7 +1071,7 @@ impl Browser {
             self.extra.hub=true;self.extra.hub_at=0;self.extra.hub_section=0;
         }
         // (Autotest: RRBTD6_HUB_SECTION=2 (Odysseys) or 3 (Maps).)
-        if cfg!(not(test))&&std::env::var_os("RRBTD6_AUTOTEST").is_some(){if let Some(n)=std::env::var("RRBTD6_HUB_SECTION").ok().and_then(|v|v.parse::<usize>().ok()){self.extra.hub_section=n.min(3);}}
+        if cfg!(not(test))&&std::env::var_os("RRBTD6_AUTOTEST").is_some()&& let Some(n)=std::env::var("RRBTD6_HUB_SECTION").ok().and_then(|v|v.parse::<usize>().ok()){self.extra.hub_section=n.min(3);}
         self.refresh_hub(node);
     }
     fn close_hub(&mut self,node:&mut Node){
@@ -1450,7 +1448,7 @@ impl Browser {
                 // (The downloaded picture once it is in; until then, or when NK has none, the game's own sprite.)
                 let down=path.as_ref().map(|p|crate::card_info::sprite_name(p));
                 let name=match &down{Some(n) if self.extra.art_ready.contains(n)=>Some(n.clone()),_=>fallback.clone()};
-                if let (Some(n),Some(p))=(&down,path){if !self.extra.art_ready.contains(n)&&self.extra.art_asked.insert(n.clone()){self.extra.art_new.push((n.clone(),p.clone()));}}
+                if let (Some(n),Some(p))=(&down,path)&& !self.extra.art_ready.contains(n)&&self.extra.art_asked.insert(n.clone()){self.extra.art_new.push((n.clone(),p.clone()));}
                 let Some(name)=name.filter(|_|info.creator.is_some())else{continue};
                 let target=if part.ends_with("AvatarImg"){part.to_owned()}else{format!("{part}/Image")};
                 card.set_active(&format!("{b}/{part}"),true);
@@ -1460,7 +1458,7 @@ impl Browser {
             }
             if maps_tab&&self.extra.map_card.is_some()&&info.map_image.is_none()&&!self.extra.card_fetch.preview_unavailable(&m.id){
                 card.set_active(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner"),true);
-                if let Some(n)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner")){n.spin_rate=-270.0;}
+                if let Some(n)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner")){n.spin_rate= -270.0;}
             }
             // (A map's own preview once fetched; until then the editor's art stands in.)
             if let Some(path)=&info.map_image{
@@ -1485,7 +1483,7 @@ impl Browser {
             card.set_text(&format!("{b}/SecondaryActions/RatingTxt"), &likes);
             let loading=if maps_tab{self.extra.map_job.as_ref().is_some_and(|(c,_)|c==&m.id)}else{busy.as_deref()==Some(m.id.as_str())&&self.extra.chal_play};
             for (p,on) in [("ContinueBtn",false),("ReplayBtn",false),("PlayBtn",!loading),("LoadingIcon",loading)]{card.set_active(&format!("PlayButton/{p}"),on);}
-            if let Some(n)=card.find_mut("PlayButton/LoadingIcon"){n.spin_rate=-270.0;}
+            if let Some(n)=card.find_mut("PlayButton/LoadingIcon"){n.spin_rate= -270.0;}
             cards.push(card);
         }
         let none=cards.is_empty();
@@ -1647,7 +1645,7 @@ impl Browser {
             card.set_sprite(&format!("{b}/MapGroup/MapMask/MapImg"),Some(if ready||tried{icon.as_str()}else{"ModLoadingImage"}));
             if let Some(img)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapImg")).and_then(|n|n.img.as_mut()){img.preserve=true;}
             card.set_active(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner"),!ready&&!tried);
-            if let Some(n)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner")){n.spin_rate=-270.0;}
+            if let Some(n)=card.find_mut(&format!("{b}/MapGroup/MapMask/MapLoadingSpinner")){n.spin_rate= -270.0;}
             // ModPanel.ShowVersionState: NoteLiveVersion, then UpdateAvailablePip for a downloaded
             // mod's newer version and InstalledIcon for the downloaded version (RelationOf 2 / 1).
             if let Some(p)=&preview{crate::mod_updates::note_live(&self.root,&self.extra.downloads,&m.id,p);}
@@ -1693,14 +1691,13 @@ impl Browser {
         if let Some(n)=&self.notice{node.set_text(&format!("{vl}/ScrollArea/FoundNothingTxt"),n);node.set_active(&format!("{vl}/ScrollArea/FoundNothingTxt"),list.is_empty());}
         if let Some(cont)=node.find_mut(&c) {
             cont.children.retain(|x|x.name!="Notice");
-            if let Some(msg)=&self.notice {
-                if !list.is_empty() && self.extra.cb_page_of.is_none() {
+            if let Some(msg)=&self.notice
+                && !list.is_empty() && self.extra.cb_page_of.is_none() {
                     let mut n=self.para("Notice",msg,40.0,1260.0);
                     place(&mut n,vec2(0.0,0.0),vec2(0.0,0.0),vec2(55.0,64.0),vec2(1260.0,110.0));
                     if let Some(t)=&mut n.txt{t.h=1;t.color=BAD;}
                     cont.children.push(n);
                 }
-            }
         }
         self.refresh_mod_page(node);
     }
@@ -1961,7 +1958,7 @@ impl Browser {
         for tab in ["Manager","RustTD6"]{node.set_active(&format!("{TOOLS}/{tab}"),self.entry!=3);}
         if self.entry==3{
             let from=TITLE_H+20.0+110.0+20.0;
-            if let Some(n)=node.find_mut(&format!("{BASE}/AvailableTracks/Scroll")){n.rt.pos.y=-from;n.rt.size.y=PANE_H-from-25.0;}
+            if let Some(n)=node.find_mut(&format!("{BASE}/AvailableTracks/Scroll")){n.rt.pos.y= -from;n.rt.size.y=PANE_H-from-25.0;}
         }
         let title=match (self.filter,&self.room){
             (ModFilter::Manager,Some((false,_)))=>"HOST'S BTD6 MODS",(ModFilter::RustTD6,Some((false,_)))=>"HOST'S \u{E000} MODS",
@@ -2051,7 +2048,7 @@ impl Browser {
         if spinning{
             let mut wheel=panel("Spinner",vec2(90.0,90.0),Color::new(0.6887,0.6887,0.6887,1.0));
             if let Some(img)=&mut wheel.img{img.sprite=Some("LoadingWheel".into());img.kind=0;img.preserve=true;}
-            wheel.spin_rate=-270.0;
+            wheel.spin_rate= -270.0;
             place(&mut wheel,vec2(0.0,0.5),vec2(0.5,0.5),vec2(80.0,0.0),vec2(90.0,90.0));row.children.push(wheel);
         }
         let mut t=self.para("Text",text,44.0,ROW_W-200.0);
@@ -2094,7 +2091,7 @@ impl Browser {
         self.reset_details|=previous!=self.focus;
         let manager=self.filter==ModFilter::Manager;
         let mut list=Vec::new();
-        if manager{if let Some((text,bad,spin))=self.import_status(){list.push(self.status_row(&text,bad,spin));}}
+        if manager&& let Some((text,bad,spin))=self.import_status(){list.push(self.status_row(&text,bad,spin));}
         let any=self.rows.iter().any(|c|c.btd6==manager);
         if any{
             list.push(self.list_head(if manager{"Mods made with BTD6's Mod Editor: from the Content Browser, your BTD6 creations, or Create Mod. Switch them on to play with them."}
@@ -2139,7 +2136,7 @@ impl Browser {
             if card.pending&&running{
                 let mut wheel=panel("Spinner",vec2(70.0,70.0),Color::new(0.6887,0.6887,0.6887,1.0));
                 if let Some(img)=&mut wheel.img{img.sprite=Some("LoadingWheel".into());img.kind=0;img.preserve=true;}
-                wheel.spin_rate=-270.0;
+                wheel.spin_rate= -270.0;
                 place(&mut wheel,vec2(0.0,0.5),vec2(0.5,0.5),vec2(if ordering{220.0}else{110.0},0.0),vec2(80.0,80.0));row.children.push(wheel);
             }
             list.push(row);
@@ -2207,7 +2204,7 @@ impl Browser {
             let description=card.error.as_deref().unwrap_or(&card.description);
             if !description.is_empty(){
                 let mut desc=self.para(if card.error.is_some(){"ImportState"}else{"Description"},description,52.0,0.0);
-                if card.error.is_some(){if let Some(t)=&mut desc.txt{t.color=BAD;}}
+                if card.error.is_some()&& let Some(t)=&mut desc.txt{t.color=BAD;}
                 children.push(desc);
             }
             if card.error.is_some()&&!card.description.is_empty(){children.push(self.para("Description",&card.description,48.0,0.0));}
@@ -2468,11 +2465,9 @@ impl Browser {
         }
         if self.filter==ModFilter::Browse&&self.click_community(node,pointer){return true;}
         if self.filter==ModFilter::RustTD6&&self.room.is_none()&&self.click_online(node,pointer){return true;}
-        if self.filter!=ModFilter::Browse{
-            if let Some(n)=self.focus.and_then(|i|self.rows.get(i)).map(|c|c.gallery.len()).filter(|&n|n>1){
-                if self.gallery_click(node,pointer,n){return true;}
-            }
-        }
+        if self.filter!=ModFilter::Browse
+            && let Some(n)=self.focus.and_then(|i|self.rows.get(i)).map(|c|c.gallery.len()).filter(|&n|n>1)
+                && self.gallery_click(node,pointer,n){return true;}
         let hit=|path:&str|node.rect(path).is_some_and(|r|r.contains(pointer));
         if self.editable()&&hit(&format!("{BASE}/AvailableTracks/AddAllBtn/AddAllBtn")){
             self.notice=open_folder(&modding::directory(&self.root)).err();self.footer(node);return true;
@@ -2507,27 +2502,24 @@ impl Browser {
             self.pending=Some(ids);self.notice=None;self.rebuild(node);return true;
         }
         if self.room.is_none()&&hit(&format!("{DETAILS}/Header/RemoveCommunity")){
-            if let Some(card)=self.focus.and_then(|i|self.rows.get(i)).cloned(){
-                if let Some(code)=&card.community{self.remove_download(code,&card.name);}
-            }
+            if let Some(card)=self.focus.and_then(|i|self.rows.get(i)).cloned()
+                && let Some(code)=&card.community{self.remove_download(code,&card.name);}
             self.reset_details=true;self.rebuild(node);return true;
         }
         if let Some(card)=self.focus.and_then(|i|self.rows.get(i)).cloned().filter(|c|c.error.is_none()) {
             // (Mod shaders: the mod's own switch.)
-            if let (Some(_),Some(id))=(&card.shaders,&card.id){
-                if hit(&format!("{DETAILS}/sw_shader_use/Toggle")){
+            if let (Some(_),Some(id))=(&card.shaders,&card.id)
+                && hit(&format!("{DETAILS}/sw_shader_use/Toggle")){
                     let on=crate::shader_guard::mod_on(&crate::read_settings(&self.root),id);
                     crate::shader_guard::set_mod_on(&self.root,id,!on);
                     self.rebuild(node);return true;
                 }
-            }
-            if self.room.is_none() {
-                if let Some((key,on))=card.switches.iter().find(|(k,_)|hit(&format!("{DETAILS}/sw_{k}/Toggle"))) {
+            if self.room.is_none()
+                && let Some((key,on))=card.switches.iter().find(|(k,_)|hit(&format!("{DETAILS}/sw_{k}/Toggle"))) {
                     let id=card.id.clone().unwrap_or_default();
                     self.switch_overrides.entry(id).or_default().insert(key.clone(),!on);
                     self.pending_switches=Some(self.switch_overrides.clone());self.notice=None;self.rebuild(node);return true;
                 }
-            }
             if hit(&format!("{DETAILS}/Header/ResetSettings")) {
                 if let Some(id)=&card.id{self.overrides.remove(id);}
                 self.pending_settings=Some(self.overrides.clone());self.notice=None;self.rebuild(node);return true;
@@ -2752,12 +2744,11 @@ impl Browser {
             let sort=crate::community_index::SORTS[self.extra.chal_sort].0;
             self.extra.nk_maps.ensure(sort,(self.extra.cb_page+2)*Self::CB_PAGE);
         }
-        if let Some((code,rx))=&self.extra.map_job{
-            if let Ok(r)=rx.try_recv(){
+        if let Some((code,rx))=&self.extra.map_job
+            && let Ok(r)=rx.try_recv(){
                 let code=code.clone();self.extra.map_job=None;changed=true;
                 match r{Ok(_)=>self.extra.map_choice=Some(code),Err(e)=>self.extra.map_error=Some(e)}
             }
-        }
         if self.extra.cb&&self.extra.cb_chal{
             if !self.extra.cb_library{let (sort,want)=(crate::community_index::SORTS[self.extra.chal_sort].0,(self.extra.cb_page+2)*Self::CB_PAGE);self.chal_index().ensure(sort,want);}
         }else if self.extra.cb&&!self.extra.cb_library{
@@ -2965,7 +2956,7 @@ impl Browser {
                     Import::Pending=>("Added, not imported yet. Press Reload Mods.".to_owned(),false),
                 };
                 let mut p=self.para("ImportState",&status,48.0,0.0);
-                if bad{if let Some(t)=&mut p.txt{t.color=BAD;}}
+                if bad&& let Some(t)=&mut p.txt{t.color=BAD;}
                 children.push(p);
             }
             children.push(self.para("About","From BTD6's Content Browser (Mods). Add downloads it once from Ninja Kiwi's public content server (no account), keeps it on this PC and imports it like a mod made with BTD6's Mod Editor; it then shows in Mod Manager, where Remove deletes it.",42.0,0.0));
@@ -2997,7 +2988,7 @@ impl Browser {
             let mut b=self.control_button(name,label,vec2(w,130.0));
             place(&mut b,vec2(0.0,0.5),vec2(0.0,0.5),vec2(i as f32*(w+20.0),0.0),vec2(w,130.0));
             if let Some(t)=b.find_mut("Text").and_then(|n|n.txt.as_mut()){t.size=44.0;t.max=44.0;t.min=26.0;}
-            if *sort==self.extra.listing_sort{if let Some(img)=&mut b.img{img.sprite=Some("GreenBtnLong".into());}}
+            if *sort==self.extra.listing_sort&& let Some(img)=&mut b.img{img.sprite=Some("GreenBtnLong".into());}
             sorts.children.push(b);
         }
         list.push(sorts);
@@ -3038,8 +3029,8 @@ impl Browser {
             self.reset_details|=self.extra.listing_pick.as_deref()!=Some(shown[k].as_str());
             self.extra.code_focus=false;self.extra.listing_pick=Some(shown[k].clone());self.refresh_community(node);return true;
         }
-        if let Some(code)=self.extra.listing_pick.clone(){
-            if hit(node,&format!("{DETAILS}/Header/AddListed")){
+        if let Some(code)=self.extra.listing_pick.clone()
+            && hit(node,&format!("{DETAILS}/Header/AddListed")){
                 let added=cm::installed(&self.root,&code);
                 if added && !self.extra.downloads.iter().any(|d|d.code==code) {
                     self.load_rows();
@@ -3052,7 +3043,6 @@ impl Browser {
                 }
                 return true;
             }
-        }
         false
     }
     fn click_community(&mut self,node:&mut Node,pointer:Vec2)->bool{
@@ -3829,7 +3819,7 @@ mod tests {
         }
         // Each switch still flips its choice.
         click(&mut browser,&mut node,&format!("{DETAILS}/sw_infinite_cash/Toggle"));
-        assert_eq!(browser.pending_switches.take().unwrap()["rusttd6-utility"]["infinite_cash"],true);
+        assert!(browser.pending_switches.take().unwrap()["rusttd6-utility"]["infinite_cash"]);
         // The header's name / line / icon don't overlap, nor does the Reset button.
         let (_,node)=fixture(vec![Entry{folder:"p".into(),manifest:Manifest::parse(include_bytes!("../../mods/practice-start/mod.json"))}],HashSet::new());
         let header=node.find(&format!("{DETAILS}/Header")).unwrap();

@@ -264,7 +264,7 @@ pub fn to_keycode(code: u8) -> Option<macroquad::prelude::KeyCode> {
         .into_iter().find(|k| from_keycode(*k) == Some(code))
 }
 fn mods_of(m: miniquad::KeyMods) -> u8 {
-    (m.shift as u8) * SHIFT | (m.ctrl as u8) * CTRL | (m.alt as u8) * ALT | (m.logo as u8) * META
+    ((m.shift as u8) * SHIFT) | ((m.ctrl as u8) * CTRL) | ((m.alt as u8) * ALT) | ((m.logo as u8) * META)
 }
 
 /// The window's key and mouse events for mods (macroquad's input subscriber, registered the first

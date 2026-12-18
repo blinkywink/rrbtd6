@@ -478,12 +478,11 @@ impl Script {
         let instance = linker.instantiate_and_start(&mut store, &module).map_err(|e| e.to_string())?;
         let mut hooks = Vec::new();
         for export in module.exports() {
-            if let ExternType::Func(f) = export.ty() {
-                if f.params().is_empty() && f.results().is_empty() && !export.name().starts_with('_') {
+            if let ExternType::Func(f) = export.ty()
+                && f.params().is_empty() && f.results().is_empty() && !export.name().starts_with('_') {
                     let call = instance.get_typed_func::<(), ()>(&store, export.name()).map_err(|e| e.to_string())?;
                     hooks.push((export.name().to_owned(), call));
                 }
-            }
         }
         let state_names = module.exports().map(|e| e.name().to_owned()).filter(|n| n.starts_with(STATE)).collect();
         // The command buffer: the guest appends encoded commands to its own memory (no host call
@@ -528,7 +527,7 @@ impl Script {
     #[cfg(test)] pub fn global_i32(&self, name: &str) -> Option<i32> { self.instance.get_global(&self.store, name)?.get(&self.store).i32() }
     /// Runs one hook with at most `fuel`. Returns what it said and the fuel it used.
     pub fn call(&mut self, name: &str, view: &dyn View, fuel: u64) -> (Result<Output, String>, u64) {
-        let Some(hook) = self.hooks.iter().find(|h| h.0 == name).map(|h| h.1.clone()) else { return (Err(format!("No hook {name}")), 0) };
+        let Some(hook) = self.hooks.iter().find(|h| h.0 == name).map(|h| h.1) else { return (Err(format!("No hook {name}")), 0) };
         if let Err(e) = self.store.set_fuel(fuel) { return (Err(e.to_string()), 0); }
         self.memory_hash.get_mut().unwrap_or_else(|p| p.into_inner()).dirty = true;
         // Erases the borrow's lifetime; cleared again before returning.
@@ -776,7 +775,7 @@ mod tests {
         let consts: std::collections::BTreeMap<String, usize> = ABI.lines().map(str::trim).filter_map(|l| {
             let rest = l.strip_prefix("pub(crate) const ")?;
             let (name, rest) = rest.split_once(':')?;
-            ["PB_", "FLAG_", "CMD_"].iter().any(|p| name.starts_with(p)).then(|| ())?;
+            ["PB_", "FLAG_", "CMD_"].iter().any(|p| name.starts_with(p)).then_some(())?;
             Some((name.to_owned(), rest.split_once('=')?.1.trim().trim_end_matches(';').parse().ok()?))
         }).collect();
         for (name, off) in crate::mod_present::blk::OFFSETS { assert_eq!(consts.get(&format!("PB_{name}")), Some(&off), "abi.rs PB_{name}"); }

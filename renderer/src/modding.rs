@@ -321,13 +321,12 @@ impl Manifest {
         for (key,control,default,min,max) in [
             ("starting_cash",&m.settings.starting_cash,m.on_new_sandbox.starting_cash,0.0,1e12),
             ("starting_lives",&m.settings.starting_lives,m.on_new_sandbox.starting_lives,1.0,1e9)] {
-            if let Some(c)=control {
-                if ![c.min,c.max,c.step].iter().all(|v|v.is_finite()&&v.fract()==0.0)
+            if let Some(c)=control
+                && (![c.min,c.max,c.step].iter().all(|v|v.is_finite()&&v.fract()==0.0)
                     ||c.min<min||c.max>max||c.min>c.max||c.step<1.0||c.step>max
-                    ||(c.max-c.min)%c.step!=0.0||!default.is_some_and(|v|c.accepts(v)) {
+                    ||(c.max-c.min)%c.step!=0.0||!default.is_some_and(|v|c.accepts(v))) {
                     return Err(format!("{key} settings need whole-number bounds and a positive step; bounds and hook default must align with the step"));
                 }
-            }
         }
         if m.author.len()>64||m.author.chars().any(char::is_control){return Err("Author is too long or contains control characters".into());}
         if m.icon.as_ref().is_some_and(|p|!art_path_ok(p))||m.gallery.iter().any(|p|!art_path_ok(p)){
@@ -378,7 +377,7 @@ impl Manifest {
         if let Some(name)=refs.iter().find(|r|!m.settings.custom.contains_key(*r)){
             return Err(format!("Content uses setting \"{name}\", which settings doesn't define"));
         }
-        m.uses_settings=!refs.is_empty();
+        m.uses_settings= !refs.is_empty();
         if m.uses_settings {
             // The content must be valid at every setting's default, lowest and highest value.
             for (which,pick) in [("default",0),("lowest",1),("highest",2)]{
@@ -426,7 +425,7 @@ impl Catalog {
         }).collect();
         let mut seen=HashSet::new();let mut duplicates=HashSet::new();
         for m in entries.iter().filter_map(|e|e.manifest.as_ref().ok()){if !seen.insert(m.id.clone()){duplicates.insert(m.id.clone());}}
-        for e in &mut entries{if let Ok(m)=&e.manifest{if duplicates.contains(&m.id){e.manifest=Err(format!("Duplicate mod ID: {}",m.id));}}}
+        for e in &mut entries{if let Ok(m)=&e.manifest&& duplicates.contains(&m.id){e.manifest=Err(format!("Duplicate mod ID: {}",m.id));}}
         if overflow{entries.push(Entry{folder:"Limit reached".into(),manifest:Err("Only the first 256 mod folders are loaded".into())});}
         Self{entries}
     }
@@ -446,7 +445,7 @@ impl Catalog {
             let effective=m.resolved(overrides)?;
             for (name,target,value) in [("starting cash",&mut rules.starting_cash,effective.starting_cash),
                 ("starting lives",&mut rules.starting_lives,effective.starting_lives)]{
-                if let Some(value)=value{if target.replace(value).is_some(){return Err(format!("More than one enabled mod sets {name}. Disable one to apply mods."));}}
+                if let Some(value)=value&& target.replace(value).is_some(){return Err(format!("More than one enabled mod sets {name}. Disable one to apply mods."));}
             }
         }
         Ok(rules)

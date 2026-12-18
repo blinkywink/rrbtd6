@@ -570,9 +570,8 @@ impl Query {
                         if bits & self.has != self.has || bits & self.lacks != 0 { continue; }
                     }
                     if self.name.as_deref().is_some_and(|n| g.mod_bloon_name(b.kind) != n) { continue; }
-                    if let Some(tag) = &self.tag {
-                        if !d.tags.iter().any(|t| t == tag) && !b.mod_tags.as_deref().into_iter().flatten().any(|(t, exp, _)| t == tag && *exp > g.sim_elapsed) { continue; }
-                    }
+                    if let Some(tag) = &self.tag
+                        && !d.tags.iter().any(|t| t == tag) && !b.mod_tags.as_deref().into_iter().flatten().any(|(t, exp, _)| t == tag && *exp > g.sim_elapsed) { continue; }
                     found.push((key, b.id, b.layer, i));
                 }
             }

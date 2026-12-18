@@ -113,10 +113,9 @@ impl Patch {
         match self.kind{
             Kind::Towers=>{
                 let Some(i)=g.towers.iter().position(|t|t.id==self.id)else{return};
-                if let Some(mode)=f.target.as_deref().and_then(target){
-                    if g.target_modes(i).contains(&mode){g.towers[i].target=mode;}
-                }
-                if let Some(point)=f.point{if g.uses_point(i)||g.has_point_attack(i){g.towers[i].point=Some(point);}}
+                if let Some(mode)=f.target.as_deref().and_then(target)
+                    && g.target_modes(i).contains(&mode){g.towers[i].target=mode;}
+                if let Some(point)=f.point&& (g.uses_point(i)||g.has_point_attack(i)){g.towers[i].point=Some(point);}
                 if let Some(rate)=f.xp_rate{g.towers[i].mod_xp_rate=rate;}
                 // (Not a hero's: its levels are one path, and the rule would only cap them.)
                 if (f.crosspath_paths.is_some()||f.crosspath_high.is_some()||f.crosspath_above.is_some())&&g.hero_def(g.towers[i].def).is_none(){

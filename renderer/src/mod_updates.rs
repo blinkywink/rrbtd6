@@ -200,11 +200,10 @@ fn note_quiet(root: &Path, downloads: &[crate::community_mods::Info], code: &str
     if new <= have {
         return false;
     }
-    if let (Some(need), Some(ours)) = (major_minor(&p.game_version), game_version(root)) {
-        if need > ours {
+    if let (Some(need), Some(ours)) = (major_minor(&p.game_version), game_version(root))
+        && need > ours {
             return false;
         }
-    }
     with(root, |s| {
         let better = s.nk.get(&d.code).is_none_or(|n| n.code != code && numeric(&n.version).is_none_or(|v| new > v));
         if better {
@@ -341,7 +340,7 @@ fn spawn_auto(root: &Path) {
     let root = root.to_owned();
     std::thread::spawn(move || {
         let net = Net {
-            get: Box::new(|url, max| rrbtd6_coop::codes::https_get(url, max)),
+            get: Box::new(rrbtd6_coop::codes::https_get),
             fetch: Box::new(|url, tag| rrbtd6_coop::codes::https_fetch(url, crate::community_mods::MAX_BLOB, tag, Duration::from_secs(20))),
             sleep: Box::new(std::thread::sleep),
             now: Box::new(crate::community_mods::now),
@@ -379,8 +378,8 @@ pub fn auto_update(root: &Path, net: &Net) -> AutoResult {
     if (net.stop)() { r.stopped = true; return r; }
     let mods = crate::modding::directory(root);
     let installed = crate::mod_catalog::from_catalog(&mods);
-    if !installed.is_empty() {
-        if let Ok(index) = (net.get)(crate::mod_catalog::INDEX_URL, crate::mod_catalog::MAX_INDEX).and_then(|b| crate::mod_catalog::parse_index(&b)) {
+    if !installed.is_empty()
+        && let Ok(index) = (net.get)(crate::mod_catalog::INDEX_URL, crate::mod_catalog::MAX_INDEX).and_then(|b| crate::mod_catalog::parse_index(&b)) {
             note_catalog(root, &index);
             for (id, _) in &installed {
                 let Some(m) = catalog_newer(root, id) else { continue };
@@ -391,7 +390,6 @@ pub fn auto_update(root: &Path, net: &Net) -> AutoResult {
                 }
             }
         }
-    }
     // NK downloads (only the ones imported; a hand-made mod has no code).
     let now = (net.now)();
     let downloads: Vec<_> = crate::community_mods::list(root).into_iter()
@@ -427,9 +425,8 @@ pub fn auto_update(root: &Path, net: &Net) -> AutoResult {
                     crate::community_mods::fetch_preview(&dir, &code, (net.now)(), |u, t| (net.fetch)(u, t)).ok()
                 }
             };
-            if let Some(p) = rec.and_then(|x| x.preview) {
-                if note_quiet(root, &downloads, &code, &p) { save(root); }
-            }
+            if let Some(p) = rec.and_then(|x| x.preview)
+                && note_quiet(root, &downloads, &code, &p) { save(root); }
         }
         // Take the newest noted version, as the page's Update does.
         if let Some(n) = nk_newer(root, &d.code) {

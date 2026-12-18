@@ -438,7 +438,7 @@ fn engine()->Engine {
         .set_max_string_size(MAX_DATA).set_max_array_size(MAX_DATA).set_max_map_size(MAX_DATA);
     e.disable_symbol("eval");
     // `print` / `debug`: lines for the mod's author (`mod_log`); nothing reads them back.
-    e.on_print(|t|said(t));e.on_debug(|t,_,_|said(t));
+    e.on_print(said);e.on_debug(|t,_,_|said(t));
     deterministic_math(&mut e);
     // (Tests: a bug in the game's own code that a mod's call runs into.)
     #[cfg(test)] e.register_fn("test_host_panic",||->i64{panic!("test host bug, guarded: {}",in_guarded_call())});
@@ -1025,7 +1025,7 @@ impl Runtime {
             if self.events.contains(name){self.intercepts|=mask;}
         }
         let v2:Vec<&Script>=self.scripts.iter().filter(|s|!s.disabled&&s.api>=2).collect();
-        self.v2=!v2.is_empty();
+        self.v2= !v2.is_empty();
         self.notify=crate::mod_events::EVENTS.iter().filter(|(name,_)|v2.iter().any(|s|s.events.contains(*name)&&!s.muted.contains(*name)))
             .fold(0,|m,(_,bit)|m|bit);
     }
@@ -1042,7 +1042,7 @@ impl Runtime {
             // (A status's and a claimed input's events go to every script of its mod.)
             let owned=|o:&str|if event.starts_with("on_status_")||matches!(event,"on_key"|"on_mouse"){crate::mod_status::mod_of(&script.id)==o}else{o==script.id};
             if script.disabled||(!script.events.contains(event)||script.muted.contains(event))||owner.is_some_and(|o|!owned(o))
-                ||event=="on_tick"&&g.sim_elapsed%script.interval as u64!=0
+                ||event=="on_tick"&&!g.sim_elapsed.is_multiple_of(script.interval as u64)
                 // (api 2's hook: an api 1 script with a function of that name keeps it uncalled.)
                 ||crate::mod_events::v2_only(event)&&script.api<2 {continue;}
             if matches!(script.body,Body::Rhai{..})&&Self::rhai_spent(&script.fuel,event){continue;}
@@ -1095,21 +1095,19 @@ impl Runtime {
             };
             // (Tests: every callback's commands to a file, to compare a mod's output across builds.)
             #[cfg(test)]
-            if let (Ok(c),Some(path))=(&result,std::env::var_os("RRBTD6_MOD_COMMAND_LOG")){
-                if !c.is_empty(){
+            if let (Ok(c),Some(path))=(&result,std::env::var_os("RRBTD6_MOD_COMMAND_LOG"))
+                && !c.is_empty(){
                     use std::io::Write;
                     let line=format!("{} {} {} {:?}\n",script.id,event,g.sim_elapsed,c);
                     let _=std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f|f.write_all(line.as_bytes()));
                 }
-            }
             let commands=result.and_then(|commands|{
                 if commands.len()>512{return Err("At most 512 commands per callback".into());}
                 for command in &commands{
                     command.validate(g)?;
                     if script.api<2&&matches!(command,Command::Camera{..}|Command::CameraReset{..}|Command::PointerLock{..}){return Err("camera and pointer_lock need api_version 2".into());}
-                    if let Command::Listen{event,..}=command {
-                        if !script.events.contains(event){return Err(format!("No one-argument callback named {event}"));}
-                    }
+                    if let Command::Listen{event,..}=command
+                        && !script.events.contains(event){return Err(format!("No one-argument callback named {event}"));}
                 }
                 if commands.iter().any(|c|matches!(c,Command::Prop{..}|Command::RemoveProp{..})){
                     let mut pkeys:BTreeSet<_>=self.props.keys().cloned().collect();
@@ -1703,7 +1701,7 @@ mod tests {
             g.mod_event("on_tick",None);
             assert!(g.mod_runtime.active());
             assert!((cash-g.cash-costs.iter().sum::<f64>()).abs()<1e-6,"paid what next_upgrade said");
-            last=*costs.last().unwrap();
+            last= *costs.last().unwrap();
             assert_eq!(g.lives,last,"on_tower_upgraded came for each, last cost last");
         }
         assert_eq!((g.towers[d1].tiers,g.lives),([5,5,5],last),"5-5-5 under its own rule");
@@ -1729,7 +1727,7 @@ mod tests {
         assert!(head.abs()<1e-4);
         assert!((dist_to-10.0).abs()<1e-4);
         let p=Command::Prop{id:"p1".into(),asset:"mod:example/marker".into(),pos:[10.0,0.0,20.0],rot:0.0,scale:1.5,anim:"Idle".into(),visible:true};
-        assert!(serde_json::to_value(&serde_json::json!({})).is_ok());
+        assert!(serde_json::to_value(serde_json::json!({})).is_ok());
         let _=(p,Command::PickMap{tag:"e1".into(),prompt:"Place marker".into(),player:None},Command::CancelPick{player:None},Command::TransformBloon{id:1,layer:None,bloon:"Red".into()});
     }
 }
