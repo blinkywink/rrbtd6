@@ -55,5 +55,6 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 - Memory failsafe: the hard limit is Windows-only in mem_guard.rs; the doc doesn't say so. Didn't change it without checking other OSes.
 - Setup timing / proof numbers need local_extracted.
 - Heading numbering: no "## 12" and two "## 16"; left alone so "see section N" references keep working.
+| E2 | Flaky co-op test | in progress | Flaky co-op test: a_host_closing_the_room_before_the_match_tells_the_guests fails on macOS/Windows CI |
 
 ## Summary
