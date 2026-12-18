@@ -112,8 +112,8 @@ static SHOW_OTHERS:AtomicBool=AtomicBool::new(true);
 pub fn set_show_others(on:bool){SHOW_OTHERS.store(on,Ordering::Relaxed);}
 /// The avatar / banner name to draw for a player: another player's custom picture shows the
 /// default art instead when the setting is off. (This player's own always shows.)
-pub fn shown<'a>(name:&'a str,mine:bool,kind:Kind)->&'a str{shown_with(SHOW_OTHERS.load(Ordering::Relaxed),name,mine,kind)}
-fn shown_with<'a>(show_others:bool,name:&'a str,mine:bool,kind:Kind)->&'a str{
+pub fn shown(name:&str,mine:bool,kind:Kind)->&str{shown_with(SHOW_OTHERS.load(Ordering::Relaxed),name,mine,kind)}
+fn shown_with(show_others:bool,name:&str,mine:bool,kind:Kind)->&str{
     if !mine&&pictures::is_sprite_name(name)&&!show_others{kind.default_name()}else{name}
 }
 

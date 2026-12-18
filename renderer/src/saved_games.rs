@@ -303,15 +303,14 @@ pub fn mod_choice(save: &ModSetup, current: &ModSetup, installed: &[String], in_
 pub fn mod_choice_body(save: &ModSetup, choice: &ModChoice) -> String {
     let list = if save.mods.is_empty() { "No mods".to_owned() } else { save.mods.join("\n") };
     let mut body = format!("This game was created with these mods:\n{list}");
-    if let ModChoice::Differ { missing, saved_available } = choice {
-        if !missing.is_empty() {
+    if let ModChoice::Differ { missing, saved_available } = choice
+        && !missing.is_empty() {
             body += &if *saved_available {
                 format!("\n\nNot installed, will be downloaded: {}", missing.join(", "))
             } else {
                 format!("\n\nNot installed and not in the mod catalogue: {}", missing.join(", "))
             };
         }
-    }
     body + "\n\nThe save's mods are used for this match only. Loading a save with a different mod setup can break the game."
 }
 

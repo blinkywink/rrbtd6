@@ -93,12 +93,11 @@ impl Hud {
         let (clip, began, then) = sc.state;
         if clip == "CoopDefeatStatsOut" && now - began >= len(clip) {
             sc.state = ("DefeatIn", began + len(clip), None);
-        } else if clip == "DefeatOut" && now - began >= len(clip) {
-            if let Some(a) = then {
+        } else if clip == "DefeatOut" && now - began >= len(clip)
+            && let Some(a) = then {
                 out.push(a);
                 sc.state.2 = None;
             }
-        }
         let (clip, began, _) = sc.state;
         let loc = &self.menus.loc;
         let text = |key: &str| loc.get(key).cloned().unwrap_or_else(|| key.to_string());

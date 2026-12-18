@@ -72,7 +72,7 @@ impl Hud{
         self.coop.active=setup.is_some();let Some(setup)=setup else{return;};
         let Some(n)=&mut self.coop.tree else{return;};
         let was_open=self.coop.open;
-        if n.clicked("SliderPanel/CoopButton/Button"){self.coop.open=!self.coop.open;}
+        if n.clicked("SliderPanel/CoopButton/Button"){self.coop.open= !self.coop.open;}
         if self.coop.open&&n.clicked(&format!("{GROUP}/CloseButton")){self.coop.open=false;}
         if was_open!=self.coop.open{self.coop.changed=Some(get_time());}
         if self.coop.open&&self.tsm.active{out.push(Action::Close);}
@@ -125,7 +125,7 @@ impl Hud{
         };
         let emotic=format!("{GROUP}/EmoticButton");
         n.set_active(&emotic,self.coop.open&&!owned.is_empty());
-        if self.coop.open&&!owned.is_empty()&&n.clicked(&emotic){self.coop.emotes_open=!self.coop.emotes_open;self.coop.emote_scroll=0.0;}
+        if self.coop.open&&!owned.is_empty()&&n.clicked(&emotic){self.coop.emotes_open= !self.coop.emotes_open;self.coop.emote_scroll=0.0;}
         if !self.coop.open||owned.is_empty(){self.coop.emotes_open=false;}
         n.set_active(&format!("{GROUP}/EmoteSliderPanel"),self.coop.emotes_open);
         n.set_active(&format!("{emotic}/Active"),self.coop.emotes_open);n.set_active(&format!("{emotic}/InActive"),!self.coop.emotes_open);

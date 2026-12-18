@@ -69,7 +69,7 @@ impl Replica{
     }
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
         if g.coop_wallets.is_none(){g.coop_init_cash(self.slots.clone())?;}
-        if let Some(w)=&mut g.coop_wallets{for t in &g.towers{if t.sub.is_none(){if let Some(slot)=self.owners.get(&t.id){w.owners.insert(t.id,*slot);}}}}
+        if let Some(w)=&mut g.coop_wallets{for t in &g.towers{if t.sub.is_none()&& let Some(slot)=self.owners.get(&t.id){w.owners.insert(t.id,*slot);}}}
         Ok(())
     }
     pub fn ability(&self,g:&Game,slot:u8,name:&str)->Option<Action>{
@@ -92,7 +92,7 @@ impl Replica{
         }
         let alive:std::collections::HashSet<_>=g.towers.iter().map(|t|t.id).collect();
         self.owners.retain(|id,_|alive.contains(id));
-        if let Some(w)=&mut g.coop_wallets{for t in &g.towers{if t.sub.is_none(){if let Some(slot)=self.owners.get(&t.id){w.owners.insert(t.id,*slot);}}}}
+        if let Some(w)=&mut g.coop_wallets{for t in &g.towers{if t.sub.is_none()&& let Some(slot)=self.owners.get(&t.id){w.owners.insert(t.id,*slot);}}}
         g.coop_pointers.clear();
         for (&id,&slot) in &self.owners{g.coop_pointers.insert(id,self.pointers[slot as usize]);}
     }
@@ -186,7 +186,7 @@ impl Replica{
         for tower in &g.towers[before.min(g.towers.len())..]{
             let to=g.coop_wallets.as_ref().and_then(|w|w.owners.get(&tower.id).copied()).unwrap_or(slot);
             self.owners.insert(tower.id,to);
-            if tower.sub.is_none(){if let Some(w)=&mut g.coop_wallets{w.owners.insert(tower.id,to);}}
+            if tower.sub.is_none()&& let Some(w)=&mut g.coop_wallets{w.owners.insert(tower.id,to);}
         }
     }
     fn action(&mut self,g:&mut Game,slot:u8,action:&Action)->bool{
@@ -342,8 +342,8 @@ impl Replica{
             Action::StartRound=>{g.start_round();true},
             Action::Pointer{at}=>{self.pointers[slot as usize]=Some(*at);true},
             Action::Collect{at}=>{g.collect_cash(*at);true},
-            Action::Speed{value}=>{self.speed=*value;true},
-            Action::AutoStart{value}=>{self.auto_start=*value;true},
+            Action::Speed{value}=>{self.speed= *value;true},
+            Action::AutoStart{value}=>{self.auto_start= *value;true},
             Action::Freeplay=>{
                 if !g.won||g.freeplay||self.freeplay_confirmed[slot as usize]{return false;}
                 self.freeplay_confirmed[slot as usize]=true;
@@ -356,15 +356,15 @@ impl Replica{
             Action::Tower{tower,change}=>{
                 let Some(t)=self.tower(g,slot,*tower)else{return false;};
                 match change{
-                    TowerChange::CamoPriority(on)=>{g.towers[t].camo_prio=*on;true},
+                    TowerChange::CamoPriority(on)=>{g.towers[t].camo_prio= *on;true},
                     TowerChange::Submerged(on)=>{
                         if !g.can_submerge(t){return false;}
-                        g.towers[t].submerged=*on;
+                        g.towers[t].submerged= *on;
                         if !*on&&g.towers[t].target==TargetMode::Submerge{g.towers[t].target=TargetMode::First;}
                         true
                     },
                     TowerChange::Reverse=>{g.reverse_air(t);true},
-                    TowerChange::Hand{left}=>{g.towers[t].flip=*left;true},
+                    TowerChange::Hand{left}=>{g.towers[t].flip= *left;true},
                     TowerChange::LeftTarget(code)=>{let Some(&mode)=TARGETS.get(*code as usize)else{return false;};g.towers[t].left_target=mode;true},
                     TowerChange::DefaultPoint=>{g.default_point(t);true},
                     TowerChange::Stance=>g.toggle_stance(t),
@@ -413,9 +413,8 @@ impl Replica{
         let mut results=Vec::new();
         for input in &frame.actions{
             let accepted=self.action(g,input.slot,&input.action);
-            if accepted&&matches!(input.action,Action::Place{..}){
-                if let Some(t)=g.towers.iter().rev().find(|t|t.sub.is_none()&&self.owns(input.slot,t.id)){self.placed.push((input.slot,t.id));}
-            }
+            if accepted&&matches!(input.action,Action::Place{..})
+                && let Some(t)=g.towers.iter().rev().find(|t|t.sub.is_none()&&self.owns(input.slot,t.id)){self.placed.push((input.slot,t.id));}
             results.push(accepted);
         }
         self.inherit(g);self.remaining=STEPS_PER_FRAME;Ok(results)
@@ -425,7 +424,7 @@ impl Replica{
         g.coop_restore_cash();
         g.step();if self.auto_start&&g.round>g.start_round&&!g.block_auto{g.start_round();}
         // (A queued Power's tower: its player, from the wallet's owners.)
-        if let Some(w)=&g.coop_wallets{for t in &g.towers{if t.sub.is_none()&&!self.owners.contains_key(&t.id){if let Some(s)=w.owners.get(&t.id){self.owners.insert(t.id,*s);}}}}
+        if let Some(w)=&g.coop_wallets{for t in &g.towers{if t.sub.is_none()&&!self.owners.contains_key(&t.id)&& let Some(s)=w.owners.get(&t.id){self.owners.insert(t.id,*s);}}}
         self.remaining-=1;
         if self.remaining==0{self.frame+=1;self.inherit(g);return true;}false
     }
@@ -493,12 +492,11 @@ impl Runtime{
             if self.replica.step(g){
                 let digest=self.replica.digest(g);
                 front.coop_send(rrbtd6_coop::Command::Ack{frame:self.replica.frame,digest});
-                if self.replica.frame==180&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some(){
-                    if let Some(path)=std::env::var_os("RRBTD6_COOP_RESULT_OUT"){
+                if self.replica.frame==180&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()
+                    && let Some(path)=std::env::var_os("RRBTD6_COOP_RESULT_OUT"){
                         let result=serde_json::json!({"contentTowers":g.tower_defs.iter().filter(|(_,d)|d.model.is_some()).map(|(id,_)|id).collect::<Vec<_>>(),"frame":self.replica.frame,"digest":digest,"owners":self.replica.owners,"cash":g.cash,"wallets":g.coop_wallets.as_ref().map(|w|w.balances),"debts":g.coop_wallets.as_ref().map(|w|w.debts),"popped":g.popped,"round":g.round,"towers":g.towers.iter().map(|t|(&g.tower_defs[t.def].0,t.id,t.tiers)).collect::<Vec<_>>()});
                         std::fs::write(path,result.to_string()).map_err(|e|e.to_string())?;
                     }
-                }
             }
             self.acc-=1.0/crate::game::FPS;
         }

@@ -20,7 +20,7 @@ static VIEWING:Mutex<Option<serde_json::Value>>=Mutex::new(None);
 /// Shows `other` (a public profile) on the profile screen, or this player's own again.
 pub(crate) fn view_other(other:Option<serde_json::Value>){
     if let Ok(mut v)=VIEWING.lock(){*v=other;}
-    if let Some(state)=PREVIEW.get(){if let Ok(mut s)=state.lock(){s.bound.clear();}}
+    if let Some(state)=PREVIEW.get()&& let Ok(mut s)=state.lock(){s.bound.clear();}
 }
 pub(crate) fn viewing_other()->bool{VIEWING.lock().is_ok_and(|v|v.is_some())}
 /// What the others see of this player's profile: name, artwork, rank, medals, top towers and
@@ -87,11 +87,10 @@ pub fn bind(root: &Path, node: &mut Node) {
                     }
                 }
             }
-            if totals==[0;6] {
-                if let Some(counts)=std::fs::read_to_string(root.join("ui/runtime/knowledge_counts.json")).ok().and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()){
+            if totals==[0;6]
+                && let Some(counts)=std::fs::read_to_string(root.join("ui/runtime/knowledge_counts.json")).ok().and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()){
                     for i in 0..6 {totals[i]=counts[format!("Page{}",i+1)].as_u64().unwrap_or(0) as usize;}
                 }
-            }
         }
         for (i,category) in ["Primary","Military","Magic","Support","Heroes","Powers"].iter().enumerate() {
             let path=format!("Canvas/KnowledgeMain/Buttons/{category}Btn/Button/CompletedTxt");
@@ -119,9 +118,8 @@ pub fn bind(root: &Path, node: &mut Node) {
         let veteran=data["profile"]["veteranRank"].as_f64().unwrap_or(0.0)>0.0;
         node.set_active(&format!("{STATS}/TopInfo/PlayerRank"),!veteran);
         node.set_active(&format!("{STATS}/TopInfo/VeteranPlayerRank"),veteran);
-        if let Some(position)=node.find(&format!("{STATS}/TopInfo/PlayerRank")).map(|n|n.rt.pos){
-            if let Some(rank)=node.find_mut(&format!("{STATS}/TopInfo/VeteranPlayerRank")){rank.rt.pos=position;}
-        }
+        if let Some(position)=node.find(&format!("{STATS}/TopInfo/PlayerRank")).map(|n|n.rt.pos)
+            && let Some(rank)=node.find_mut(&format!("{STATS}/TopInfo/VeteranPlayerRank")){rank.rt.pos=position;}
         // Others: the Others group instead of Own; its follow, friend and team buttons need NK
         // accounts, which RustTD6 has none of (DEVIATIONS.md).
         node.set_active(&format!("{STATS}/Own"),other.is_none());
@@ -139,8 +137,8 @@ pub fn bind(root: &Path, node: &mut Node) {
         }
         let medals=format!("{STATS}/Medals/MedalScroll/Viewport/MedalContainer");
         node.set_active(&format!("{medals}/MedalPrefab"),false);
-        if initializing {
-            if let (Some(template),Some(group))=(Node::load(&root.join("ui/prefabs/ProfileMedal.json")),node.find_mut(&format!("{medals}/SpecialMedals"))) {
+        if initializing
+            && let (Some(template),Some(group))=(Node::load(&root.join("ui/prefabs/ProfileMedal.json")),node.find_mut(&format!("{medals}/SpecialMedals"))) {
                 group.children.retain(|c|!c.name.ends_with("Badge"));
                 for (name,count) in data["medals"]["SpecialMedals"].as_object().into_iter().flatten().filter(|(name,_)|name.ends_with("Badge")) {
                     let mut medal=template.clone();medal.name=name.clone();medal.active=true;
@@ -148,7 +146,6 @@ pub fn bind(root: &Path, node: &mut Node) {
                     group.children.push(medal);
                 }
             }
-        }
         for group in ["SPMedals","CoopMedals","SpecialMedals"] {
             if let Some(row)=node.find_mut(&format!("{medals}/{group}")) {
                 row.active=true;
@@ -166,7 +163,7 @@ pub fn bind(root: &Path, node: &mut Node) {
             let base=format!("{STATS}/TopInfo/{name}/XpBar");
             if let Some(rank)=data["profile"][key].as_f64() {
                 node.set_text(&format!("{base}/LvlStar/LvlTxt"),&number(rank));
-                if rank>=1000.0{if let Some(text)=node.find_mut(&format!("{base}/LvlStar/LvlTxt")).and_then(|n|n.txt.as_mut()){text.auto=true;text.min=12.0;text.wrap=false;}}
+                if rank>=1000.0&& let Some(text)=node.find_mut(&format!("{base}/LvlStar/LvlTxt")).and_then(|n|n.txt.as_mut()){text.auto=true;text.min=12.0;text.wrap=false;}
                 if name=="VeteranPlayerRank" {node.set_active(&format!("{STATS}/TopInfo/{name}"),rank>0.0);}
             }
             let progress=if name=="VeteranPlayerRank"{&data["rankProgress"]["veteran"]}else{&data["rankProgress"]};
@@ -203,8 +200,8 @@ pub fn bind(root: &Path, node: &mut Node) {
         }
         for (group,path) in [("heroes","HeroContainer/HeroContent"),("towers","TowerContainer/TowerContent")] {
             let content=format!("{STATS}/TopTowers/{path}");
-            if initializing {
-                if let (Some(template),Some(list))=(Node::load(&root.join("ui/prefabs/ProfileTopTower.json")),node.find_mut(&content)) {
+            if initializing
+                && let (Some(template),Some(list))=(Node::load(&root.join("ui/prefabs/ProfileTopTower.json")),node.find_mut(&content)) {
                     list.children.clear();
                     for (i,item) in data["top"][group].as_array().into_iter().flatten().enumerate() {
                         let mut card=template.clone();card.name=format!("AccountTop{i}");
@@ -214,7 +211,6 @@ pub fn bind(root: &Path, node: &mut Node) {
                         list.children.push(card);
                     }
                 }
-            }
         }
         node.set_active(&format!("{STATS}/TopTowers/HeroContainer/FoundNothingTxt"),data["top"]["heroes"].as_array().is_some_and(|a|a.is_empty()));
         bind_named_monkeys(node,data,initializing);
@@ -231,9 +227,8 @@ pub fn bind(root: &Path, node: &mut Node) {
         node.set_active(&format!("{mk_toggle}/BtnOn"), enabled);
         crate::frontend::apply_animation(node, toggle_mk_runtime(root), "ToggleMK", if enabled { "ToggleMKOn" } else { "ToggleMKOff" }, None);
     }
-    if let (Some(owned),Some(total))=(data["heroCollection"]["owned"].as_u64(),data["heroCollection"]["total"].as_u64()) {
-        if total>0 {node.set_text("Canvas/HeroDetailsScreen/LeftSideGroup/HeroCount",&format!("{owned}/{total}"));}
-    }
+    if let (Some(owned),Some(total))=(data["heroCollection"]["owned"].as_u64(),data["heroCollection"]["total"].as_u64())
+        && total>0 {node.set_text("Canvas/HeroDetailsScreen/LeftSideGroup/HeroCount",&format!("{owned}/{total}"));}
     // The balance: Monkey Money. CommonForegroundScreen.Update: knowledge as N0.
     for (path,key,prefix) in [("Canvas/ForegroundScreen/CashInfo/Layout/CashInfo/Text","monkeyMoney",""),
         ("Canvas/ForegroundScreen/Knowledge/Layout/Knowledge/PointsTxt","knowledgePoints","")] {
@@ -376,11 +371,10 @@ pub fn trophy_favorite(index:usize)->bool {
 /// Returns MapButton.Init's border level (borderAnimator integer): 0 basic, 1 bronze, 2 silver,
 /// 3 gold, 4 black CHIMPS; None without account data.
 pub fn bind_map_mode(node:&mut Node,path:&str,id:&str,coop:bool)->Option<u8> {
-    if coop {
-        if let Some(divisions)=node.find_mut(&format!("{path}/MapMask/CoopMapDivisions")){
+    if coop
+        && let Some(divisions)=node.find_mut(&format!("{path}/MapMask/CoopMapDivisions")){
             for division in &mut divisions.children{division.active=division.name=="FreeForAll";}
         }
-    }
     let state=PREVIEW.get().and_then(|p|p.try_lock().ok())?;
     let data=state.data.as_ref()?;
     let map=&data["profile"]["mapInfo"]["maps"][id]["difficult"];
@@ -468,7 +462,7 @@ mod map_border_tests {
 
 pub(crate) fn player_name()->Option<String>{let state=PREVIEW.get()?.try_lock().ok()?;let data=state.data.as_ref()?;Some(data["displayName"].as_str()?.trim()).filter(|name|!name.is_empty()).map(str::to_owned)}
 pub(crate) fn is_local()->bool{PREVIEW.get().and_then(|s|s.try_lock().ok()).and_then(|s|s.data.as_ref().map(|d|d["localProfile"]==true)).unwrap_or(true)}
-pub(crate) fn refresh_local(root:&Path){if is_local(){if let Ok(mut state)=preview_state(root).lock(){state.data=Some(crate::local_profile::preview(root));state.bound.clear();}}}
+pub(crate) fn refresh_local(root:&Path){if is_local()&& let Ok(mut state)=preview_state(root).lock(){state.data=Some(crate::local_profile::preview(root));state.bound.clear();}}
 
 
 /// ModeSelectUI: binds each mode button's earned medal (including Black CHIMPS Ruby vs Hematite)

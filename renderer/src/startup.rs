@@ -182,9 +182,8 @@ pub(crate) fn title_sprites(root: &Path) -> Vec<String> {
         for component in node["comps"].as_array().into_iter().flatten() {
             let world = path.starts_with("TitleScreenBg") && component["type"] == "SpriteRenderer";
             let ui = path.starts_with(TITLE_UI) && component["type"] == "Image";
-            if world || ui {
-                if let Some(name) = component["sprite"].as_str() { names.push(name.to_owned()); }
-            }
+            if (world || ui)
+                && let Some(name) = component["sprite"].as_str() { names.push(name.to_owned()); }
         }
         for child in node["children"].as_array().into_iter().flatten() { visit(child, &path, names); }
     }
@@ -525,9 +524,8 @@ impl Title {
                 texture: Some(tex),
             });
         }
-        if !actor_drawn {
-            if let Some(a) = actor { Self::draw_plane(&mut self.plane, self.began, self.fov, a); }
-        }
+        if !actor_drawn
+            && let Some(a) = actor { Self::draw_plane(&mut self.plane, self.began, self.fov, a); }
     }
 
     /// Draws the title; returns true once Start was clicked and the close animations finished.

@@ -128,9 +128,8 @@ impl Lobby{
         if let Some(n)=node.find_mut(&format!("{PANEL}/Code")){n.rt.pos.y-=STRIP;}
         // (LobbyPanelOpen2 animates the slots' anchored y: they move down by their layout's top
         // padding, in its 0.9 scale.)
-        if let Some(n)=node.find_mut(&format!("{BASE}/CoopPlayerInfo")){
-            if let Some(crate::uitree::Layout::Line{pad,..})=&mut n.layout{pad[2]+=GROW/0.9;}
-        }
+        if let Some(n)=node.find_mut(&format!("{BASE}/CoopPlayerInfo"))
+            && let Some(crate::uitree::Layout::Line{pad,..})=&mut n.layout{pad[2]+=GROW/0.9;}
         // The code clears the eye toggle at its left.
         if let Some(n)=node.find_mut(&format!("{PANEL}/Code/Insert/CodeInfo")){n.rt.pos.x+=60.0;n.rt.size.x-=120.0;}
         node.set_text(&format!("{SETTINGS}/PowersLbl"), &crate::lang::ours("Powers:"));
@@ -200,21 +199,18 @@ impl Lobby{
         }
         // Unity puts an open TMP dropdown on an override-sorting canvas. Within this
         // absolute-positioned panel, drawing that dropdown last preserves the same overlap.
-        if let Some(which)=self.open {
-            if let Some(panel)=node.find_mut(SETTINGS){
-                if let Some(i)=panel.children.iter().position(|n|n.name==DROPS[which]){
+        if let Some(which)=self.open
+            && let Some(panel)=node.find_mut(SETTINGS)
+                && let Some(i)=panel.children.iter().position(|n|n.name==DROPS[which]){
                     let dropdown=panel.children.remove(i);panel.children.push(dropdown);
                 }
-            }
-        }
         // The game type banner sits under the map's name (drawn after it).
-        if let Some(panel)=node.find_mut(PANEL){
-            if let Some(i)=panel.children.iter().position(|n|n.name=="CoopGameTypeBg"){
+        if let Some(panel)=node.find_mut(PANEL)
+            && let Some(i)=panel.children.iter().position(|n|n.name=="CoopGameTypeBg"){
                 let banner=panel.children.remove(i);
                 let at=panel.children.iter().position(|n|n.name=="MapGroup").unwrap_or(panel.children.len());
                 panel.children.insert(at,banner);
             }
-        }
         let divisions=format!("{BASE}/BgPanel/MapGroup/MapInfoPane/MapMask/CoopMapDivisions");
         for (i,name) in DIVISIONS.iter().enumerate(){
             let path=format!("{divisions}/{name}");node.set_active(&path,i==self.division);
@@ -332,15 +328,13 @@ impl Lobby{
         let now = macroquad::time::get_time();
         let slot_rot = -((now * 180.0) % 360.0) as f32;
         for i in 1..=4 {
-            if let Some(n) = node.find_mut(&format!("{BASE}/CoopPlayerInfo/PlayerSlot{i}/EmptySlot/LoadingIcon")) {
-                if n.active { n.rt.rot = slot_rot; }
-            }
+            if let Some(n) = node.find_mut(&format!("{BASE}/CoopPlayerInfo/PlayerSlot{i}/EmptySlot/LoadingIcon"))
+                && n.active { n.rt.rot = slot_rot; }
         }
-        if node.find(&format!("{BASE}/LoadingObject")).is_some_and(|l| l.active) {
-            if let Some(n) = node.find_mut(&format!("{BASE}/LoadingObject/LoadingGame/Image/Spinner")) {
+        if node.find(&format!("{BASE}/LoadingObject")).is_some_and(|l| l.active)
+            && let Some(n) = node.find_mut(&format!("{BASE}/LoadingObject/LoadingGame/Image/Spinner")) {
                 n.rt.rot = -((now * (360.0 / 5.3166666)) % 360.0) as f32;
             }
-        }
     }
     pub fn modal_path(&self)->Option<String>{self.open.map(|i|format!("{}/Template",drop_path(i)))}
     /// Receives a release after the shared scroll controller ruled out a drag.
@@ -370,7 +364,7 @@ impl Lobby{
         }
         for i in 1..4{
             let path=format!("{BASE}/CoopPlayerInfo/PlayerSlot{}",i+1);
-            if hit(node,&format!("{path}/EmptySlot/CloseSlotBtn"))||hit(node,&format!("{path}/ClosedSlot/OpenSlotBtn")){self.closed[i]=!self.closed[i];self.changed=true;self.refresh(node);return;}
+            if hit(node,&format!("{path}/EmptySlot/CloseSlotBtn"))||hit(node,&format!("{path}/ClosedSlot/OpenSlotBtn")){self.closed[i]= !self.closed[i];self.changed=true;self.refresh(node);return;}
         }
     }
 }

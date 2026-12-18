@@ -53,12 +53,11 @@ pub fn listen(root: &Path) -> Option<Receiver<String>> {
             if (&mut stream).take(512).read_to_end(&mut buf).is_err() { continue; }
             let text = String::from_utf8_lossy(&buf).into_owned();
             let mut lines = text.lines();
-            if lines.next() == Some(key.as_str()) {
-                if let Some(link) = lines.next().filter(|l| join_code(l).is_some()) {
+            if lines.next() == Some(key.as_str())
+                && let Some(link) = lines.next().filter(|l| join_code(l).is_some()) {
                     let _ = stream.write_all(b"ok");
                     if tx.send(link.to_owned()).is_err() { return; }
                 }
-            }
         }
     }).ok()?;
     Some(rx)
