@@ -116,12 +116,11 @@ impl Hud {
         if clip == "CoopStatsOut" && now - began >= len(clip) {
             sc.state = ("CoopFreeplayIn", began + len(clip), None);
             sc.freeplay_at = Some(now);
-        } else if clip == "CoopFreeplayOut" && now - began >= len(clip) {
-            if let Some(a) = then {
+        } else if clip == "CoopFreeplayOut" && now - began >= len(clip)
+            && let Some(a) = then {
                 out.push(a);
                 sc.state.2 = None;
             }
-        }
         let (clip, began, _) = sc.state;
         let loc = &self.menus.loc;
         let text = |key: &str| loc.get(key).cloned().unwrap_or_else(|| key.to_string());

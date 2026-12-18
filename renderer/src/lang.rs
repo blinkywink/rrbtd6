@@ -370,13 +370,12 @@ fn shape_line(line: &str) -> String {
         let c = chars[i];
         let prev = i.checked_sub(1).map(|p| chars[p]).filter(|p| joins_next(*p)).is_some();
         let next = chars.get(i + 1).copied();
-        if c == '\u{0644}' {
-            if let Some(lig) = next.and_then(|n| match n as u32 { 0x0622 => Some(0xFEF5), 0x0623 => Some(0xFEF7), 0x0625 => Some(0xFEF9), 0x0627 => Some(0xFEFB), _ => None }) {
+        if c == '\u{0644}'
+            && let Some(lig) = next.and_then(|n| match n as u32 { 0x0622 => Some(0xFEF5), 0x0623 => Some(0xFEF7), 0x0625 => Some(0xFEF9), 0x0627 => Some(0xFEFB), _ => None }) {
                 shaped.extend(char::from_u32(lig + prev as u32));
                 i += 2;
                 continue;
             }
-        }
         match forms(c) {
             Some(f) => {
                 let next_joins = next.is_some_and(|n| forms(n).is_some_and(|nf| nf[1] != 0) || n == '\u{0640}');

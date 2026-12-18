@@ -56,12 +56,11 @@ impl Browser {
     pub fn animate(&mut self,node:&mut Node){
         if self.dropdown{self.position_categories(node);}
         if self.overall.is_none()&&node.find(&format!("{BASE}/Stats/OverallStats/ConfigureStats/PlayerStats/Stats"))
-            .is_some_and(|n|n.children.iter().any(|r|r.name.starts_with("AccountStat_"))){
-            if let Some(category)=std::env::var("RRBTD6_PROFILE_CATEGORY").ok().and_then(|v|v.parse::<usize>().ok()).filter(|&i|i<4){
+            .is_some_and(|n|n.children.iter().any(|r|r.name.starts_with("AccountStat_")))
+            && let Some(category)=std::env::var("RRBTD6_PROFILE_CATEGORY").ok().and_then(|v|v.parse::<usize>().ok()).filter(|&i|i<4){
                 self.select_category(node,category);
                 if std::env::var_os("RRBTD6_PROFILE_DROPDOWN").is_some(){self.open_categories(node);}
             }
-        }
         self.stats_view(node);
         if !self.open{return;}
         self.sync_equipped(node);self.poll_job(node);
@@ -262,7 +261,7 @@ impl Browser {
         }
         if super::account_preview::viewing_other(){return false;}
         if !self.open && hit(node,&format!("{BASE}/Stats/Own/PublicSwapButton")) {
-            self.public_stats=!self.public_stats;self.stats_view(node);return true;
+            self.public_stats= !self.public_stats;self.stats_view(node);return true;
         }
         if !self.open && !self.public_stats && super::account_preview::is_local()
             && node.in_view(&format!("{BASE}/Stats/OverallStats/ConfigureStats"),pointer) {
@@ -291,11 +290,10 @@ impl Browser {
             let category=if self.banners{"banners"}else{"avatars"};
             let custom=self.custom.digests[self.banners as usize].as_str();
             let icon=self.selected.and_then(|i|if i==self.catalog_len(){(!custom.is_empty()).then(||rrbtd6_coop::pictures::sprite_name(custom))}else{self.catalog[category][i]["icon"].as_str().map(str::to_owned)});
-            if let Some(icon)=icon.as_deref() {
-                if crate::local_profile::update(&self.root,|p|if self.banners{p.banner=icon.to_owned();}else{p.avatar=icon.to_owned();}).is_ok(){
+            if let Some(icon)=icon.as_deref()
+                && crate::local_profile::update(&self.root,|p|if self.banners{p.banner=icon.to_owned();}else{p.avatar=icon.to_owned();}).is_ok(){
                     super::account_preview::refresh_local(&self.root);self.dismiss(node);
                 }
-            }
             return true;
         }
         if hit(node,&format!("{MODAL}/Panel/Cancel")){self.dismiss(node);return true;}

@@ -178,9 +178,8 @@ impl AccountUi {
                 let cmd=crate::text_input::command_down();
                 while let Some(c)=get_char_pressed(){if !cmd && !c.is_control() && self.local_name.chars().count()<24{self.local_name.push(c);}}
                 if crate::text_input::backspace_repeat(){self.local_name.pop();}
-                if cmd&&is_key_pressed(KeyCode::V){
-                    if let Some(value)=macroquad::miniquad::window::clipboard_get(){self.local_name=value.trim().chars().filter(|c|!c.is_control()).take(24).collect();}
-                }
+                if cmd&&is_key_pressed(KeyCode::V)
+                    && let Some(value)=macroquad::miniquad::window::clipboard_get(){self.local_name=value.trim().chars().filter(|c|!c.is_control()).take(24).collect();}
             }
         }
         // The dimmed screen, then the panel scaling in with a little overshoot.

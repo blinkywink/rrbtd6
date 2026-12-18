@@ -141,17 +141,16 @@ impl Session{
         if self.active()&&self.host{self.send(Command::Settings(settings));return;}
         let mut queued=std::mem::take(&mut self.queued_mods);
         // (Local playtesting: RRBTD6_COOP_MODS=a,b puts these installed mods in the new room.)
-        if queued.is_empty(){if let Ok(ids)=std::env::var("RRBTD6_COOP_MODS"){queued=ids.split(',').filter(|s|!s.is_empty()).map(str::to_owned).collect();}}
+        if queued.is_empty()&& let Ok(ids)=std::env::var("RRBTD6_COOP_MODS"){queued=ids.split(',').filter(|s|!s.is_empty()).map(str::to_owned).collect();}
         self.leave();self.root=Some(root.to_owned());self.host=true;self.status="Opening private room...".into();self.error=false;
         self.client=Some(Client::host(Self::options(root),settings));self.revision+=1;
         if !queued.is_empty(){self.select_mods(root,queued);}
         // SPIKE debug: RRBTD6_COOP_TEST_MODS=a,b: the playtest host's room mods, from the mods
         // folder with their files (RRBTD6_COOP_TEST_MANIFEST sends none, so no Wasm module).
-        if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some(){
-            if let Ok(ids)=std::env::var("RRBTD6_COOP_TEST_MODS"){self.select_mods(root,ids.split(',').map(str::to_owned).collect());}
-        }
-        if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some(){
-            if let Some(path)=std::env::var_os("RRBTD6_COOP_TEST_MANIFEST"){
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()
+            && let Ok(ids)=std::env::var("RRBTD6_COOP_TEST_MODS"){self.select_mods(root,ids.split(',').map(str::to_owned).collect());}
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some()&&std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()
+            && let Some(path)=std::env::var_os("RRBTD6_COOP_TEST_MANIFEST"){
                 let (tx,rx)=std::sync::mpsc::sync_channel(1);self.mod_job=Some(rx);let root=root.to_owned();
                 std::thread::spawn(move||{let result=(||{
                     let bytes=std::fs::read(path).map_err(|e|e.to_string())?;
@@ -161,7 +160,6 @@ impl Session{
                     crate::modding::room_json(&source,std::slice::from_ref(&package))?;Ok((vec![package],rrbtd6_coop::AssetStore::new()))
                 })();let _=tx.send(result);});
             }
-        }
 
     }
     /// Joins a room by its invite, short code or link.
@@ -184,7 +182,7 @@ impl Session{
         self.clear_offer();
         // Leaving a running match on purpose ends it for this player (ConfirmQuitCoopMessage: no
         // rejoining it after); a host's match goes on with another player hosting.
-        if self.running{if let Some(root)=&self.root{Self::forget_ticket(root);}}
+        if self.running&& let Some(root)=&self.root{Self::forget_ticket(root);}
         self.ticket=None;self.away.clear();self.public_profiles.clear();self.public_sent=None;self.public_checked=0.0;
         self.client=None;self.room=None;self.slot=None;self.invite=None;self.room_code=None;self.host=false;
         self.error=false;self.status.clear();self.latency=None;self.revision+=1;
@@ -218,7 +216,7 @@ impl Session{
         rrbtd6_coop::pictures::cache_prune(&root,&keep);
     }
     pub fn send(&mut self,command:Command){
-        if let Some(client)=&self.client{if let Err(e)=client.send(command){self.status=e;self.error=true;self.revision+=1;}}
+        if let Some(client)=&self.client&& let Err(e)=client.send(command){self.status=e;self.error=true;self.revision+=1;}
     }
     pub fn select_mods(&mut self,root:&Path,ids:Vec<String>){
         if !self.host||!self.active(){return;}
@@ -245,13 +243,11 @@ impl Session{
     pub fn ready(&mut self){
         if self.mod_job.is_some(){return;}
         // A guest plays only with every room mod file in place.
-        if !self.host{
-            if let (Some(root),Some(room))=(&self.root,&self.room){
-                if !crate::coop_mods_popup::ModsPopup::missing(root,&room.mods).is_empty(){
+        if !self.host
+            && let (Some(root),Some(room))=(&self.root,&self.room)
+                && !crate::coop_mods_popup::ModsPopup::missing(root,&room.mods).is_empty(){
                     self.status="Download the room's mods first".into();self.error=true;self.revision+=1;return;
                 }
-            }
-        }
         // Ready once, with someone to play with (the game's Ready button: inactive alone, and after
         // it's pressed); the match starts once everyone is (poll).
         if let (Some(slot),Some(room))=(self.slot,&self.room){
@@ -285,7 +281,7 @@ impl Session{
                 Event::Error(e)=>{self.status=e;self.error=true;},
                 Event::Disconnected(e)=>{
                     // The host says this slot is gone: nothing left to rejoin.
-                    if e.contains("unable to rejoin"){if let Some(root)=&self.root{Self::forget_ticket(root);}}
+                    if e.contains("unable to rejoin")&& let Some(root)=&self.root{Self::forget_ticket(root);}
                     self.client=None;self.slot=None;self.room=None;self.invite=None;self.status=e;self.error=true;self.reconnecting=false;self.away.clear();
                 },
                 Event::Latency(ms)=>{self.latency=Some(ms);continue;},
@@ -302,12 +298,12 @@ impl Session{
                 },
                 Event::HostSlot(slot)=>{self.host_slot=slot;continue;},
                 Event::PublicProfile{slot,data}=>{
-                    if let Ok(v)=serde_json::from_str::<serde_json::Value>(&data){if v.is_object(){self.public_profiles.insert(slot,v);}}
+                    if let Ok(v)=serde_json::from_str::<serde_json::Value>(&data)&& v.is_object(){self.public_profiles.insert(slot,v);}
                     continue;
                 },
                 Event::Ticket(t)=>{
                     // (Saved again while the match runs: another player may host it now.)
-                    if self.running{if let Some(root)=&self.root{let _=crate::save_file::write_json(&root.join(TICKET_FILE),&t);}}
+                    if self.running&& let Some(root)=&self.root{let _=crate::save_file::write_json(&root.join(TICKET_FILE),&t);}
                     self.ticket=Some(t);continue;
                 },
                 // The host left or crashed: this player hosts the match now (host takeover); or this
@@ -318,15 +314,13 @@ impl Session{
                 Event::Away(slots)=>{self.away=slots;},
                 Event::Frame(frame)=>{self.frames.push_back(frame);},
                 Event::Asset{digest,bytes}=>{
-                    if let (Some(root),Some(room))=(&self.root,&self.room){
-                        if let Err(e)=crate::coop_mods_popup::ModsPopup::save(root,&room.mods,&digest,&bytes){self.status=e;self.error=true;}
-                    }
+                    if let (Some(root),Some(room))=(&self.root,&self.room)
+                        && let Err(e)=crate::coop_mods_popup::ModsPopup::save(root,&room.mods,&digest,&bytes){self.status=e;self.error=true;}
                 },
                 // Another player's custom picture (or this one's, came back): kept by hash, then a sprite.
                 Event::Picture{digest,bytes}=>{
-                    if let Some(root)=&self.root{
-                        if rrbtd6_coop::pictures::cache_put(root,&bytes).is_ok(){crate::custom_picture::register(root,&digest);self.pics_known.insert(digest);}
-                    }
+                    if let Some(root)=&self.root
+                        && rrbtd6_coop::pictures::cache_put(root,&bytes).is_ok(){crate::custom_picture::register(root,&digest);self.pics_known.insert(digest);}
                 },
                 Event::AssetProgress{done,total}=>{
                     self.fetching=(done<total).then_some((done,total));
@@ -377,9 +371,8 @@ impl Session{
         }
         if std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()&&self.mod_job.is_none()&&!self.error&&self.prepared.is_none()&&!self.running{
             let players=std::env::var("RRBTD6_COOP_TEST_PLAYERS").ok().and_then(|s|s.parse::<usize>().ok()).unwrap_or(2).clamp(2,4);
-            if self.room.as_ref().is_some_and(|r|r.players.len()==players){
-                if !self.test_readied{self.ready();self.test_readied=true;}
-            }
+            if self.room.as_ref().is_some_and(|r|r.players.len()==players)
+                && !self.test_readied{self.ready();self.test_readied=true;}
         }
         // Everyone ready (two or more): the host starts the match (CoopLobbyScreen.CountdownToGame).
         if self.host&&!self.start_requested&&self.prepared.is_none()&&!self.running&&!self.error
