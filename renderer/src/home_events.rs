@@ -61,7 +61,7 @@ fn state(root:&Path)->&'static Mutex<Events> {
                 let mut command=std::process::Command::new(if python.is_file(){python}else if cfg!(windows){"python".into()}else{"python3".into()});
                 command.arg("-I").arg(project.join("tools/assets/fetch_live_events.py")).arg(&root);
                 #[cfg(windows)] {use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}
-                if command.output().is_ok(){if let Some(data)=read(){if tx.send(data).is_err(){break;}}}
+                if command.output().is_ok()&& let Some(data)=read()&& tx.send(data).is_err(){break;}
                 if std::env::var_os("RRBTD6_AUTOTEST").is_some(){break;}
                 std::thread::sleep(std::time::Duration::from_secs(900));
             }

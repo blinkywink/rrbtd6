@@ -179,11 +179,10 @@ fn chain_glyphs(chain: &[(PathBuf, serde_json::Value)]) -> HashMap<char, Glyph> 
         }
     }
     for (form, letter) in crate::lang::presentation_bases() {
-        if !glyphs.contains_key(&form) {
-            if let Some(g) = glyphs.get(&letter).cloned() {
+        if !glyphs.contains_key(&form)
+            && let Some(g) = glyphs.get(&letter).cloned() {
                 glyphs.insert(form, g);
             }
-        }
     }
     glyphs
 }
@@ -775,11 +774,10 @@ pub fn find_icon(icons: &std::collections::HashMap<String, String>, name: &str, 
             return Some(i.clone());
         }
     }
-    if let Some((_, a)) = ICON_ALIASES.iter().find(|(n, _)| *n == name) {
-        if let Some(i) = icons.get(&icon_key(a)) {
+    if let Some((_, a)) = ICON_ALIASES.iter().find(|(n, _)| *n == name)
+        && let Some(i) = icons.get(&icon_key(a)) {
             return Some(i.clone());
         }
-    }
     let mut code = [b'0'; 3];
     if path < 3 {
         code[path] = b'1' + tier.min(8) as u8;

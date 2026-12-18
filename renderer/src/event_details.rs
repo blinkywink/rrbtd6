@@ -108,13 +108,12 @@ impl Detail {
         if let Some(content)=node.find_mut(&list){
             content.children=challenge["towers"].as_array().or_else(||challenge["_towers"].as_array()).into_iter().flatten().filter(|t|t["max"].as_i64()!=Some(0)).enumerate().map(|(i,t)|{
                 let id=t["tower"].as_str().unwrap_or("");
-                if id=="ChosenPrimaryHero" {
-                    if let Some(mut hero_card)=self.any_hero_template.clone() {
+                if id=="ChosenPrimaryHero"
+                    && let Some(mut hero_card)=self.any_hero_template.clone() {
                         hero_card.name=format!("EventTower{i}");hero_card.active=true;
                         hero_card.set_sprite("Icon",Some("AllHeroesIcon"));
                         return hero_card;
                     }
-                }
                 let mut card=template.clone();card.name=format!("EventTower{i}");card.active=true;
                 let id=if id=="ChosenPrimaryHero"{"Quincy"}else{id};
                 let shop=CATALOG.get().and_then(|c|c["shop"].as_array()).and_then(|rows|rows.iter().find(|r|r["id"]==id));

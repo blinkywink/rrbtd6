@@ -326,7 +326,7 @@ fn advanced_panes(m:&mut Node){
     // Stretched anchors: offset = (left - right) / 2, size delta = -(left + right).
     let pane=|n:&mut Node,from:f32,left:f32,right:f32|{
         n.rt.amin.x=from;n.rt.amax.x=if from==0.0{ADV_SPLIT}else{1.0};
-        n.rt.pos.x=(left-right)*0.5;n.rt.size.x=-(left+right);n.rt.pivot.x=0.5;
+        n.rt.pos.x=(left-right)*0.5;n.rt.size.x= -(left+right);n.rt.pivot.x=0.5;
     };
     let Some(mut list)=m.find(ACC_VIEW).cloned() else{return};
     let Some(button)=m.find(&format!("{ACC}/Panel/OkBtn")).cloned() else{return};
@@ -435,11 +435,10 @@ fn extras_update(m: &mut Node, adv: &mut crate::advanced::Advanced, scroll: &mut
 
 fn extras_toggle(tree: &mut Node, path: &str, on: bool) {
     advanced_toggle(tree, path, on);
-    if !on {
-        if let Some(label) = tree.find_mut(&format!("{path}/TxtOn")).and_then(|n| n.txt.as_mut()) {
+    if !on
+        && let Some(label) = tree.find_mut(&format!("{path}/TxtOn")).and_then(|n| n.txt.as_mut()) {
             label.color = Color::from_rgba(205, 152, 97, 255);
         }
-    }
 }
 
 fn advanced_toggle(tree:&mut Node,path:&str,on:bool){
@@ -503,7 +502,7 @@ fn advanced_uniform_rows(content:&mut Node){
             }
             // The description as a toggle row's (CashSpent): 200 high under the line.
             for d in row.children.iter_mut().filter(|c|c.name.ends_with("Description")){
-                d.rt.pos.y=-ADV_LINE;d.rt.size.y=200.0;
+                d.rt.pos.y= -ADV_LINE;d.rt.size.y=200.0;
             }
             row.rt.size.y=440.0;
             if row.le_pref.y>0.0{row.le_pref.y=440.0;}
@@ -986,7 +985,7 @@ impl FrontEnd {
     /// (InGameData's selected map); the map is changed from the lobby.
     /// The lobby map the host's settings carry: a community custom map the room has, else the picked one.
     fn coop_map_id(&self)->String{
-        if let Some(r)=&self.net.room{if crate::custom_maps::code_of(&r.settings.map).is_some(){return r.settings.map.clone();}}
+        if let Some(r)=&self.net.room&& crate::custom_maps::code_of(&r.settings.map).is_some(){return r.settings.map.clone();}
         self.list.get(self.map).map(|(m,_)|m.id.clone()).unwrap_or_else(||"Tutorial".into())
     }
     /// The room's custom map (its code), fetched once when this machine lacks the document; true
@@ -1186,12 +1185,11 @@ impl FrontEnd {
                 self.hero_index = self.heroes.iter().position(|h| Some(&h.id) == self.selected_hero.as_ref()).unwrap_or(0);
                 // Reproducible skin captures without changing the user's saved selection.
                 if let Some((hero,skin)) = std::env::var("RRBTD6_HERO_PREVIEW").ok()
-                    .and_then(|v| v.split_once(':').map(|(a,b)|(a.to_string(),b.to_string()))) {
-                    if let Some(index) = self.heroes.iter().position(|h| h.id == hero) {
+                    .and_then(|v| v.split_once(':').map(|(a,b)|(a.to_string(),b.to_string())))
+                    && let Some(index) = self.heroes.iter().position(|h| h.id == hero) {
                         self.hero_index = index;
                         self.hero_skins.insert(hero,skin);
                     }
-                }
                 if let Some(m) = self.heroes_ui.as_mut() {
                     for n in ["RogueLoadout", "DescriptionPopup", "RightSideGroup/BuyHeroStoreBundle",
                         "UpgradeDescriptions/UpgradesScrollExpand/Viewport/Upgrades/DescriptionPanel",
@@ -1208,8 +1206,8 @@ impl FrontEnd {
                     m.hide_named(&["SelectFx", "ImageName", "PipNotification", "HeroButtonUnlockEffect",
                         "Lock", "StoreIcon", "Buy", "SaleBanner", "OrigDescription"]);
                     self.skin_template = m.find(&format!("{SKIN_GRID}/SkinBtn")).cloned();
-                    if let Some(grid) = m.find_mut(HERO_GRID) {
-                        if let Some(template) = grid.children.first().cloned() {
+                    if let Some(grid) = m.find_mut(HERO_GRID)
+                        && let Some(template) = grid.children.first().cloned() {
                             grid.children = self.heroes.iter().enumerate().map(|(i,h)| {
                                 let mut n = template.clone();
                                 n.name = format!("Hero{i}");
@@ -1218,7 +1216,6 @@ impl FrontEnd {
                                 n
                             }).collect();
                         }
-                    }
 
                 }
             }
@@ -1500,9 +1497,8 @@ impl FrontEnd {
             self.adv_scroll=0.0;self.drag=None;self.adv_dropdown=None;
             // Screenshot previews never change the saved settings.
             if std::env::var_os("RRBTD6_AUTOTEST").is_some(){
-                if let Ok(groups)=std::env::var("RRBTD6_ADVANCED_SECTIONS"){
-                    if let Some(i)=ADV_LAYOUT.iter().position(|(name,_)|groups.split(',').any(|v|v.eq_ignore_ascii_case(name))){self.adv_section=i;}
-                }
+                if let Ok(groups)=std::env::var("RRBTD6_ADVANCED_SECTIONS")
+                    && let Some(i)=ADV_LAYOUT.iter().position(|(name,_)|groups.split(',').any(|v|v.eq_ignore_ascii_case(name))){self.adv_section=i;}
                 // RRBTD6_ADVANCED_DROPDOWN=<row> opens that dropdown row's list.
                 self.adv_dropdown=std::env::var("RRBTD6_ADVANCED_DROPDOWN").ok().and_then(|v|v.parse().ok());
             }
@@ -1645,14 +1641,14 @@ impl Hud {
         }
         if fe.screen==Screen::Menu(MenuPage::CoopLobby){
             if std::mem::take(&mut fe.coop_create){fe.create_coop_room();}
-            if let Some(room)=&fe.net.room{if let Some(index)=fe.list.iter().position(|(m,_)|m.id==room.settings.map){fe.map=index;}}
+            if let Some(room)=&fe.net.room&& let Some(index)=fe.list.iter().position(|(m,_)|m.id==room.settings.map){fe.map=index;}
             if !fe.net.active()&&!fe.net.error&&std::env::var_os("RRBTD6_COOP_HOST").is_some(){
                 // (Local playtesting: RRBTD6_COOP_MAP=<map id> opens the room on that map.)
                 let map=std::env::var("RRBTD6_COOP_MAP").ok().filter(|m|fe.list.iter().any(|(e,_)|&e.id==m))
                     .or_else(||fe.list.get(fe.map).map(|(m,_)|m.id.clone())).unwrap_or_else(||"Tutorial".into());
                 fe.net.host_or_update(&fe.root,rrbtd6_coop::Settings{map,..Default::default()});
             }
-            if !fe.net.active()&&!fe.net.error{if let Ok(code)=std::env::var("RRBTD6_COOP_JOIN"){fe.net.join(&fe.root,&code);}}
+            if !fe.net.active()&&!fe.net.error&& let Ok(code)=std::env::var("RRBTD6_COOP_JOIN"){fe.net.join(&fe.root,&code);}
         }
         let ui_phase=std::time::Instant::now();
         fe.ensure();
@@ -1673,11 +1669,10 @@ impl Hud {
             clear_background(BLACK);
             let config = &fe.menu_backgrounds[page.background_key()];
             if let Some(name) = config["image"].as_str() {
-                if !fe.menu_patterns.contains_key(name) {
-                    if let Some(pattern) = HeroPattern::load_image(&fe.root, name).await {
+                if !fe.menu_patterns.contains_key(name)
+                    && let Some(pattern) = HeroPattern::load_image(&fe.root, name).await {
                         fe.menu_patterns.insert(name.to_owned(),pattern);
                     }
-                }
                 if let Some(pattern) = fe.menu_patterns.get(name) {
                     let tint = fe.pages.get(&page).and_then(|p| p.background_tint())
                         .or_else(|| crate::ui::color(&config["color"])).unwrap_or(WHITE);
@@ -1770,11 +1765,10 @@ impl Hud {
         // A room link (links.rs): into its lobby from any menu screen (not out of a match under
         // way, nor over a popup: after them).
         if let Some(inbox)=&fe.link_inbox{while let Ok(link)=inbox.try_recv(){if let Some(code)=crate::links::join_code(&link){fe.pending_join=Some(code);}}}
-        if !support&&!fe.net.running{
-            if let Some(code)=fe.pending_join.take(){
+        if !support&&!fe.net.running
+            && let Some(code)=fe.pending_join.take(){
                 next=Some(Screen::Menu(if fe.net.join(&fe.root,&code){self.coop_mods.reset();MenuPage::CoopLobby}else{MenuPage::JoinMatch}));
             }
-        }
         match fe.screen {
             Screen::Main => {
                 if let Some(m) = fe.main.as_mut() {
@@ -1793,11 +1787,10 @@ impl Hud {
                         let skin=selected_skin(&fe.hero_data,&fe.hero_skins,hero);
                         m.set_sprite(&format!("{MAIN}/BottomButtonGroup/Heroes/HeroesAnim/Button"),skin["icon"].as_str().and_then(|s|s.strip_suffix(".png")));
                     }
-                    if let Some(began) = fe.main_open_animation {
-                        if apply_animation(m, &fe.main_runtime, "HomeScreen", "Open", Some((get_time()-began) as f32)) {
+                    if let Some(began) = fe.main_open_animation
+                        && apply_animation(m, &fe.main_runtime, "HomeScreen", "Open", Some((get_time()-began) as f32)) {
                             fe.main_open_animation = None;
                         }
-                    }
                     fe.home_buttons.get_or_insert_with(||button_motion::ButtonMotion::from_runtime(&fe.main_runtime)).update(m);
                     if m.clicked(&format!("{MAIN}/BottomButtonGroup/Play/PlayAnim/Button")) {
                         fe.net.leave();fe.coop_setup=false;fe.maps=None;next = Some(Screen::Maps);
@@ -1864,7 +1857,7 @@ impl Hud {
                     if page==MenuPage::CoopLobby{
                         // A guest is asked about the room's mods first; Leave goes back to Co-op.
                         // (Mods on the reviewed list download without the question.)
-                        if !fe.net.host{if let Some(room)=&fe.net.room{self.coop_mods.offer(&room.mods);}}
+                        if !fe.net.host&& let Some(room)=&fe.net.room{self.coop_mods.offer(&room.mods);}
                         if self.coop_mods.take_auto(){fe.net.fetch_mods();}
                         match self.coop_mods_choice.take(){
                             Some(crate::coop_mods_popup::Choice::Download)=>fe.net.fetch_mods(),
@@ -1977,11 +1970,10 @@ impl Hud {
                         }
                         if fe.net.active()&&!fe.net.error&&fe.net.room.is_some(){next=Some(Screen::Menu(MenuPage::CoopLobby));}
                         m.set_active(popup,searching);
-                        if searching {
-                            if let Some(sp)=m.find_mut(&format!("{popup}/LoadingGame/Image/Spinner")) {
+                        if searching
+                            && let Some(sp)=m.find_mut(&format!("{popup}/LoadingGame/Image/Spinner")) {
                                 sp.rt.rot = -((get_time() * (360.0 / 5.3166666)) % 360.0) as f32;
                             }
-                        }
                         let looking=loc.get("CoopLookingForMatch").map(String::as_str).unwrap_or("Looking For Game...");
                         m.set_text(&format!("{popup}/LoadingGame/Text"),looking);
                         if searching&&m.clicked(&format!("{popup}/LoadingGame/Button")){fe.net.leave();}
@@ -2134,22 +2126,19 @@ impl Hud {
             }
             Screen::Heroes => {
                 if let Some(m) = fe.heroes_ui.as_mut() {
-                    if let Some(began) = fe.hero_open_animation {
-                        if apply_animation(m, &fe.hero_runtime, "HeroDetailsAnimation3", "Open3", Some((get_time()-began) as f32)) {
+                    if let Some(began) = fe.hero_open_animation
+                        && apply_animation(m, &fe.hero_runtime, "HeroDetailsAnimation3", "Open3", Some((get_time()-began) as f32)) {
                             fe.hero_open_animation = None;
                         }
-                    }
-                    if let Some(began) = fe.hero_swap_animation {
-                        if apply_animation(m, &fe.hero_runtime, "HeroSwapAnimation", "SwapIn", Some((get_time()-began) as f32)) {
+                    if let Some(began) = fe.hero_swap_animation
+                        && apply_animation(m, &fe.hero_runtime, "HeroSwapAnimation", "SwapIn", Some((get_time()-began) as f32)) {
                             fe.hero_swap_animation = None;
                         }
-                    }
-                    if let Some(began) = fe.hero_select_fx {
-                        if apply_animation(m, &fe.hero_runtime, "SelectedHeroFx", "SelectHeroFx", Some((get_time()-began) as f32)) {
+                    if let Some(began) = fe.hero_select_fx
+                        && apply_animation(m, &fe.hero_runtime, "SelectedHeroFx", "SelectHeroFx", Some((get_time()-began) as f32)) {
                             fe.hero_select_fx = None;
                             m.set_active(&format!("{HERO}/HeroDetail/SelectFx"), false);
                         }
-                    }
                     let total = hero_collection_total(&fe.hero_data);
                     m.set_text(&format!("{HERO}/LeftSideGroup/HeroCount"), &format!("{total}/{total}"));
                     let input = ScrollInput { pointer: mouse_position().into(), pressed: is_mouse_button_pressed(MouseButton::Left),
@@ -2200,12 +2189,11 @@ impl Hud {
                         if let Some(grid) = m.find_mut(SKIN_GRID) { grid.rt.pos.y = fe.hero_scrolls[2].offset; }
                         for (i,skin) in fe.hero_data[&h.id]["skins"].as_array().into_iter().flatten().enumerate() {
                             let path = format!("{SKIN_GRID}/Skin{i}");
-                            if skin_click && m.rect(&path).is_some_and(|r| r.contains(input.pointer)) {
-                                if let Some(id) = skin["id"].as_str() {
+                            if skin_click && m.rect(&path).is_some_and(|r| r.contains(input.pointer))
+                                && let Some(id) = skin["id"].as_str() {
                                     fe.hero_skins.insert(h.id.clone(),id.into());
                                     out = Some(FrontAction::SelectSkin { hero:h.id.clone(), skin:id.into() });
                                 }
-                            }
                             let current = selected_skin(&fe.hero_data, &fe.hero_skins, &h.id);
                             m.set_active(&format!("{path}/SelectedIcon"), current["id"] == skin["id"]);
                         }
@@ -2215,12 +2203,11 @@ impl Hud {
                         let description = skin["description"].as_str().and_then(|k| loc.get(k)).map(String::as_str).unwrap_or("");
                         m.set_text(&format!("{HERO_LEVELS}/InfoPanel/Description"), description);
                         if fe.hero_bg.as_deref() != skin["id"].as_str() {
-                            if let Some(name) = skin["font_material"].as_str().and_then(|s| s.split(',').nth(1)) {
-                                if let (Some(style), Some(text)) = (fe.hero_materials.get(name),
+                            if let Some(name) = skin["font_material"].as_str().and_then(|s| s.split(',').nth(1))
+                                && let (Some(style), Some(text)) = (fe.hero_materials.get(name),
                                     m.find_mut(&format!("{HERO}/TopDetail/HeroName/TextName")).and_then(|n| n.txt.as_mut())) {
                                     text.style = crate::ui::TmpStyle::from_json(style);
                                 }
-                            }
                             let bg = skin["background"].as_str().and_then(|file| {
                                 Node::load(&fe.dir.join(file.replace(".prefab", ".json")))
                             });
@@ -2237,11 +2224,10 @@ impl Hud {
                                 if fe.hero_levels_expanded { "UpgradesListExpanded" } else { "UpgradesListExpandDown" }, get_time()));
                         }
 
-                        if let Some((clip, began)) = fe.hero_panel_animation {
-                            if apply_animation(m, &fe.hero_runtime, "UpgradesList", clip, Some((get_time()-began) as f32)) {
+                        if let Some((clip, began)) = fe.hero_panel_animation
+                            && apply_animation(m, &fe.hero_runtime, "UpgradesList", clip, Some((get_time()-began) as f32)) {
                                 fe.hero_panel_animation = None;
                             }
-                        }
                         let level_view = format!("{panel}/Viewport");
                         let limit = scroll_limit(m, &level_view, HERO_LEVELS, s);
                         let level_click = fe.hero_scrolls[1].update(&mut fe.hero_drag, 1,
@@ -2557,11 +2543,10 @@ impl Hud {
                         if m.clicked(&sl) {
                             fe.drag = Some(k);
                         }
-                        if fe.drag == Some(k) {
-                            if let Some(r) = m.rect(&format!("{sl}/Handle Slide Area")) {
+                        if fe.drag == Some(k)
+                            && let Some(r) = m.rect(&format!("{sl}/Handle Slide Area")) {
                                 fe.sliders[k] = ((mx - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
                             }
-                        }
                         crate::menus::set_slider(m, &sl, fe.sliders[k]);
                         let pct = if k == 3 { 50.0 + fe.sliders[k] * 100.0 } else { fe.sliders[k] * 100.0 };
                         m.set_text(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/PercentText"), &format!("{}%", pct.round()));
@@ -2693,11 +2678,10 @@ impl Hud {
                 // LanguageSelectButton.SwitchLanguage: another language is saved and applied.
                 if let Some(m) = fe.language.as_mut() {
                     let active = crate::lang::active().id;
-                    if let Some(l) = crate::lang::LANGUAGES.iter().find(|l| m.clicked(&format!("{LANG_BUTTONS}/{}", l.name))) {
-                        if l.id != active {
+                    if let Some(l) = crate::lang::LANGUAGES.iter().find(|l| m.clicked(&format!("{LANG_BUTTONS}/{}", l.name)))
+                        && l.id != active {
                             out = Some(FrontAction::Language(l.id));
                         }
-                    }
                     // The selected button follows the active language (LanguageSelectButton.SetSelected).
                     let chosen = if let Some(FrontAction::Language(id)) = out { id } else { active };
                     for l in crate::lang::LANGUAGES.iter() {
@@ -2711,11 +2695,10 @@ impl Hud {
                 }
             }
             Screen::Extras => {
-                if let Some(m) = fe.extras.as_mut() {
-                    if extras_update(m, &mut fe.adv, &mut fe.extras_scroll, s) {
+                if let Some(m) = fe.extras.as_mut()
+                    && extras_update(m, &mut fe.adv, &mut fe.extras_scroll, s) {
                         out = Some(FrontAction::Advanced(fe.adv.clone()));
                     }
-                }
                 if back {
                     next = Some(Screen::Settings);
                 }
@@ -2737,8 +2720,8 @@ impl Hud {
                     // option picks it, anywhere else only closes the list. Only a pick changes
                     // the setting (a Window Size pick resizes the window).
                     let mut list_click = false;
-                    if let Some(row) = fe.adv_dropdown {
-                        if is_mouse_button_pressed(MouseButton::Left) && !crate::uitree::input_blocked() {
+                    if let Some(row) = fe.adv_dropdown
+                        && is_mouse_button_pressed(MouseButton::Left) && !crate::uitree::input_blocked() {
                             let (mx, my) = mouse_position();
                             let n = match fe.adv.rows().get(row) { Some(crate::advanced::Row::Dropdown(_, _, o, _)) => o.len(), _ => 0 };
                             if let Some(k) = (0..n).find(|k| m.rect(&format!("{c}/{ADV_LIST}/Viewport/Content/Option{k}")).is_some_and(|r| r.contains(vec2(mx, my)))) {
@@ -2748,7 +2731,6 @@ impl Hud {
                             fe.adv_dropdown = None;
                             list_click = true;
                         }
-                    }
                     let mut sections_changed=list_click;
                     for i in 0..ADV_LAYOUT.len(){
                         if !list_click && m.clicked(&format!("{ADV_BOX}/Section{i}")){
@@ -2892,14 +2874,13 @@ impl Hud {
                         if m.clicked(&format!("{MODES}/CustomNext")){fe.custom_mode=(fe.custom_mode+1)%fe.custom_modes.len();}
                         let custom=&fe.custom_modes[fe.custom_mode];
                         m.set_text(&format!("{MODES}/CustomPlay/Text"),&format!("Play {custom}"));
-                        if m.clicked(&format!("{MODES}/CustomPlay")){if let Some((_,map))=fe.list.get(fe.map){out=Some(FrontAction::Play{map:map.clone(),mode:custom.clone()});}}
+                        if m.clicked(&format!("{MODES}/CustomPlay"))&& let Some((_,map))=fe.list.get(fe.map){out=Some(FrontAction::Play{map:map.clone(),mode:custom.clone()});}
                     }
                     for (button, mode) in MODE_BUTTONS[fe.difficulty] {
-                        if m.clicked(&format!("{MODES}/{d}Modes/{button}")) {
-                            if let Some((_, map)) = fe.list.get(fe.map) {
+                        if m.clicked(&format!("{MODES}/{d}Modes/{button}"))
+                            && let Some((_, map)) = fe.list.get(fe.map) {
                                 out = Some(FrontAction::Play { map: map.clone(), mode: mode.to_string() });
                             }
-                        }
                     }
                 }
                 if back {
@@ -2938,7 +2919,7 @@ impl Hud {
                 let path=format!("{FORE}/ExtraSettings/{name}");
                 fore.set_active(&path,!hidden);fore.set_active(&format!("{path}/Tick"),on);
                 if !hidden && fore.clicked(&path){
-                    match name{"DoubleCashMode"=>fe.adv.double_cash_enabled=!on,_=>fe.adv.fast_track_enabled=!on}
+                    match name{"DoubleCashMode"=>fe.adv.double_cash_enabled= !on,_=>fe.adv.fast_track_enabled= !on}
                     out=Some(FrontAction::Advanced(fe.adv.clone()));
                 }
             }
@@ -2947,11 +2928,11 @@ impl Hud {
         if std::env::var_os("RRBTD6_TIMING").is_some()&&ui_background.elapsed().as_millis()>5 {eprintln!("ui-phase: background/bind {:.3} ms",ui_background.elapsed().as_secs_f64()*1000.0);}
         let ui_warm=std::time::Instant::now();
         if std::mem::take(&mut fe.mod_ui_dirty){fe.pages.retain(|page,_|matches!(page,MenuPage::Mods|MenuPage::CoopLobby));}
-        if let Screen::Menu(page)=fe.screen{if let Some(page)=fe.pages.get_mut(&page){page.warm(&mut self.sprites);}}
+        if let Screen::Menu(page)=fe.screen&& let Some(page)=fe.pages.get_mut(&page){page.warm(&mut self.sprites);}
         if std::env::var_os("RRBTD6_TIMING").is_some()&&ui_warm.elapsed().as_millis()>5 {eprintln!("ui-phase: warm {:.3} ms",ui_warm.elapsed().as_secs_f64()*1000.0);}
         // Sandbox has no saves, so starting one never asks about the map's saved game.
-        if let Some(FrontAction::Play{map,mode})=out.as_ref().filter(|a|!matches!(a,FrontAction::Play{mode,..} if mode.ends_with("Sandbox"))) {
-            if let Some((entry,_))=fe.list.iter().find(|(_,key)|key==map){
+        if let Some(FrontAction::Play{map,mode})=out.as_ref().filter(|a|!matches!(a,FrontAction::Play{mode,..} if mode.ends_with("Sandbox")))
+            && let Some((entry,_))=fe.list.iter().find(|(_,key)|key==map){
                 // ModeButton.ButtonClicked @0x180c07510: a map with a save (HasSavedMap, one per
                 // map) asks "Overwrite save?" first; OverrideSavedGame @0x180c07af0 removes it
                 // and starts the new game (main.rs removes it on Play).
@@ -2959,11 +2940,9 @@ impl Hud {
                     let t=|k:&str,d:&str|self.menus.loc.get(k).cloned().unwrap_or_else(||d.to_owned());
                     if fe.save_warning.open_overwrite(&fe.root,map.clone(),mode.clone(),&t("Overwrite save heading","Overwrite save?"),
                         &t("Overwrite save details","Playing a new game will replace your existing save game. Are you sure you want to continue?"),&t("Ok","Ok"),&t("Cancel","Cancel")){out=None;}
-                }else if let Some(saved)=account_preview::saved_game(&entry.id){
-                    if fe.save_warning.open(&fe.root,map.clone(),mode.clone(),&saved){out=None;}
-                }
+                }else if let Some(saved)=account_preview::saved_game(&entry.id)
+                    && fe.save_warning.open(&fe.root,map.clone(),mode.clone(),&saved){out=None;}
             }
-        }
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
         let node = match fe.screen {
             Screen::Main => fe.main.as_mut(),
@@ -3024,9 +3003,8 @@ impl Hud {
                     }
                     fe.map_group_key=Some((fe.tier,fe.page));
                 }
-                if fe.screen==Screen::Maps{if let Some(start)=fe.map_group_began{
-                    if apply_animation(n,data,"MapGroup","Next",Some((get_time()-start) as f32)){fe.map_group_began=None;}
-                }}
+                if fe.screen==Screen::Maps&& let Some(start)=fe.map_group_began
+                    && apply_animation(n,data,"MapGroup","Next",Some((get_time()-start) as f32)){fe.map_group_began=None;}
                 if std::mem::take(&mut fe.motion_snap){
                     apply_animation(n,data,controller,clip,None);
                     if fe.screen==Screen::Maps{apply_animation(n,data,"MapGroup","Open",None);}
@@ -3056,7 +3034,7 @@ impl Hud {
                 walk(n, "", 0, d);
             }
         }
-            if let Screen::Menu(page)=fe.screen{if let Some(page)=fe.pages.get_mut(&page){page.presented();}}
+            if let Screen::Menu(page)=fe.screen&& let Some(page)=fe.pages.get_mut(&page){page.presented();}
         // Hotkeys: a tick under the cursor slider at the game's Normal size.
         if let (Screen::Hotkeys, Some(r)) = (fe.screen, fe.cursor_tick) {
             let def = (CURSOR_PX.2 - CURSOR_PX.0) / (CURSOR_PX.1 - CURSOR_PX.0);
@@ -3066,7 +3044,8 @@ impl Hud {
         if let Some(f)=fe.fore.as_mut(){
             let hero=fe.selected_hero.as_deref().or_else(||fe.heroes.first().map(|h|h.id.as_str()));
             let icon=hero.and_then(|id|selected_skin(&fe.hero_data,&fe.hero_skins,id)["icon"].as_str()).map(|s|s.strip_suffix(".png").unwrap_or(s));
-            for btn in ["ButtonsLayoutGroup/ChangeHeroButton"] {
+            {
+                let btn = "ButtonsLayoutGroup/ChangeHeroButton";
                 f.set_sprite(&format!("{FORE}/{btn}/HeroIcon"),icon);
                 f.set_active(&format!("{FORE}/{btn}/HeroIcon"),icon.is_some());
                 f.set_active(&format!("{FORE}/{btn}/NoHeroIcon"),icon.is_none());
@@ -3078,13 +3057,11 @@ impl Hud {
         }
         if std::env::var_os("RRBTD6_AUTOTEST").is_some(){
             static PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
-            if let Ok(id)=std::env::var("RRBTD6_SAVE_WARNING"){
-                if let Some(saved)=account_preview::saved_game(&id){
-                    if !PREVIEW.swap(true,std::sync::atomic::Ordering::Relaxed){
+            if let Ok(id)=std::env::var("RRBTD6_SAVE_WARNING")
+                && let Some(saved)=account_preview::saved_game(&id)
+                    && !PREVIEW.swap(true,std::sync::atomic::Ordering::Relaxed){
                         fe.save_warning.open(&fe.root,fe.list.get(fe.map).map(|(_,key)|key.clone()).unwrap_or_default(),"Medium".into(),&saved);
                     }
-                }
-            }
         }
         match fe.save_warning.draw(full,&mut ctx){
             Some(save_warning::Outcome::Play(map,_)) if map==CUSTOM_OVERWRITE=>{fe.solo_custom=None;out=fe.solo_pending.take().map(FrontAction::PlayCustom)}
@@ -3108,8 +3085,8 @@ impl Hud {
         self.menus.level_up.draw(full, &mut ctx);
         // The single-player Custom match: the maps screen's button opens the rules editor with
         // the setup so far (its map button / Custom Map button choose the map, then it comes back).
-        if std::mem::take(&mut fe.solo_open) {
-            if let Some(sc) = fe.solo_custom.as_ref() {
+        if std::mem::take(&mut fe.solo_open)
+            && let Some(sc) = fe.solo_custom.as_ref() {
                 let label = match crate::custom_maps::code_of(&sc.map) {
                     Some(code) => format!("Custom Map {code}"),
                     None => fe.list.iter().find(|(_, key)| *key == sc.map).map(|(e, _)| self.menus.loc.get(&e.id).cloned().unwrap_or_else(|| crate::spaced(&e.id))).unwrap_or_default(),
@@ -3120,7 +3097,6 @@ impl Hud {
                 let mods = crate::challenge_editor::mod_entries(&fe.root, None);
                 self.challenge_editor.open(sc.rules.clone(), false, "Medium", "Standard", self.challenge_towers.clone(), mods, sc.mods.clone());
             }
-        }
         if self.challenge_editor.is_open() { self.challenge_editor.set_backdrop(fe.backdrop.as_ref().map(|b| b.2.clone())); }
         let editor_closed = self.challenge_editor.draw(full, &mut ctx);
         // A preset applied a map (the editor shows the host's setup only): the match's map is
@@ -3160,9 +3136,8 @@ impl Hud {
         }
         // The Mods page's Create Mod / Edit Mod: RustTD6's Mod Editor over it; closing it shows
         // the page again with what the import made of the mod.
-        if let Some(path) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_editor_request()) {
-            if self.mod_editor.available() { self.mod_editor.open(path.as_deref()); }
-        }
+        if let Some(path) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_editor_request())
+            && self.mod_editor.available() { self.mod_editor.open(path.as_deref()); }
         // The Content Browser's Maps tab: a map picked and downloaded goes to the difficulty and mode
         // choice as a built-in map does (MapPanel.OpenPlayScene), on its custommap key.
         if let Some(code) = fe.pages.get_mut(&MenuPage::Mods).and_then(|p| p.mods.as_mut()).and_then(|m| m.take_map_request()) {
@@ -3179,7 +3154,7 @@ impl Hud {
                 fe.net.host_or_update(&fe.root, settings);
                 next = Some(Screen::Menu(MenuPage::CoopLobby));
             } else {
-            if let Some(at) = fe.custom_map.take() { if at < fe.list.len() { fe.list.remove(at); } }
+            if let Some(at) = fe.custom_map.take() && at < fe.list.len() { fe.list.remove(at); }
             fe.list.push((MapEntry { id: key.clone(), difficulty: 0, sprite: None }, key));
             fe.custom_map = Some(fe.list.len() - 1);
             fe.map = fe.list.len() - 1;
@@ -3192,10 +3167,10 @@ impl Hud {
         }
         match self.mod_editor.draw(full, &mut ctx) {
             Some(crate::mod_editor::Closed::Done) => {
-                if let Some(page) = fe.pages.get_mut(&MenuPage::Mods) { if let Some(m) = page.mods.as_mut() { m.reopen(&mut page.node); } }
+                if let Some(page) = fe.pages.get_mut(&MenuPage::Mods) && let Some(m) = page.mods.as_mut() { m.reopen(&mut page.node); }
             }
             Some(crate::mod_editor::Closed::Deleted(ids)) => {
-                if let Some(page) = fe.pages.get_mut(&MenuPage::Mods) { if let Some(m) = page.mods.as_mut() { m.drop_deleted(&ids, &mut page.node); } }
+                if let Some(page) = fe.pages.get_mut(&MenuPage::Mods) && let Some(m) = page.mods.as_mut() { m.drop_deleted(&ids, &mut page.node); }
             }
             None => {}
         }
@@ -3237,20 +3212,19 @@ impl Hud {
             fe.mods_room = false; fe.mods_entry = 1; fe.mods_from = None;
             next = Some(Screen::Menu(MenuPage::Mods));
         }
-        if let (Some(at), Some(n)) = (fe.custom_map, next) {
-            if !matches!(n, Screen::Difficulty | Screen::Modes) {
+        if let (Some(at), Some(n)) = (fe.custom_map, next)
+            && !matches!(n, Screen::Difficulty | Screen::Modes) {
                 if at < fe.list.len() { fe.list.remove(at); }
                 if fe.map >= fe.list.len() || fe.map == at { fe.map = 0; }
                 fe.custom_map = None;
             }
-        }
         if let Some(n) = next {
             // A click opening another screen is MenuManager.OpenMenu: its buttonClick2Sound (not
             // for Back, nor screens changing on their own).
             if !back && n != fe.screen && is_mouse_button_pressed(MouseButton::Left) && !crate::uitree::input_blocked() {
                 crate::ui_sound::play("MenuManager.buttonClick2Sound", 1.0, "MenuManager.OpenMenu");
             }
-            if let Screen::Menu(page)=n {if let Some(p)=fe.pages.get_mut(&page){if page==MenuPage::Mods{p.set_mods_entry(if fe.mods_room{0}else{fe.mods_entry});}p.reopen();}}
+            if let Screen::Menu(page)=n&& let Some(p)=fe.pages.get_mut(&page){if page==MenuPage::Mods{p.set_mods_entry(if fe.mods_room{0}else{fe.mods_entry});}p.reopen();}
             if n == Screen::Main && fe.main.is_some() { fe.main_open_animation = Some(get_time()); }
             if n == Screen::Heroes && fe.heroes_ui.is_some() { fe.hero_open_animation = Some(get_time()); }
             fe.drag = None;

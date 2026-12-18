@@ -21,7 +21,8 @@ impl ButtonMotion {
         for track in &mut self.tracks {
             let Some(rect)=node.rect(&track.path).filter(|r|r.w>0.0&&r.h>0.0) else {track.down=false;continue};
             let inside=rect.contains(pointer);
-            if pressed{track.down=inside;}if !held{track.down=false;}
+            if pressed{track.down=inside;}
+if !held{track.down=false;}
             let Some(target)=node.find_mut(&track.path) else{continue};
             let Some(state)=target.animated_button_state(inside,track.down) else{continue};
             target.native_button_animation=true;
@@ -40,6 +41,31 @@ impl ButtonMotion {
             track.complete=super::apply_animation(node,&track.data,&track.controller,state,Some(elapsed as f32))&&!looping;
         }
     }
+}
+
+/// Prime only visible-content sprites; offscreen opening transforms must not defer
+/// texture decode until the middle of an authored entrance. Cache hits are shared.
+pub(super) fn sprite_names(node:&Node)->Vec<String>{
+    fn gather(n:&Node,names:&mut std::collections::HashSet<String>,limit:usize){
+        if !n.active || names.len()>=limit{return;}
+        if let Some(name)=n.img.as_ref().and_then(|i|i.key()){names.insert(name.to_owned());}
+        // Catalog masks can contain hundreds of offscreen cards. Prime a bounded
+        // first group; scrolling retains normal lazy texture decoding.
+        let limit=if n.clip{limit.min(names.len()+16)}else{limit};
+        for child in &n.children{gather(child,names,limit);if names.len()>=limit{break;}}
+    }
+    let mut names=std::collections::HashSet::new();gather(node,&mut names,64);
+    let mut names:Vec<_>=names.into_iter().collect();names.sort();names
+}
+pub(super) fn warm_visible(node:&Node,sprites:&mut crate::ui::Sprites){
+    let names=sprite_names(node);
+    // Decode independent PNGs on the bounded loading workers, then upload on
+    // the render thread. Finish before the entrance begins so no card flashes.
+    if std::env::var_os("RRBTD6_SERIAL_UI_WARM").is_none(){
+        let prepared=crate::load_work::complete_asset(sprites.prepare(&names));
+        sprites.install_prepared(prepared);
+    }
+    for name in names{let _=sprites.get(&name);}
 }
 
 #[cfg(test)]
@@ -92,29 +118,4 @@ mod tests {
         motion.update_input(&mut node,vec2(150.0,150.0),false,false,1.0);
         assert_eq!(node.find("Canvas/Button").unwrap().rt.scale,Vec2::ONE);
     }
-}
-
-/// Prime only visible-content sprites; offscreen opening transforms must not defer
-/// texture decode until the middle of an authored entrance. Cache hits are shared.
-pub(super) fn sprite_names(node:&Node)->Vec<String>{
-    fn gather(n:&Node,names:&mut std::collections::HashSet<String>,limit:usize){
-        if !n.active || names.len()>=limit{return;}
-        if let Some(name)=n.img.as_ref().and_then(|i|i.key()){names.insert(name.to_owned());}
-        // Catalog masks can contain hundreds of offscreen cards. Prime a bounded
-        // first group; scrolling retains normal lazy texture decoding.
-        let limit=if n.clip{limit.min(names.len()+16)}else{limit};
-        for child in &n.children{gather(child,names,limit);if names.len()>=limit{break;}}
-    }
-    let mut names=std::collections::HashSet::new();gather(node,&mut names,64);
-    let mut names:Vec<_>=names.into_iter().collect();names.sort();names
-}
-pub(super) fn warm_visible(node:&Node,sprites:&mut crate::ui::Sprites){
-    let names=sprite_names(node);
-    // Decode independent PNGs on the bounded loading workers, then upload on
-    // the render thread. Finish before the entrance begins so no card flashes.
-    if std::env::var_os("RRBTD6_SERIAL_UI_WARM").is_none(){
-        let prepared=crate::load_work::complete_asset(sprites.prepare(&names));
-        sprites.install_prepared(prepared);
-    }
-    for name in names{let _=sprites.get(&name);}
 }

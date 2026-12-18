@@ -327,11 +327,10 @@ pub(crate) fn load_loc(path: &Path) -> HashMap<String, String> {
         ("Directed Spikes", "Smart Spikes"),
         ("Directed Spikes Description", "Smart Spikes Description"),
     ] {
-        if !out.contains_key(alias) {
-            if let Some(v) = out.get(target).cloned() {
+        if !out.contains_key(alias)
+            && let Some(v) = out.get(target).cloned() {
                 out.insert(alias.to_string(), v);
             }
-        }
     }
     out
 }
@@ -893,11 +892,10 @@ impl Hud {
         if p.clicked(&sl) {
             drag = Some(9);
         }
-        if drag == Some(9) {
-            if let Some(r) = p.rect(&format!("{sl}/Handle Slide Area")) {
+        if drag == Some(9)
+            && let Some(r) = p.rect(&format!("{sl}/Handle Slide Area")) {
                 slide = ((mouse_position().0 - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
             }
-        }
         if p.clicked(&format!("{A}/Panel/InvestmentSlider/LeftBtn")) {
             slide = (slide - 0.05).max(0.0);
         }
@@ -950,12 +948,11 @@ impl Hud {
             self.menus.end_state = ("VictoryIn", began + len(clip) as f64, None);
         } else if clip == "DefeatStatsOut" && now - began >= len(clip) as f64 {
             self.menus.end_state = ("DefeatIn", began + len(clip) as f64, None);
-        } else if matches!(clip, "VictoryOut" | "DefeatOut") && now - began >= len(clip) as f64 {
-            if let Some(a) = then {
+        } else if matches!(clip, "VictoryOut" | "DefeatOut") && now - began >= len(clip) as f64
+            && let Some(a) = then {
                 out.push(a);
                 self.menus.end_state.2 = None;
             }
-        }
         let (clip, began, _) = self.menus.end_state;
         let loc = &self.menus.loc;
         let text = |key: &str| loc.get(key).cloned().unwrap_or_else(|| key.to_string());
@@ -1212,11 +1209,10 @@ impl Hud {
             if is_mouse_button_pressed(MouseButton::Left) && hit {
                 drag = Some(k);
             }
-            if drag == Some(k) {
-                if let Some(r) = area {
+            if drag == Some(k)
+                && let Some(r) = area {
                     vols[k] = ((mx - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
                 }
-            }
             set_slider(p, &sl, vols[k]);
         }
         if vols != before {
@@ -1525,11 +1521,10 @@ impl Hud {
             if let Some(&t) = towers.get((at + n - 1) % n) { menus.tower = t; }
             menus.pick = None;
         }
-        if let Some(f) = menus.fore.as_ref() {
-            if f.clicked(&format!("{FORE}/Back/Back")) {
+        if let Some(f) = menus.fore.as_ref()
+            && f.clicked(&format!("{FORE}/Back/Back")) {
                 out.push(MenuAction::Close);
             }
-        }
 
         // UpgradeAnimation's default state (Open: the tower info, portrait, paths and Paragon panel
         // slide in, the path lines fade in to 0.3) plays once as the screen opens and holds its last
@@ -1645,7 +1640,7 @@ fn extension_rows_fit_more_tiers_without_changing_the_original_layout() {
     let path = format!("{UPG}/UpgradeInfo/UpgradePaths/Path 1 Upgrades");
     let row = tree.find_mut(&path).unwrap();
     row.children = vec![card; 5];
-    let original = row.rt.clone();
+    let original = row.rt;
     resize_upgrade_rows(&mut tree, 5, 9);
     let row = tree.find(&path).unwrap();
     let Some(crate::uitree::Layout::Grid { cell, spacing, .. }) = row.layout else { panic!("missing upgrade grid") };

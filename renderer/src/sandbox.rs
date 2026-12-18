@@ -17,11 +17,10 @@ const LIST: &str = "SandboxContainer/Layout/BloonsScroll/Viewport/BloonList";
 fn relative_runtime_paths(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(fields) => {
-            if let Some(path) = fields.get_mut("path") {
-                if let Some(relative) = path.as_str().and_then(|p| p.strip_prefix("SandboxBloonsMenu/")) {
+            if let Some(path) = fields.get_mut("path")
+                && let Some(relative) = path.as_str().and_then(|p| p.strip_prefix("SandboxBloonsMenu/")) {
                     *path = serde_json::Value::String(relative.to_owned());
                 }
-            }
             for child in fields.values_mut() { relative_runtime_paths(child); }
         }
         serde_json::Value::Array(items) => {
@@ -232,48 +231,6 @@ impl SandboxUi {
     }
 }
 
-#[cfg(test)]
-mod runtime_tests {
-    use super::*;
-
-    #[test]
-    fn a_double_click_that_closes_the_menu_stays_off_the_map() {
-        let mut ui = SandboxUi::load(Path::new("no-such-folder"));
-        assert!(!ui.owns_map_press(100.0), "never opened");
-        ui.open = true;
-        assert!(ui.owns_map_press(100.0));
-        ui.last_open = 100.0;
-        ui.scene_hit();
-        assert!(ui.owns_map_press(100.2), "second press of the double-click");
-        assert!(!ui.owns_map_press(100.5), "a later click selects as usual");
-    }
-
-    #[test]
-    fn set_value_popup_parses_like_int32_try_parse(){
-        let edit=|kind,text:&str|ResourceEdit{kind,text:text.into(),replace:false,opened:0.0};
-        assert!(matches!(edit(Resource::Cash,"").action(),SandboxAction::SetCash(v) if v==0.0));
-        assert!(matches!(edit(Resource::Cash,"-").action(),SandboxAction::SetCash(v) if v==0.0));
-        assert!(matches!(edit(Resource::Lives,"-25").action(),SandboxAction::SetLives(v) if v==-25.0));
-        assert!(matches!(edit(Resource::Lives,"9999999").action(),SandboxAction::SetLives(v) if v==9999999.0));
-    }
-    #[test]
-    fn animation_bindings_are_independent_of_json_whitespace() {
-        let source = serde_json::json!({"animators": [{
-            "path": "SandboxBloonsMenu/Mask",
-            "clips": [{"bindings": [{"path": "SandboxBloonsMenu/SandboxContainer", "start": [975.0]}]}]
-        }], "description": "SandboxBloonsMenu/keep this text", "other": {"path": "OtherMenu/Mask"}});
-        let mut pretty: serde_json::Value = serde_json::from_str(&serde_json::to_string_pretty(&source).unwrap()).unwrap();
-        let mut compact: serde_json::Value = serde_json::from_str(&serde_json::to_string(&source).unwrap()).unwrap();
-        relative_runtime_paths(&mut pretty);
-        relative_runtime_paths(&mut compact);
-        assert_eq!(pretty, compact);
-        assert_eq!(compact["animators"][0]["path"], "Mask");
-        assert_eq!(compact["animators"][0]["clips"][0]["bindings"][0]["path"], "SandboxContainer");
-        assert_eq!(compact["description"], source["description"]);
-        assert_eq!(compact["other"], source["other"]);
-    }
-}
-
 /// The field's InputField node.
 fn field_path(f: Field) -> &'static str {
     match f {
@@ -374,11 +331,10 @@ impl Hud {
             return;
         }
         let Some(m) = ui.menu.as_mut() else { return };
-        if ui.icons_for.is_none(){
-            if let Some(list)=m.find_mut(LIST){if let Some(template)=list.children.first().cloned(){
+        if ui.icons_for.is_none()
+            && let Some(list)=m.find_mut(LIST)&& let Some(template)=list.children.first().cloned(){
                 for name in game.custom_bloons(){if !ui.bloons.contains(&name){let mut button=template.clone();button.name=name.clone();list.children.push(button);ui.bloons.push(name);}}
-            }}
-        }
+            }
 
         if slide_len > 0.0 {
             crate::frontend::apply_animation(m, &ui.runtime, "SandBoxSlideOut", "SandboxSlideOutOpen", Some(ui.slide));
@@ -517,5 +473,47 @@ impl Hud {
                 }
                 ["SandboxContainer", "Mask"].iter().any(|n| m.rect(n).is_some_and(|r| r.contains(p)) || m.find(n).is_some_and(|x| any_over(x, p)))
             })
+    }
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    use super::*;
+
+    #[test]
+    fn a_double_click_that_closes_the_menu_stays_off_the_map() {
+        let mut ui = SandboxUi::load(Path::new("no-such-folder"));
+        assert!(!ui.owns_map_press(100.0), "never opened");
+        ui.open = true;
+        assert!(ui.owns_map_press(100.0));
+        ui.last_open = 100.0;
+        ui.scene_hit();
+        assert!(ui.owns_map_press(100.2), "second press of the double-click");
+        assert!(!ui.owns_map_press(100.5), "a later click selects as usual");
+    }
+
+    #[test]
+    fn set_value_popup_parses_like_int32_try_parse(){
+        let edit=|kind,text:&str|ResourceEdit{kind,text:text.into(),replace:false,opened:0.0};
+        assert!(matches!(edit(Resource::Cash,"").action(),SandboxAction::SetCash(v) if v==0.0));
+        assert!(matches!(edit(Resource::Cash,"-").action(),SandboxAction::SetCash(v) if v==0.0));
+        assert!(matches!(edit(Resource::Lives,"-25").action(),SandboxAction::SetLives(v) if v==-25.0));
+        assert!(matches!(edit(Resource::Lives,"9999999").action(),SandboxAction::SetLives(v) if v==9999999.0));
+    }
+    #[test]
+    fn animation_bindings_are_independent_of_json_whitespace() {
+        let source = serde_json::json!({"animators": [{
+            "path": "SandboxBloonsMenu/Mask",
+            "clips": [{"bindings": [{"path": "SandboxBloonsMenu/SandboxContainer", "start": [975.0]}]}]
+        }], "description": "SandboxBloonsMenu/keep this text", "other": {"path": "OtherMenu/Mask"}});
+        let mut pretty: serde_json::Value = serde_json::from_str(&serde_json::to_string_pretty(&source).unwrap()).unwrap();
+        let mut compact: serde_json::Value = serde_json::from_str(&serde_json::to_string(&source).unwrap()).unwrap();
+        relative_runtime_paths(&mut pretty);
+        relative_runtime_paths(&mut compact);
+        assert_eq!(pretty, compact);
+        assert_eq!(compact["animators"][0]["path"], "Mask");
+        assert_eq!(compact["animators"][0]["clips"][0]["bindings"][0]["path"], "SandboxContainer");
+        assert_eq!(compact["description"], source["description"]);
+        assert_eq!(compact["other"], source["other"]);
     }
 }

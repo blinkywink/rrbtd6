@@ -148,7 +148,7 @@ fn n0(v: u64) -> String {
     let digits = v.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -175,8 +175,8 @@ impl Hud {
                 ui.children.retain(|c|c.name=="BG" || c.name=="Mask");
                 if let Some(mask)=ui.find_mut("Mask"){
                     mask.children.clear();
-                    mask.rt.pos.y=-16.0;
-                    mask.rt.size.y=-32.0;
+                    mask.rt.pos.y= -16.0;
+                    mask.rt.size.y= -32.0;
                 }
                 Some(panel)
             });

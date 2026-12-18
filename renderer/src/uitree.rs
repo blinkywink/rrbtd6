@@ -468,13 +468,11 @@ impl Node {
         // Drawing hidden mask images produces white rectangles in native dropdown viewports.
         if v["comps"].as_array().into_iter().flatten().any(|c|
             c["type"]=="Mask" && c["enabled"]!=false && c["enabled"]!=0 &&
-            (c["m_ShowMaskGraphic"]==false || c["m_ShowMaskGraphic"]==0)) {
-            if let Some(img)=&mut n.img {img.enabled=false;}
-        }
+            (c["m_ShowMaskGraphic"]==false || c["m_ShowMaskGraphic"]==0))
+            && let Some(img)=&mut n.img {img.enabled=false;}
         // Jewel.UpdateActive: the gamepad button prompt's image is enabled only in gamepad input mode.
-        if v["comps"].as_array().into_iter().flatten().any(|c|matches!(c["type"].as_str(),Some("Jewel"|"JewelIcon"))) {
-            if let Some(img)=&mut n.img {img.enabled=false;}
-        }
+        if v["comps"].as_array().into_iter().flatten().any(|c|matches!(c["type"].as_str(),Some("Jewel"|"JewelIcon")))
+            && let Some(img)=&mut n.img {img.enabled=false;}
         n.children = v["children"].as_array().into_iter().flatten().map(Node::from_json).collect();
         n
     }
@@ -580,15 +578,13 @@ impl Node {
     }
 
     pub fn set_text(&mut self, path: &str, s: &str) {
-        if let Some(t) = self.find_mut(path).and_then(|n| n.txt.as_mut()) {
-            if t.text != s { t.text.clear(); t.text.push_str(s); }
-        }
+        if let Some(t) = self.find_mut(path).and_then(|n| n.txt.as_mut())
+            && t.text != s { t.text.clear(); t.text.push_str(s); }
     }
 
     pub fn set_sprite(&mut self, path: &str, s: Option<&str>) {
-        if let Some(i) = self.find_mut(path).and_then(|n| n.img.as_mut()) {
-            if i.sprite.as_deref() != s { i.sprite = s.map(String::from); }
-        }
+        if let Some(i) = self.find_mut(path).and_then(|n| n.img.as_mut())
+            && i.sprite.as_deref() != s { i.sprite = s.map(String::from); }
     }
 
     pub fn set_img_gray(&mut self, path: &str, gray: bool) {
@@ -755,8 +751,8 @@ impl Ctx<'_> {
                 let s = self.fonts.line_size(&t.font, &t.shown(), size, t.spacing);
                 pref = pref.max(s[axis] + if axis == 0 { t.margin[0] + t.margin[2] } else { t.margin[1] + t.margin[3] });
             }
-            if let Some(i) = n.img.as_ref().filter(|i| i.enabled) {
-                if let Some(name) = i.key() {
+            if let Some(i) = n.img.as_ref().filter(|i| i.enabled)
+                && let Some(name) = i.key() {
                     let sz = self.sprite_size(name, i.ppum).unwrap_or(Vec2::ZERO);
                     let p = if i.kind == 1 || i.kind == 2 {
                         let s = self.sprites.get(name).map(|s| s.border).unwrap_or([0.0; 4]);
@@ -767,7 +763,6 @@ impl Ctx<'_> {
                     };
                     pref = pref.max(p);
                 }
-            }
         }
         if n.le_min[axis] >= 0.0 {
             min = n.le_min[axis];

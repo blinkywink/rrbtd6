@@ -95,9 +95,8 @@ fn needs(dir: &Path, code: &str, maps: bool, creator: &str) -> Vec<Need> {
     if maps && !preview_file(dir, code).exists() { out.push(Need::MapPreview(code.to_owned())); }
     // (A challenge on a custom map shows that map's preview: its code is in the answer once the
     // document was read, community_index::fetch_challenge_with.)
-    if let Some(map) = custom_map_code(&body) {
-        if !preview_file(dir, map).exists() { out.push(Need::MapPreview(map.to_owned())); }
-    }
+    if let Some(map) = custom_map_code(&body)
+        && !preview_file(dir, map).exists() { out.push(Need::MapPreview(map.to_owned())); }
     creator_needs(dir, body["creator"].as_str().filter(|s| !s.is_empty()).unwrap_or(creator), &mut out);
     out
 }
@@ -107,11 +106,9 @@ fn creator_needs(dir: &Path, creator: &str, out: &mut Vec<Need>) {
         match read_user(dir, &id) {
             None => out.push(Need::User(id)),
             Some(user) => for key in ["avatarURL", "bannerURL"] {
-                if let Some(url) = user[key].as_str() {
-                    if let Some(name) = image_name(url) {
-                        if !image_file(dir, &name).exists() { out.push(Need::Image(url.to_owned())); }
-                    }
-                }
+                if let Some(url) = user[key].as_str()
+                    && let Some(name) = image_name(url)
+                        && !image_file(dir, &name).exists() { out.push(Need::Image(url.to_owned())); }
             },
         }
     }
