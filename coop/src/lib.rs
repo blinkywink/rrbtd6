@@ -6,6 +6,7 @@ pub use identity::Build;
 pub mod mods;
 pub mod pictures;
 pub mod codes;
+pub mod redact;
 pub use mods::{ModPackage,AssetFile,AssetStore};
 mod match_flow;
 pub mod economy;

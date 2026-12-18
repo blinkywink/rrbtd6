@@ -221,7 +221,7 @@ proptest!{
         for (slot,&n) in counts.iter().enumerate(){for s in 1..=n{deliveries.push((slot as u8,s));}}
         shuffle(&mut deliveries,&mut seed);
         // Some sent twice (a resend after a reconnect), anywhere later.
-        for i in 0..deliveries.len(){if next(&mut seed)%4==0{let d=deliveries[i];let at=i+(next(&mut seed) as usize%(deliveries.len()-i));deliveries.insert(at,d);}}
+        for i in 0..deliveries.len(){if next(&mut seed).is_multiple_of(4){let d=deliveries[i];let at=i+(next(&mut seed) as usize%(deliveries.len()-i));deliveries.insert(at,d);}}
         let mut frames:Vec<Frame>=Vec::new();
         let advance=|flow:&mut match_flow::Flow,frames:&mut Vec<Frame>|{
             if let Some(frame)=flow.advance().unwrap(){
@@ -232,7 +232,7 @@ proptest!{
         for (slot,sequence) in deliveries{
             flow.input(slot,sequence,Action::Pointer{at:[sequence as f32,slot as f32]}).unwrap();
             // Frames go out now and then, so inputs land late, across frames.
-            if next(&mut seed)%3==0{advance(&mut flow,&mut frames);}
+            if next(&mut seed).is_multiple_of(3){advance(&mut flow,&mut frames);}
         }
         for _ in 0..8{advance(&mut flow,&mut frames);}
         // Every input once, each player's in order, none held back.
@@ -247,7 +247,7 @@ proptest!{
             let (events,_rx)=mpsc::sync_channel(1<<16);
             let mut order:Vec<Frame>=frames.clone();
             for chunk in order.chunks_mut(32){shuffle(chunk,&mut seed);}
-            let again:Vec<Frame>=order.iter().filter(|_|next(&mut seed)%5==0).cloned().collect();
+            let again:Vec<Frame>=order.iter().filter(|_|next(&mut seed).is_multiple_of(5)).cloned().collect();
             for frame in order{guest_frame(&mut st,&events,frame).unwrap();}
             for frame in again{guest_frame(&mut st,&events,frame).unwrap();}
             prop_assert_eq!(&st.history,&frames);

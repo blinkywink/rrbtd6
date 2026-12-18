@@ -972,7 +972,9 @@ fn main() {
                 // (With the thread: a panic off the main thread, in a loader or the simulation
                 // worker, is logged and the game goes on where it can.)
                 let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
-                let _ = writeln!(f, "RustTD6 {} (thread {thread}): {info}\ndata folder: {}\n{}\n", env!("RRBTD6_VERSION"), root().display(), std::backtrace::Backtrace::force_capture());
+                // (Without the player's name, home folder, addresses or tokens: coop/src/redact.rs.)
+                let text = format!("RustTD6 {} (thread {thread}): {info}\ndata folder: {}\n{}\n", env!("RRBTD6_VERSION"), root().display(), std::backtrace::Backtrace::force_capture());
+                let _ = writeln!(f, "{}", rrbtd6_coop::redact::redact(&text));
                 saved = Some(path);
             }
         }
