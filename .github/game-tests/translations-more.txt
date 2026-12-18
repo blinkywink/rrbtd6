@@ -1,0 +1,2 @@
+# RustTD6 own texts: every lang::ours text has a row in lang_ours.rs
+lang::tests
