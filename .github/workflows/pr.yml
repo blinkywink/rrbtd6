@@ -113,11 +113,12 @@ jobs:
       - name: Game tests listed in .github/game-tests
         shell: bash
         run: |
-          for filter in $(cat .github/game-tests/*.txt | sed 's/#.*//'); do
+          while read -r filter; do
+            [ -n "$filter" ] || continue
             echo "::group::$filter"
             cargo test --locked -p btd6-game "$filter"
             echo "::endgroup::"
-          done
+          done < <(sed 's/#.*//' .github/game-tests/*.txt)
       # (settings_recovery:: and custom_picture:: are not in the release workflow's list: the damaged
       # settings file tests, and the picture chooser's, with the Linux portal's file:// URI tests.)
       - name: Mod, mod browser and platform tests
