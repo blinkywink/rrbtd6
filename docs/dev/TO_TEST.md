@@ -58,12 +58,6 @@ Open https://rusttd6.com/progress/ (or `website/public/progress/index.html` from
   to do about `zip` 2.x (fixed only in a new major version; the launcher extracts its own release
   zips with it).
 
-## Host closing the room (Claude, 2026-12-18)
-
-- Two machines: host a room, have the other join, then the host backs out of the lobby before
-  starting. The guest should see "The host closed the room." (not "Host disconnected").
-- Quitting the game from a co-op lobby or match should still close the window at once.
-
 ## Co-op hardening (Claude, 2026-12-17)
 
 Tested in the cloud with in-process pipes, paused clocks and loopback connections on one Linux machine; never between
