@@ -161,10 +161,12 @@ impl Keybinds {
     pub fn load(settings: &serde_json::Value) -> Self {
         let mut b = Self::defaults();
         if let Some(m) = settings["hotkeys"].as_object() {
+            let mut saved = Vec::new();
             for (a, v) in m {
                 match v.as_str().and_then(key_from) {
                     Some(k) => {
                         b.keys.insert(a.clone(), k);
+                        saved.push(k);
                     }
                     None if v.as_str() == Some("") => {
                         b.keys.remove(a);
@@ -172,6 +174,10 @@ impl Keybinds {
                     None => {}
                 }
             }
+            // An action the settings don't mention (added in a newer version) keeps its default
+            // key only if the player hasn't given that key to another action: otherwise one key
+            // would fire both.
+            b.keys.retain(|a, k| m.contains_key(a) || !saved.contains(k));
         }
         b
     }
@@ -209,4 +215,86 @@ impl Keybinds {
 /// The key pressed this frame, if it's one a binding may use.
 pub fn any_pressed() -> Option<KeyCode> {
     KEYS.iter().map(|(k, _)| *k).find(|k| macroquad::prelude::is_key_pressed(*k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn key_names_are_unique_and_read_back() {
+        for (i, (code, name)) in KEYS.iter().enumerate() {
+            assert!(KEYS[..i].iter().all(|(c, n)| c != code && n != name), "{name} listed twice");
+            assert_eq!(key_from(name), Some(*code));
+            assert_eq!(key_name(*code), *name);
+        }
+        assert_eq!(key_name(KeyCode::F12), "?");
+        assert_eq!(key_from("?"), None);
+    }
+
+    #[test]
+    fn the_defaults_give_no_key_to_two_actions() {
+        let b = Keybinds::defaults();
+        let mut seen: HashMap<KeyCode, &str> = HashMap::new();
+        for (action, key) in &b.keys {
+            assert!(KEYS.iter().any(|(c, _)| c == key), "{action}'s default {key:?} can't be saved");
+            if let Some(other) = seen.insert(*key, action) { panic!("{action} and {other} share {key:?}"); }
+        }
+    }
+
+    #[test]
+    fn saved_hotkeys_read_back_as_they_were() {
+        let mut b = Keybinds::defaults();
+        b.set("tower:DartMonkey", KeyCode::Kp1);
+        b.keys.remove("hero");
+        let saved = json!({"hotkeys": b.to_json()});
+        let read = Keybinds::load(&saved);
+        assert_eq!(read.keys, b.keys);
+        // Every action is written, unbound ones as "".
+        assert_eq!(saved["hotkeys"]["hero"], "");
+        assert_eq!(saved["hotkeys"]["tower:DartMonkey"], "Num 1");
+    }
+
+    #[test]
+    fn unreadable_entries_keep_the_default() {
+        let b = Keybinds::load(&json!({"hotkeys": {"tower:DartMonkey": "NotAKey", "hero": 5, "tower:BoomerangMonkey": ""}}));
+        assert_eq!(b.keys.get("tower:DartMonkey"), Some(&KeyCode::Q));
+        assert_eq!(b.keys.get("hero"), Some(&KeyCode::U));
+        assert_eq!(b.keys.get("tower:BoomerangMonkey"), None);
+        // No hotkeys at all, or not an object: the defaults.
+        assert_eq!(Keybinds::load(&json!({})).keys, Keybinds::defaults().keys);
+        assert_eq!(Keybinds::load(&json!({"hotkeys": []})).keys, Keybinds::defaults().keys);
+    }
+
+    #[test]
+    fn a_new_actions_default_gives_way_to_a_key_the_player_chose() {
+        // Settings saved before the hero row existed, with U given to the Dart Monkey.
+        let mut saved = Keybinds::defaults().to_json();
+        saved.as_object_mut().unwrap().remove("hero");
+        saved["tower:DartMonkey"] = json!("U");
+        let b = Keybinds::load(&json!({"hotkeys": saved}));
+        assert_eq!(b.keys.get("tower:DartMonkey"), Some(&KeyCode::U));
+        assert_eq!(b.keys.get("hero"), None, "U would fire both");
+        // A saved action keeps its key, even one another saved action also has.
+        let b = Keybinds::load(&json!({"hotkeys": {"tower:DartMonkey": "W", "tower:BoomerangMonkey": "W"}}));
+        assert_eq!((b.keys.get("tower:DartMonkey"), b.keys.get("tower:BoomerangMonkey")), (Some(&KeyCode::W), Some(&KeyCode::W)));
+    }
+
+    #[test]
+    fn setting_a_key_another_action_has_swaps_them() {
+        let mut b = Keybinds::defaults();
+        b.set("tower:DartMonkey", KeyCode::W);
+        assert_eq!(b.keys.get("tower:DartMonkey"), Some(&KeyCode::W));
+        assert_eq!(b.keys.get("tower:BoomerangMonkey"), Some(&KeyCode::Q));
+        // From unbound: the other action loses the key.
+        b.keys.remove("hero");
+        b.set("hero", KeyCode::W);
+        assert_eq!(b.keys.get("hero"), Some(&KeyCode::W));
+        assert_eq!(b.keys.get("tower:DartMonkey"), None);
+        // Setting the key an action already has changes nothing.
+        let before = b.keys.clone();
+        b.set("hero", KeyCode::W);
+        assert_eq!(b.keys, before);
+    }
 }
