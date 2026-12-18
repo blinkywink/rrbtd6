@@ -1,6 +1,7 @@
 //! A crash with no one to click OK must not wait for a dialog: the game is started the way CI and
 //! an ssh session start it (no display), crashes at once (no window can open), writes its crash
-//! log, and exits. (Named `platform::` so the PR workflow's `platform::` test filter runs it.)
+//! report (logs/crash-<seconds>.txt, crash_report.rs), and exits. (Named `platform::` so the PR
+//! workflow's `platform::` test filter runs it.)
 
 #[cfg(target_os = "linux")]
 mod platform {
@@ -16,6 +17,8 @@ mod platform {
             .env_clear()
             .env("HOME", &home)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            // Where the launcher points the game's logs; without it they'd go beside the checkout.
+            .env("RRBTD6_LOG_DIR", home.join("logs"))
             .current_dir(&home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -38,8 +41,14 @@ mod platform {
         child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
         assert!(!status.success(), "{stderr}");
         assert!(stderr.contains("no dialog: not an interactive run"), "{stderr}");
-        let log = std::fs::read_to_string(home.join("RustTD6-crash.log")).unwrap_or_default();
-        assert!(log.contains("RustTD6"), "no crash log; stderr: {stderr}");
+        let report = std::fs::read_dir(home.join("logs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("crash-"))
+            .and_then(|e| std::fs::read_to_string(e.path()).ok())
+            .unwrap_or_default();
+        assert!(report.contains("RustTD6"), "no crash report in logs/; stderr: {stderr}");
         let _ = std::fs::remove_dir_all(&home);
     }
 }
