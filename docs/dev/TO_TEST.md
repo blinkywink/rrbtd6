@@ -29,6 +29,14 @@ Tested in the cloud with unit tests on Linux; the Presets list wasn't opened in 
 - [ ] Break one preset in custom_presets.json by hand (`"cash": "lots"`): the others still show, and
       custom_presets.damaged.json holds the original file.
 
+## Progress page on phones and desktop (Claude, 2026-12-18)
+
+Open https://rusttd6.com/progress/ (or `website/public/progress/index.html` from a local server) after this ships.
+- [ ] Desktop, wide window: long rows ("Every tier vs fortified ceramic (round 46)", "Ability timing (early, ...)")
+      show their whole name on two lines instead of ending in "...", and their bars still line up.
+- [ ] Phone (or a 360 px wide window): no row pushes the page sideways; counts like "905/1179" sit inside the card.
+- [ ] The home page's Progress card looks the same as before.
+
 ## Co-op hardening (Claude, 2026-12-17)
 
 Tested in the cloud with in-process pipes, paused clocks and loopback connections on one Linux machine; never between
