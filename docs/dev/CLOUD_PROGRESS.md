@@ -12,7 +12,7 @@ these PRs are based on GitHub main and name the overlap in their bodies.
 | 1 | Log redaction | PR #66 | coop/src/redact.rs; setup.log, crash log, mod logs. crash_report.rs (#61, local only) needs a 1-line call, in the PR body. |
 | 2 | Crash dialog never blocks non-interactive runs | PR #67 | message_box guarded by dialogs_allowed() (tests, CI, ssh, no display, RRBTD6_NO_DIALOG/REC/AUTOTEST); headless integration test. Covers #64's zenity once merged. |
 | 3 | Presets / Custom Match store tests | PR #68 | Per-preset recovery from a damaged file (copy kept), bare-list/older files, overwrite trims, Save on a gone preset asks for a name; 10 tests; .github/game-tests/presets.txt |
-| 4 | Co-op decode fuzz + VERSION handshake message | todo | |
+| 4 | Co-op decode fuzz + VERSION handshake message | PR #69 | Wire decode fuzz + version refusal already on main (PR #51 hardening.rs); added fuzz for invites, room codes, saved secrets; fixed '+' in decode_secret |
 | 5 | Settings robustness (backups, partial writes) | todo | |
 | 6 | Clippy: launcher, coop, non-sim renderer | todo | |
 | 7 | Cross-platform setup edge cases | todo | |
