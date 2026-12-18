@@ -62,7 +62,7 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 ## Summary
 
 1. All 16 tasks have a PR: rrbtd6 #66-#86 (6 took three PRs, 13 took four) and rusttd6-mods #1 (task 14).
-2. All merged except #71-#73 (clippy batches, rebased on main 0.874 at the owner's ask) and #90 (crash-report test fix).
+2. All merged, including #71-#73 (clippy batches) and #90 (crash-report test fix), by 18:37 UTC.
 3. Extra: #87 fixes the flaky co-op test (the host's goodbye was cut off, so guests saw "Host disconnected").
 4. Extra: #88 hotkeys tests, and a newer action's default key no longer fires next to a key the player saved.
 5. Extra: #89 tests for mod projectile template checks. E1 (#74) merged earlier.
@@ -71,7 +71,6 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 8. Not bumped on purpose: serde, serde_json (sim uses them), zstd (fix needs libzstd 1.6; our use isn't affected).
 9. DEVIATIONS.md: entries I couldn't confirm are listed above (in-game details, planned sections 5 and 6, numbering).
 10. Hand tests are in each PR body (moved out of docs/dev/TO_TEST.md at the owner's ask).
-11. #71-#73 show red game-mods only because main's headless crash test fails (report moved to logs/); #90 fixes it.
 12. macOS runners sometimes cancel the 15-minute tools job while queued; a rerun fixes it.
 13. Nothing here touches renderer/src/game.rs, game/*, maps, bosses, visuals or the recorder.
 
@@ -82,3 +81,4 @@ Crates marked "sim" are used by the game/simulation crate code paths: not bumped
 - 13:45 UTC: owner asked on #71 to rebase now the release is out: rebased (kept main's control_button), clippy --fix rerun on its 19 files, 670 tests pass / same 9 data tests fail. 72, 73 still waiting.
 - 14:03 UTC: rebased #72 (clean, no new fixes needed) and rebuilt #73 on main (frontend.rs/hud.rs conflicted, so reset to main, reran clippy --fix on its 15 files plus the spacing fixes). Both 670 pass / same 9 data tests fail. Open now: 71, 72, 73, 90; game-mods red on 71-73 until #90 merges.
 - 14:51 UTC: #90 merged; merged main into #71, #72, #73 so game-mods picks up the fixed crash test.
+- 18:37 UTC: #71, #72, #73 merged. No open PRs of mine left.
