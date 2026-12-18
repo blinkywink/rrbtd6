@@ -62,9 +62,10 @@ impl GeraldoShop {
             .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let mut item_runtime = runtime.clone();
         for (data, prefix) in [(&mut runtime, "GeraldoShop/"), (&mut item_runtime, CARD_PATH)] {
-            for animator in data["animators"].as_array_mut().into_iter().flatten() {
-                for clip in animator["clips"].as_array_mut().into_iter().flatten() {
-                    for binding in clip["bindings"].as_array_mut().into_iter().flatten() {
+            // (get_mut: indexing a list or number by name to write would panic on an odd file.)
+            for animator in data.get_mut("animators").and_then(|a| a.as_array_mut()).into_iter().flatten() {
+                for clip in animator.get_mut("clips").and_then(|c| c.as_array_mut()).into_iter().flatten() {
+                    for binding in clip.get_mut("bindings").and_then(|b| b.as_array_mut()).into_iter().flatten() {
                         if let Some(path) = binding["path"].as_str().and_then(|p| p.strip_prefix(prefix)) {
                             binding["path"] = path.to_owned().into();
                         }
@@ -259,4 +260,81 @@ fn level_desc(loc: &std::collections::HashMap<String, String>, base: &str, level
         .find_map(|l| loc.get(&format!("{base} description level {l}")).map(|d| (d.clone(), l)))
         .or_else(|| loc.get(&format!("{base} description")).map(|d| (d.clone(), 0)))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("rrbtd6-geraldo-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("prefabs")).unwrap();
+        std::fs::create_dir_all(dir.join("runtime")).unwrap();
+        dir
+    }
+    fn group(name: &str, children: Value) -> Value { json!({"name": name, "active": true, "children": children}) }
+    use serde_json::Value;
+
+    #[test]
+    fn level_desc_picks_the_highest_reached_level_text() {
+        let loc: HashMap<String, String> = [("Pot description", "Base"), ("Pot description level 1", "One"), ("Pot description level 3", "Three"),
+            ("Bare description", "Only base")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        assert_eq!(level_desc(&loc, "Pot", 0), ("Base".into(), 0));
+        assert_eq!(level_desc(&loc, "Pot", 1), ("One".into(), 1));
+        assert_eq!(level_desc(&loc, "Pot", 2), ("One".into(), 1), "level 2 has no text of its own");
+        assert_eq!(level_desc(&loc, "Pot", 20), ("Three".into(), 3));
+        assert_eq!(level_desc(&loc, "Bare", 5), ("Only base".into(), 0));
+        assert_eq!(level_desc(&loc, "Missing", 5), (String::new(), 0));
+    }
+
+    #[test]
+    fn load_takes_the_card_out_of_the_grid_and_makes_clip_paths_relative() {
+        let dir = scratch("load");
+        let prefab = group("GeraldoShop", json!([group("Animated", json!([group("Shop", json!([group("Viewport", json!([
+            group("ItemGroup", json!([group("ShopItem", json!([group("Icon", json!([]))])), group("Second", json!([]))]))]))]))]))]));
+        std::fs::write(dir.join("prefabs/GeraldoShop.json"), prefab.to_string()).unwrap();
+        let runtime = json!({"animators": [{"controller": "GeraldoShop", "clips": [{"name": "GeraldoShopOpen", "bindings": [
+            {"path": "GeraldoShop/Animated/Info"},
+            {"path": "GeraldoShop/Animated/Shop/Viewport/ItemGroup/ShopItem/Icon"},
+            {"path": "Elsewhere/Thing"}, {"path": 5}, {}]}]}]});
+        std::fs::write(dir.join("runtime/GeraldoShop.json"), runtime.to_string()).unwrap();
+        let shop = GeraldoShop::load(&dir.join("prefabs"));
+        let card = shop.card.as_ref().expect("the first grid child is the card template");
+        assert_eq!(card.name, "ShopItem");
+        assert!(shop.node.as_ref().unwrap().find(GRID).unwrap().children.is_empty(), "the grid starts empty");
+        let paths = |v: &Value| v["animators"][0]["clips"][0]["bindings"].as_array().unwrap().iter().map(|b| b["path"].clone()).collect::<Vec<_>>();
+        assert_eq!(paths(&shop.runtime), [json!("Animated/Info"), json!("Animated/Shop/Viewport/ItemGroup/ShopItem/Icon"), json!("Elsewhere/Thing"), json!(5), Value::Null]);
+        assert_eq!(paths(&shop.item_runtime), [json!("GeraldoShop/Animated/Info"), json!("Icon"), json!("Elsewhere/Thing"), json!(5), Value::Null]);
+        assert!(!shop.open && shop.changed.is_none() && shop.selected.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_without_files_or_with_odd_ones_gives_a_closed_empty_shop() {
+        let dir = scratch("missing");
+        let shop = GeraldoShop::load(&dir.join("prefabs"));
+        assert!(shop.node.is_none() && shop.card.is_none() && shop.runtime.is_null());
+        assert!(!shop.covers(Vec2::ZERO));
+        std::fs::write(dir.join("prefabs/GeraldoShop.json"), group("GeraldoShop", json!([group("Animated", json!([]))])).to_string()).unwrap();
+        for runtime in ["not json", "[]", "7", "{\"animators\": 3}", "{\"animators\": [5, {\"clips\": [\"x\", {\"bindings\": \"x\"}, {\"bindings\": [3, {\"path\": 4}]}]}]}"] {
+            std::fs::write(dir.join("runtime/GeraldoShop.json"), runtime).unwrap();
+            let shop = GeraldoShop::load(&dir.join("prefabs"));
+            assert!(shop.node.is_some() && shop.card.is_none(), "no grid: no card ({runtime})");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_closed_shop_covers_nothing() {
+        let dir = scratch("covers");
+        std::fs::write(dir.join("prefabs/GeraldoShop.json"), group("GeraldoShop", json!([group("Animated", json!([]))])).to_string()).unwrap();
+        let mut shop = GeraldoShop::load(&dir.join("prefabs"));
+        assert!(!shop.covers(Vec2::ZERO));
+        shop.open = true;
+        assert!(!shop.covers(Vec2::ZERO), "open but not for a tower");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
