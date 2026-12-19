@@ -1,0 +1,2 @@
+# Every save format the game still reads loads and round-trips (renderer/src/save_compat_tests.rs, docs/dev/SAVE_FORMATS.md).
+save_compat_tests::

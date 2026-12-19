@@ -1,0 +1,17 @@
+{
+ "format": 1,
+ "fingerprint": "abc",
+ "map": "Logs",
+ "mode": "Easy",
+ "map_difficulty": "Easy",
+ "mode_name": "Standard",
+ "hero": null,
+ "round": 3,
+ "health": 200.0,
+ "shield": 0.0,
+ "cash": 120.0,
+ "debt": 0.0,
+ "freeplay": false,
+ "freeplay_seed": 0,
+ "towers": []
+}

@@ -1,0 +1,17 @@
+{
+ "thresholds": [
+  0,
+  100,
+  500,
+  2000,
+  5000
+ ],
+ "veteranInterval": 1000,
+ "unlockStrings": [
+  "",
+  "Knowledge",
+  "Tower",
+  "Knowledge",
+  "Knowledge"
+ ]
+}

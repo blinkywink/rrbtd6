@@ -1,0 +1,15 @@
+{
+ "experience": 1500.0,
+ "rank": 1,
+ "wins": 12,
+ "losses": 3,
+ "highest_round": 63,
+ "monkey_money": 900,
+ "money_earned": 900,
+ "money_migrated": true,
+ "starter_money": true,
+ "name": "Tester",
+ "knowledge": [
+  "MoreCash"
+ ]
+}

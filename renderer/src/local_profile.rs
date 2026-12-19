@@ -82,15 +82,7 @@ fn load(root:&Path)->Profile {
         {
             if let Some(mut profile)=read(&root.join(file)){
                 if i>0&&root.join("local-profile.json").exists(){set_aside(root,what);}
-                // A profile from when wins gave trophies: their Monkey Money worth, once.
-                if !profile.money_migrated {
-                    let money=(profile.trophies as f64*7.5).round() as u64;
-                    profile.monkey_money=profile.monkey_money.saturating_add(money);
-                    profile.money_earned=profile.money_earned.saturating_add(money);
-                    profile.trophies=0;profile.money_migrated=true;
-                }
-                starter_gift(&mut profile);
-                migrate_ranks(&mut profile,ranks(root));
+                migrate(&mut profile,ranks(root));
                 return profile;
             }
         }
@@ -108,6 +100,19 @@ fn load(root:&Path)->Profile {
 }
 /// The starting gift, once per profile (a new one, or one made before the gift existed). The flag
 /// defaults to false, so an older file without it gets the gift.
+/// A saved profile brought up to this version, each step once (its flag says it's done): trophies
+/// into Monkey Money, the starting gift, ranks from the XP. (docs/dev/SAVE_FORMATS.md)
+pub(crate) fn migrate(profile:&mut Profile,ranks:&Ranks){
+    // A profile from when wins gave trophies: their Monkey Money worth, once.
+    if !profile.money_migrated {
+        let money=(profile.trophies as f64*7.5).round() as u64;
+        profile.monkey_money=profile.monkey_money.saturating_add(money);
+        profile.money_earned=profile.money_earned.saturating_add(money);
+        profile.trophies=0;profile.money_migrated=true;
+    }
+    starter_gift(profile);
+    migrate_ranks(profile,ranks);
+}
 fn starter_gift(profile:&mut Profile){
     if !profile.starter_money {
         profile.monkey_money=profile.monkey_money.saturating_add(STARTER_MONEY);

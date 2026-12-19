@@ -1,0 +1,24 @@
+{
+ "list": [
+  {
+   "name": "Hard rules",
+   "rules": {
+    "cash": 300,
+    "lives": 10,
+    "start_round": 6,
+    "end_round": 60
+   },
+   "map": "custommap:ABCDEF",
+   "mods": [
+    "practice-start"
+   ]
+  },
+  {
+   "name": "Odd",
+   "rules": {
+    "cash": "lots"
+   }
+  }
+ ],
+ "selected": "Odd"
+}
