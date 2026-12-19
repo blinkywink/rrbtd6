@@ -1,0 +1,1152 @@
+{
+ "_how": "python website/progress_history.py after count_progress.py adds today's entry; --from-git rebuilds every entry from the git history of website/progress.json.",
+ "days": [
+  {
+   "date": "2026-11-01",
+   "totals": [
+    387,
+    755
+   ],
+   "sections": {
+    "Towers": [
+     387,
+     755
+    ]
+   }
+  },
+  {
+   "date": "2026-11-02",
+   "totals": [
+    398,
+    756
+   ],
+   "sections": {
+    "Towers": [
+     398,
+     756
+    ]
+   }
+  },
+  {
+   "date": "2026-11-03",
+   "totals": [
+    510,
+    756
+   ],
+   "sections": {
+    "Towers": [
+     510,
+     756
+    ]
+   }
+  },
+  {
+   "date": "2026-11-07",
+   "totals": [
+    663,
+    760
+   ],
+   "sections": {
+    "Towers": [
+     663,
+     760
+    ]
+   }
+  },
+  {
+   "date": "2026-11-08",
+   "totals": [
+    676,
+    760
+   ],
+   "sections": {
+    "Towers": [
+     676,
+     760
+    ]
+   }
+  },
+  {
+   "date": "2026-11-09",
+   "totals": [
+    700,
+    760
+   ],
+   "sections": {
+    "Towers": [
+     700,
+     760
+    ]
+   }
+  },
+  {
+   "date": "2026-11-10",
+   "totals": [
+    870,
+    870
+   ],
+   "sections": {
+    "Towers": [
+     870,
+     870
+    ]
+   }
+  },
+  {
+   "date": "2026-11-11",
+   "totals": [
+    874,
+    882
+   ],
+   "sections": {
+    "Towers": [
+     874,
+     882
+    ]
+   }
+  },
+  {
+   "date": "2026-11-12",
+   "totals": [
+    878,
+    882
+   ],
+   "sections": {
+    "Towers": [
+     878,
+     882
+    ]
+   }
+  },
+  {
+   "date": "2026-11-13",
+   "totals": [
+    896,
+    916
+   ],
+   "sections": {
+    "Towers": [
+     896,
+     916
+    ]
+   }
+  },
+  {
+   "date": "2026-11-14",
+   "totals": [
+    935,
+    935
+   ],
+   "sections": {
+    "Towers": [
+     935,
+     935
+    ]
+   }
+  },
+  {
+   "date": "2026-11-15",
+   "totals": [
+    935,
+    935
+   ],
+   "sections": {
+    "Towers": [
+     935,
+     935
+    ]
+   }
+  },
+  {
+   "date": "2026-11-16",
+   "totals": [
+    935,
+    935
+   ],
+   "sections": {
+    "Towers": [
+     935,
+     935
+    ]
+   }
+  },
+  {
+   "date": "2026-11-17",
+   "totals": [
+    935,
+    935
+   ],
+   "sections": {
+    "Towers": [
+     935,
+     935
+    ]
+   }
+  },
+  {
+   "date": "2026-11-18",
+   "totals": [
+    939,
+    939
+   ],
+   "sections": {
+    "Towers": [
+     939,
+     939
+    ]
+   }
+  },
+  {
+   "date": "2026-11-19",
+   "totals": [
+    945,
+    945
+   ],
+   "sections": {
+    "Towers": [
+     945,
+     945
+    ]
+   }
+  },
+  {
+   "date": "2026-11-20",
+   "totals": [
+    981,
+    986
+   ],
+   "sections": {
+    "Towers": [
+     981,
+     986
+    ]
+   }
+  },
+  {
+   "date": "2026-11-21",
+   "totals": [
+    1009,
+    1014
+   ],
+   "sections": {
+    "Towers": [
+     1009,
+     1014
+    ]
+   }
+  },
+  {
+   "date": "2026-11-26",
+   "totals": [
+    1261,
+    1273
+   ],
+   "sections": {
+    "Towers": [
+     961,
+     964
+    ],
+    "Heroes": [
+     61,
+     67
+    ],
+    "Maps": [
+     180,
+     180
+    ],
+    "Monkey Knowledge": [
+     25,
+     25
+    ],
+    "Paragons & combos": [
+     34,
+     37
+    ],
+    "Powers": [
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "date": "2026-11-27",
+   "totals": [
+    1489,
+    1512
+   ],
+   "sections": {
+    "Towers": [
+     961,
+     964
+    ],
+    "Heroes": [
+     63,
+     67
+    ],
+    "Maps": [
+     180,
+     180
+    ],
+    "Monkey Knowledge": [
+     237,
+     250
+    ],
+    "Paragons & combos": [
+     34,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-11-28",
+   "totals": [
+    1758,
+    1801
+   ],
+   "sections": {
+    "Towers": [
+     961,
+     964
+    ],
+    "Heroes": [
+     63,
+     67
+    ],
+    "Maps": [
+     232,
+     243
+    ],
+    "Monkey Knowledge": [
+     454,
+     476
+    ],
+    "Paragons & combos": [
+     34,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-11-29",
+   "totals": [
+    1759,
+    1801
+   ],
+   "sections": {
+    "Towers": [
+     961,
+     964
+    ],
+    "Heroes": [
+     63,
+     67
+    ],
+    "Maps": [
+     232,
+     243
+    ],
+    "Monkey Knowledge": [
+     455,
+     476
+    ],
+    "Paragons & combos": [
+     34,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-11-30",
+   "totals": [
+    1849,
+    1911
+   ],
+   "sections": {
+    "Towers": [
+     954,
+     964
+    ],
+    "Heroes": [
+     68,
+     85
+    ],
+    "Maps": [
+     238,
+     243
+    ],
+    "Monkey Knowledge": [
+     541,
+     568
+    ],
+    "Paragons & combos": [
+     34,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-12-01",
+   "totals": [
+    1881,
+    1911
+   ],
+   "sections": {
+    "Towers": [
+     960,
+     964
+    ],
+    "Heroes": [
+     84,
+     85
+    ],
+    "Maps": [
+     242,
+     243
+    ],
+    "Monkey Knowledge": [
+     547,
+     568
+    ],
+    "Paragons & combos": [
+     34,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-12-02",
+   "totals": [
+    1855,
+    1902
+   ],
+   "sections": {
+    "Towers": [
+     934,
+     955
+    ],
+    "Heroes": [
+     84,
+     85
+    ],
+    "Maps": [
+     242,
+     243
+    ],
+    "Monkey Knowledge": [
+     547,
+     568
+    ],
+    "Paragons & combos": [
+     34,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-12-03",
+   "totals": [
+    1488,
+    1905
+   ],
+   "sections": {
+    "Towers": [
+     877,
+     958
+    ],
+    "Heroes": [
+     79,
+     85
+    ],
+    "Maps": [
+     90,
+     243
+    ],
+    "Monkey Knowledge": [
+     401,
+     568
+    ],
+    "Paragons & combos": [
+     27,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-12-04",
+   "totals": [
+    1488,
+    1905
+   ],
+   "sections": {
+    "Towers": [
+     877,
+     958
+    ],
+    "Heroes": [
+     79,
+     85
+    ],
+    "Maps": [
+     90,
+     243
+    ],
+    "Monkey Knowledge": [
+     401,
+     568
+    ],
+    "Paragons & combos": [
+     27,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-12-05",
+   "totals": [
+    1488,
+    1905
+   ],
+   "sections": {
+    "Towers": [
+     877,
+     958
+    ],
+    "Heroes": [
+     79,
+     85
+    ],
+    "Maps": [
+     90,
+     243
+    ],
+    "Monkey Knowledge": [
+     401,
+     568
+    ],
+    "Paragons & combos": [
+     27,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-12-06",
+   "totals": [
+    1486,
+    1905
+   ],
+   "sections": {
+    "Towers": [
+     875,
+     958
+    ],
+    "Heroes": [
+     79,
+     85
+    ],
+    "Maps": [
+     90,
+     243
+    ],
+    "Monkey Knowledge": [
+     401,
+     568
+    ],
+    "Paragons & combos": [
+     27,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-12-07",
+   "totals": [
+    1477,
+    1905
+   ],
+   "sections": {
+    "Towers": [
+     862,
+     958
+    ],
+    "Heroes": [
+     79,
+     85
+    ],
+    "Maps": [
+     90,
+     243
+    ],
+    "Monkey Knowledge": [
+     405,
+     568
+    ],
+    "Paragons & combos": [
+     27,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-12-08",
+   "totals": [
+    1799,
+    1905
+   ],
+   "sections": {
+    "Towers": [
+     929,
+     958
+    ],
+    "Heroes": [
+     80,
+     85
+    ],
+    "Maps": [
+     226,
+     243
+    ],
+    "Monkey Knowledge": [
+     521,
+     568
+    ],
+    "Paragons & combos": [
+     29,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ]
+   }
+  },
+  {
+   "date": "2026-12-09",
+   "totals": [
+    2071,
+    2810
+   ],
+   "sections": {
+    "Towers": [
+     766,
+     978
+    ],
+    "Heroes": [
+     83,
+     88
+    ],
+    "Maps": [
+     237,
+     243
+    ],
+    "Monkey Knowledge": [
+     531,
+     568
+    ],
+    "Paragons & combos": [
+     30,
+     37
+    ],
+    "Powers": [
+     14,
+     14
+    ],
+    "Bloon types & BADs": [
+     410,
+     882
+    ]
+   }
+  },
+  {
+   "date": "2026-12-10",
+   "totals": [
+    5744,
+    9610
+   ],
+   "sections": {
+    "Towers": [
+     4804,
+     7268
+    ],
+    "Heroes": [
+     844,
+     1394
+    ],
+    "Bloon types & BADs": [
+     3128,
+     3780
+    ],
+    "Abilities & timing": [
+     52,
+     680
+    ],
+    "Targeting & buffs": [
+     131,
+     228
+    ],
+    "Bosses": [
+     5,
+     21
+    ],
+    "Maps": [
+     794,
+     890
+    ],
+    "Full games": [
+     10,
+     96
+    ],
+    "Game modes & economy": [
+     1304,
+     1662
+    ],
+    "Monkey Knowledge": [
+     513,
+     546
+    ],
+    "Paragons & combos": [
+     69,
+     184
+    ],
+    "Heroes in depth": [
+     294,
+     304
+    ],
+    "Powers & co-op": [
+     21,
+     23
+    ]
+   }
+  },
+  {
+   "date": "2026-12-13",
+   "totals": [
+    5744,
+    9610
+   ],
+   "sections": {
+    "Towers": [
+     4804,
+     7268
+    ],
+    "Heroes": [
+     844,
+     1394
+    ],
+    "Bloon types & BADs": [
+     3128,
+     3780
+    ],
+    "Abilities & timing": [
+     52,
+     680
+    ],
+    "Targeting & buffs": [
+     131,
+     228
+    ],
+    "Bosses": [
+     5,
+     21
+    ],
+    "Maps": [
+     794,
+     890
+    ],
+    "Full games": [
+     10,
+     96
+    ],
+    "Game modes & economy": [
+     1304,
+     1662
+    ],
+    "Monkey Knowledge": [
+     513,
+     546
+    ],
+    "Paragons & combos": [
+     69,
+     184
+    ],
+    "Heroes in depth": [
+     294,
+     304
+    ],
+    "Powers & co-op": [
+     21,
+     23
+    ]
+   }
+  },
+  {
+   "date": "2026-12-14",
+   "totals": [
+    8462,
+    12005
+   ],
+   "sections": {
+    "Towers": [
+     7237,
+     9323
+    ],
+    "Heroes": [
+     997,
+     1599
+    ],
+    "Bloon types & BADs": [
+     3251,
+     3780
+    ],
+    "Abilities & timing": [
+     102,
+     766
+    ],
+    "Targeting & buffs": [
+     58,
+     292
+    ],
+    "Bosses": [
+     263,
+     615
+    ],
+    "Maps": [
+     544,
+     974
+    ],
+    "Full games": [
+     0,
+     96
+    ],
+    "Game modes & economy": [
+     1296,
+     1662
+    ],
+    "Monkey Knowledge": [
+     1560,
+     1867
+    ],
+    "Paragons & combos": [
+     25,
+     184
+    ],
+    "Heroes in depth": [
+     289,
+     304
+    ],
+    "Powers & co-op": [
+     14,
+     23
+    ],
+    "Other checks": [
+     194,
+     246
+    ]
+   }
+  },
+  {
+   "date": "2026-12-15",
+   "totals": [
+    11823,
+    16441
+   ],
+   "sections": {
+    "Towers": [
+     8437,
+     10445
+    ],
+    "Heroes": [
+     1140,
+     1624
+    ],
+    "Bloon types & BADs": [
+     4377,
+     4973
+    ],
+    "Abilities & timing": [
+     102,
+     766
+    ],
+    "Targeting & buffs": [
+     58,
+     292
+    ],
+    "Bosses": [
+     312,
+     615
+    ],
+    "Maps": [
+     544,
+     974
+    ],
+    "Full games": [
+     0,
+     96
+    ],
+    "Game modes & economy": [
+     1306,
+     1662
+    ],
+    "Monkey Knowledge": [
+     1629,
+     1867
+    ],
+    "Paragons & combos": [
+     1869,
+     3157
+    ],
+    "Heroes in depth": [
+     289,
+     304
+    ],
+    "Powers & co-op": [
+     14,
+     23
+    ],
+    "Other checks": [
+     457,
+     516
+    ]
+   }
+  },
+  {
+   "date": "2026-12-16",
+   "totals": [
+    15591,
+    20760
+   ],
+   "sections": {
+    "Towers": [
+     11092,
+     13449
+    ],
+    "Heroes": [
+     1363,
+     1843
+    ],
+    "Bloon types & BADs": [
+     5603,
+     6431
+    ],
+    "Abilities & timing": [
+     534,
+     1239
+    ],
+    "Targeting & buffs": [
+     188,
+     426
+    ],
+    "Bosses": [
+     330,
+     615
+    ],
+    "Maps": [
+     954,
+     1384
+    ],
+    "Full games": [
+     0,
+     100
+    ],
+    "Game modes & economy": [
+     1642,
+     2082
+    ],
+    "Monkey Knowledge": [
+     1820,
+     2052
+    ],
+    "Paragons & combos": [
+     2667,
+     4145
+    ],
+    "Heroes in depth": [
+     289,
+     304
+    ],
+    "Powers & co-op": [
+     14,
+     23
+    ],
+    "Other checks": [
+     684,
+     763
+    ]
+   }
+  },
+  {
+   "date": "2026-12-17",
+   "totals": [
+    15741,
+    20760
+   ],
+   "sections": {
+    "Towers": [
+     11207,
+     13449
+    ],
+    "Heroes": [
+     1363,
+     1843
+    ],
+    "Bloon types & BADs": [
+     5701,
+     6431
+    ],
+    "Abilities & timing": [
+     534,
+     1239
+    ],
+    "Targeting & buffs": [
+     188,
+     426
+    ],
+    "Bosses": [
+     333,
+     615
+    ],
+    "Maps": [
+     954,
+     1384
+    ],
+    "Full games": [
+     0,
+     100
+    ],
+    "Game modes & economy": [
+     1643,
+     2082
+    ],
+    "Monkey Knowledge": [
+     1820,
+     2052
+    ],
+    "Paragons & combos": [
+     2714,
+     4145
+    ],
+    "Heroes in depth": [
+     289,
+     304
+    ],
+    "Powers & co-op": [
+     14,
+     23
+    ],
+    "Other checks": [
+     684,
+     763
+    ]
+   }
+  },
+  {
+   "date": "2026-12-18",
+   "totals": [
+    15787,
+    19007
+   ],
+   "sections": {
+    "Towers": [
+     11238,
+     12978
+    ],
+    "Heroes": [
+     1363,
+     1667
+    ],
+    "Bloon types & BADs": [
+     5701,
+     6431
+    ],
+    "Abilities & timing": [
+     536,
+     584
+    ],
+    "Targeting & buffs": [
+     188,
+     198
+    ],
+    "Bosses": [
+     333,
+     596
+    ],
+    "Maps": [
+     954,
+     992
+    ],
+    "Full games": [
+     0,
+     3
+    ],
+    "Game modes & economy": [
+     1664,
+     2011
+    ],
+    "Monkey Knowledge": [
+     1820,
+     2052
+    ],
+    "Paragons & combos": [
+     2726,
+     3993
+    ],
+    "Heroes in depth": [
+     289,
+     291
+    ],
+    "Powers & co-op": [
+     14,
+     14
+    ],
+    "Other checks": [
+     695,
+     763
+    ]
+   }
+  }
+ ]
+}

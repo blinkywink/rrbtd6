@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "website"
 PUBLIC = SITE / "public"
 PAGE = PUBLIC / "progress" / "index.html"
+SETS_PAGE = PUBLIC / "progress" / "sets" / "index.html"
 CSS = PUBLIC / "styles.css"
 
 # Bytes before compression of the page plus every file it loads (stylesheet, script, fonts, images and
@@ -93,9 +94,11 @@ class ProgressPageTests(unittest.TestCase):
             import build_progress
         finally:
             sys.path.remove(str(SITE))
-        data = json.loads((SITE / "progress.json").read_text(encoding="utf-8"))
-        body = build_progress.build(data, True)
+        data, days, sets = build_progress.inputs()
+        body = build_progress.build(data, True, days, sets)
         self.assertIn(body, self.html, "run python website/build_progress.py and commit the result")
+        self.assertIn(build_progress.sets_page(sets, data["updated"]), SETS_PAGE.read_text(encoding="utf-8"),
+                      "run python website/build_progress.py and commit the result")
         # The home page's summary card is current too.
         home = (PUBLIC / "index.html").read_text(encoding="utf-8")
         self.assertIn(build_progress.build(data, False), home,
@@ -106,13 +109,15 @@ class ProgressPageTests(unittest.TestCase):
                 self.assertIn(f'<span class="pname">{name.replace("&", "&amp;")}</span>', self.html)
 
     def test_everything_it_loads_is_from_the_site(self):
-        urls = self.page.urls + css_urls(self.css)
-        self.assertTrue(urls)
-        outside = [u for u in urls if local(u) is None]
-        self.assertEqual(outside, [], "the Progress page loads only the site's own files (no trackers)")
-        self.assertEqual([s for s in self.page.inline_scripts if s.strip()], [], "no inline scripts")
-        for u in urls:
-            self.assertTrue(local(u).is_file(), f"{u} is missing from website/public")
+        for page in (self.page, refs(SETS_PAGE.read_text(encoding="utf-8"))):
+            urls = page.urls + css_urls(self.css)
+            self.assertTrue(urls)
+            outside = [u for u in urls if local(u) is None]
+            self.assertEqual(outside, [], "the Progress pages load only the site's own files (no trackers)")
+            self.assertEqual([s for s in page.inline_scripts if s.strip()], [], "no inline scripts")
+            for u in urls:
+                self.assertTrue(local(u).is_file(), f"{u} is missing from website/public")
+            self.assertIn("/progress.js", page.urls, "the sort buttons' script")
 
     def test_whole_page_fits_the_byte_budget(self):
         files = {PAGE}
@@ -140,10 +145,97 @@ class ProgressPageTests(unittest.TestCase):
         longest = max(len(f"{d}/{t}") for _, rows in data["sections"] for _, d, t in rows if t)
         # The count column, in em of the row's font: at least 0.65em per character of the longest
         # count (bold digits at the count's smaller size), on desktop and on phones.
-        widths = re.findall(r"\.prow \{[^}]*grid-template-columns:[^;]*\s([\d.]+)em;", self.css)
+        widths = re.findall(r"(?m)^\s*\.prow \{[^}]*grid-template-columns:[^;]*\s([\d.]+)em;", self.css)
         self.assertEqual(len(widths), 2, "a desktop and a phone .prow rule")
         for w in widths:
             self.assertGreaterEqual(float(w), 0.65 * longest, f"count column {w}em for {longest} characters")
+        # The Over time rows' column holds "100% → 100%".
+        widths = re.findall(r"(?m)^\s*\.phist \.prow \{[^}]*grid-template-columns:[^;]*\s([\d.]+)em;", self.css)
+        self.assertEqual(len(widths), 2, "a desktop and a phone .phist .prow rule")
+        for w in widths:
+            self.assertGreaterEqual(float(w), 0.65 * len("100% → 100%"), f"history column {w}em")
+
+
+    def test_every_section_links_to_its_recording_sets(self):
+        sets_html = SETS_PAGE.read_text(encoding="utf-8")
+        data = json.loads((SITE / "progress.json").read_text(encoding="utf-8"))
+        links = re.findall(r'href="/progress/sets/#([a-z0-9-]+)"', self.html)
+        self.assertGreaterEqual(len(links), len(data["sections"]) - 1, "a link per section")
+        for anchor in links:
+            self.assertIn(f'id="{anchor}"', sets_html)
+
+    def test_sortable_rows_carry_their_counts(self):
+        rows = re.findall(r'<li class="prow[^"]*"([^>]*)>', self.html)
+        sortable = [r for r in rows if "data-total" in r]
+        self.assertGreater(len(sortable), 100)
+        for r in sortable:
+            self.assertRegex(r, r'^ data-done="\d+" data-total="\d+"$')
+
+
+def load_site(name):
+    sys.path.insert(0, str(SITE))
+    try:
+        return __import__(name)
+    finally:
+        sys.path.remove(str(SITE))
+
+
+class ProgressHistoryTests(unittest.TestCase):
+    """website/progress_history.py: the history file is current, and is rebuilt from git correctly."""
+
+    def setUp(self):
+        self.history = load_site("progress_history")
+        self.build = load_site("build_progress")
+
+    def test_history_has_todays_counts_and_one_entry_per_day(self):
+        days = json.loads((SITE / "progress_history.json").read_text(encoding="utf-8"))["days"]
+        dates = [d["date"] for d in days]
+        self.assertEqual(dates, sorted(set(dates)), "one entry per day, oldest first")
+        current = self.history.entry(json.loads((SITE / "progress.json").read_text(encoding="utf-8")))
+        self.assertEqual(days[-1], current, "run python website/progress_history.py after count_progress.py")
+
+    def test_old_shapes_of_progress_json_are_read(self):
+        old = {"updated": "2026-11-01", "towers": [["Dart Monkey", 70, 70], ["Bomb Shooter", 28, 34]], "areas": []}
+        self.assertEqual(self.history.entry(old), {"date": "2026-11-01", "totals": [98, 104], "sections": {"Towers": [98, 104]}})
+        new = {"updated": "2026-12-18", "sections": [["Towers", [["A", 1, 2]]], ["Maps", [["B", 3, 4]]]], "totals": [5, 9]}
+        self.assertEqual(self.history.entry(new)["sections"], {"Towers": [1, 2], "Maps": [3, 4]})
+        self.assertEqual(self.history.entry(new)["totals"], [5, 9])
+
+    def test_rebuilt_from_git_the_last_version_of_each_day_wins(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as repo:
+            git = lambda *a: subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                            check=True, capture_output=True)
+            git("init", "-q")
+            (Path(repo) / "website").mkdir()
+            for updated, done in [("2026-11-01", 1), ("2026-11-01", 2), ("2026-11-03", 5)]:
+                (Path(repo) / "website" / "progress.json").write_text(json.dumps(
+                    {"updated": updated, "towers": [["Dart Monkey", done, 10]]}))
+                git("add", "website/progress.json")
+                git("commit", "-q", "-m", updated)
+            # A version that doesn't parse is skipped.
+            (Path(repo) / "website" / "progress.json").write_text("{")
+            git("commit", "-q", "-am", "broken")
+            days = self.history.from_git(repo)
+        self.assertEqual([(d["date"], d["totals"]) for d in days], [("2026-11-01", [2, 10]), ("2026-11-03", [5, 10])])
+
+    def test_the_history_block_draws_a_line_per_section(self):
+        days = [{"date": "2026-11-01", "totals": [1, 2], "sections": {"Towers": [1, 2]}},
+                {"date": "2026-11-11", "totals": [4, 5], "sections": {"Towers": [3, 4], "Maps": [1, 1]}}]
+        text = "\n".join(self.build.history_block(days, ["Towers", "Maps"]))
+        self.assertEqual(text.count("<polyline"), 3)
+        self.assertIn("50% → 80%", text)
+        self.assertIn("Maps: 100% on 11 November 2026, 100% now", text)
+        self.assertEqual(self.build.history_block(days[:1], ["Towers"]), [], "no history from one day")
+
+    def test_recording_sets_follow_count_progress_groups(self):
+        text = "== dart: 5/6 match\n== quincy: 2/2 match\n== gaps_los: 4/4 match\n== _bt_x: 0/1 match\n== nope_probe: 1/1 match\n== zzz: 1/2 match\n"
+        sets = self.build.recording_sets(text)
+        self.assertEqual(list(sets), ["Towers", "Heroes", "Maps", "Other checks"])
+        self.assertEqual(sets["Towers"], [("dart", "Dart Monkey", 5, 6)])
+        self.assertEqual(sets["Maps"], [("gaps_los", "Line of sight on every map", 4, 4)])
+        self.assertEqual(sets["Other checks"], [("zzz", "Other checks", 1, 2)])
 
 
 if __name__ == "__main__":

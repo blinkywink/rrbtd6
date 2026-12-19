@@ -45,6 +45,13 @@ lines of the last `tools/rec/compare.sh` run); then `python website/build_progre
 part of `public/index.html` between the `progress:start` and `progress:end` markers. The home page gets the summary card and a link;
 the full lists go to `public/progress/index.html`, which the same command writes.
 
+The Progress page also shows each section's share of matching runs over time, from
+`progress_history.json`: `python website/progress_history.py` (run after `count_progress.py`; publish.sh
+does) adds the day's counts, and `--from-git` rebuilds it from every committed `progress.json` (needs the
+full git history). Each section links to its recording sets on `public/progress/sets/index.html`
+(set names and counts from `regression_last.txt`, grouped as `count_progress.py` groups them), and
+`public/progress.js` adds the sort buttons above each list.
+
 ## Images
 
 `public/social.png` is the link preview, from `social-card.html`; `sh tools/site_social_card.sh` regenerates it.
