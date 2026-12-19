@@ -1,0 +1,1 @@
+{"number": 7, "actions": [{"slot": 0, "sequence": 1, "action": {"Upgrade": {"tower": 5, "path": 2}}}, {"slot": 1, "sequence": 2, "action": {"Donate": {"to": 0, "amount": 100.0}}}]}

@@ -27,6 +27,7 @@ jobs:
       website: ${{ steps.files.outputs.website }}
       workflows: ${{ steps.files.outputs.workflows }}
       appimage: ${{ steps.files.outputs.appimage }}
+      fuzz: ${{ steps.files.outputs.fuzz }}
     steps:
       - id: files
         env:
@@ -42,6 +43,7 @@ jobs:
             echo "game=$(touched '^(renderer/|engine/|vendor/|mods/|tools/rec/|Cargo\.(toml|lock)$|\.github/workflows/pr\.yml$)')"
             echo "website=$(touched '^(website/|mods/|tools/modsdk-rs/|tools/mod_examples/|\.github/workflows/pr\.yml$)')"
             echo "workflows=$(touched '^\.github/workflows/')"
+            echo "fuzz=$(touched '^(coop/|fuzz/|Cargo\.lock$|\.github/workflows/pr\.yml$)')"
             echo "appimage=$(touched '^(tools/package_appimage\.sh$|launcher/src/main\.rs$|renderer/src/main\.rs$|renderer/build\.rs$|\.github/workflows/(pr|release)\.yml$)')"
           } >> "$GITHUB_OUTPUT"
 
@@ -189,6 +191,39 @@ jobs:
             cargo test --locked -p btd6-game "$filter" -- --skip the_example_mods_are_far_under_the_load_caps
             echo "::endgroup::"
           done
+
+  # The co-op crate's cargo-fuzz targets (fuzz/: network messages, frames, invites and codes, room
+  # mods, Custom match rules), 30 seconds each from the committed seeds: a short smoke run that
+  # catches a new panic, hang or runaway allocation. Longer runs: `cargo +nightly fuzz run <target>`.
+  fuzz-smoke:
+    needs: changes
+    if: needs.changes.outputs.fuzz == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz
+          workspaces: fuzz
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Each target, 30 seconds
+        working-directory: fuzz
+        run: |
+          for target in coop_wire coop_frame coop_invite coop_mods coop_challenge; do
+            echo "::group::$target"
+            mkdir -p "corpus/$target"
+            cargo fuzz run -O "$target" "corpus/$target" "seeds/$target" -- -max_total_time=30 -rss_limit_mb=1024 -timeout=5 -max_len=65536
+            echo "::endgroup::"
+          done
+      - name: Keep what a failing target found
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
 
   # The release's Linux AppImage packing and its --version smoke test (tools/package_appimage.sh), with
   # quicker debug builds of the two programs, on the release's Ubuntu.

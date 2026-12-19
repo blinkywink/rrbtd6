@@ -488,7 +488,8 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         game["mod_shaders"].as_array_mut().ok_or("Invalid shaders list")?.push(serde_json::to_value(decl).map_err(|e|e.to_string())?);
     }
     for list in ["shop","heroes"]{
-        if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game[list].as_array_mut()){
+        // (`get_mut`: indexing a missing list would add it as null, which no longer reads as game data.)
+        if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game.get_mut(list).and_then(Value::as_array_mut)){
             for item in shop{if let Some(tower)=item["id"].as_str().and_then(|id|towers.get(id)){
                 item["cost"]=tower["cost"].clone();item["icon"]=tower["icon"].clone();
             }}

@@ -1,0 +1,56 @@
+# cargo-fuzz targets for what RustTD6 reads from outside: co-op network messages, match frames,
+# invites / room codes / rejoin tickets, room mods and Custom match rules (rrbtd6_coop::fuzz).
+# Its own workspace (not the game's): needs a nightly toolchain and cargo-fuzz.
+#   cargo +nightly fuzz run coop_wire -- -max_total_time=60
+# The game's own file formats (saves, presets, mod manifests and content, the community index)
+# live in the game program, which has no library to link a fuzz target to: they are fuzzed in
+# process by renderer/src/fuzz_inputs.rs (cargo test -p btd6-game fuzz_inputs).
+[package]
+name = "rrbtd6-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rrbtd6-coop = { path = "../coop", features = ["fuzzing"] }
+
+[workspace]
+
+[[bin]]
+name = "coop_wire"
+path = "fuzz_targets/coop_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "coop_frame"
+path = "fuzz_targets/coop_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "coop_invite"
+path = "fuzz_targets/coop_invite.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "coop_mods"
+path = "fuzz_targets/coop_mods.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "coop_challenge"
+path = "fuzz_targets/coop_challenge.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,1 @@
+{"api_version": 1, "id": "relay-test", "name": "Relay test", "version": "1", "content": [{"op": "set", "path": "/modes/Medium/cash", "value": 1234}]}

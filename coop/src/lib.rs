@@ -9,6 +9,8 @@ pub mod codes;
 pub mod redact;
 pub use mods::{ModPackage,AssetFile,AssetStore};
 mod match_flow;
+#[cfg(any(test,feature="fuzzing"))]
+pub mod fuzz;
 pub mod economy;
 pub use match_flow::{Action,InputEvent,ModMessage,Spot,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT};
 pub use transport::{Client, Options};

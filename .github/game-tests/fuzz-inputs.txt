@@ -1,0 +1,2 @@
+# In-process fuzzing of saves, presets, mod manifests and content, the community index and challenge codes (renderer/src/fuzz_inputs.rs).
+fuzz_inputs::
