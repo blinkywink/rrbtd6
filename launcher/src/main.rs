@@ -20,6 +20,7 @@ mod transaction;
 mod redact;
 mod compatibility;
 mod crash_notice;
+mod crash_report;
 mod system;
 mod ui;
 mod uninstall;
@@ -168,6 +169,8 @@ fn main() {
         println!("RustTD6 launcher {}", APP_VERSION.trim());
         return;
     }
+    // A panic leaves logs/crash-<seconds>.txt (crash_report.rs), offered on the next start.
+    crash_report::install_hook();
     #[cfg(target_os = "macos")]
     let _ = LINK.set(
         if std::env::current_exe().ok().as_deref().and_then(app_bundle_root).is_some()
@@ -182,7 +185,11 @@ fn main() {
     #[cfg(not(windows))]
     {
         std::thread::spawn(|| {
-            app();
+            // (A panic here must end the launcher: the main thread would otherwise wait for this
+            // work forever, with or without its window. The report is already written by then.)
+            if std::panic::catch_unwind(app).is_err() {
+                std::process::exit(101);
+            }
             ui::finish();
         });
         ui::run_main_thread();
@@ -193,6 +200,14 @@ fn main() {
 
 fn app() {
     attach_console();
+    // RRBTD6_LAUNCHER_FORCE_PANIC=<folder>: a crash on purpose, with <folder> as the install folder
+    // (setup.log and logs/ go there), for the crash report test (tests/launcher_crash.rs).
+    if let Some(folder) = std::env::var_os("RRBTD6_LAUNCHER_FORCE_PANIC").filter(|f| !f.is_empty()) {
+        let folder = PathBuf::from(folder);
+        open_log(&folder);
+        crash_report::set_install(&folder);
+        panic!("RRBTD6_LAUNCHER_FORCE_PANIC: a crash on purpose, to check the crash report");
+    }
     let dir = match std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
         Some(d) => d,
         None => { system::ask("RustTD6", "RustTD6 couldn't tell which folder it's in. Download it again and run it from your Downloads folder.", false); return }
@@ -221,6 +236,7 @@ fn app() {
         }
     };
     open_log(&dir);
+    crash_report::set_install(&dir);
     // Listed in Windows' installed apps first; size is measured after setup/updates finish so
     // transient staging folders aren't counted.
     let _ = uninstall::register_entry(&dir);
