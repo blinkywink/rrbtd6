@@ -64,7 +64,7 @@ add("Twin",450,30,tier(30,[weapon(proj()),weapon(proj(),rate=1.2,emission={"kind
 chain=["Red","Blue","Green","Yellow","Pink","Ceramic"]
 bloons={}
 for i,n in enumerate(chain):
-    bloons[n]={"speed":35+5*i,"maxHealth":8 if n=="Ceramic" else 1,"radius":4.0,"leakDamage":i+1,
+    bloons[n]={"speed":35+5*i,"maxHealth":8 if n=="Ceramic" else 1,"radius":6.0,"leakDamage":i+1,
                "children":[] if i==0 else [chain[i-1]]*(2 if n=="Ceramic" else 1),"sprite":None}
 def grp(b,c,s,d): return {"bloon":b,"count":c*3,"start":s,"duration":d}
 rounds=[[grp("Red",20,0,4)],[grp("Red",10,0,4),grp("Blue",8,2,6)],[grp("Green",10,0,6),grp("Blue",10,1,5)],

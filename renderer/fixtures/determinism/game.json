@@ -7,7 +7,7 @@
   "Red": {
    "speed": 35,
    "maxHealth": 1,
-   "radius": 4.0,
+   "radius": 6.0,
    "leakDamage": 1,
    "children": [],
    "sprite": null
@@ -15,7 +15,7 @@
   "Blue": {
    "speed": 40,
    "maxHealth": 1,
-   "radius": 4.0,
+   "radius": 6.0,
    "leakDamage": 2,
    "children": [
     "Red"
@@ -25,7 +25,7 @@
   "Green": {
    "speed": 45,
    "maxHealth": 1,
-   "radius": 4.0,
+   "radius": 6.0,
    "leakDamage": 3,
    "children": [
     "Blue"
@@ -35,7 +35,7 @@
   "Yellow": {
    "speed": 50,
    "maxHealth": 1,
-   "radius": 4.0,
+   "radius": 6.0,
    "leakDamage": 4,
    "children": [
     "Green"
@@ -45,7 +45,7 @@
   "Pink": {
    "speed": 55,
    "maxHealth": 1,
-   "radius": 4.0,
+   "radius": 6.0,
    "leakDamage": 5,
    "children": [
     "Yellow"
@@ -55,7 +55,7 @@
   "Ceramic": {
    "speed": 60,
    "maxHealth": 8,
-   "radius": 4.0,
+   "radius": 6.0,
    "leakDamage": 6,
    "children": [
     "Pink",

@@ -296,6 +296,27 @@ fn every_tower_kind_and_power_is_built_by_the_script() {
     assert!(powers.iter().all(|&b| b), "a Power never used");
 }
 
+/// Each fixture tower kind on its own pops bloons: the fixture really exercises the sim's
+/// targeting, flight and collision paths, not only the Powers. (A fixture bloon under radius 5
+/// would sit in no collision cell span and never be hit.)
+#[test]
+fn every_fixture_tower_pops_bloons_on_its_own() {
+    let probe = fixture_game();
+    let spot = spots(&probe)[0];
+    for k in 0..probe.tower_defs.len() {
+        if probe.tower_defs[k].0 == "FixtureTotem" {
+            continue;
+        }
+        let mut g = fixture_game();
+        assert!(g.place(k, spot));
+        g.start_round();
+        for _ in 0..1200 {
+            g.step();
+        }
+        assert!(g.popped > 0, "{} popped nothing ({} shots)", g.tower_defs[k].0, g.towers[0].shots);
+    }
+}
+
 /// The same match twice from the fixture: identical every frame.
 #[test]
 fn the_same_match_twice_is_identical_every_frame() {
