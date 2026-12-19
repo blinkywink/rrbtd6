@@ -24,6 +24,7 @@ __pycache__/
 !/mods/FIELDS.md
 !/mods/mod.schema.json
 !/mods/trusted.json
+!/mods/examples/
 !/mods/practice-start/
 /mods/practice-start/*
 !/mods/practice-start/mod.json

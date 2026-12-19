@@ -1,0 +1,2 @@
+# The hand-written example mods in mods/examples load as the game loads them; mod errors name their JSON path (renderer/src/mod_json_examples_tests.rs).
+mod_json_examples_tests::

@@ -1,0 +1,13 @@
+{
+  "api_version": 1,
+  "id": "short-rounds",
+  "name": "Short Rounds",
+  "version": "1.0",
+  "description": "A custom round set: a copy of the standard rounds whose first round is a quick burst of Blues, played by a new Short mode that ends at round 20.",
+  "author": "RustTD6 examples",
+  "content": [
+    { "op": "round_set", "id": "ShortRounds", "base": "DefaultRoundSet" },
+    { "op": "set", "path": "/round_sets/ShortRounds/0", "value": [ { "bloon": "Blue", "count": 25, "start": 0, "duration": 5 } ] },
+    { "op": "mode", "id": "Short", "base": "Medium", "patch": { "round_set": "ShortRounds", "end_round": 20 } }
+  ]
+}

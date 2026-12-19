@@ -290,7 +290,11 @@ impl Manifest {
     pub fn parse(bytes:&[u8])->Result<Self,String>{
         if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
         if let Some(problem)=encoding_problem(bytes){return Err(problem.into());}
-        let m:Self=serde_json::from_slice(bytes).map_err(|e|format!("Invalid manifest: {e}"))?;
+        // (The mistake's JSON path first, `content[2].op`, then serde's message with its line and column.)
+        let m:Self=serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(bytes)).map_err(|e|{
+            let path=e.path().to_string();
+            if path=="."{format!("Invalid manifest: {}",e.inner())}else{format!("Invalid manifest: {path}: {}",e.inner())}
+        })?;
         if !(1..=API_VERSION).contains(&m.api_version){return Err(format!("Requires mod API {}; this client supports 1-{API_VERSION}",m.api_version));}
         if !valid_mod_id(&m.id) {
             return Err("ID must be 1-64 lowercase letters, digits, dots, hyphens or underscores; start with a letter or digit".into());
@@ -404,8 +408,10 @@ pub fn enabled(root:&Path)->HashSet<String>{
 impl Catalog {
     pub fn scan(dir:&Path)->Self{
         let mut folders:Vec<_>=match std::fs::read_dir(dir){
-            // (Dot folders are the catalogue's installs in progress, not mods.)
-            Ok(read)=>read.filter_map(Result::ok).filter(|e|e.file_type().is_ok_and(|t|t.is_dir())&&!e.file_name().to_string_lossy().starts_with('.')).map(|e|e.path()).collect(),
+            // (Dot folders are the catalogue's installs in progress, not mods. `examples` without a
+            // mod.json is the repo's folder of example mods, each one to copy into the Mods folder.)
+            Ok(read)=>read.filter_map(Result::ok).filter(|e|e.file_type().is_ok_and(|t|t.is_dir())&&!e.file_name().to_string_lossy().starts_with('.')
+                &&!(e.file_name()=="examples"&&!e.path().join("mod.json").exists())).map(|e|e.path()).collect(),
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Self{entries:Vec::new()},
             Err(e)=>return Self{entries:vec![Entry{folder:"Mods folder".into(),manifest:Err(format!("Cannot read mods folder: {}",e.kind()))}]},
         };

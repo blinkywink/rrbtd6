@@ -1,0 +1,20 @@
+{
+  "api_version": 2,
+  "id": "night-theme",
+  "name": "Night Theme",
+  "version": "1.0",
+  "description": "A look-and-feel mod: a purple accent for its page in the Mods menu, and the map and the game's sprites graded to a cool night blue. No scripts.",
+  "author": "RustTD6 examples",
+  "accent": "purple",
+  "shaders": {
+    "about": "Grades the map and the game's sprites to a cool night blue.",
+    "targets": {
+      "map": {
+        "fragment": "shaders/night.glsl"
+      },
+      "sprites": {
+        "fragment": "shaders/night.glsl"
+      }
+    }
+  }
+}
