@@ -300,6 +300,19 @@ material (`RangeTexture`), white `CoopWhiteLine` edges 2.468 wide, all fading in
   inputs (signing inputs per player would close it); for 10 s after a takeover a rejoiner's frames
   the new host lacks are adopted by sequence order only.
 
+## Determinism guard (no game data)
+
+`renderer/src/determinism_tests.rs` runs the simulation from a hand-written fixture
+(`renderer/fixtures/determinism/game.json`, written by `make_fixture.py` beside it: six tower kinds
+on different parts of the sim, every Power the clone simulates, a tower Power) through a scripted
+match, and compares every frame's `coop_digest` plus named fields. Checks: the same match twice;
+a save taken at a round end at a random frame (`RRBTD6_DET_SEED`) loads back to the same save;
+two loads of that save play on identically. A failure names the first frame and field. A loaded
+game is not expected to equal the uninterrupted one (a map save leaves out weapon cooldowns, the
+projectile counter and statistics, as MapSaveLoader does); the ignored test
+`a_loaded_game_against_an_uninterrupted_one` prints where they part. Runs in the PR workflow
+(`.github/game-tests/determinism.txt`).
+
 ## Not yet
 
 - Resyncing a player whose simulation diverged (the game's `allowResync`): it needs the host's

@@ -84,6 +84,8 @@ mod round_bench;
 mod coop_game;
 #[cfg(test)]
 mod coop_replay_tests;
+#[cfg(test)]
+mod determinism_tests;
 mod hud;
 mod particles;
 mod frontend;
