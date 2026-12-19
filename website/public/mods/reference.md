@@ -94,6 +94,25 @@ the pair so players can choose which one to disable.
   Custom challenges retain their tier caps. Extra paths and tiers above 9
   are outside this API.
 
+- `shop`: `{op,tower,before?|after?|index?,visible?,category?}` moves a tower's shop entry: give at
+  most one of `before` / `after` (a tower ID) or `index` (0-512); `visible: false` takes it out of
+  the shop; `category` 1, 2, 4 or 8 (primary, military, magic, support).
+  `{"op": "shop", "tower": "SharpDartMonkey", "after": "DartMonkey"}`
+- `text`: `{op,entries}` adds display text by key (at most 512 entries; keys 1-128 bytes, values
+  1024 bytes, no control characters). The game shows a new tower's ID through this table.
+  `{"op": "text", "entries": {"SharpDartMonkey": "Sharp Dart Monkey"}}`
+- `round_set`: `{op,id,base}` copies a round set under a new ID (`DefaultRoundSet` is the plain
+  `rounds` list). Later `set` edits at `/round_sets/<id>/...` change the copy; a mode selects it
+  with its `round_set` field. `{"op": "round_set", "id": "ShortRounds", "base": "DefaultRoundSet"}`
+- `insert` / `remove`: `{op,path,index,value}` / `{op,path,index}` add or take out one item of an
+  existing array (arrays up to 4096 items), e.g. a round's bloon group:
+  `{"op": "remove", "path": "/rounds/0", "index": 0}`
+- `map`: `{op,id,definition}` registers a playable map; see the website's Content operations page.
+- `tower_model`: `{op,tower,asset,muzzle,release}` gives a tower a custom model from the mod's
+  `assets/` (`"mod:<id>/<name>"`), its primary weapon's muzzle `[x, y, z]` and release time
+  (0-5 s). See Custom models and timed throws below.
+- `script`: `{op,id,source?|module?,digest?,tick_interval?,present?}` runs a Rhai or Wasm script;
+  the SDK writes it (see Event scripts and WebAssembly scripts below).
 - `bloon`: `{op,id,base,patch?}` clones a bloon and adds it to the Sandbox list. Camel-case
   native fields include `maxHealth`, `isCamo`; children must exist and cannot form cycles.
 - `mode`: `{op,id,base,patch?}` clones a mode. New IDs appear in the mode screen's custom
@@ -139,6 +158,15 @@ the pair so players can choose which one to disable.
   the full JSON. Other content edits and room packages use the regular compiler.
 - `generate_tiers`: `{op,towers?,max_total?,path_priority?,attack_displays?,merge?,fixes?}` builds the upgrade states a
   game doesn't have (such as `553`) by merging the states it does. See below.
+
+A mistake is reported with where it is. A manifest field names its JSON path
+(`Invalid manifest: content[1].op: unknown variant ...`), and a content edit that fails names
+its place in the list and its op (`my-mod: content[3] (set): Content path does not exist: ...`).
+
+Three hand-written examples, each loaded by a test (`renderer/src/mod_json_examples_tests.rs`):
+`mods/examples/sharp-darts` (a tower variant), `mods/examples/short-rounds` (a round set and a
+mode that plays it) and `mods/examples/night-theme` (an accent and a map/sprite shader, no
+content). The SDK-built examples are in `tools/mod_examples`.
 
 Inspect your local `local_extracted/game/game.json` and `ui/prefabs` for supported fields.
 Patches reject misspelled/missing fields. Definitions are deserialized before use; an invalid
