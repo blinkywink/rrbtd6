@@ -1162,13 +1162,21 @@ def install_hook(root):
 
 
 def atomic_write(path, text):
-    """Keep the previous checkpoint/hook intact until its replacement is complete."""
+    """Keep the previous checkpoint/hook intact until its replacement is complete. A write that
+    fails (a full disk) leaves the previous file as it was and no half-written .pending beside it."""
     pending = path.with_name(path.name + ".pending")
-    with pending.open("w", encoding="utf-8") as stream:
-        stream.write(text)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(pending, path)
+    try:
+        with pending.open("w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(pending, path)
+    except BaseException:
+        try:
+            pending.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def load_state(path, fp):
@@ -1473,6 +1481,123 @@ def raise_open_file_limit():
             continue
 
 
+def forget_missing_outputs(c, state):
+    """A step whose files later steps read must have them, whatever the checkpoint says: an update's
+    staged tree is seeded from the installed one by a fixed list (an older launcher's seed_assets)
+    that left out the catalogs, so game_data, re-run for its new version, found no prefab names and
+    wrote null placement effects, which the game can't load (crash on start, 0.742)."""
+    for name, outputs in STEP_OUTPUTS.items():
+        if name in state["done"] and any(output_missing(c, o) for o in outputs):
+            print(f"== {name}: its files are missing; preparing it again", flush=True)
+            state["done"].pop(name)
+
+
+def only_run(only, stamps, fp, names):
+    """The steps an `--only` run runs (empty without --only): the ones named, and before them any
+    input of theirs (STEP_INPUTS) whose files were made from another game build or nobody knows
+    which (`stamps`: each step's build, kept through --force, which only forgets the checkpoint).
+    `--only game_data` after an update otherwise built game.json from the previous build's decoded
+    model and container index (58.2: the Bloonscrapper's 58.1 camo, an icon path the old index put in
+    the wrong bundle). An unknown step name stops setup with the list."""
+    for n in only or []:
+        if n not in names:
+            sys.exit(f"unknown step {n}; steps: {', '.join(names)}")
+    run = set(only or [])
+    for n in only or []:
+        for need in STEP_INPUTS.get(n, ()):
+            if need not in run and stamps.get(need) != fp:
+                print(f"== {n}: {need} is from another game build (or unknown); preparing it first", flush=True)
+                run.add(need)
+    return run
+
+
+def run_steps(c, steps, state, state_file, stamps, stamps_path, fp, only, run):
+    """Runs the steps that need it, in order, checkpointing after each: a step already prepared at its
+    STEP_VERSIONS number is skipped (without --only); before a step, the clean-ups an older version
+    of it needs, unpacking packed files, and forgetting the final steps (POST_STEPS, then dedupe and
+    pack_storage) that must run again over its new files; after it, the checkpoint (`state`) and the
+    build it was made from (`stamps`). With --only, just `run`'s steps (see only_run). Separate from
+    main() so the scheduling can be tested without the game (tools/tests/test_setup_steps.py)."""
+    names = [s.__name__ for s in steps]
+    split = False
+    for step in steps:
+        name = step.__name__
+        if only and name not in run:
+            continue
+        if not only and state["done"].get(name) == STEP_VERSIONS[name]:
+            print(f"== {name}: already prepared", flush=True)
+            c.progress.complete(name, skipped=True)
+            continue
+        if name not in ("pack_storage", "hosted_data") and has_packed(c):
+            # Exporters read and overwrite the originals: unpack the zstd copies first (verified; the
+            # last step packs them again). Hard links are made again by dedupe.
+            c.py("tools/assets/pack_storage.py", "--unpack", c.out)
+            state["done"].pop("pack_storage", None)
+            state["done"].pop("dedupe", None)
+            atomic_write(state_file, json.dumps(state))
+        if name == "tower_models" and not only and state["done"].get(name, 2) < 2:
+            drop_vertex_frame_models(c)
+        if name == "tower_models" and not only and state["done"].get(name, 3) < 3:
+            drop_outline_models(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 3) < 3:
+            drop_map_models(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 7) < 7:
+            drop_castle_revenge_map(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 8) < 8:
+            drop_rotated_maps(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 9) < 9:
+            drop_sold_anim_maps(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 10) < 10:
+            drop_event_object_maps(c)
+        if name == "extended_towers" and not only and state["done"].get(name, 5) < 5:
+            drop_skinned_projectiles(c)
+        if name == "extended_towers" and state["done"].get(name, 0) < 11:
+            drop_scaled_root_sprites(c)
+        if name == "extended_towers" and not only and state["done"].get(name, 10) < 10:
+            drop_geraldo_item_models(c)
+        if name == "particles" and not only and state["done"].get(name, 5) < 5:
+            drop_textureless_effects(c)
+        if name not in POST_STEPS and name not in ("dedupe", "pack_storage") and not only:
+            # The steps that process every earlier step's output (builtin_ui_sprites: every
+            # prefab dump's sprites and atlases; finish: animation packing, JSON compaction;
+            # gpu_assets: compressed textures; dedupe, below) run again after any earlier
+            # one: an update re-running a step otherwise left its new files unlike a fresh
+            # install's (unresolved sprites, uncompacted JSON, unpacked animations). Recorded
+            # before the step runs, so an interrupted update still runs them next time.
+            later = names[names.index(name) + 1:]
+            if any([state["done"].pop(t, None) is not None for t in POST_STEPS if t in later]):
+                atomic_write(state_file, json.dumps(state))
+        if name in POST_STEPS and name not in ("pack_storage", "hosted_data") and not only:
+            # A final step running (new files) leaves the sharing and packing after it to run again.
+            if any([state["done"].pop(t, None) is not None for t in ("dedupe", "pack_storage")]):
+                atomic_write(state_file, json.dumps(state))
+        if name not in ("dedupe", "hosted_data") and not split:
+            # Exporters overwrite files in place: if an earlier run linked duplicates, give them
+            # their own copies first (dedupe links them again at the end).
+            if state["done"].pop("dedupe", None) is not None:
+                c.py("tools/assets/link_duplicates.py", "--split", c.out)
+                atomic_write(state_file, json.dumps(state))
+            split = True
+        print(f"== {name}", flush=True)
+        c.progress.start(name)
+        began = time.time()
+        index_before = read_index(c.out / "all_container_paths.json") if name == "container_index" else None
+        step(c)
+        if index_before is not None and read_index(c.out / "all_container_paths.json") != index_before:
+            # Assets moved between bundles (or the index was a previous build's): every later
+            # step looked them up there, so each runs again, as after a game update.
+            later = [t for t in names[names.index(name) + 1:] if state["done"].pop(t, None) is not None]
+            if later:
+                print(f"== the container index changed; preparing again: {', '.join(later)}", flush=True)
+        check_outputs(c, name)
+        print(f"== {name}: {time.time() - began:.0f}s", flush=True)
+        c.progress.complete(name)
+        state["done"][name] = STEP_VERSIONS[name]
+        atomic_write(state_file, json.dumps(state))
+        stamps[name] = fp
+        atomic_write(stamps_path, json.dumps(stamps))
+
+
 def main():
     if sys.argv[1:] == ["--asset-revision"]:
         print(asset_revision())
@@ -1501,31 +1626,11 @@ def main():
             previous = None
         if previous and previous != fp:
             drop_old_game_exports(c)
-    # A step whose files later steps read must have them, whatever the checkpoint says: an update's
-    # staged tree is seeded from the installed one by a fixed list (an older launcher's seed_assets)
-    # that left out the catalogs, so game_data, re-run for its new version, found no prefab names and
-    # wrote null placement effects, which the game can't load (crash on start, 0.742).
-    for name, outputs in STEP_OUTPUTS.items():
-        if name in state["done"] and any(output_missing(c, o) for o in outputs):
-            print(f"== {name}: its files are missing; preparing it again", flush=True)
-            state["done"].pop(name)
+    forget_missing_outputs(c, state)
     names = [s.__name__ for s in STEPS]
-    for n in args.only or []:
-        if n not in names:
-            sys.exit(f"unknown step {n}; steps: {', '.join(names)}")
-    # Which game build each step's files were last made from (kept through --force, which only
-    # forgets the checkpoint). --only runs a selected step's inputs again first when they are from
-    # another build or unknown: `--only game_data` after an update otherwise built game.json from
-    # the previous build's decoded model and container index (58.2: the Bloonscrapper's 58.1
-    # camo, an icon path the old index put in the wrong bundle).
     stamps_path = c.out / ".extract_stamps.json"
     stamps = load_history(stamps_path)  # ({} when absent, unreadable or not a JSON object)
-    run = set(args.only or [])
-    for n in args.only or []:
-        for need in STEP_INPUTS.get(n, ()):
-            if need not in run and stamps.get(need) != fp:
-                print(f"== {n}: {need} is from another game build (or unknown); preparing it first", flush=True)
-                run.add(need)
+    run = only_run(args.only, stamps, fp, names)
     selected = [name for name in names if not args.only or name in run]
     history_path = c.out / ".extract_timings.json"
     c.progress = Progress(selected, load_history(history_path))
@@ -1538,83 +1643,7 @@ def main():
     try:
         if not args.only and repair_dropped_models(c, state):
             atomic_write(state_file, json.dumps(state))
-        split = False
-        for step in STEPS:
-            name = step.__name__
-            if args.only and name not in run:
-                continue
-            if not args.only and state["done"].get(name) == STEP_VERSIONS[name]:
-                print(f"== {name}: already prepared", flush=True)
-                c.progress.complete(name, skipped=True)
-                continue
-            if name not in ("pack_storage", "hosted_data") and has_packed(c):
-                # Exporters read and overwrite the originals: unpack the zstd copies first (verified; the
-                # last step packs them again). Hard links are made again by dedupe.
-                c.py("tools/assets/pack_storage.py", "--unpack", c.out)
-                state["done"].pop("pack_storage", None)
-                state["done"].pop("dedupe", None)
-                atomic_write(state_file, json.dumps(state))
-            if name == "tower_models" and not args.only and state["done"].get(name, 2) < 2:
-                drop_vertex_frame_models(c)
-            if name == "tower_models" and not args.only and state["done"].get(name, 3) < 3:
-                drop_outline_models(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 3) < 3:
-                drop_map_models(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 7) < 7:
-                drop_castle_revenge_map(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 8) < 8:
-                drop_rotated_maps(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 9) < 9:
-                drop_sold_anim_maps(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 10) < 10:
-                drop_event_object_maps(c)
-            if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
-                drop_skinned_projectiles(c)
-            if name == "extended_towers" and state["done"].get(name, 0) < 11:
-                drop_scaled_root_sprites(c)
-            if name == "extended_towers" and not args.only and state["done"].get(name, 10) < 10:
-                drop_geraldo_item_models(c)
-            if name == "particles" and not args.only and state["done"].get(name, 5) < 5:
-                drop_textureless_effects(c)
-            if name not in POST_STEPS and name not in ("dedupe", "pack_storage") and not args.only:
-                # The steps that process every earlier step's output (builtin_ui_sprites: every
-                # prefab dump's sprites and atlases; finish: animation packing, JSON compaction;
-                # gpu_assets: compressed textures; dedupe, below) run again after any earlier
-                # one: an update re-running a step otherwise left its new files unlike a fresh
-                # install's (unresolved sprites, uncompacted JSON, unpacked animations). Recorded
-                # before the step runs, so an interrupted update still runs them next time.
-                later = names[names.index(name) + 1:]
-                if any([state["done"].pop(t, None) is not None for t in POST_STEPS if t in later]):
-                    atomic_write(state_file, json.dumps(state))
-            if name in POST_STEPS and name not in ("pack_storage", "hosted_data") and not args.only:
-                # A final step running (new files) leaves the sharing and packing after it to run again.
-                if any([state["done"].pop(t, None) is not None for t in ("dedupe", "pack_storage")]):
-                    atomic_write(state_file, json.dumps(state))
-            if name not in ("dedupe", "hosted_data") and not split:
-                # Exporters overwrite files in place: if an earlier run linked duplicates, give them
-                # their own copies first (dedupe links them again at the end).
-                if state["done"].pop("dedupe", None) is not None:
-                    c.py("tools/assets/link_duplicates.py", "--split", c.out)
-                    atomic_write(state_file, json.dumps(state))
-                split = True
-            print(f"== {name}", flush=True)
-            c.progress.start(name)
-            began = time.time()
-            index_before = read_index(c.out / "all_container_paths.json") if name == "container_index" else None
-            step(c)
-            if index_before is not None and read_index(c.out / "all_container_paths.json") != index_before:
-                # Assets moved between bundles (or the index was a previous build's): every later
-                # step looked them up there, so each runs again, as after a game update.
-                later = [t for t in names[names.index(name) + 1:] if state["done"].pop(t, None) is not None]
-                if later:
-                    print(f"== the container index changed; preparing again: {', '.join(later)}", flush=True)
-            check_outputs(c, name)
-            print(f"== {name}: {time.time() - began:.0f}s", flush=True)
-            c.progress.complete(name)
-            state["done"][name] = STEP_VERSIONS[name]
-            atomic_write(state_file, json.dumps(state))
-            stamps[name] = fp
-            atomic_write(stamps_path, json.dumps(stamps))
+        run_steps(c, STEPS, state, state_file, stamps, stamps_path, fp, args.only, run)
         if not args.only and not args.keep_bundle_cache:
             cleanup_bundle_cache(c)
         if not args.only:
