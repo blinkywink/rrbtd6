@@ -112,6 +112,8 @@ fn run()->Result<(),String>{
                 client.send(Command::Loaded(if desync&&role!="host"{[8;32]}else{checksum}))?;
             },
             Event::Asset{..}|Event::AssetProgress{..}|Event::Picture{..}=>{},
+            // (The probe's checksum is the frames' chain: a resync is never asked of it.)
+            Event::Resync{frame,..}=>return Err(format!("Unexpected resync at frame {frame}")),
             Event::Running=>{
                 running=true;
                 if role=="rejoin"{if resumed!=Some(1){return Err(format!("Expected to resume after input 1, got {resumed:?}"));}continue;}

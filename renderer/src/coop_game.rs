@@ -67,6 +67,18 @@ impl Replica{
         self.speed=1;self.restarted=true;
         let _=self.prepare(g);
     }
+    /// Rebuilds the game as the match began (`start`) with this replica as it was then, for the
+    /// match's frames to be played again from the first: a resync after this player's game went
+    /// out of sync with the host's. The lobby setup (players, heroes, Powers) stays.
+    pub fn resync(&mut self,g:&mut Game)->Result<(),String>{
+        let start=self.start.as_ref().ok_or("No match start to resync from")?;
+        *g=(**start).clone();
+        let mut fresh=Replica::new(self.slots.clone())?;
+        fresh.heroes=self.heroes.clone();fresh.powers=std::mem::take(&mut self.powers);fresh.start=self.start.take();
+        fresh.restarted=true;
+        *self=fresh;
+        self.prepare(g)
+    }
     pub fn prepare(&mut self,g:&mut Game)->Result<(),String>{
         if g.coop_wallets.is_none(){g.coop_init_cash(self.slots.clone())?;}
         if let Some(w)=&mut g.coop_wallets{for t in &g.towers{if t.sub.is_none()&& let Some(slot)=self.owners.get(&t.id){w.owners.insert(t.id,*slot);}}}
@@ -458,6 +470,9 @@ impl Runtime{
         front.coop_poll();
         if front.coop_failed(){return Err(front.coop_status().to_owned());}
         if !front.coop_running(){self.acc=0.0;self.host_acc=0.0;g.coop_project_cash(front.coop_slot());return Ok(());}
+        // Out of sync with the host: rebuilt as the match began; the queued frames (every one so
+        // far) replay below as a backlog, acknowledged again.
+        if front.coop_take_resync().is_some(){self.replica.resync(g)?;self.acc=0.0;}
         g.coop_restore_cash();
         if front.coop_host(){
             self.host_acc+=dt.min(0.25)*self.replica.speed as f32;
@@ -902,5 +917,78 @@ impl Runtime{
         let snapshot=|g:&Game|g.projectiles.iter().filter(|p|p.pos==at).map(|p|(p.uid,p.owner,p.pos,p.vel,p.frames_left,p.pierce,p.spec.damage,p.spec.radius)).collect::<Vec<_>>();
         assert_eq!(snapshot(&native),snapshot(&peer),"mine projectiles");
         assert!(!snapshot(&peer).is_empty());
+    }
+
+    // ---- Resync after a desync, with no game data ----
+
+    /// Stand-in game data (nothing from the game): a Dart that shoots, Reds and Blues, a track.
+    /// (Bloon radius 6: a radius under 5 files a bloon in no collision cell span, so nothing hits it.)
+    fn stand_in()->Game{
+        let p=|pierce:u32|serde_json::json!({"pierce":pierce,"radius":3,"damage":1,"immune":0,"speed":400,"lifespan":1.0});
+        let tier=|pierce:u32|serde_json::json!({"range":34,"attacks":[{"range":34,"camo":false,"weapons":[{"rate":0.35,"emission":{"kind":"Single"},"projectile":p(pierce),"crit":null}]}]});
+        let d=serde_json::json!({"start":{"cash":5000,"lives":200},"bloon_mutator_data":{},
+            "bloons":{"Red":{"speed":40,"maxHealth":1,"radius":6,"leakDamage":1,"children":[],"sprite":null},
+                      "Blue":{"speed":50,"maxHealth":1,"radius":6,"leakDamage":2,"children":["Red"],"sprite":null}},
+            "towers":{"Dart":{"cost":200,"range":34,"radius":6,"icon":""}},
+            "tower_tiers":{"Dart":{"tiers":{"000":tier(1),"100":tier(2)},"upgrades":[{"name":"Sharp","cost":100,"path":0,"tier":0}]}},
+            "shop":[{"id":"Dart","cost":200,"set":1,"hero":false,"icon":null}],
+            "rounds":[[{"bloon":"Red","count":30,"start":0,"duration":6}],[{"bloon":"Blue","count":30,"start":0,"duration":6}]],
+            "map":{"areas":[],"path":[[-158,-20],[-60,-20],[-60,60],[40,60],[40,-50],[158,-50]]}});
+        let mut d:crate::data::GameData=serde_json::from_value(d).unwrap();d.mode=String::new();
+        let mut g=Game::new(d);g.freeplay_seed=7;g
+    }
+    /// Spots by the track where a Dart fits.
+    fn stand_in_spots(g:&Game)->Vec<[f32;2]>{
+        let mut out:Vec<[f32;2]>=Vec::new();let len=g.track.length();
+        for k in 0..24{
+            let c=g.track.pos(len*(k as f32+0.5)/24.0);
+            // (Diagonal: off the straight track's centre line. The stand-in map has no track area.)
+            for (dx,dy) in [(18.0f32,18.0f32),(-18.0,-18.0),(18.0,-18.0),(-18.0,18.0)]{
+                let q=[c[0]+dx,c[1]+dy];
+                if g.can_place(0,q)&&out.iter().all(|o|(o[0]-q[0]).hypot(o[1]-q[1])>=16.0){out.push(q);}
+            }
+        }
+        out
+    }
+    /// Two clients of a match on the stand-in data: the guest's game is knocked out of sync at
+    /// frame 40 (as a bug or a cosmic ray would). The digests show it at that frame; the guest
+    /// resyncs (Replica::resync: the game as the match began, every frame so far played again, as
+    /// the frames a resync hands over) and agrees with the host on every later frame.
+    #[test]fn a_desynced_client_rebuilds_from_the_match_frames_and_agrees_again(){
+        let (mut ga,mut gb)=(stand_in(),stand_in());
+        let (mut ra,mut rb)=(Replica::new(vec![0,1]).unwrap(),Replica::new(vec![0,1]).unwrap());
+        ra.prepare(&mut ga).unwrap();rb.prepare(&mut gb).unwrap();
+        ra.start=Some(Box::new(ga.clone()));rb.start=Some(Box::new(gb.clone()));
+        let spots=stand_in_spots(&ga);assert!(spots.len()>=4,"room for darts");
+        let mut seq=[0u64;2];
+        let mut history:Vec<Frame>=Vec::new();
+        let mut found=None;
+        for number in 1..=600u64{
+            let mut actions=Vec::new();
+            let mut push=|slot:u8,action:Action|{seq[slot as usize]+=1;actions.push(input(slot,seq[slot as usize],action));};
+            match number{
+                1=>{push(0,Action::Place{kind:"Dart".into(),at:spots[0]});push(1,Action::Place{kind:"Dart".into(),at:spots[spots.len()/2]});},
+                2=>push(0,Action::StartRound),
+                n if n%150==0=>push(1,Action::StartRound),
+                _=>{},
+            }
+            let frame=Frame{number,actions};
+            // (Through the wire format, as a guest gets it.)
+            let wire:Frame=serde_json::from_slice(&serde_json::to_vec(&frame).unwrap()).unwrap();
+            ra.apply(&mut ga,&frame).unwrap();rb.apply(&mut gb,&wire).unwrap();history.push(wire);
+            if number==40{gb.lives-=1.0;}
+            let (da,db)=(ra.digest(&ga),rb.digest(&gb));
+            if da!=db{
+                assert!(found.is_none(),"agrees again after the resync (frame {number})");
+                found=Some(number);
+                rb.resync(&mut gb).unwrap();
+                assert_eq!(rb.frame,0);assert!(rb.restarted,"the main loop drops what it held of the old game");
+                for f in &history{rb.apply(&mut gb,f).unwrap();}
+                assert_eq!(rb.digest(&gb),ra.digest(&ga),"rebuilt to the host's state at frame {number}");
+            }
+        }
+        assert_eq!(found,Some(40),"the desync is seen at the frame it happened");
+        assert!(ga.popped>0,"a real match was played: darts popped bloons");
+        assert!(rb.owns(1,gb.towers.iter().find(|t|t.sub.is_none()&&t.pos==spots[spots.len()/2]).unwrap().id),"ownership rebuilt too");
     }
 }

@@ -977,6 +977,9 @@ impl FrontEnd {
     pub fn coop_player_name(&self,slot:u8)->Option<String>{self.net.room.as_ref()?.players.iter().find(|p|p.slot==slot).map(|p|p.name.clone())}
     /// Frames received and not yet simulated (a rejoin's catch-up).
     pub fn coop_backlog(&self)->usize{self.net.frames.len()}
+    /// Out of sync with the host: the frame it was found at, once (the game is then rebuilt as the
+    /// match began and every frame so far, already queued, replayed).
+    pub fn coop_take_resync(&mut self)->Option<u64>{self.net.take_resync()}
     /// The saved co-op rejoin ticket exists; forget it (its match is over).
     pub fn coop_forget_rejoin(root:&Path){coop_session::Session::forget_ticket(root)}
     /// Rejoin Co-op: back into the saved match.

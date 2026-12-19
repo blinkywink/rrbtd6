@@ -39,6 +39,10 @@ pub(super) struct Session{
     pub match_mod_settings:std::collections::BTreeMap<String,std::collections::BTreeMap<String,f64>>,
     /// This room's rejoin ticket (saved to TICKET_FILE once its match runs), and the players away.
     ticket:Option<Ticket>,pub away:Vec<u8>,
+    /// Out of sync with the host at this frame: the game is to be rebuilt as the match began
+    /// before the next frame is played (taken by `take_resync`); and whether its replay is still
+    /// catching up (for the status line).
+    resync:Option<u64>,resyncing:bool,
 }
 /// The saved way back into the last co-op match (rrbtd6_coop::Ticket), in the data folder.
 const TICKET_FILE:&str="coop-rejoin.json";
@@ -262,6 +266,8 @@ impl Session{
             match client.send(Command::Input{sequence,action}){Ok(())=>self.sequence=sequence,Err(e)=>{self.status=e;self.error=true;self.revision+=1;}}
         }
     }
+    /// The frame this player went out of sync at, once: the game is rebuilt before frames go on.
+    pub fn take_resync(&mut self)->Option<u64>{self.resync.take()}
     pub fn poll(&mut self){
         if let Some(result)=self.mod_job.as_ref().and_then(|rx|match rx.try_recv(){Ok(v)=>Some(v),Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some(Err("Mod validation worker stopped".into())),Err(_)=>None}) {
             self.mod_job=None;
@@ -313,6 +319,12 @@ impl Session{
                 Event::Resumed{sequence}=>{self.sequence=sequence;continue;},
                 Event::Away(slots)=>{self.away=slots;},
                 Event::Frame(frame)=>{self.frames.push_back(frame);},
+                // Every frame of the match so far, to replay on a game rebuilt as it began (the
+                // frames queued are among them).
+                Event::Resync{frame,history}=>{
+                    self.frames=history.into();self.resync=Some(frame);self.resyncing=true;
+                    self.status=format!("Out of sync with the host at frame {frame}: catching up");self.error=false;
+                },
                 Event::Asset{digest,bytes}=>{
                     if let (Some(root),Some(room))=(&self.root,&self.room)
                         && let Err(e)=crate::coop_mods_popup::ModsPopup::save(root,&room.mods,&digest,&bytes){self.status=e;self.error=true;}
@@ -328,6 +340,9 @@ impl Session{
                 },
             }
             self.revision+=1;
+        }
+        if self.resyncing&&self.resync.is_none()&&self.frames.len()<=2*rrbtd6_coop::IN_FLIGHT{
+            self.resyncing=false;self.status="Private co-op: individual wallets".into();self.revision+=1;
         }
         // This player's lobby profile: the hero picked (settings.json "hero"), the local profile's
         // avatar, banner and rank.

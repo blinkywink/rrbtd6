@@ -10,7 +10,7 @@ pub mod redact;
 pub use mods::{ModPackage,AssetFile,AssetStore};
 mod match_flow;
 pub mod economy;
-pub use match_flow::{Action,InputEvent,ModMessage,Spot,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT};
+pub use match_flow::{Action,InputEvent,ModMessage,Spot,TowerChange,Input,Frame,MatchStart,STEPS_PER_FRAME,IN_FLIGHT,Desync,MAX_RESYNCS};
 pub use transport::{Client, Options};
 use serde::{Deserialize,Serialize};
 
@@ -31,7 +31,9 @@ use serde::{Deserialize,Serialize};
 /// 32: a Custom match's `Challenge` carries `mod_settings` (the match's own mod setting values).
 /// 33: PlayerProfile.double_cash / fast_track change the match (Double Cash, Fast Track): a peer
 /// that ignores them would desync.
-pub const VERSION:u32=33;
+/// 34: a guest whose state digest differs from the host's is resynced (Wire::Resync: rebuild the
+/// game from the match's frames) instead of taken out at once; an older build can't decode it.
+pub const VERSION:u32=34;
 pub const MAX_PLAYERS:usize=4;
 pub const MAX_FRAME:usize=64*1024;
 pub const ALPN:&[u8]=b"rrbtd6/private-coop/1";
@@ -253,6 +255,10 @@ pub enum Event{
     HostSlot(u8),
     /// Player `slot`'s public profile (JSON; untrusted: read only the fields shown).
     PublicProfile{slot:u8,data:String},
+    /// This player's game went out of sync with the host's at `frame` (the first frame whose state
+    /// digest differed): rebuild the game as the match began and play `history` (every frame of
+    /// the match so far, in order) again; later frames follow as usual.
+    Resync{frame:u64,history:Vec<Frame>},
 }
 /// ConnectionSettings.reconnect (the live server settings): attempts, a second apart.
 pub const RECONNECT_ATTEMPTS:u32=20;
@@ -315,6 +321,9 @@ enum Wire{
         #[serde(default)]host:bool,
         #[serde(default)]build:Option<Build>},
     Resume{sequence:u64},
+    /// Host to a guest whose state digest for `frame` differed from the host's: rebuild the game
+    /// from the match's frames (the guest has them all) and acknowledge them again.
+    Resync{frame:u64},
     /// A guest leaving on purpose (not a dropped connection): the host doesn't hold their slot.
     Bye,
     /// Host: the players away (their connection dropped).
