@@ -343,7 +343,6 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
                         self.select_power(index);
                     }
             }
-            if clicked && self.buy_selected_knowledge(input.pointer) {return;}
             if clicked && self.toggle_selected_knowledge(input.pointer) {return;}
             if clicked && self.buy_selected_power(input.pointer) {return;}
             if clicked && self.knowledge.is_some() {
@@ -372,6 +371,16 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
         let stamp=account.as_ref().map(|a|a.3);
         if browser.states.iter().all(|&s|s==0) || stamp!=browser.account {
             browser.account=stamp;
+            // The tiers' Monkey Money prices (LevelLines/MMTxtN/CostTxt): everything priced in
+            // Monkey Money is free (DEVIATIONS.md), so the game's "Free" text.
+            static FREE:std::sync::OnceLock<String>=std::sync::OnceLock::new();
+            let free=FREE.get_or_init(||crate::menus::load_loc(&browser.root.join("text/English.xml")).get("Free").cloned().unwrap_or_else(||"Free".into()));
+            fn free_prices(n:&mut Node,free:&str,in_mm:bool){
+                let in_mm=in_mm||n.name.starts_with("MMTxt");
+                if in_mm&&n.name=="CostTxt"&&let Some(t)=n.txt.as_mut(){t.text=free.to_owned();}
+                for c in &mut n.children{free_prices(c,free,in_mm);}
+            }
+            free_prices(node,free,false);
             let (owned,disabled,points)=account.map(|(o,d,p,_)|(o.into_iter().collect(),d.into_iter().collect(),p)).unwrap_or_default();
             browser.owned=owned;browser.disabled=disabled;browser.points=points;
             for i in 0..browser.items.len() {
@@ -418,20 +427,6 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
         apply_animation(node,&browser.pulse,"CircleVfxAnimation","pulse",Some((now%1.0) as f32));
     }
 
-    /// The panel's button: the selected Knowledge for a knowledge point (and any Monkey Money).
-    fn buy_selected_knowledge(&mut self,pointer:Vec2)->bool {
-        let Some(browser)=&self.knowledge else {return false};
-        let Some(i)=browser.selected.filter(|&i|browser.states[i]==1) else {return false};
-        let button=format!("{KNOWLEDGE_PANEL}/Panel/LayoutGroup/AddPointButton");
-        if !self.node.rect(&button).is_some_and(|r|r.contains(pointer)) {return false;}
-        let item=&browser.items[i];
-        let price=crate::local_profile::knowledge_price(item["cost"].as_i64().unwrap_or(0));
-        if crate::local_profile::buy_knowledge(&browser.root,item["id"].as_str().unwrap_or(""),price) {
-            super::account_preview::refresh_local(&browser.root);
-        }
-        true
-    }
-
     /// The panel's tick on a learned item: switches it off or back on (not in BTD6, whose tick
     /// is the same; DEVIATIONS.md). Playing then leaves it out.
     fn toggle_selected_knowledge(&mut self,pointer:Vec2)->bool {
@@ -447,7 +442,7 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
         true
     }
 
-    /// The side panel's button: one of the selected Power for its Monkey Money.
+    /// The side panel's button: one of the selected Power, free (DEVIATIONS.md).
     fn buy_selected_power(&mut self,pointer:Vec2)->bool {
         let Some(browser)=&self.powers else {return false};
         let selected=browser.selected;
@@ -455,7 +450,7 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
         let button=format!("{POWER_SIDE}/Info/AddButton");
         if cost<=0||!self.node.find(&button).is_some_and(|n|n.active)||!self.node.rect(&button).is_some_and(|r|r.contains(pointer)) {return false;}
         let root=browser.root.clone();
-        if crate::local_profile::buy_power(&root,browser.id(selected),crate::local_profile::power_price(cost)) {
+        if crate::local_profile::buy_power(&root,browser.id(selected)) {
             super::account_preview::refresh_local(&root);
             self.bind_powers();
             self.select_power(selected);
@@ -579,7 +574,10 @@ if self.first_presentation{self.first_presentation=false;if let Some(animation)=
         let desc=item["description"].as_str().unwrap_or("")
             .replace("<sup>TM</sup>"," TM").replace("<sup>","").replace("</sup>","");
         self.node.set_text(&format!("{info}/Description"),&desc);
-        self.node.set_text(&format!("{info}/AddButton/CostContainer/TextCount"),&super::account_preview::number(crate::local_profile::power_price(cost) as f64));
+        // Everything priced in Monkey Money is free (DEVIATIONS.md): the game's "Free" text where
+        // the price was, as its Defeat screen shows a free Continue.
+        let free=browser.loc.get("Free").cloned().unwrap_or_else(||"Free".into());
+        self.node.set_text(&format!("{info}/AddButton/CostContainer/TextCount"),&free);
         self.node.set_active(&format!("{info}/AddButton/CostContainer"),cost>0);
         self.node.set_active(&format!("{info}/AddButton"),cost>0);
         self.node.set_active(&format!("{info}/IapStoreButton"),false);
@@ -1349,15 +1347,8 @@ fn fill_knowledge_panel(node:&mut Node,browser:&KnowledgeBrowser,i:usize) {
     node.set_text(&format!("{panel}/LayoutGroup/DescTxt"),item["description"].as_str().unwrap_or(""));
     node.set_active(&format!("{panel}/LayoutGroup/EnableCheck"),state==3||state==4);
     node.set_active(&format!("{panel}/LayoutGroup/EnableCheck/Tick"),!browser.disabled.contains(id));
-    node.set_active(&format!("{panel}/LayoutGroup/AddPointButton"),state==1);
-    let cost=item["cost"].as_i64().unwrap_or(0);
-    if state==1 {
-        let button=format!("{panel}/LayoutGroup/AddPointButton");
-        // UpdateSelectedSkill leaves AddPointTxt as the prefab's "Assign+1"; the Monkey Money
-        // price shows only where it has one (selectedPanelMMObj.SetActive(cost > 0)).
-        node.set_active(&format!("{button}/MonkeyMoney"),cost>0);
-        node.set_text(&format!("{button}/MonkeyMoney/TextCount"),&crate::local_profile::knowledge_price(cost).to_string());
-    }
+    // Every item is learned (DEVIATIONS.md): no Assign button or price; the tick is the control.
+    node.set_active(&format!("{panel}/LayoutGroup/AddPointButton"),false);
     // KnowledgeHelper.IsKnowledgePurchasableReason: missing prerequisites, then investment.
     let reason=if state==2 {
         let missing:Vec<&str>=item["prerequisites"].as_array().into_iter().flatten().filter_map(|p|p.as_str())

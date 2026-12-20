@@ -1077,16 +1077,11 @@
   (game 2062 / 5062, clone 990 / 3990) is DroneSwarm.IsActive (+0x74, same stub), set by Activate @0x181160c70 and
   cleared only when the drones are back (Process @0x181161350 / StartMovingBack @0x181162390), 1662 frames after
   the forced 400; needs the return flight (P-SWARMACTIVE from the visuals session is on master: check whether
-- Bloonscrapper 5-x-x suction centre (2026-12-18, 45 min; the biggest position-only cluster in the types / xpath sets,
-  about 20 recordings: scrapper_500_t42/t44/t46, scrapper_502_* / scrapper_520_*, first diff a held bloon's y 1-2 ulps
-  at rt 15-73). ScrapperBloonBehavior.Move (58.2 @0x1812ffe90) is the clone's step op for op (centre - position via
-  @0x180514a00; Vector3.Normalized @0x181287b00 -> @0x181287a60: magnitude (x*x + y*y) + z*z, sqrtss @0x1812884d0,
-  three divss; x suctionSpeed @0x1812886c0; Vector3Boxed + @0x181286af0). The inputs differ: scrapper_500_t46 bloon
-  446 grabbed at rt 13, the game's steps rt 14-16 are reproduced exactly (f32) with centre (-135.50346, -27.164967, 10);
-  the clone's centre is (-135.50346, -27.16497, 10) through rt 17 and becomes -27.164967 at rt 18 (DBGSUCK trace). So
-  the rotation get_SuctionCentre turns the (0, 24.6, 10) offset by lags in the clone by a few frames. Next: trace the
-  clone's tw.game_rot over rt 10-20 and read which rotation BloonscrapperDisplayBehavior.get_SuctionCentre
-  (@0x181024890) uses and when the game's changes (the attack's RotateToTarget, rate 0.05 s at 5-x-x).
+- Bloonscrapper 5-x-x suction centre: FIXED 2026-12-18 by P-TURNBEFORECLEAR + P-RELEASECLEARED (sim-fixes-done).
+- Bloonscrapper buffed 0-0-x (2026-12-19, after P-FILTERDMGMUT): scrapper_002_v030_t28 rt 25: the game's 0-0-2 Base
+  and Suction both hit Lead 462 and the suction takes it; the clone's Base hits at rt 26 and the suction never does.
+  Check whether the village's DamageTypeSupport mask reaches the suction's filter / secondary emission. Also open:
+  scrapper_000_a200_t28 rt 205, scrapper_020_a200_t62 rt 28.
 - Bloonscrapper 0-5-0 round-end ScrapToCash short (2026-12-18, 45 min, not fixed): gaps_boss vortex / blasta / dread / phayze _scrapper_050 at the round-40 end, game +774 vs clone +262 (vortex: clone scrap 122). 58.2 adds AddToScrapper.OnBloonDegrade (VERIFIED-DISASM @0x180fa9dc0; Initialise @0x180fa9a30 subscribes it when giveScrapOnDamage (+0x50) is off, OnBloonDamaged when on; no 58.2 model has it on): from Bloon.Degrade (@0x1812f0160) -> BloonManager.BloonDegrade(projectile, bloon, tower, damageResult), with isScrapMode (+0x48) and the projectile its own: tower's Bloonscrapper.AddScrap(scrapPerLayer (+0x4c) x damageResult.nonRegrowDamage (+0x2c)). The clone has no such hook. Tried in the hit macro (scrapPerLayer x the damage tally when n > 0): no match changed over 60 scrapper 0-3..0-5 recordings and blasta overshot (game 757, clone 457 -> 883), so the tally is not nonRegrowDamage here or another projectile carries the model; check which projectiles of 0-5-0 have the AddToScrapperModel and the per-degrade nonRegrowDamage before retrying. (2026-12-18 later: only attacks[0].weapons[0]'s secondary emission has it, isScrapMode, scrapPerLayer 2. 58.2 Collide (@0x180fa9490, disasm 0x180fa9903 / 0x180fa9956) = the clone's: non-MOAB (1 + camo/regrow stripped) x scrapPerLayer, MOAB (+0x92) scrapPerLayer. So the overshoot is in the degrade side: which hits raise Bloon.Degrade with that projectile (the held bloons' shredding may not run through the hit macro) and its nonRegrowDamage.)
   what's left is the flight itself). scrapper_050: game AB 4619 (ScrapCash only), clone 1485 for both abilities.
   The game's 0-5-0 ScrapCash cast times vary with play: mkt_military 906 (no forced cast), r33 1484, types_t42

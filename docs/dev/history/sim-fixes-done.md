@@ -1320,6 +1320,34 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
   (@0x1810d5a80, framesBeforeRetarget 0) + FindTarget (@0x1810d6030), where FilterOfftrack (@0x180f40cc0,
   offTrackCount == 0) drops the held bloon (ScrapperBloonBehavior.Attatched @0x1812f8b30 raises offTrackCount at
   once). 5-0-0 rate 3 frames: throw 11, ready 14 = the recorded drop.
+- P-FILTERDMGMUT (2026-12-19, VERIFIED-DECOMP; RRBTD6_NO_FILTERDMGMUT): the acid dip
+  (AddAcidicMixtureToProjectileMutator.Mutate 58.2 @0x181504640) clears the Lead bit (+0x44 & ~1) on every
+  GetDescendants<DamageModel> of the tower model, and FilterBloonIfDamageTypeModel's ctor (@0x1815125f0) adds its
+  damageModel (+0x38) as a child, so the attack filter's immunities (P-CANTHITDMG) lose Lead too.
+  types_buff_t28/scrapper_000_a200_t28 rt 38: an acid-dipped 0-0-0's damage-less Base / Suction shots take Lead 465
+  (first diff rt 39 -> 205). 79 sets 14015 -> 14015, nothing newly differs. NOT the immune-buff (DamageTypeSupport
+  @0x18104cbc0) side: the same clear there newly differed about 190 (hero / mortar / wizard), so those buffs reach
+  the filter by another route; open.
+- P-SCRAPPASS (2026-12-18, VERIFIED-DECOMP; RRBTD6_NO_SCRAPPASS): AddToScrapperModel's collisionPass is -1 (all 59 in
+  the 58.2 data; DamageModel 0), so AddToScrapper.Collide's isScrapMode branch (58.2 @0x180fa9490) runs before the shot's
+  damage: camo / regrow strip (P-SCRAPSTRIP), then for an id containing "Lead" (BloonType.IsLead @0x1814b9930,
+  IndexOfOrdinal) Bloon.Damage(health +0x158, projectile, tower, no immunity, canDestroyProjectile) (call @0x180fa989e;
+  args from the disassembly), then AddScrap; the DamageModel then hits what the Lead became.
+  types_t28/scrapper_030_t28 rt 25: the 0-3-0 suction leaves Lead 430 a Pink. 79 sets 13986 -> 14015/17018, nothing
+  newly differs; newly match scrapper_030_* / 040_* / 050_mk* / 052_t28 / 250_t28 and six cmb recordings.
+- P-TURNBEFORECLEAR + P-RELEASECLEARED (2026-12-18, VERIFIED-DECOMP; RRBTD6_NO_TURNBEFORECLEAR,
+  RRBTD6_NO_RELEASECLEARED): when the tower turns, in RotateToTarget terms. Process order: RotateToTarget.Process (58.2
+  @0x18110d630; per frame ApplyRotation, slot 124, @0x18110ce60, unless rotateOnlyOnThrow, only in a throw with
+  onlyRotateDuringThrow) runs before Weapon.Process: both ctors (@0x18110dbe0, @0x180f44040) register their process and
+  append to Simulation.process (+0x138) when made, and Attack.Initialise (@0x1810d8430) makes AttackModel.behaviors
+  (+0x38) before weapons (+0x30). Weapon.Process (@0x180f41f80) also turns through Attack.SetUpAttack (@0x1810d8c00,
+  throw start) and Attack.OnAnimationReadyForFire (@0x1810d8730, release), both RotateToTarget @0x18110abf0 ->
+  ApplyRotation, which returns unless Attack.HasValidTarget. So: on the frame a ready weapon clears its Target and finds
+  none, the tower still turns to the old one first (TURNBEFORECLEAR; a throw starting then turns to its new one), and a
+  release after that clear does not turn (RELEASECLEARED). get_SuctionCentre (@0x18102b210 -> @0x182ac17c0) reads that
+  sim rotation (TransformBehavior.rotation), so the Bloonscrapper's held bloons follow it. 79 sets: 13960 -> 13986/17018,
+  nothing newly differs; newly match scrapper_500_t42/t44/t46, scrapper_502_* / scrapper_520_* (t17-t46), scrapper_501,
+  scrapper_510, scrapper_002_t20, scrapper_500_mk*, cmb0419, cmb0434, cmb1964, cmb3019.
 - P-RETARGETCLEAR (2026-12-17, VERIFIED-DECOMP, supersedes P-SCRAPTURN; RRBTD6_NO_RETARGETCLEAR falls back to it):
   a weapon keeps its Target with no filter (Attack.HasValidTarget @0x1810d80f0) until it is ready; then the Target is
   cleared (per-weapon tgt_cleared, Weapon.Process @0x180f41f80 -> ClearTarget @0x1810d5a80 + FindTarget @0x1810d6030)
@@ -1430,3 +1458,25 @@ EXACT: pending/maptowers/map_lotusisland_sub_paragon_quincy_r40 (Navarch at (-11
   leaves the boost out (oc_sub_druid_vines: the 0-3-0 vine's 0.3 s refresh, 10 frames boosted, comes 6349 ->
   6367, unboosted at rt 6359; DBGVINE trace: the clone's check at 6359 ran with 1 frame of boost left).
   oc_sub_druid_vines MATCH again. RRBTD6_NO_OCREFRESHTICK.
+- **Pro Powers batch (2026-12-19), powers_pro 12/23 -> 16/23 (pro_lakepro_path0 now bloons / state / weapons equal, OPEN a last-bit dart position at rt 1364, 54.241985 vs 54.24199):**
+  P-KEPTABILORDER (RRBTD6_NO_KEPTABILORDER): Tower.UpdatedModel keeps behaviours by model name and appends
+  new ones, so an ability kept through an upgrade lists its ActivateAttack weapons before an Attack the upgrade
+  adds (Tower.abil_order; pro_beacon_path1: Beacon of Legends' dart Attack is weapon 1). P-ABILNEWWEAPON
+  (RRBTD6_NO_ABILNEWWEAPON; bookkeeping): an ability's ActivateAttack Attacks exist from Initialise
+  (@0x18112a410), so a start-cooldown weapon an upgrade adds shows lastEmission = the upgrade's roundTime
+  (pro_beacon_path0 1399 / 2799); the harness also lists towers with only such marks. P-ZONEBEFOREMOVE
+  (RRBTD6_NO_ZONEBEFOREMOVE): a CollectCashZone tower older than a flying banana acts on it before the
+  banana's Process moves it (bfp_zones_overlap rt 3; fixes bfp_farmer_tw / bfp_pro_edges). P-AREARANGELIFE
+  (RRBTD6_NO_AREARANGELIFE): MakeshiftArea range Mutate (@0x18107af30) also scales the first TravelStrait
+  lifespan (pro_lakepro_*: pool Dart Monkeys' darts 12 frames, not 15).
+  Follow-up: P-RANDBASIC100 (RRBTD6_NO_RANDBASIC100): RandomPositionBasic.<GetTargets>d__4.MoveNext (58.2
+  @0x18111e710) tries 100 points, not 1000 (bfp_zones_overlap MATCH: the 0-0-5's 200 draws a frame).
+  P-BANANAANYWEAPON (RRBTD6_NO_BANANAANYWEAPON): every per-round weapon of the attack coming due draws its
+  own random point (Weapon.Process @0x180f52080 -> Attack.FindTarget), the first weapon's kept point only
+  for its own banana (bfp_pro_camo MATCH: the CamoBananaWeapon at 1 + 315 / 2 = 159). P-PEELNOFIND
+  (RRBTD6_NO_PEELNOFIND): Weapon.Process returns before FindTarget while a weapon behaviour's filter refuses
+  (BananaPeelLimitProjectile), so a held peel attack draws no track point; its point list is still made
+  (bfp_pro_top: the 23-point shuffle at the upgrade, no draws 36-45).
+  OPEN: bfp_pro_top from rt 2404 (Robo Farmer upgrade at 2400, a projectile 0.76 off near the Pro);
+  bfp_pro_bureau from rt 485 (a stationary projectile made at a different spot near the Pro, cash -20 at 548);
+  pro_lakepro_path0/1/2 only a last-bit dart spawn x at rt 1364 (54.241985 vs 54.24199, eject offset rounding).

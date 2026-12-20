@@ -1,0 +1,12 @@
+{
+ "api_version": 1,
+ "id": "rusttd6-utility",
+ "name": "RustTD6 Utility",
+ "version": "1.0.0",
+ "description": "Practice switches.",
+ "utility": {
+  "infinite_monkey_money": false,
+  "infinite_powers": false,
+  "all_knowledge": false
+ }
+}

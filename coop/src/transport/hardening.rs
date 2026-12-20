@@ -84,7 +84,7 @@ fn every_message()->Vec<Wire>{
         Wire::Hello{version:VERSION,token:"t".into(),identity:"i".into(),name:"Guest".into(),build:build.clone()},
         Wire::Welcome{version:VERSION,slot:1,room:room.clone(),key:"k".into()},Wire::Room(room.clone()),
         Wire::Rejoin{version:VERSION,token:"t".into(),identity:"i".into(),slot:1,key:"k".into(),next_frame:4,acks:vec![(3,[9;32])],ahead:vec![frame.clone()],host:true,build},
-        Wire::Resume{sequence:4},Wire::Bye,Wire::Away(vec![1,2]),Wire::Frames(vec![frame.clone(),Frame{number:4,actions:Vec::new()}]),
+        Wire::Resume{sequence:4},Wire::Resync{frame:3},Wire::Bye,Wire::Away(vec![1,2]),Wire::Frames(vec![frame.clone(),Frame{number:4,actions:Vec::new()}]),
         Wire::Settings(Settings::default()),Wire::Ready(true),Wire::Profile(PlayerProfile{hero:"Quincy".into(),level:12,..Default::default()}),
         Wire::PublicProfile{slot:1,data:"{}".into()},Wire::Ping(17),Wire::Pong(17),Wire::Reject("No".into()),
         Wire::Prepare(start),Wire::Loaded([3;32]),Wire::Running,Wire::Frame(frame),Wire::Ack{frame:3,digest:[4;32]},
@@ -95,10 +95,10 @@ fn every_message()->Vec<Wire>{
         Wire::CheckRejoin{..}=>0,Wire::RejoinAvailable(_)=>1,Wire::Hello{..}=>2,Wire::Welcome{..}=>3,Wire::Room(_)=>4,Wire::Rejoin{..}=>5,
         Wire::Resume{..}=>6,Wire::Bye=>7,Wire::Away(_)=>8,Wire::Frames(_)=>9,Wire::Settings(_)=>10,Wire::Ready(_)=>11,Wire::Profile(_)=>12,
         Wire::PublicProfile{..}=>13,Wire::Ping(_)=>14,Wire::Pong(_)=>15,Wire::Reject(_)=>16,Wire::Prepare(_)=>17,Wire::Loaded(_)=>18,
-        Wire::Running=>19,Wire::Input{..}=>20,Wire::Frame(_)=>21,Wire::Ack{..}=>22,Wire::AssetRequest{..}=>23,Wire::AssetChunk{..}=>24,
+        Wire::Running=>19,Wire::Input{..}=>20,Wire::Frame(_)=>21,Wire::Ack{..}=>22,Wire::AssetRequest{..}=>23,Wire::AssetChunk{..}=>24,Wire::Resync{..}=>25,
     };
     let kinds:std::collections::BTreeSet<usize>=all.iter().map(kind).collect();
-    assert_eq!(kinds.len(),25,"every kind of message is sampled");
+    assert_eq!(kinds.len(),26,"every kind of message is sampled");
     all
 }
 fn json(w:&Wire)->serde_json::Value{serde_json::to_value(w).unwrap()}

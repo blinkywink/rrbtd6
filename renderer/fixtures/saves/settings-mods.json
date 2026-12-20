@@ -1,0 +1,23 @@
+{
+ "mods": [
+  "rusttd6-utility",
+  "ultimate-crosspathing"
+ ],
+ "volumes": [
+  0.5,
+  0.5,
+  0.5
+ ],
+ "mod_switches": {
+  "rusttd6-utility": {
+   "infinite_cash": true,
+   "all_knowledge": false,
+   "removed_switch": true
+  }
+ },
+ "mod_settings": {
+  "ultimate-crosspathing": {
+   "max_tiers": 12
+  }
+ }
+}

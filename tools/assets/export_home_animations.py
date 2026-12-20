@@ -23,9 +23,8 @@ run_models(game,[[str(root/'models/mainmenu_anim'/key),'ui_scenes_all_',f'scene:
 manifest = [{'directory':key,'path':path,'clip':clip} for key,path,clip in entries]
 (root/'models/mainmenu_anim/manifest.json').write_text(json.dumps(manifest,indent=1))
 
-# The windmill is driven by a script, not an Animator clip. Preserve its source
-# axis, speed and parent/rest transforms; CustomRotationSimple.Update uses
-# AngleAxis(angle + speed * deltaTime * 360, rotationAxis).
+# The windmills are driven by a script, not an Animator clip: their source axis, speed and
+# parent/rest transforms.
 import glob
 import UnityPy
 sys.argv = [sys.argv[0],game,str(root/'models/mainmenu'),'scene','ui_scenes_all_']
@@ -41,19 +40,39 @@ def scene_path(tid):
         names.append(af.objects[t['m_GameObject']['m_PathID']].read_typetree()['m_Name'])
         tid=t['m_Father']['m_PathID']
     return '/'.join(reversed(names))
-path='MainMenuWorld/Town/Windmill/WindmillSails'
-transform=next(o for o in af.objects.values() if o.type.name=='Transform' and scene_path(o.path_id)==path)
-t=transform.read_typetree()
-go=af.objects[t['m_GameObject']['m_PathID']].read_typetree()
-settings=next(af.objects[c['component']['m_PathID']].read_typetree() for c in go['m_Component']
-              if af.objects[c['component']['m_PathID']].type.name=='MonoBehaviour'
-              and 'rotationAxis' in af.objects[c['component']['m_PathID']].read_typetree())
-assert settings['useLocalCoordinates'] and settings['minStartingOffset']==settings['maxStartingOffset']==0
-rotation={'path':path,'speed':settings['speed'],'axis':[settings['rotationAxis'][a] for a in 'xyz'],
+em.EVENTS.update(em.event_rules(env))
+def active(tid):
+    while tid:
+        t=af.objects[tid].read_typetree()
+        if not af.objects[t['m_GameObject']['m_PathID']].read_typetree()['m_IsActive']:return False
+        tid=t['m_Father']['m_PathID']
+    return True
+# Every CustomRotationSimple that shows: the windmill's sails, the Map Decorations windmills'
+# (Easter, Halloween, Christmas) and the Christmas windmill's peppermint. CustomRotationSimple.Update
+# (VERIFIED-DECOMP @0x18051cab0) turns its own transform (`target` is unused there): localRotation =
+# AngleAxis(angle + startingAngle, rotationAxis), angle += speed * deltaTime * 360; Start
+# (@0x18051ca00): startingAngle = Random.Range(min, maxStartingOffset).
+rotations=[]
+for obj in af.objects.values():
+    if obj.type.name!='MonoBehaviour':continue
+    settings=obj.read_typetree()
+    if 'rotationAxis' not in settings or not settings.get('m_Enabled',1) or not settings['isEnabled']:continue
+    go=af.objects[settings['m_GameObject']['m_PathID']].read_typetree()
+    transform=next(af.objects[c['component']['m_PathID']] for c in go['m_Component'] if af.objects[c['component']['m_PathID']].type.name=='Transform')
+    path=scene_path(transform.path_id)
+    if not path.startswith('MainMenuWorld/'):continue
+    if not active(transform.path_id):
+        ev=em.event_visibility(af,transform.path_id) if path.startswith('MainMenuWorld/Seasonal/') else None
+        if not ev or 0 in ev:continue
+    assert settings['useLocalCoordinates'],path
+    t=transform.read_typetree()
+    rotations.append({'path':path,'speed':settings['speed'],'axis':[settings['rotationAxis'][a] for a in 'xyz'],
+          'offset':sorted([settings['minStartingOffset'],settings['maxStartingOffset']]),
           'position':[t['m_LocalPosition'][a] for a in 'xyz'],'scale':[t['m_LocalScale'][a] for a in 'xyz'],
           'parent':em.world_matrix(af,t['m_Father']['m_PathID']).T.flatten().tolist(),
-          'rest':em.world_matrix(af,transform.path_id).T.flatten().tolist()}
-(root/'models/mainmenu_anim/rotations.json').write_text(json.dumps([rotation],indent=1))
+          'rest':em.world_matrix(af,transform.path_id).T.flatten().tolist()})
+rotations.sort(key=lambda r:r['path'])
+(root/'models/mainmenu_anim/rotations.json').write_text(json.dumps(rotations,indent=1))
 
 # The Town Hall clock hands follow the computer's clock (ClockTimeAnimator).
 from export_home_clock import export_clock
@@ -65,8 +84,21 @@ sys.argv=[sys.argv[0],game,str(root/'ui/runtime')]
 from export_ui_runtime import curves
 import zlib
 rigid=[]
-for cloud in ('CloudsForeground','CloudsMidground'):
-    path='MainMenuWorld/Sky/'+cloud
+# The Sun Temple's head turn: its Animator's controller's default state (BgTempleHeadTurn, a 12 s
+# loop at state speed 1; Animator update mode Normal). Its SwapEventTexture only swaps materials, so it
+# turns under every Map Decorations setting.
+def default_state(animator):
+    ctrl=em.resolve(af,animator['m_Controller']);t=ctrl.read_typetree()
+    sm=t['m_Controller']['m_StateMachineArray'][0];sm=sm.get('data',sm)
+    st=sm['m_StateConstantArray'][sm['m_DefaultState']];st=st.get('data',st)
+    for bt in st['m_BlendTreeConstantArray']:
+        bt=bt.get('data',bt)
+        for n in bt['m_NodeArray']:
+            n=n.get('data',n)
+            if 0<=n['m_ClipID']<len(t['m_AnimationClips']):
+                return em.resolve(ctrl.assets_file,t['m_AnimationClips'][n['m_ClipID']]).read_typetree(),st['m_Speed']
+    raise ValueError('no default clip')
+for path in ('MainMenuWorld/Sky/CloudsForeground','MainMenuWorld/Sky/CloudsMidground','MainMenuWorld/Background/Temple'):
     tr=next(o for o in af.objects.values() if o.type.name=='Transform' and scene_path(o.path_id)==path)
     nodes=[];stack=[(tr.path_id,None)];hashes={}
     while stack:
@@ -77,11 +109,18 @@ for cloud in ('CloudsForeground','CloudsMidground'):
                       'rest':em.world_matrix(af,tid).T.flatten().tolist(),'channels':[]})
         stack.extend((child['m_PathID'],index) for child in reversed(t['m_Children']))
     t=tr.read_typetree();go=af.objects[t['m_GameObject']['m_PathID']].read_typetree()
-    settings=next(af.objects[c['component']['m_PathID']].read_typetree() for c in go['m_Component']
+    settings=next((af.objects[c['component']['m_PathID']].read_typetree() for c in go['m_Component']
                   if af.objects[c['component']['m_PathID']].type.name=='MonoBehaviour'
-                  and 'dontPlayOnInit' in af.objects[c['component']['m_PathID']].read_typetree())
-    assert not settings['dontPlayOnInit'] and not settings['randomizeSpeed'] and not settings['randomStartTime']
-    clip=em.resolve(af,settings['animationClip']).read_typetree();channels=curves(clip);index=0
+                  and 'dontPlayOnInit' in af.objects[c['component']['m_PathID']].read_typetree()),None)
+    if settings is None:
+        animator=next(af.objects[c['component']['m_PathID']].read_typetree() for c in go['m_Component']
+                      if af.objects[c['component']['m_PathID']].type.name=='Animator')
+        assert animator['m_Enabled'] and animator['m_UpdateMode']==0
+        clip,speed=default_state(animator)
+    else:
+        assert not settings['dontPlayOnInit'] and not settings['randomizeSpeed'] and not settings['randomStartTime']
+        clip=em.resolve(af,settings['animationClip']).read_typetree();speed=settings['playbackSpeed']
+    channels=curves(clip);index=0
     for binding in clip['m_ClipBindingConstant']['genericBindings']:
         count={1:3,2:4,3:3,4:3}.get(binding['attribute'],1) if binding['typeID']==4 else 1
         if binding['typeID']==4 and binding['path'] in hashes:
@@ -90,5 +129,5 @@ for cloud in ('CloudsForeground','CloudsMidground'):
     muscle=clip['m_MuscleClip']
     rigid.append({'nodes':nodes,'parent':em.world_matrix(af,t['m_Father']['m_PathID']).T.flatten().tolist(),
                   'start':muscle['m_StartTime'],'stop':muscle['m_StopTime'],'looped':bool(muscle['m_LoopTime']),
-                  'speed':settings['playbackSpeed']})
+                  'speed':speed})
 (root/'models/mainmenu_anim/rigid_clips.json').write_text(json.dumps(rigid,allow_nan=False))

@@ -368,7 +368,21 @@ def main():
         new.role, new.weight = getattr(old, "role", None), getattr(old, "weight", None)
         old.role = None
     if os.environ.get("RRBTD6_ANIM_CLIP"):
-        clips = [c for c in clips if c.name == os.environ["RRBTD6_ANIM_CLIP"]]
+        wanted = os.environ["RRBTD6_ANIM_CLIP"]
+        if animator and not any(c.name == wanted for c in clips):
+            # A clip player on the root beside a controller's Animator (PlayableAnimatorSimple:
+            # animationClip, playbackSpeed; the Christmas Ace's SantaPopUpAnimation loop,
+            # export_home_interactions.py's idles): its clip, on the same rig.
+            for c in T[order[0]]["go"]["m_Component"]:
+                mb = af.objects.get(c["component"]["m_PathID"])
+                if mb is None or mb.type.name != "MonoBehaviour":
+                    continue
+                t_mb = mb.read_typetree()
+                if isinstance(t_mb.get("animationClip"), dict) and "playbackSpeed" in t_mb:
+                    o = em.resolve(af, t_mb["animationClip"])
+                    if o is not None and o.read_typetree()["m_Name"] == wanted:
+                        clips.append(_clips.get(o, Clip))
+        clips = [c for c in clips if c.name == wanted]
         if not clips:
             raise ValueError("Requested source animation clip not found")
     keyed = [b["path"] for c in clips for b in c.bindings if b["typeID"] == 4]

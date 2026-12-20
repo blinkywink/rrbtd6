@@ -282,6 +282,12 @@ public class Scenario
     /// (extras_fast_hero_late: "# place_check Quincy ... inventory False"). The owner's is put back
     /// as Double Cash / Fast Track are. "# profile_hero <hero> were <owner's>".
     public string hero { get; set; } = "";
+    /// Every Pro power's upgrades unlocked for the run (default on): ProfileModel.powersProSaveData
+    /// .dataByPower[id].unlockedTier (a KonFuze) set to 3, the max (PowersProDataHelper
+    /// .IsMaxTierUnlockedForPowerPro 58.2 @0x1814539d0: unlockedTier > 2), so a Pro tower's tier
+    /// 2-3 upgrades aren't refused ("PortableLakePro-100 -> PortableLakePro-100"). The owner's tiers
+    /// are put back with Double Cash / Fast Track. "# profile_pro_unlock <id>:<was> ...".
+    public bool pro_unlock { get; set; } = true;
     /// After this many recorded frames every ability is activated (Ability.Activate(true): cooldown
     /// ignored); -1 never.
     public int ability { get; set; } = -1;
@@ -2189,10 +2195,39 @@ public class Recorder : MelonMod
     static bool extrasChanged;
     static string OwnerExtrasFile => Path.Combine(dir, "profile_extras_owner.txt");
     static string extrasLine;
+    static string proLine;
     static string ownerHero;
+    /// The owner's unlockedTier per Pro power id, while `pro_unlock` holds them at 3.
+    static Dictionary<string, double> ownerProTiers;
     void SetProfileExtras()
     {
         if (extrasChanged) return;
+        try
+        {
+            if (Sc.pro_unlock)
+            {
+                var pd = Il2CppAssets.Scripts.Unity.Game.Player.Data.powersProSaveData?.dataByPower;
+                var models = Il2CppAssets.Scripts.Unity.Game.instance.model.powersPro;
+                ownerProTiers = new Dictionary<string, double>();
+                var parts = new List<string>();
+                if (pd != null && models != null)
+                    foreach (var m in models)
+                    {
+                        if (m == null) continue;
+                        string id = m.name;
+                        if (!pd.ContainsKey(id) || pd[id] == null) { parts.Add(id + ":none"); continue; }
+                        var sd = pd[id];
+                        double was = sd.unlockedTier?.Value ?? 0;
+                        ownerProTiers[id] = was;
+                        if (sd.unlockedTier == null) sd.unlockedTier = new Il2CppAssets.Scripts.Utils.KonFuze(3);
+                        else sd.unlockedTier.Value = 3;
+                        parts.Add(id + ":" + was);
+                    }
+                LoggerInstance.Msg("profile pro unlock: " + string.Join(" ", parts));
+                proLine = "# profile_pro_unlock " + string.Join(" ", parts);
+            }
+        }
+        catch (Exception e) { LoggerInstance.Msg("profile pro unlock: " + e.Message); }
         try
         {
             if (!string.IsNullOrEmpty(Sc.hero))
@@ -2224,7 +2259,8 @@ public class Recorder : MelonMod
             extrasChanged = true;
             player.SaveNow();
             LoggerInstance.Msg($"profile extras: doubleCash {Sc.double_cash} fastTrack {Sc.fast_track} (were {wasD} {wasF}; owner {ownerDouble} {ownerFast})");
-            if (ownerHero != null) extrasLine = $"# profile_hero {Sc.hero} were {ownerHero}\n";
+            if (proLine != null) extrasLine = proLine + "\n";
+            if (ownerHero != null) extrasLine = (extrasLine ?? "") + $"# profile_hero {Sc.hero} were {ownerHero}\n";
             extrasLine = (extrasLine ?? "") + ($"# profile_extras double_cash {(Sc.double_cash ? 1 : 0)} fast_track {(Sc.fast_track ? 1 : 0)} were {(wasD ? 1 : 0)} {(wasF ? 1 : 0)} owner {(ownerDouble == true ? 1 : 0)} {(ownerFast == true ? 1 : 0)}");
         }
         catch (Exception e) { LoggerInstance.Msg("profile extras: " + e.Message); }
@@ -2239,6 +2275,13 @@ public class Recorder : MelonMod
             prof.inGameSettings.doubleCash = ownerDouble.Value;
             prof.fastTrackActive = ownerFast ?? false;
             if (ownerHero != null) prof.primaryHero = ownerHero;
+            if (ownerProTiers != null)
+            {
+                var pd = prof.powersProSaveData?.dataByPower;
+                if (pd != null)
+                    foreach (var kv in ownerProTiers)
+                        if (pd.ContainsKey(kv.Key) && pd[kv.Key]?.unlockedTier != null) pd[kv.Key].unlockedTier.Value = kv.Value;
+            }
             player.SaveNow();
             MelonLoader.MelonLogger.Msg($"profile extras: put back doubleCash {ownerDouble} fastTrack {ownerFast} (saved)");
         }
@@ -2246,6 +2289,8 @@ public class Recorder : MelonMod
         extrasChanged = false;
         extrasLine = null;
         ownerHero = null;
+        ownerProTiers = null;
+        proLine = null;
     }
     public override void OnApplicationQuit() => RestoreProfileExtras();
 

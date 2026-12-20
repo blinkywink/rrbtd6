@@ -386,7 +386,14 @@ for tower in TOWERS:
     game_json = "local_extracted/game/game.json"
     if os.path.exists(game_json):
         if GAME_TIERS is None:  # 40 MB: parsed once, not once per tower
-            GAME_TIERS = json.load(open(game_json, encoding="utf-8")).get("tower_tiers") or {}
+            _gj = json.load(open(game_json, encoding="utf-8"))
+            GAME_TIERS = dict(_gj.get("tower_tiers") or {})
+            # The towers Powers place (power_towers): the Banana Farmer Pro's camo banana weapon and
+            # RegrowBananaSkin aren't on an AttackModel, so the walk above misses BananaCamo /
+            # BananaRegrow.
+            for _pt in (_gj.get("power_towers") or {}).values():
+                GAME_TIERS.setdefault(_pt.get("name"), _pt.get("tiers"))
+            del _gj
         tt = GAME_TIERS.get(tower)
         found = set()
 

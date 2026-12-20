@@ -759,10 +759,12 @@ impl AnimModel {
                 // Eyelid meshes ("MonkeyEyelidsGeo", "Blink", "EngineerBlink", "NinjaEyeBlinkGeo",
                 // "MermonkeyEyelid"...): shown only while blinking.
                 // Wizard and Super Monkey name theirs "LOD_1": the blink material gives them away.
+                // (Only there: the Buccaneer's body, "MonkeyBodyGEO" / "MonkeyGeo", wears
+                // "BuccaneerMonkeyBlink" and is always shown: the home Halloween pop-up, Hot Shot.)
                 blink_only: {
                     let n = name.to_lowercase();
                     let m = p["material"].as_str().unwrap_or("").to_lowercase();
-                    n.contains("eyelid") || n.contains("blink") || m.contains("blink")
+                    n.contains("eyelid") || n.contains("blink") || (n == "lod_1" && m.contains("blink"))
                 },
                 voff,
                 vcount,

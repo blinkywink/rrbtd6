@@ -1,0 +1,98 @@
+{
+ "format": 2,
+ "version": "0.875",
+ "fingerprint": "5f1c0b7e4a9d2c3b8e6f0a1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7980f1e2d3",
+ "map": "MonkeyMeadow",
+ "mode": "Medium",
+ "map_difficulty": "Medium",
+ "mode_name": "Standard",
+ "hero": "Quincy",
+ "mods": {
+  "mods": [
+   "mod-a"
+  ],
+  "switches": {},
+  "settings": {}
+ },
+ "mod_history": [
+  [
+   0,
+   {
+    "mods": [
+     "mod-a"
+    ],
+    "switches": {},
+    "settings": {}
+   }
+  ]
+ ],
+ "custom": null,
+ "round": 12,
+ "health": 150.0,
+ "shield": 0.0,
+ "cash": 845.5,
+ "debt": 0.0,
+ "freeplay": false,
+ "freeplay_seed": 0,
+ "towers": [
+  {
+   "id": 3,
+   "kind": "DartMonkey",
+   "position": [
+    120.0,
+    88.5
+   ],
+   "tiers": [
+    2,
+    0,
+    3
+   ],
+   "target": 0,
+   "worth": 615.0,
+   "damage": 420,
+   "cash_earned": 0.0,
+   "pops": 420,
+   "lives_gained": 0.0,
+   "hero_xp": 0.0,
+   "cooldowns": [
+    [
+     "Ability",
+     4.5
+    ]
+   ],
+   "bank": 0.0,
+   "point": null,
+   "camo_prio": false,
+   "left_hand": false,
+   "left_target": 0,
+   "submerged": false,
+   "focus": false,
+   "mutators": [],
+   "patrol": null,
+   "hover_deploy": null,
+   "regrow_link": null,
+   "tech_manual": false,
+   "tech_spawn": null,
+   "rotation": null,
+   "aim": 0.0,
+   "hover": null
+  }
+ ],
+ "removeables_sold": [
+  1
+ ],
+ "bloons": [
+  {
+   "model": "Red",
+   "path": 0,
+   "dist": 35.5,
+   "hp": 1,
+   "decamo": false,
+   "camo_mut": false,
+   "grow_t": 0,
+   "grow_ceiling": 0
+  }
+ ],
+ "subs": [],
+ "next_id": 0
+}

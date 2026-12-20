@@ -436,10 +436,12 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         // (Settings the caller didn't fill in, `Manifest::with_settings`, take their defaults.)
         let filled;
         let manifest=if manifest.uses_settings(){filled=manifest.with_settings(&manifest.default_values())?;&filled}else{manifest};
-        for edit in &manifest.content {
+        for (i,edit) in manifest.content.iter().enumerate() {
             let key=match edit{Edit::Set{path,..}|Edit::Copy{path,..}=>Some(path.clone()),_=>None};
-            if let Some(key)=key&& !writes.insert(key.clone()){return Err(format!("Conflicting content edits at {key}"));}
-            edit.apply(&mut game).map_err(|e|format!("{}: {e}",manifest.name))?;
+            // (Which edit: its place in the manifest, `content[3]`, and its op.)
+            let at=||format!("content[{i}] ({})",serde_json::to_value(edit).ok().and_then(|v|v["op"].as_str().map(str::to_owned)).unwrap_or_default());
+            if let Some(key)=key&& !writes.insert(key.clone()){return Err(format!("{}: {}: conflicting content edits at {key}",manifest.name,at()));}
+            edit.apply(&mut game).map_err(|e|format!("{}: {}: {e}",manifest.name,at()))?;
             if let Edit::Script{id,..}=edit{
                 let key=format!("script:{}:{id}",manifest.id);
                 if !writes.insert(key){return Err("Duplicate script ID".into());}
@@ -488,7 +490,8 @@ pub fn compile(json:&str,mods:&[&super::Manifest])->Result<String,String>{
         game["mod_shaders"].as_array_mut().ok_or("Invalid shaders list")?.push(serde_json::to_value(decl).map_err(|e|e.to_string())?);
     }
     for list in ["shop","heroes"]{
-        if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game[list].as_array_mut()){
+        // (`get_mut`: indexing a missing list would add it as null, which no longer reads as game data.)
+        if let (Some(towers),Some(shop))=(game["towers"].as_object().cloned(),game.get_mut(list).and_then(Value::as_array_mut)){
             for item in shop{if let Some(tower)=item["id"].as_str().and_then(|id|towers.get(id)){
                 item["cost"]=tower["cost"].clone();item["icon"]=tower["icon"].clone();
             }}

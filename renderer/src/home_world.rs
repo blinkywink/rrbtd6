@@ -4,14 +4,57 @@ use macroquad::prelude::*;
 use std::{path::{Path, PathBuf}, thread::JoinHandle};
 
 #[derive(serde::Deserialize)]
-struct Entry { directory: String, path: String }
+struct Entry { directory: String, path: String, #[serde(default)] events: Option<Vec<u8>> }
 #[derive(serde::Deserialize)]
 struct ButtonData {path:String,action:String,center:[f32;3],size:[f32;3],world:[f32;16]}
 #[derive(serde::Deserialize)]
 struct EffectData {path:String,name:String,delay:f32,position:[f32;3]}
+/// A Map Decorations particle effect of the Seasonal group (export_home_event_fx.py).
 #[derive(serde::Deserialize)]
-struct TriggerData {directory:String,path:String,collider_path:String,center:[f32;3],size:[f32;3],world:[f32;16],duration:f32,no_interrupt:bool}
-struct Trigger {data:TriggerData,dir:PathBuf,model:Option<AnimModel>,pending:Option<JoinHandle<Option<Staged>>>,began:Option<f64>}
+struct EventFx {effect:String,pos:[f32;3],events:Vec<u8>}
+/// particles tag of the playing EventFx.
+const EVENT_FX_TAG:u64=u64::MAX-7;
+#[derive(serde::Deserialize)]
+struct TriggerData {directory:String,path:String,collider_path:String,center:[f32;3],size:[f32;3],world:[f32;16],duration:f32,no_interrupt:bool,
+    /// The Seasonal group's: the Map Decorations settings that show it (export_home_interactions.py).
+    #[serde(default)] events:Option<Vec<u8>>,
+    /// The Seasonal group's: the click's PlayInteractableEffects (tools/assets/home_click_effects.py;
+    /// the Interactive group's are effects.json's).
+    #[serde(default)] effects:Vec<ClickEffect>,
+    /// Whether its Animator has a controller (export_home_interactions.py). Without one only the
+    /// click clip poses the rig: PlayInteractableClip.Start (VERIFIED-DECOMP @0x180be22a0) binds
+    /// the clip's AnimationClipPlayable to the Animator's output without playing the graph;
+    /// OnInteract (@0x180be2040) restarts the clip at 0 and plays the graph, which nothing stops,
+    /// so after the clip it holds its last frame (no click clip loops).
+    /// HYPOTHESIS P-POPUPFRAME0: until the first click it shows the bound clip at time 0, not the
+    /// scene pose. The scene leaves the Christmas Ninja standing above the clock hut (head at
+    /// y -682.8, as the Halloween one whose controller idle hides it), and the owner sees it out
+    /// of sight in the game until clicked; the clip's first frame has it down. RRBTD6_NO_POPUPFRAME0:
+    /// the scene pose (f97b48c86).
+    #[serde(default="has_controller")] controller:bool,
+    /// Another trigger has the same scene path (the Fireworks' three FirecrakerBlue / Red
+    /// FireworksFirecrackers each): its one exported model can't stand for each copy at rest, so
+    /// those keep the world model's scene pose.
+    #[serde(skip)] shared:bool}
+fn has_controller()->bool{true}
+fn popup_frame0()->bool{
+    static ON:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *ON.get_or_init(||std::env::var_os("RRBTD6_NO_POPUPFRAME0").is_none())
+}
+impl TriggerData {
+    /// Shows the world model's scene pose until its first click (no controller, see `controller`,
+    /// under RRBTD6_NO_POPUPFRAME0), unless the owner keeps it out of sight at rest.
+    fn rests_in_scene(&self)->bool{!self.controller && !self.hidden_at_rest() && (!popup_frame0() || self.shared)}
+    /// Holds the clip's last frame after a click (no controller), unless kept out of sight at rest.
+    fn holds_end(&self)->bool{!self.controller && !self.hidden_at_rest()}
+    /// Owner's call (DEVIATIONS.md "Map Decorations"): the Christmas Boomerang is the snowy
+    /// tree's secret; it's out of sight until the tree is clicked, then pops out and goes.
+    fn hidden_at_rest(&self)->bool{HIDDEN_AT_REST.iter().any(|h|self.path.contains(h))}
+}
+#[derive(serde::Deserialize)]
+struct ClickEffect {name:String,delay:f32,position:[f32;3]}
+/// `fired`: per ClickEffect, the click (`began`) it was last spawned for.
+struct Trigger {data:TriggerData,dir:PathBuf,model:Option<AnimModel>,pending:Option<JoinHandle<Option<Staged>>>,began:Option<f64>,fired:Vec<Option<f64>>}
 fn ray_box(origin:Vec3,direction:Vec3,inverse:Mat4,center:Vec3,size:Vec3)->Option<f32> {
     let origin=inverse.transform_point3(origin)-center;
     let direction=inverse.transform_vector3(direction);
@@ -24,6 +67,13 @@ fn ray_box(origin:Vec3,direction:Vec3,inverse:Mat4,center:Vec3,size:Vec3)->Optio
         if lo>hi{return None;}
     }
     Some(lo)
+}
+/// MainMenuWorld's camera's vertical field of view at `aspect` (width / height): RatioFovSetter
+/// .UpdateCamFOV (VERIFIED-DECOMP @0x1808c6990) sets ratio16_9 (21.7) for ScreenRatio.ToRatioType
+/// (@0x18083d840) 1 or 3 (aspect - 14/9 > -0.01), else ratio4_3 (28.0); the scene's 26.99 only
+/// for a ratio <= 0 (type 4, left alone).
+pub(crate) fn home_fov_degrees(aspect:f32)->f32 {
+    if aspect<=0.0 {26.991_467} else if aspect-1.555_555_6> -0.01 {21.7} else {28.0}
 }
 /// A Town Hall clock hand (ClockTimeAnimator, see tools/assets/export_home_clock.py).
 #[derive(serde::Deserialize)]
@@ -62,9 +112,11 @@ fn local_hms() -> (u32, u32, u32) {
 struct RotationData {
     path: String, speed: f32, axis: [f32;3], position: [f32;3], scale: [f32;3],
     parent: [f32;16], rest: [f32;16],
+    /// CustomRotationSimple's min / maxStartingOffset (degrees; Start picks the starting angle).
+    #[serde(default)] offset: [f32;2],
 }
 struct Rotation {
-    data: RotationData, parent: Mat4, inverse_rest: Mat4,
+    data: RotationData, parent: Mat4, inverse_rest: Mat4, start: f32,
     parts: Vec<(usize, Vec<Vec3>)>,
 }
 #[derive(serde::Deserialize)]
@@ -126,11 +178,14 @@ pub(crate) fn sample(keys:&[[f32;5]], time:f32) -> Option<f32> {
 }
 /// Home island objects removed by user request (DEVIATIONS.md): daily chest, Patch's quests,
 /// the tower gift box and the events / co-op event monkeys. Hidden, with no model, click box or page.
-// (Seasonal: no animations or click boxes from there. Its static parts stay in the world model:
+// (Seasonal: no buttons or base-manifest clips from there; its click animations and idle loops come
+// with "events" from interactions.json / event_manifest.json. Its static parts stay in the world model:
 // its HolidaySkin objects carry meta.json "events" and show with Settings > Map Decorations
 // (render3d::sync_decorations); the Race, Contested Territory, Odyssey and boss props are for
 // events no setting picks, so tools/assets/export_model.py leaves them out.)
 const SEASONAL:&str="MainMenuWorld/Seasonal";
+/// Seasonal click animations drawn only while playing (not at rest).
+const HIDDEN_AT_REST:[&str;1]=["Christmas/PineTreeVariationSnow (3)/BoomerangPopUpChristmas"];
 const REMOVED:[&str;5]=["MainMenuWorld/Interactive/DailyChest ","MainMenuWorld/Interactive/PatchQuestMonkeyGroup",
     "MainMenuWorld/Interactive/GiftBox","MainMenuWorld/Interactive/QuestMonkey",SEASONAL];
 fn removed(path:&str)->bool{REMOVED.iter().any(|r|path.starts_with(r))}
@@ -147,12 +202,21 @@ pub(super) struct HomeMotion {
     effect_times:Vec<Option<f64>>,
     particles:Option<crate::particles::Particles>,
     debug_clicked:bool,
+    debug_frames:u32,
     shaders: Option<Shaders>,
     rotations: Vec<Rotation>,
     clock: Vec<ClockHand>,
     rigid: Vec<RigidClip>,
     vegetation_pending:Option<JoinHandle<Vec<SkinData>>>,
     vegetation:Vec<SkinClip>,
+    /// Animated models' and click animations' scene paths that Map Decorations swaps out (a
+    /// SwapEventObject destroys the scene object: render3d::Model::decoration_off_under), and the
+    /// event they were worked out for.
+    event_off:std::collections::HashSet<String>,
+    event_seen:Option<u8>,
+    event_fx:Vec<EventFx>,
+    /// The Seasonal group's animated models and click animations: the settings that show each.
+    event_only:std::collections::HashMap<String,Vec<u8>>,
 }
 impl HomeMotion {
     pub(super) fn preparing(&self)->bool{
@@ -174,13 +238,17 @@ impl HomeMotion {
             self.effects=std::fs::read_to_string(base.join("effects.json")).ok()
                 .and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
             self.effect_times=vec![None;self.effects.len()];
-            self.particles=Some(crate::particles::Particles::new(root));
-            let triggers:Vec<TriggerData>=std::fs::read_to_string(base.join("interactions.json")).ok()
+            self.event_fx=std::fs::read_to_string(base.join("event_fx.json")).ok()
                 .and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+            self.particles=Some(crate::particles::Particles::new(root));
+            let mut triggers:Vec<TriggerData>=std::fs::read_to_string(base.join("interactions.json")).ok()
+                .and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+            let paths:Vec<String>=triggers.iter().map(|t|t.path.clone()).collect();
+            for t in &mut triggers {t.shared=paths.iter().filter(|p|**p==t.path).count()>1;}
             self.triggers=triggers.into_iter().map(|data| {
-                world.hide_subtree(&data.path);
+                if !data.rests_in_scene() {world.hide_subtree(&data.path);}
                 let dir=base.join(&data.directory);let stage_dir=dir.clone();
-                Trigger {dir,data,model:None,pending:Some(std::thread::spawn(move||AnimModel::stage(&stage_dir))),began:None}
+                Trigger {dir,fired:vec![None;data.effects.len()],data,model:None,pending:Some(std::thread::spawn(move||AnimModel::stage(&stage_dir))),began:None}
             }).collect();
             let vegetation_file=base.join("vegetation.json");
             self.vegetation_pending=Some(std::thread::spawn(move || std::fs::read_to_string(vegetation_file).ok()
@@ -188,7 +256,14 @@ impl HomeMotion {
             let entries: Vec<Entry> = std::fs::read_to_string(base.join("manifest.json")).ok()
                 .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             self.buttons.retain(|b|!removed(&b.path));
-            for entry in entries.into_iter().filter(|e|!removed(&e.path)) {
+            // (The Seasonal group's idle loops: event_manifest.json, removed objects left out.)
+            let event_entries: Vec<Entry> = std::fs::read_to_string(base.join("event_manifest.json")).ok()
+                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            for trigger in &self.triggers {
+                if let Some(events)=&trigger.data.events {self.event_only.insert(trigger.data.path.clone(),events.clone());}
+            }
+            for entry in entries.into_iter().filter(|e|!removed(&e.path)).chain(event_entries) {
+                if let Some(events)=&entry.events {self.event_only.insert(entry.path.clone(),events.clone());}
                 world.hide_subtree(&entry.path);
                 let dir: PathBuf = base.join(entry.directory);
                 self.pending.push((entry.path, std::thread::spawn(move || AnimModel::stage(&dir))));
@@ -198,7 +273,8 @@ impl HomeMotion {
             for data in rotations {
                 let parts = world.subtree_parts(&data.path).into_iter().map(|i|
                     (i,world.parts[i].vertices.iter().map(|v|v.position).collect())).collect();
-                self.rotations.push(Rotation {parent:Mat4::from_cols_array(&data.parent),
+                let start=if data.offset[1]>data.offset[0] {macroquad::rand::gen_range(data.offset[0],data.offset[1])} else {data.offset[0]};
+                self.rotations.push(Rotation {parent:Mat4::from_cols_array(&data.parent),start,
                     inverse_rest:Mat4::from_cols_array(&data.rest).inverse(),data,parts});
             }
             let hands: Vec<ClockHandData> = std::fs::read_to_string(base.join("clock.json")).ok()
@@ -223,22 +299,34 @@ impl HomeMotion {
             let entries=self.vegetation_pending.take().unwrap().join().unwrap_or_default();
             for data in entries {
                 let mut slots=std::collections::HashMap::<String,usize>::new();
+                let mut per_path=std::collections::HashMap::<String,usize>::new();
+                for part in &data.parts {*per_path.entry(part.path.clone()).or_default()+=1;}
                 let mut parts=Vec::new();
                 for part in data.parts {
                     let candidates=world.parts_at_path(&part.path);
                     let slot=slots.entry(part.path.clone()).or_default();
-                    let mesh=candidates.get(*slot).copied();*slot+=1;
-                    let Some(mesh)=mesh.filter(|i|world.parts[*i].vertices.len()==part.vertices.len()) else {continue};
+                    let at=*slot;*slot+=1;
+                    let n=per_path[&part.path];
                     if part.bones.len()!=part.binds.len() || part.bones.iter().any(|&b|b>=data.rig.nodes.len()) {continue;}
                     if part.vertices.len()!=part.weights.len() || part.vertices.len()!=part.indices.len() {continue;}
                     if part.weights.iter().zip(&part.indices).any(|(w,i)|w.len()>4 || w.len()!=i.len() || i.iter().any(|&i|i>=part.bones.len())) {continue;}
-                    let vertices=part.vertices.into_iter().zip(part.weights).zip(part.indices).map(|((position,w),i)| {
+                    // Every Map Decorations copy of the mesh too: SwapEventTexture's materials are
+                    // more world parts at the same path after the first set (export_model.py's
+                    // variants), and the renderer sways whichever shows (the Halloween and
+                    // Fireworks palms stood still).
+                    let meshes:Vec<usize>=candidates.iter().copied().skip(at).step_by(n)
+                        .filter(|i|world.parts[*i].vertices.len()==part.vertices.len()).collect();
+                    if meshes.is_empty() {continue;}
+                    let vertices:Vec<SkinVertex>=part.vertices.into_iter().zip(part.weights).zip(part.indices).map(|((position,w),i)| {
                         let mut weights=[0.0;4];let mut indices=[0;4];
                         weights[..w.len()].copy_from_slice(&w);indices[..i.len()].copy_from_slice(&i);
                         SkinVertex {position:Vec3::from_array(position),weights,indices}
                     }).collect();
-                    let matrices=vec![Mat4::IDENTITY;part.bones.len()];
-                    parts.push(SkinPart {mesh,vertices,bones:part.bones,binds:part.binds.iter().map(Mat4::from_cols_array).collect(),matrices});
+                    let binds:Vec<Mat4>=part.binds.iter().map(Mat4::from_cols_array).collect();
+                    for mesh in meshes {
+                        let vertices=vertices.iter().map(|v|SkinVertex {position:v.position,weights:v.weights,indices:v.indices}).collect();
+                        parts.push(SkinPart {mesh,vertices,bones:part.bones.clone(),binds:binds.clone(),matrices:vec![Mat4::IDENTITY;part.bones.len()]});
+                    }
                 }
                 let speed=data.speed_range.map_or(data.rig.speed,|[lo,hi]|macroquad::rand::gen_range(lo,hi));
                 let phase=if data.random_start {macroquad::rand::gen_range(0.0,(data.rig.stop-data.rig.start).max(0.0001))} else {0.0};
@@ -280,7 +368,7 @@ impl HomeMotion {
         }
         for rotation in &self.rotations {
             let data = &rotation.data;
-            let angle = (get_time() as f32 * data.speed).fract() * std::f32::consts::TAU;
+            let angle = (get_time() as f32 * data.speed).fract() * std::f32::consts::TAU + rotation.start.to_radians();
             let local = Mat4::from_scale_rotation_translation(Vec3::from_array(data.scale),
                 Quat::from_axis_angle(Vec3::from_array(data.axis).normalize(),angle),Vec3::from_array(data.position));
             let matrix = reflection * rotation.parent * local * rotation.inverse_rest * reflection;
@@ -309,6 +397,22 @@ impl HomeMotion {
                 }
             }
         }
+        if self.event_seen!=Some(world.decoration_event()) {
+            self.event_seen=Some(world.decoration_event());
+            self.event_off=self.models.iter().map(|(p,_)|p).chain(self.pending.iter().map(|(p,_)|p))
+                .chain(self.triggers.iter().map(|t|&t.data.path))
+                .filter(|p|world.decoration_off_under(p)
+                    || self.event_only.get(*p).is_some_and(|e|!e.contains(&world.decoration_event()))).cloned().collect();
+            if std::env::var_os("RRBTD6_TIMING").is_some() {
+                eprintln!("home: event {} hides {:?}",world.decoration_event(),self.event_off);
+            }
+            if let Some(particles)=&mut self.particles {
+                particles.kill(EVENT_FX_TAG);
+                for fx in self.event_fx.iter().filter(|f|f.events.contains(&world.decoration_event())) {
+                    particles.spawn_scene_tagged(&fx.effect,fx.pos,EVENT_FX_TAG);
+                }
+            }
+        }
         let mut uploaded_trigger=false;
         if let Some(particles)=&mut self.particles {
             particles.update(get_frame_time().min(0.1));
@@ -319,16 +423,26 @@ impl HomeMotion {
                     }
                 }
             }
+            // PlayInteractableEffect.Update (VERIFIED-DECOMP @0x180be26c0): `delay` seconds into the click.
+            for trigger in &mut self.triggers {
+                let Some(began)=trigger.began else {continue};
+                for (effect,last) in trigger.data.effects.iter().zip(&mut trigger.fired) {
+                    if *last!=Some(began) && get_time()-began>=effect.delay as f64 {
+                        particles.spawn(&effect.name,effect.position,1.0);*last=Some(began);
+                    }
+                }
+            }
         }
         for trigger in &mut self.triggers {
-            if trigger.began.is_some_and(|began|get_time()-began>=trigger.data.duration as f64) {
+            if !trigger.data.holds_end() && trigger.began.is_some_and(|began|get_time()-began>=trigger.data.duration as f64) {
                 trigger.began=None;
                 world.hide_subtree(&trigger.data.path);
             }
             if !uploaded_trigger && trigger.pending.as_ref().is_some_and(|h|h.is_finished()) {
                 if let Some(staged)=trigger.pending.take().unwrap().join().ok().flatten() {
                     trigger.model=Some(AnimModel::from_staged(staged));
-                    world.hide_subtree(&trigger.data.path);self.shaders.get_or_insert_with(Shaders::new);
+                    if !trigger.data.rests_in_scene() || trigger.began.is_some() {world.hide_subtree(&trigger.data.path);}
+                    self.shaders.get_or_insert_with(Shaders::new);
                     uploaded_trigger=true;
                 }
             }
@@ -353,14 +467,16 @@ impl HomeMotion {
         let Some(shaders) = &mut self.shaders else { return };
         shaders.forward = forward;
         for (path,model) in &mut self.models {
-            if !shown(path) {continue;}
+            if !shown(path) || self.event_off.contains(path) {continue;}
             if self.triggers.iter().any(|t|t.began.is_some() && &t.data.path==path){continue;}
             let clip = model.idle_clip();
             model.draw(shaders, clip, time, [0.0;3], 0.0, 0.7, false, None);
         }
         for trigger in &mut self.triggers {
-            if !shown(&trigger.data.path) {continue;}
+            if !shown(&trigger.data.path) || self.event_off.contains(&trigger.data.path) {continue;}
             if trigger.began.is_none() && self.models.iter().any(|(p,_)|p==&trigger.data.path){continue;}
+            // (No controller: the click clip at time 0 until the first click, P-POPUPFRAME0.)
+            if trigger.began.is_none() && (trigger.data.rests_in_scene() || trigger.data.hidden_at_rest()) {continue;}
             if let Some(model)=&mut trigger.model {
                 let time=trigger.began.map_or(0.0,|began|(get_time()-began) as f32);
                 let clip=model.idle_clip();model.draw(shaders,clip,time,[0.0;3],0.0,0.7,false,None);
@@ -369,7 +485,8 @@ impl HomeMotion {
         if let Some(particles)=self.particles.as_mut().filter(|_|particles) {
             let right=forward.cross(Vec3::Y).normalize_or_zero();
             let up=right.cross(forward).normalize_or_zero();
-            particles.draw(right,up,screen_height()/(2.0*(26.991467_f32.to_radians()*0.5).tan()*800.0),screen_height());
+            let fov=home_fov_degrees(screen_width()/screen_height().max(1.0)).to_radians();
+            particles.draw(right,up,screen_height()/(2.0*(fov*0.5).tan()*800.0),screen_height());
         }
     }
     fn collider_world(&self,trigger:&Trigger)->Mat4 {
@@ -384,7 +501,7 @@ impl HomeMotion {
         let origin=inverse.project_point3(vec3(ndc.x,ndc.y,-1.0))*reflect;
         let far=inverse.project_point3(vec3(ndc.x,ndc.y,1.0))*reflect;
         let direction=(far-origin).normalize();
-        let hit=self.triggers.iter().enumerate().filter_map(|(i,t)|ray_box(origin,direction,self.collider_world(t).inverse(),Vec3::from_array(t.data.center),Vec3::from_array(t.data.size)).map(|d|(i,d)))
+        let hit=self.triggers.iter().enumerate().filter(|(_,t)|!self.event_off.contains(&t.data.path)).filter_map(|(i,t)|ray_box(origin,direction,self.collider_world(t).inverse(),Vec3::from_array(t.data.center),Vec3::from_array(t.data.size)).map(|d|(i,d)))
             .min_by(|a,b|a.1.total_cmp(&b.1));
         let button=self.buttons.iter().filter_map(|b|ray_box(origin,direction,Mat4::from_cols_array(&b.world).inverse(),Vec3::from_array(b.center),Vec3::from_array(b.size)).map(|d|(b,d)))
             .min_by(|a,b|a.1.total_cmp(&b.1));
@@ -394,7 +511,7 @@ impl HomeMotion {
         let hit=hit.map(|(i,_)|i);
         if let Some(index)=hit {
             let trigger=&mut self.triggers[index];
-            if trigger.data.no_interrupt && trigger.began.is_some(){return;}
+            if trigger.data.no_interrupt && trigger.began.is_some_and(|began|get_time()-began<trigger.data.duration as f64){return;}
             if trigger.pending.is_some(){trigger.began=Some(get_time());return;}
             if trigger.model.is_some(){trigger.began=Some(get_time());world.hide_subtree(&trigger.data.path);}
             else{let dir=trigger.dir.clone();trigger.pending=Some(std::thread::spawn(move||AnimModel::stage(&dir)));}
@@ -405,6 +522,13 @@ impl HomeMotion {
     pub(super) fn debug_interact(&mut self,vp:Mat4,world:&mut Model) {
         if self.debug_clicked{return;}
         let Ok(name)=std::env::var("RRBTD6_HOME_INTERACT") else{return};
+        // (Screenshots: RRBTD6_HOME_INTERACT_FRAME=<n> under RRBTD6_AUTOTEST clicks at the n-th
+        // main-menu frame instead of the first, once the click models are loaded.)
+        if std::env::var_os("RRBTD6_AUTOTEST").is_some()
+            && let Some(frame)=std::env::var("RRBTD6_HOME_INTERACT_FRAME").ok().and_then(|v|v.parse::<u32>().ok()) {
+            self.debug_frames+=1;
+            if self.debug_frames<frame {return;}
+        }
         if let Some(button)=self.buttons.iter().find(|b|b.path.contains(&name)) {
             let point=Mat4::from_cols_array(&button.world).transform_point3(Vec3::from_array(button.center))*vec3(1.0,1.0,-1.0);
             let ndc=vp.project_point3(point);
@@ -421,6 +545,16 @@ impl HomeMotion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn home_fov_follows_ratio_fov_setter() {
+        assert_eq!(home_fov_degrees(16.0/9.0),21.7);
+        assert_eq!(home_fov_degrees(16.0/10.0),21.7);
+        assert_eq!(home_fov_degrees(14.0/9.0),21.7);
+        assert_eq!(home_fov_degrees(21.0/9.0),21.7);
+        assert_eq!(home_fov_degrees(3.0/2.0),28.0);
+        assert_eq!(home_fov_degrees(4.0/3.0),28.0);
+        assert_eq!(home_fov_degrees(0.0),26.991_467);
+    }
     #[test]
     fn native_box_hit_handles_rotated_scaled_colliders_and_parallel_misses() {
         let world=Mat4::from_scale_rotation_translation(vec3(2.0,1.0,3.0),Quat::from_rotation_y(0.6),vec3(10.0,0.0,20.0));

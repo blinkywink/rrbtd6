@@ -204,8 +204,8 @@ pub struct Save {
     pub map_difficulty: String,
     pub mode_name: String,
     pub hero: Option<String>,
-    /// The mod setup as saved (MapSaveDataModel.mods): the enabled mods (empty: no mods), the
-    /// RustTD6 Utility switches and the mods' settings.
+    /// The mod setup as saved (MapSaveDataModel.mods): the enabled mods (empty: no mods) and the
+    /// mods' settings.
     #[serde(default)]
     pub mods: ModSetup,
     /// The mods each stretch of the match was played with: (first round, setup), a new entry when
@@ -254,28 +254,39 @@ pub struct Meta {
     pub custom: Option<CustomSetup>,
 }
 
-/// settings.json's mod keys: "mods" (enabled ids, in order), "mod_switches", "mod_settings".
+/// settings.json's mod keys: "mods" (enabled ids, in order), "mod_settings". (A save from before
+/// the RustTD6 Utility mod was removed also has its switches and maybe its ID: both are dropped as
+/// it loads.)
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct ModSetup {
+    #[serde(deserialize_with = "without_old_utility")]
     pub mods: Vec<String>,
-    #[serde(default)]
-    pub switches: serde_json::Value,
+    #[serde(default, rename = "switches", skip_serializing, deserialize_with = "ignored")]
+    _old_switches: (),
     #[serde(default)]
     pub settings: serde_json::Value,
+}
+fn ignored<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(d).map(|_| ())
+}
+fn without_old_utility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let mut mods = Vec::<String>::deserialize(d)?;
+    mods.retain(|m| m != crate::modding::OLD_UTILITY_ID);
+    Ok(mods)
 }
 impl ModSetup {
     pub fn of(settings: &serde_json::Value) -> Self {
         Self {
             mods: settings["mods"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
-            switches: settings["mod_switches"].clone(),
             settings: settings["mod_settings"].clone(),
+            ..Default::default()
         }
     }
     /// The same setup (a missing or empty object counts as none).
     pub fn same(&self, o: &Self) -> bool {
         let empty = |v: &serde_json::Value| v.is_null() || v.as_object().is_some_and(|m| m.is_empty()) || v.as_array().is_some_and(|a| a.is_empty());
         let eq = |a: &serde_json::Value, b: &serde_json::Value| a == b || (empty(a) && empty(b));
-        self.mods == o.mods && eq(&self.switches, &o.switches) && eq(&self.settings, &o.settings)
+        self.mods == o.mods && eq(&self.settings, &o.settings)
     }
 }
 
@@ -891,10 +902,10 @@ mod tests {
         let setup = |m: &[&str]| ModSetup { mods: m.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         let none = setup(&[]);
         let a = setup(&["a"]);
-        // (A missing and an empty switches object are both "none".)
-        let mut a2 = a.clone();
-        a2.switches = serde_json::json!({});
-        assert_eq!(mod_choice(&a, &a2, &["a".into()], &[]), ModChoice::Same);
+        // (A save from before the RustTD6 Utility mod went: its switches and ID are dropped.)
+        let old: ModSetup = serde_json::from_value(serde_json::json!({"mods": ["a", "rusttd6-utility"], "switches": {"rusttd6-utility": {"infinite_cash": true}}, "settings": {}})).unwrap();
+        assert_eq!(old.mods, vec!["a".to_string()]);
+        assert_eq!(mod_choice(&old, &a, &["a".into()], &[]), ModChoice::Same);
         assert_eq!(mod_choice(&none, &none, &[], &[]), ModChoice::Same);
         // Mods to none, none to mods, different mods.
         assert_eq!(mod_choice(&none, &a, &["a".into()], &[]), ModChoice::Differ { missing: vec![], saved_available: true });

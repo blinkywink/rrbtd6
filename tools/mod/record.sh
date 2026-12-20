@@ -45,6 +45,15 @@ while ! mkdir "$LOCK" 2>/dev/null; do
   sleep 10
 done
 echo $$ > "$LOCK/pid"
+# A batch stopped from outside (TaskStop, a killed shell) never ran its EXIT trap: its
+# scenario.json, batch/ and speed.txt are still there. The mod plays scenario.json whenever it
+# exists, ahead of batch/, so a stale one made every launch of the next batch replay that old
+# scenario (2026-12-18: pro_lakepro_path0 about 12 times, no new recordings). Holding the lock,
+# nothing else owns them: clear them before starting.
+for f in "$UD/scenario.json" "$UD/speed.txt"; do
+  [ -e "$f" ] && { echo "record.sh: removing stale $(basename "$f") left by an earlier batch"; rm -f "$f"; }
+done
+[ -d "$UD/batch" ] && { echo "record.sh: removing stale batch/ left by an earlier batch"; rm -rf "$UD/batch"; }
 # The mod plays scenario.json on every launch: never leave it behind (a normal launch would run a
 # recording and quit), whatever way this script ends.
 trap 'rm -f "$UD/scenario.json"; rm -rf "$LOCK"' EXIT INT TERM HUP
@@ -147,7 +156,8 @@ restore_monitor() {
   powershell -NoProfile -ExecutionPolicy Bypass -File "$MONPS" restore "$MON_OLD" 2>/dev/null || true
   MON_OLD=""
 }
-trap 'kill_game; restore_monitor' INT TERM
+# (Then exit: the batch loop would otherwise carry on and launch the game again.)
+trap 'kill_game; restore_monitor; exit 130' INT TERM
 # RECORD_SPEED=N: the recorder runs the game N times faster while recording (speed.txt; the
 # simulation's steps are the same, more of them per second).
 rm -f "$UD/speed.txt"

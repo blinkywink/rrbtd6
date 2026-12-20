@@ -929,14 +929,19 @@ impl EffectDef {
             let (Some(sys), Some(ren)) = (&n.system, &n.renderer) else { continue };
             // (Render mode None draws no particles; with a trail it still draws its ribbons.)
             let trail_only = ren.mode == 5 && sys.trail.is_some() && ren.trail.is_some();
-            if !active || !ren.enabled || (ren.mode == 5 && !trail_only) || (sys.emission.is_none()) {
+            // A disabled renderer still simulates its system: one that drives sub-emitters (the home
+            // FireworksFX rockets launching the bursts) stays, drawn as render mode None without a trail.
+            let driver = !ren.enabled && !sys.sub.is_empty();
+            if !active || (!ren.enabled && !driver) || (ren.mode == 5 && !trail_only && !driver) || (sys.emission.is_none()) {
                 continue;
             }
             // No material (it lives in a file the export couldn't follow): nothing faithful to
             // draw, e.g. the GodRay-shaded light shards on Tinkerton.
-            if ren.material.is_none() && !trail_only {
+            if ren.material.is_none() && !trail_only && !driver {
                 continue;
             }
+            let hidden;
+            let ren = if driver { hidden = Renderer { mode: 5, trail: None, ..ren.clone() }; &hidden } else { ren };
             let tex = ren
                 .texture
                 .as_ref()
@@ -2096,6 +2101,22 @@ impl Particles {
                 }
             }
         }
+    }
+
+    /// Plays scene effect `name` as `add_ambient` does (prewarmed, never scaled) until
+    /// `kill(tag)`: the home island's Map Decorations effects (home_world.rs).
+    pub fn spawn_scene_tagged(&mut self, name: &str, at: [f32; 3], tag: u64) -> bool {
+        if !self.spawn_tagged(name, at, tag) {
+            return false;
+        }
+        let rng = &mut self.rng;
+        if let Some(inst) = self.live.last_mut() {
+            inst.cat = CAT_NONE;
+            if !inst.def.systems.iter().all(|s| s.sys.prewarm) {
+                inst.prewarm(rng);
+            }
+        }
+        true
     }
 
     /// Plays `name` until `kill(tag)`, e.g. the particle systems inside a tower's own prefab

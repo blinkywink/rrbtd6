@@ -381,7 +381,7 @@ def drop_sold_anim_maps(c):
 
 
 def drop_event_object_maps(c):
-    """Once, on installs from before rounds_maps 10: remove the models (their meta.json, which the
+    """Once, on installs from before rounds_maps 11: remove the models (their meta.json, which the
     step checks) of the maps with HolidaySkin scripts, so they are exported again with their event
     objects ("events" parts, Settings > Map Decorations)."""
     for mech in (c.out / "maps").glob("*/mechanics.json") if (c.out / "maps").is_dir() else []:
@@ -594,6 +594,10 @@ def upgrade_art(c):
         portraits = [p for p in portraits_all if os.path.dirname(p) in dirs]
         if portraits:
             jobs.append({"out": str(c.out / f"ui/portraits/{t}"), "paths": portraits})
+    # The Insta Monkeys' icons (TowerModel.instaIcon; the Powers page's Insta collection).
+    insta = [p for p in paths if p.startswith("Assets/ResizedImages/InstaMonkeyIcons/")]
+    if insta:
+        jobs.append({"out": str(c.out / "sprites/InstaMonkeyIcons"), "paths": insta})
     plan = c.out / ".upgrade_art_jobs.json"
     atomic_write(plan, json.dumps(jobs))
     try:
@@ -613,6 +617,9 @@ def ingame_ui(c):
          f"{p}/TowerSelectionMenuPrefabs/TSMThemeDefault.prefab", "pid:6659321379417877030=TowerPurchaseButton",
          f"{p}/TowerSelectionMenuPrefabs/TSMThemeMortarMonkey.prefab", f"{p}/TowerSelectionMenuPrefabs/TSMThemeSelectPointInput.prefab"],
         [dump, c.game, prefabs, *themes],
+        # The AbilityMenu along the bottom left and its buttonPrefab (StackedAbilityButton).
+        [dump, c.game, prefabs, f"{p}/AbilitiesPanel.prefab",
+         "field:Abilities16:9/AbilityMenu.buttonPrefab=StackedAbilityButton"],
         [dump, c.game, prefabs,
          "scene:PauseMenuPanel=PauseScreen", "scene:UpgradeScreen=UpgradeScreen",
          "scene:ForegroundScreen=CommonForeground", "scene:CommonBackground=CommonBackground",
@@ -933,7 +940,8 @@ def home(c):
          "cab:CAB-613509f63417784aa3960cd4dc66a279")
     # Each reads models/mainmenu and writes its own files under models/mainmenu_anim.
     c.parallel("Home world", [[f"tools/assets/{s}.py", c.game, c.out]
-                              for s in ["export_home_animations", "export_home_vegetation", "export_home_interactions"]], UI_WORKER)
+                              for s in ["export_home_animations", "export_home_vegetation", "export_home_interactions",
+                                        "export_home_event_fx"]], UI_WORKER)
     events()
 
 
@@ -1162,13 +1170,21 @@ def install_hook(root):
 
 
 def atomic_write(path, text):
-    """Keep the previous checkpoint/hook intact until its replacement is complete."""
+    """Keep the previous checkpoint/hook intact until its replacement is complete. A write that
+    fails (a full disk) leaves the previous file as it was and no half-written .pending beside it."""
     pending = path.with_name(path.name + ".pending")
-    with pending.open("w", encoding="utf-8") as stream:
-        stream.write(text)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(pending, path)
+    try:
+        with pending.open("w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(pending, path)
+    except BaseException:
+        try:
+            pending.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def load_state(path, fp):
@@ -1192,6 +1208,11 @@ STEP_INPUTS = {
     "game_data": ("sim_model", "cab_index", "container_index", "catalogs", "rounds_maps", "map_mechanics"),
 }
 
+# Steps that merge into another step's files: when the first runs again (rewriting them), these
+# run after it too. rounds_maps writes maps/<key>/map.json fresh; map_mechanics adds the map's
+# logic, spawner and removeables to it. 0.875 rebuilt map.json (rounds_maps 11) without them, and
+# every map recording diverged.
+RERUN_AFTER = {"rounds_maps": ("map_mechanics",)}
 STEP_OUTPUTS = {
     "catalogs": ["catalog_guids.json", "catalog_audio.json", "catalog_prefabs.json", "catalog_sprites.json",
                  "catalog_sprite_paths.json"],
@@ -1267,6 +1288,8 @@ STEP_VERSIONS["rounds_maps"] = 8
 STEP_VERSIONS["rounds_maps"] = 9
 # rounds_maps 10: HolidaySkin objects (Enable/DisableEventObjects) exported with "events", inactive ones too (Settings > Map Decorations).
 STEP_VERSIONS["rounds_maps"] = 10
+# rounds_maps 11: SwapEventObject / SwapEventTexture too, and the FourthOfJuly / Bastille Day settings in "events".
+STEP_VERSIONS["rounds_maps"] = 11
 # map_props 2: every map's skinned props move (nested rigs, shared paths; motion.json "slot", "within").
 STEP_VERSIONS["map_props"] = 2
 # map_props 3: motion.json "controller" (every Animator with more than one state: states, transitions, params, clips per node) for triggered prop animations (map_motion.rs Driver).
@@ -1309,13 +1332,24 @@ STEP_VERSIONS["extended_towers"] = 11
 STEP_VERSIONS["home"] = 3
 # home 4: the Seasonal group's HolidaySkin objects exported with "events" (Settings > Map Decorations).
 STEP_VERSIONS["home"] = 4
+# home 5: SwapEventObject / SwapEventTexture (the Fireworks night sky, Halloween / Christmas island textures, event windmills and pop-ups), FourthOfJuly / Bastille Day settings; the Seasonal particle effects (export_home_event_fx.py: snowfall, fireworks).
+STEP_VERSIONS["home"] = 5
+# home 6: SwapEventTexture reaches child MeshRenderers (the Fireworks night clouds); the Seasonal group's click animations, idle loops (event_manifest.json) and skinned grass / pine trees; FireworksFX root active.
+STEP_VERSIONS["home"] = 6
+# home 7: the Seasonal click animations' PlayInteractableEffects (interactions.json "effects": the Ninja pop-ups' puff, Bomb Shooters' muzzle flashes, firecracker sparks; home_click_effects.py).
+STEP_VERSIONS["home"] = 7
+# home 8: the pop-ups' renderers with the scene's own .sharedAssets materials (lost when the scene
+# bundle loaded from _bundle_cache: Christmas sub's hull, Easter Boomerang, Halloween pirate ship),
+# the Christmas Ace's Santa loop from its PlayableAnimatorSimple; interact_N / event_idle_N re-made.
+STEP_VERSIONS["home"] = 8
 # ingame_ui 2: RightPanel's animators.
-STEP_VERSIONS["ingame_ui"] = 9  # 9: RemovablePanel (map obstacle popup) and its Animators; 8: LeastCashUsed (Cash Spent Tracker); 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager; 7: TowerUpgradesUI's Animators.
+STEP_VERSIONS["ingame_ui"] = 10  # 10: AbilitiesPanel + StackedAbilityButton, Image fillOrigin / fillClockwise; 9: RemovablePanel (map obstacle popup) and its Animators; 8: LeastCashUsed (Cash Spent Tracker); 3: the boss HUD; 4: the Powers menu; 5: its Animators; 6: GameMessageManager; 7: TowerUpgradesUI's Animators.
 # builtin_ui_sprites 2: prefab sprite references' atlases (dump_ui_prefab.py --annotate-atlases).
 STEP_VERSIONS["builtin_ui_sprites"] = 2
 # misc_art 3, game_data 3: bloon sprites at their true size (Simple draw mode) with trim, per axis.
 STEP_VERSIONS["misc_art"] = 4  # 4: bloon displays from every bundle holding them (58.0 moved Red... Ceramic to asset_library).
-STEP_VERSIONS["game_data"] = 51  # 51: Bloonscrapper Patrol Points (P-PATROL). 50: the embedded map's reverse_spawner (P-REVSPLITTER). 49: the track arrow at the game's size (not the prefab's 0.6) over its whole rect. 48: game/track_arrows.json (export_track_arrows.py). 47: on_contact cpoep_fx (CreateProjectileOnExhaustPierceModel's own effect: Super Mines' ExplosionMedium), grapple no_grab_fx (PouakaiFx), submerge display_fx. 46: projectiles' cleanse_more (later RemoveBloonModifiersModels: Ezili SplatRemoveDdtCamo, P-CLEANSEMORE). 45: mark effects' ign (IgnoreDmgImmunityModel removeBloonProperties on a bloon mutator: Ezili HeartstopperBreakPurple, P-IGNMUTATOR). 44: SaudaAffliction lv7 / lv11 bonuses as tag modifiers' `sauda` (P-SAUDALV7). 43: SaudaAffliction lv19 tag modifiers (moab_add, P-SAUDALV19). 42: projectiles' wall_cash (WallOfTreesModel projectile / emission / rbeCashMultiplier, P-WALLCASH). 41: MultiInstantEmissionModel weapons (kind MultiInstant, count amount: Vine Crush, P-MULTIINSTANT). 40: abilities' gz_buff (GroundZeroBombBuffModel, P-GZPMSWITCH). 39: abilities' block_during (BlockAbilityDuringAbilityModel, P-BLOCKDURING). 38: DarkShift finish (P-DARKSHIFTFINISH). 37: abilities' warcry (WarcryModel, DanD); AddBehaviorToBloonModel effects' glue (glueLevel). 36: abilities' share_cd (P-SHARECD). 35: MorphTowerModel LinkedAbilityCooldowns (morph links, P-MORPHLINKCD). 34: bosses' cash 0 kept (the packed decode leaves zero floats out: DistributeCashModel came as {}); every other .get(field, non-zero default) on a decoded model field now defaults to its zero (isActive, layers, multiplier, chance, fraction, expireOnArrival, ... ; spellType / offsetRotation / canEffectThisTower by model type). 33: a MultiEmission secondary's range_radius (LinkProjectileRadiusToTowerRange naming it: the Bloonscrapper x-x-3 suction); 32: projectiles' cant_hit_immune (FilterBloonIfDamageTypeModel.damageModel, P-CANTHITDMG: Metal Muncher takes Leads); 31: FilterWithTags any-of tags ("Grow|Purple"), abilities' cancel-without-target / exhaust passOnCollidedWith fields (BAD and type sets); 30: weapons' upgrades (HasUpgradeableProjectilesModel), projectiles' upgrade_cost, tiers' block_selling / doesnt_rotate; 29: projectiles' orbit_track (TrackTargetOrOrbitTowerModel, the DungeonStatue light); 28: map_projectiles also TrickyTracks' train (TrickyTracksTrainController, mechanics.json "shared" Data.Behaviors assets); 27: map_projectiles (EmitProjectileActions' projectile / emission, from maps/*/mechanics.json); 26: supports' highest_tier (FilterHighestTowerTierModel: the Skywarden's +3 range only on towers up to tier 2 .. 5); 25: decks' area (AddMakeshiftAreaModel newAreaType), abilities' expire_after / tech_link / tech_unlink / ambush_radius / on_leak, power_towers' totem and AbilityModel:<type>, sub-towers' expires (unreleased, one bump for the power towers); 24: Geraldo items' buff_fx / effect_fx; 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
+STEP_VERSIONS["upgrade_art"] = 2  # 2: the Insta Monkeys' icons (sprites/InstaMonkeyIcons).
+STEP_VERSIONS["game_data"] = 52  # 52: tiers' insta_icon (TowerModel.instaIcon). 51: Bloonscrapper Patrol Points (P-PATROL). 50: the embedded map's reverse_spawner (P-REVSPLITTER). 49: the track arrow at the game's size (not the prefab's 0.6) over its whole rect. 48: game/track_arrows.json (export_track_arrows.py). 47: on_contact cpoep_fx (CreateProjectileOnExhaustPierceModel's own effect: Super Mines' ExplosionMedium), grapple no_grab_fx (PouakaiFx), submerge display_fx. 46: projectiles' cleanse_more (later RemoveBloonModifiersModels: Ezili SplatRemoveDdtCamo, P-CLEANSEMORE). 45: mark effects' ign (IgnoreDmgImmunityModel removeBloonProperties on a bloon mutator: Ezili HeartstopperBreakPurple, P-IGNMUTATOR). 44: SaudaAffliction lv7 / lv11 bonuses as tag modifiers' `sauda` (P-SAUDALV7). 43: SaudaAffliction lv19 tag modifiers (moab_add, P-SAUDALV19). 42: projectiles' wall_cash (WallOfTreesModel projectile / emission / rbeCashMultiplier, P-WALLCASH). 41: MultiInstantEmissionModel weapons (kind MultiInstant, count amount: Vine Crush, P-MULTIINSTANT). 40: abilities' gz_buff (GroundZeroBombBuffModel, P-GZPMSWITCH). 39: abilities' block_during (BlockAbilityDuringAbilityModel, P-BLOCKDURING). 38: DarkShift finish (P-DARKSHIFTFINISH). 37: abilities' warcry (WarcryModel, DanD); AddBehaviorToBloonModel effects' glue (glueLevel). 36: abilities' share_cd (P-SHARECD). 35: MorphTowerModel LinkedAbilityCooldowns (morph links, P-MORPHLINKCD). 34: bosses' cash 0 kept (the packed decode leaves zero floats out: DistributeCashModel came as {}); every other .get(field, non-zero default) on a decoded model field now defaults to its zero (isActive, layers, multiplier, chance, fraction, expireOnArrival, ... ; spellType / offsetRotation / canEffectThisTower by model type). 33: a MultiEmission secondary's range_radius (LinkProjectileRadiusToTowerRange naming it: the Bloonscrapper x-x-3 suction); 32: projectiles' cant_hit_immune (FilterBloonIfDamageTypeModel.damageModel, P-CANTHITDMG: Metal Muncher takes Leads); 31: FilterWithTags any-of tags ("Grow|Purple"), abilities' cancel-without-target / exhaust passOnCollidedWith fields (BAD and type sets); 30: weapons' upgrades (HasUpgradeableProjectilesModel), projectiles' upgrade_cost, tiers' block_selling / doesnt_rotate; 29: projectiles' orbit_track (TrackTargetOrOrbitTowerModel, the DungeonStatue light); 28: map_projectiles also TrickyTracks' train (TrickyTracksTrainController, mechanics.json "shared" Data.Behaviors assets); 27: map_projectiles (EmitProjectileActions' projectile / emission, from maps/*/mechanics.json); 26: supports' highest_tier (FilterHighestTowerTierModel: the Skywarden's +3 range only on towers up to tier 2 .. 5); 25: decks' area (AddMakeshiftAreaModel newAreaType), abilities' expire_after / tech_link / tech_unlink / ambush_radius / on_leak, power_towers' totem and AbilityModel:<type>, sub-towers' expires (unreleased, one bump for the power towers); 24: Geraldo items' buff_fx / effect_fx; 23: an untagged CollideExtraPierceReduction costs 1 (58.0, pierce_cost); 22: attacks' rot_main (RotateToTarget useMainAttackRotation); 21: attacks whose RotateToTarget uses the main attack's rotation don't turn the tower; 20: the bloons' display sprites again (misc_art 4: 58.0 exported none); 19: attacks' offtrack_filter (FilterOfftrackModel); 18: the Bloonscrapper's suction offset (scrapper.suction); 17: the Bloonscrapper (58.0) models: tiers' scrapper / hover, projectiles' cone_angle / scrapper_add / scrap_proj; 16: the embedded map with its mechanics (map_mechanics now before it); 15: heroes' xp_transform (Monkey Knowledge hero XP); 14: Geraldo items' worth, tiers' restock_items (and game_mk.json rebuilt); 13: abilities' leak_mult (Magic Barrier); 12: sub-towers' paragon_bonus (Paragon Power Totem); 11: LimitProjectile globalForPlayer, DiscountZone dontAffectOthersInCoop; 9: weapons' anim_state / alt_anim; 10: cycle_anim; 8: abilities' between_rounds, tap_banned, overclock displays; 4: power_projectiles and power_towers; 5: Desperado's panel toggles, portraits;
 # 6: the lightning flag; 7: bloon overlay classes and effect overlay types.
 # audio 3: the game's own Vorbis as .ogg (fsb_vorbis.py) instead of FLAC decoded by FMOD.
 # audio 4: also the asset library's clips.
@@ -1370,6 +1404,12 @@ for _step in ("catalogs", "tower_models", "misc_art", "ingame_ui", "core_menus",
     STEP_VERSIONS[_step] += 1
 STEP_VERSIONS["gpu_assets"] = 12  # 12: spin.json for sub-towers too (the Rare Quincy Action Figure's turntable); 2-9: compressed textures for the Trophy Store skins, pop effects, decals, props, tower effects and projectile skins; 10: the heroes' swapped-clip models; 11: the full-screen emotes' effects.
 
+# Banana Farmer Pro assets: game_data +1 (export_missing_upgrade_icons.py: the Pro Powers' upgrade
+# icons, UpgradeIcons/Powers/<Power>/, as "<Power>__<name>"); frontend +1 (export_upgrade_xp.py maps
+# PowerProUpgradeModel names to them); bloon_models +1 (build_display_plan.py walks power_towers too:
+# BananaCamo / BananaRegrow projectile displays, sprites: no gpu_assets pass).
+for _step in ("game_data", "frontend", "bloon_models"):
+    STEP_VERSIONS[_step] += 1
 
 def drop_old_game_exports(c):
     """After a BTD6 update: remove models, maps and audio, which exporters keep when they already
@@ -1473,6 +1513,127 @@ def raise_open_file_limit():
             continue
 
 
+def forget_missing_outputs(c, state):
+    """A step whose files later steps read must have them, whatever the checkpoint says: an update's
+    staged tree is seeded from the installed one by a fixed list (an older launcher's seed_assets)
+    that left out the catalogs, so game_data, re-run for its new version, found no prefab names and
+    wrote null placement effects, which the game can't load (crash on start, 0.742)."""
+    for name, outputs in STEP_OUTPUTS.items():
+        if name in state["done"] and any(output_missing(c, o) for o in outputs):
+            print(f"== {name}: its files are missing; preparing it again", flush=True)
+            state["done"].pop(name)
+
+
+def only_run(only, stamps, fp, names):
+    """The steps an `--only` run runs (empty without --only): the ones named, and before them any
+    input of theirs (STEP_INPUTS) whose files were made from another game build or nobody knows
+    which (`stamps`: each step's build, kept through --force, which only forgets the checkpoint).
+    `--only game_data` after an update otherwise built game.json from the previous build's decoded
+    model and container index (58.2: the Bloonscrapper's 58.1 camo, an icon path the old index put in
+    the wrong bundle). An unknown step name stops setup with the list."""
+    for n in only or []:
+        if n not in names:
+            sys.exit(f"unknown step {n}; steps: {', '.join(names)}")
+    run = set(only or [])
+    for n in only or []:
+        for need in STEP_INPUTS.get(n, ()):
+            if need not in run and stamps.get(need) != fp:
+                print(f"== {n}: {need} is from another game build (or unknown); preparing it first", flush=True)
+                run.add(need)
+    for n in list(run):
+        run.update(RERUN_AFTER.get(n, ()))
+    return run
+
+
+def run_steps(c, steps, state, state_file, stamps, stamps_path, fp, only, run):
+    """Runs the steps that need it, in order, checkpointing after each: a step already prepared at its
+    STEP_VERSIONS number is skipped (without --only); before a step, the clean-ups an older version
+    of it needs, unpacking packed files, and forgetting the final steps (POST_STEPS, then dedupe and
+    pack_storage) that must run again over its new files; after it, the checkpoint (`state`) and the
+    build it was made from (`stamps`). With --only, just `run`'s steps (see only_run). Separate from
+    main() so the scheduling can be tested without the game (tools/tests/test_setup_steps.py)."""
+    names = [s.__name__ for s in steps]
+    split = False
+    for step in steps:
+        name = step.__name__
+        if only and name not in run:
+            continue
+        if not only and state["done"].get(name) == STEP_VERSIONS[name]:
+            print(f"== {name}: already prepared", flush=True)
+            c.progress.complete(name, skipped=True)
+            continue
+        if name not in ("pack_storage", "hosted_data") and has_packed(c):
+            # Exporters read and overwrite the originals: unpack the zstd copies first (verified; the
+            # last step packs them again). Hard links are made again by dedupe.
+            c.py("tools/assets/pack_storage.py", "--unpack", c.out)
+            state["done"].pop("pack_storage", None)
+            state["done"].pop("dedupe", None)
+            atomic_write(state_file, json.dumps(state))
+        if name == "tower_models" and not only and state["done"].get(name, 2) < 2:
+            drop_vertex_frame_models(c)
+        if name == "tower_models" and not only and state["done"].get(name, 3) < 3:
+            drop_outline_models(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 3) < 3:
+            drop_map_models(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 7) < 7:
+            drop_castle_revenge_map(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 8) < 8:
+            drop_rotated_maps(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 9) < 9:
+            drop_sold_anim_maps(c)
+        if name == "rounds_maps" and not only and state["done"].get(name, 11) < 11:
+            drop_event_object_maps(c)
+        if name == "extended_towers" and not only and state["done"].get(name, 5) < 5:
+            drop_skinned_projectiles(c)
+        if name == "extended_towers" and state["done"].get(name, 0) < 11:
+            drop_scaled_root_sprites(c)
+        if name == "extended_towers" and not only and state["done"].get(name, 10) < 10:
+            drop_geraldo_item_models(c)
+        if name == "particles" and not only and state["done"].get(name, 5) < 5:
+            drop_textureless_effects(c)
+        if name not in POST_STEPS and name not in ("dedupe", "pack_storage") and not only:
+            # The steps that process every earlier step's output (builtin_ui_sprites: every
+            # prefab dump's sprites and atlases; finish: animation packing, JSON compaction;
+            # gpu_assets: compressed textures; dedupe, below) run again after any earlier
+            # one: an update re-running a step otherwise left its new files unlike a fresh
+            # install's (unresolved sprites, uncompacted JSON, unpacked animations). Recorded
+            # before the step runs, so an interrupted update still runs them next time.
+            later = names[names.index(name) + 1:]
+            if any([state["done"].pop(t, None) is not None for t in POST_STEPS if t in later]):
+                atomic_write(state_file, json.dumps(state))
+        if name in POST_STEPS and name not in ("pack_storage", "hosted_data") and not only:
+            # A final step running (new files) leaves the sharing and packing after it to run again.
+            if any([state["done"].pop(t, None) is not None for t in ("dedupe", "pack_storage")]):
+                atomic_write(state_file, json.dumps(state))
+        if name not in ("dedupe", "hosted_data") and not split:
+            # Exporters overwrite files in place: if an earlier run linked duplicates, give them
+            # their own copies first (dedupe links them again at the end).
+            if state["done"].pop("dedupe", None) is not None:
+                c.py("tools/assets/link_duplicates.py", "--split", c.out)
+                atomic_write(state_file, json.dumps(state))
+            split = True
+        if not only and any([state["done"].pop(t, None) is not None for t in RERUN_AFTER.get(name, ())]):
+            atomic_write(state_file, json.dumps(state))
+        print(f"== {name}", flush=True)
+        c.progress.start(name)
+        began = time.time()
+        index_before = read_index(c.out / "all_container_paths.json") if name == "container_index" else None
+        step(c)
+        if index_before is not None and read_index(c.out / "all_container_paths.json") != index_before:
+            # Assets moved between bundles (or the index was a previous build's): every later
+            # step looked them up there, so each runs again, as after a game update.
+            later = [t for t in names[names.index(name) + 1:] if state["done"].pop(t, None) is not None]
+            if later:
+                print(f"== the container index changed; preparing again: {', '.join(later)}", flush=True)
+        check_outputs(c, name)
+        print(f"== {name}: {time.time() - began:.0f}s", flush=True)
+        c.progress.complete(name)
+        state["done"][name] = STEP_VERSIONS[name]
+        atomic_write(state_file, json.dumps(state))
+        stamps[name] = fp
+        atomic_write(stamps_path, json.dumps(stamps))
+
+
 def main():
     if sys.argv[1:] == ["--asset-revision"]:
         print(asset_revision())
@@ -1501,31 +1662,11 @@ def main():
             previous = None
         if previous and previous != fp:
             drop_old_game_exports(c)
-    # A step whose files later steps read must have them, whatever the checkpoint says: an update's
-    # staged tree is seeded from the installed one by a fixed list (an older launcher's seed_assets)
-    # that left out the catalogs, so game_data, re-run for its new version, found no prefab names and
-    # wrote null placement effects, which the game can't load (crash on start, 0.742).
-    for name, outputs in STEP_OUTPUTS.items():
-        if name in state["done"] and any(output_missing(c, o) for o in outputs):
-            print(f"== {name}: its files are missing; preparing it again", flush=True)
-            state["done"].pop(name)
+    forget_missing_outputs(c, state)
     names = [s.__name__ for s in STEPS]
-    for n in args.only or []:
-        if n not in names:
-            sys.exit(f"unknown step {n}; steps: {', '.join(names)}")
-    # Which game build each step's files were last made from (kept through --force, which only
-    # forgets the checkpoint). --only runs a selected step's inputs again first when they are from
-    # another build or unknown: `--only game_data` after an update otherwise built game.json from
-    # the previous build's decoded model and container index (58.2: the Bloonscrapper's 58.1
-    # camo, an icon path the old index put in the wrong bundle).
     stamps_path = c.out / ".extract_stamps.json"
     stamps = load_history(stamps_path)  # ({} when absent, unreadable or not a JSON object)
-    run = set(args.only or [])
-    for n in args.only or []:
-        for need in STEP_INPUTS.get(n, ()):
-            if need not in run and stamps.get(need) != fp:
-                print(f"== {n}: {need} is from another game build (or unknown); preparing it first", flush=True)
-                run.add(need)
+    run = only_run(args.only, stamps, fp, names)
     selected = [name for name in names if not args.only or name in run]
     history_path = c.out / ".extract_timings.json"
     c.progress = Progress(selected, load_history(history_path))
@@ -1538,83 +1679,7 @@ def main():
     try:
         if not args.only and repair_dropped_models(c, state):
             atomic_write(state_file, json.dumps(state))
-        split = False
-        for step in STEPS:
-            name = step.__name__
-            if args.only and name not in run:
-                continue
-            if not args.only and state["done"].get(name) == STEP_VERSIONS[name]:
-                print(f"== {name}: already prepared", flush=True)
-                c.progress.complete(name, skipped=True)
-                continue
-            if name not in ("pack_storage", "hosted_data") and has_packed(c):
-                # Exporters read and overwrite the originals: unpack the zstd copies first (verified; the
-                # last step packs them again). Hard links are made again by dedupe.
-                c.py("tools/assets/pack_storage.py", "--unpack", c.out)
-                state["done"].pop("pack_storage", None)
-                state["done"].pop("dedupe", None)
-                atomic_write(state_file, json.dumps(state))
-            if name == "tower_models" and not args.only and state["done"].get(name, 2) < 2:
-                drop_vertex_frame_models(c)
-            if name == "tower_models" and not args.only and state["done"].get(name, 3) < 3:
-                drop_outline_models(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 3) < 3:
-                drop_map_models(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 7) < 7:
-                drop_castle_revenge_map(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 8) < 8:
-                drop_rotated_maps(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 9) < 9:
-                drop_sold_anim_maps(c)
-            if name == "rounds_maps" and not args.only and state["done"].get(name, 10) < 10:
-                drop_event_object_maps(c)
-            if name == "extended_towers" and not args.only and state["done"].get(name, 5) < 5:
-                drop_skinned_projectiles(c)
-            if name == "extended_towers" and state["done"].get(name, 0) < 11:
-                drop_scaled_root_sprites(c)
-            if name == "extended_towers" and not args.only and state["done"].get(name, 10) < 10:
-                drop_geraldo_item_models(c)
-            if name == "particles" and not args.only and state["done"].get(name, 5) < 5:
-                drop_textureless_effects(c)
-            if name not in POST_STEPS and name not in ("dedupe", "pack_storage") and not args.only:
-                # The steps that process every earlier step's output (builtin_ui_sprites: every
-                # prefab dump's sprites and atlases; finish: animation packing, JSON compaction;
-                # gpu_assets: compressed textures; dedupe, below) run again after any earlier
-                # one: an update re-running a step otherwise left its new files unlike a fresh
-                # install's (unresolved sprites, uncompacted JSON, unpacked animations). Recorded
-                # before the step runs, so an interrupted update still runs them next time.
-                later = names[names.index(name) + 1:]
-                if any([state["done"].pop(t, None) is not None for t in POST_STEPS if t in later]):
-                    atomic_write(state_file, json.dumps(state))
-            if name in POST_STEPS and name not in ("pack_storage", "hosted_data") and not args.only:
-                # A final step running (new files) leaves the sharing and packing after it to run again.
-                if any([state["done"].pop(t, None) is not None for t in ("dedupe", "pack_storage")]):
-                    atomic_write(state_file, json.dumps(state))
-            if name not in ("dedupe", "hosted_data") and not split:
-                # Exporters overwrite files in place: if an earlier run linked duplicates, give them
-                # their own copies first (dedupe links them again at the end).
-                if state["done"].pop("dedupe", None) is not None:
-                    c.py("tools/assets/link_duplicates.py", "--split", c.out)
-                    atomic_write(state_file, json.dumps(state))
-                split = True
-            print(f"== {name}", flush=True)
-            c.progress.start(name)
-            began = time.time()
-            index_before = read_index(c.out / "all_container_paths.json") if name == "container_index" else None
-            step(c)
-            if index_before is not None and read_index(c.out / "all_container_paths.json") != index_before:
-                # Assets moved between bundles (or the index was a previous build's): every later
-                # step looked them up there, so each runs again, as after a game update.
-                later = [t for t in names[names.index(name) + 1:] if state["done"].pop(t, None) is not None]
-                if later:
-                    print(f"== the container index changed; preparing again: {', '.join(later)}", flush=True)
-            check_outputs(c, name)
-            print(f"== {name}: {time.time() - began:.0f}s", flush=True)
-            c.progress.complete(name)
-            state["done"][name] = STEP_VERSIONS[name]
-            atomic_write(state_file, json.dumps(state))
-            stamps[name] = fp
-            atomic_write(stamps_path, json.dumps(stamps))
+        run_steps(c, STEPS, state, state_file, stamps, stamps_path, fp, args.only, run)
         if not args.only and not args.keep_bundle_cache:
             cleanup_bundle_cache(c)
         if not args.only:

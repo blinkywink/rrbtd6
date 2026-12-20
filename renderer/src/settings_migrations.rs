@@ -34,6 +34,40 @@ pub fn set(settings: &mut Value, key: &str, value: Value) {
     settings[key] = value;
 }
 
+/// The removed RustTD6 Utility mod (DEVIATIONS.md): its ID in the enabled mods (and in a
+/// continued match's saved own setup), its switches ("mod_switches", which only it used) and its
+/// settings go. Everything else is kept. True when anything changed.
+pub fn drop_old_utility(settings: &mut Value) -> bool {
+    const ID: &str = "rusttd6-utility";
+    fn clean(setup: &mut Value) -> bool {
+        let mut changed = false;
+        if let Some(mods) = setup.get_mut("mods").and_then(Value::as_array_mut) {
+            let before = mods.len();
+            mods.retain(|m| m.as_str() != Some(ID));
+            changed |= mods.len() != before;
+        }
+        for (key, inner) in [("mod_settings", true), ("settings", true), ("mod_switches", false), ("switches", false)] {
+            let Some(obj) = setup.as_object_mut() else { break };
+            if inner {
+                if let Some(map) = obj.get_mut(key).and_then(Value::as_object_mut) {
+                    changed |= map.remove(ID).is_some();
+                }
+            } else {
+                changed |= obj.remove(key).is_some();
+            }
+        }
+        changed
+    }
+    if !settings.is_object() {
+        return false;
+    }
+    let mut changed = clean(settings);
+    if let Some(own) = settings.get_mut("mods_restore").filter(|v| v.is_object()) {
+        changed |= clean(own);
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +163,23 @@ mod tests {
             set(&mut other, "hero", json!("Obyn"));
             assert_eq!(other["advanced"], again["advanced"]);
         }
+    }
+
+    #[test]
+    fn the_old_utility_mod_s_keys_are_dropped_and_the_rest_kept() {
+        let mut s = json!({
+            "mods": ["a", "rusttd6-utility", "b"],
+            "mod_switches": {"rusttd6-utility": {"infinite_cash": true, "all_knowledge": true}},
+            "mod_settings": {"rusttd6-utility": {"x": 1}, "a": {"y": 2}},
+            "mods_restore": {"mods": ["rusttd6-utility"], "switches": {"rusttd6-utility": {}}, "settings": {}},
+            "hero": "Quincy",
+        });
+        assert!(drop_old_utility(&mut s));
+        assert_eq!(s, json!({"mods": ["a", "b"], "mod_settings": {"a": {"y": 2}}, "mods_restore": {"mods": [], "settings": {}}, "hero": "Quincy"}));
+        assert!(!drop_old_utility(&mut s));
+        let mut plain = json!({"hero": "Obyn"});
+        assert!(!drop_old_utility(&mut plain));
+        assert!(!drop_old_utility(&mut json!([1])));
     }
 
     #[test]

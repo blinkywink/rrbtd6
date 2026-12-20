@@ -24,14 +24,10 @@ __pycache__/
 !/mods/FIELDS.md
 !/mods/mod.schema.json
 !/mods/trusted.json
+!/mods/examples/
 !/mods/practice-start/
 /mods/practice-start/*
 !/mods/practice-start/mod.json
-!/mods/rusttd6-utility/
-/mods/rusttd6-utility/*
-!/mods/rusttd6-utility/mod.json
-!/mods/rusttd6-utility/icon.png
-!/mods/rusttd6-utility/gallery/
 !/mods/ultimate-crosspathing/
 /mods/ultimate-crosspathing/*
 !/mods/ultimate-crosspathing/mod.json

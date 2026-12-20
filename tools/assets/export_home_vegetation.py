@@ -13,6 +13,13 @@ env=UnityPy.load(bundle);em._envs[Path(bundle).name]=env
 af=next(o.assets_file for o in env.objects if o.assets_file.name=='CAB-613509f63417784aa3960cd4dc66a279')
 sys.argv=[sys.argv[0],game,str(root/'ui/runtime')]
 from export_ui_runtime import curves
+em.EVENTS.update(em.event_rules(env))
+
+def shown(tid,active):
+    """Active in the scene, or in the Seasonal group under some Map Decorations setting."""
+    if active:return True
+    ev=em.event_visibility(af,tid)
+    return bool(ev) and 0 not in ev
 
 def info(tid):
     names=[];active=True
@@ -30,7 +37,8 @@ for obj in af.objects.values():
     tr=next((af.objects[c['component']['m_PathID']] for c in go['m_Component'] if af.objects[c['component']['m_PathID']].type.name=='Transform'),None)
     if not tr:continue
     path,active=info(tr.path_id)
-    if not active or not any(s in path for s in ('/Grass/','/PalmTree')):continue
+    # (The Seasonal group's grass and pine trees too: their parts show with their settings.)
+    if not shown(tr.path_id,active) or not any(s in path for s in ('/Grass','/PalmTree','/PineTree')):continue
     nodes=[];ids={};hashes={};stack=[(tr.path_id,None)]
     while stack:
         tid,parent=stack.pop();t=af.objects[tid].read_typetree();p,a=info(tid)
@@ -48,19 +56,25 @@ for obj in af.objects.values():
     parts=[]
     for tid,index in ids.items():
         t=af.objects[tid].read_typetree();g=af.objects[t['m_GameObject']['m_PathID']].read_typetree()
-        if not info(tid)[1]:continue
+        if not shown(tid,info(tid)[1]):continue
         for c in g['m_Component']:
             renderer=af.objects[c['component']['m_PathID']]
             if renderer.type.name!='SkinnedMeshRenderer':continue
             r=renderer.read_typetree()
             if not r.get('m_Enabled',1):continue
             # The palm's nested triggered monkey has its own controller, not this clip.
-            if '/BoomerangPopUp/' in nodes[index]['path']:continue
+            if '/BoomerangPopUp' in nodes[index]['path']:continue
             mesh=em.resolve(af,r['m_Mesh']).read();h=MeshHandler(mesh);h.process()
             vertices=np.asarray(h.m_Vertices,dtype=float).reshape(-1,3)
-            if not h.m_BoneWeights:raise ValueError('Missing source vegetation weights: '+path)
-            weights=np.asarray(h.m_BoneWeights,dtype=float).reshape(len(vertices),-1)
-            indices=np.asarray(h.m_BoneIndices,dtype=int).reshape(len(vertices),-1)
+            # (One bone per vertex stores no weights, only BlendIndices: export_model.single_bone_indices.)
+            single=None if h.m_BoneWeights else em.single_bone_indices(em.resolve(af,r['m_Mesh']),len(vertices))
+            if single is None and not h.m_BoneWeights and len(r['m_Bones'])==1:single=np.zeros(len(vertices),dtype=int)
+            if single is not None:
+                weights=np.ones((len(vertices),1));indices=np.asarray(single,dtype=int).reshape(-1,1)
+            else:
+                if not h.m_BoneWeights:raise ValueError('Missing source vegetation weights: '+path)
+                weights=np.asarray(h.m_BoneWeights,dtype=float).reshape(len(vertices),-1)
+                indices=np.asarray(h.m_BoneIndices,dtype=int).reshape(len(vertices),-1)
             bones=[ids[b['m_PathID']] for b in r['m_Bones']]
             binds=[em.mat4(b).T.flatten().tolist() for b in mesh.m_BindPose]
             for sub,mref in zip(h.get_triangles(),r['m_Materials']):

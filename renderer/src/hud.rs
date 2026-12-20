@@ -225,6 +225,12 @@ pub struct Hud {
     pub review: bool,
     /// Ability buttons drawn this frame (screen px).
     ability_rects: Vec<Rect>,
+    /// AbilitiesPanel (the AbilityMenu along the bottom left) and its buttonPrefab
+    /// (StackedAbilityButton); None on installs from before ingame_ui step 10.
+    ability_panel: Option<Node>,
+    ability_button: Option<Node>,
+    /// The AbilityMenu's VisibleState 1: the abilities slid away by its arrow button.
+    abilities_hidden: bool,
     paragon_portraits: HashMap<String, String>,
     pub(crate) sandbox: crate::sandbox::SandboxUi,
     /// Named Monkeys: each tower's key, the panel's name banner and the SetNamePopup.
@@ -557,7 +563,10 @@ impl Hud {
             mod_editor: crate::mod_editor::ModEditor::load(root, menus.loc.clone()),
             challenge_done: None,
             coop_map_request: None,
-            insta_collection: Default::default(),
+            // TowerModel.instaIcon of each tier, for the Insta collection's icons.
+            insta_collection: crate::insta_collection::Collection::with_icons(game.tower_defs.iter().zip(game.tower_tiers.iter())
+                .filter_map(|((id, _), tt)| Some((id.clone(), tt.as_ref()?.tiers.iter()
+                    .filter(|(_, t)| !t.insta_icon.is_empty()).map(|(k, t)| (k.clone(), t.insta_icon.clone())).collect()))).collect()),
             // (The Challenge Editor's towers: the shop's towers, the player's chosen hero
             // (ChosenPrimaryHero, SelectedHeroPrefab) and every hero.)
             challenge_towers: game.shop.iter().filter(|s| !s.hero).map(|s| (s.id.clone(), s.icon.clone(), false))
@@ -618,6 +627,9 @@ impl Hud {
             brown,
             menus,
             ability_rects: Vec::new(),
+            ability_panel: Node::load(&dir.join("AbilitiesPanel.json")),
+            ability_button: Node::load(&dir.join("StackedAbilityButton.json")),
+            abilities_hidden: false,
             paragon_portraits,
             sandbox,temple,support,geraldo,
         })
@@ -748,21 +760,48 @@ impl Hud {
         self.right.set_text(&format!("{a}/Text"), &money(game.stats.cash_spent));
     }
 
-    /// Ability buttons along the bottom left of the map (AbilityButtons: 250-unit slots, 180-unit
-    /// icons): the granting upgrade's icon, a dark pie for the cooldown left with the seconds,
-    /// and how many are ready when several towers have it.
+    /// The AbilityMenu (AbilitiesPanel.prefab) along the bottom left: its arrow button, then one
+    /// StackedAbilityButton per ability name in Row1 (GridLayoutGroup: 200-unit cells, 40 apart,
+    /// from the lower left), laid out inside the UI rect like the game's full-screen canvas.
+    ///
+    /// Each button (StackedAbilityButton.UpdateButton / CheckCooldown, VERIFIED-DECOMP 58.2
+    /// @0x180ed6680 / @0x180ed60e0): ready, the icon is white and the CooldownEffect fill 0;
+    /// on cooldown the icon is tinted Color.gray and the CooldownEffect (the orange
+    /// CooldownClockFill ring: Filled, Radial360 from the top, counter-clockwise) fills
+    /// CooldownRemaining / CooldownTotal, the button not interactable (its GlobalButtonAnimation
+    /// Disabled clip tints no Image of this prefab). StackCountIcon shows GetReadyCount when it is
+    /// 2 or more. Update (@0x180ed6af0) runs UpdateTimerCount and UpdateCooldownTextColor: with
+    /// Numerical Ability Timers on and cooldown left, TimerCount shows the seconds
+    /// (LocalizationManager.FormatFloat "F1" below 100 s, "F0" from 100) beside its "s"
+    /// SecondsText, both Color.Lerp(white, red, remaining / total).
     fn draw_abilities(&mut self, game: &Game, out: &mut Vec<Action>) {
+        self.ability_rects.clear();
+        let (Some(mut panel), Some(tpl)) = (self.ability_panel.take(), self.ability_button.clone()) else { return };
+        let groups = game.ability_groups();
         let l = Self::layout();
         let s = l.scale;
-        self.ability_rects.clear();
-        let m: Vec2 = mouse_position().into();
-        for (i, g) in game.ability_groups().iter().enumerate() {
-            let size = 200.0 * s;
-            let r = Rect::new(l.map.x + (40.0 + i as f32 * 230.0) * s, l.map.bottom() - (40.0 * s + size), size, size);
-            let c = r.center();
+        let canvas = vec2(screen_width() / s, screen_height() / s);
+        let full = R { min: vec2(l.ui.x / s, canvas.y - l.ui.bottom() / s), size: vec2(l.ui.w / s, l.ui.h / s) };
+        // RatioEnabler: the 16:9 menu (12 a row) on wide screens, the 4:3 one (8) otherwise.
+        let ratio = if l.bottom { "Abilities4:3" } else { "Abilities16:9" };
+        panel.set_active("Abilities16:9", !l.bottom);
+        panel.set_active("Abilities4:3", l.bottom);
+        // AbilityMenu.Show: the panel only while there are abilities.
+        panel.active = !groups.is_empty();
+        let shifter = if l.bottom { format!("{ratio}/AbilitiesShifter") } else { format!("{ratio}/Abilities/AbilitiesShifter") };
+        let row = format!("{shifter}/AbilitiesContainer/Row1");
+        let arrow = format!("{shifter}/AbilitiesButton");
+        // VisibleState 1: AbilitiesContainer plays AbilityPanelHide (y -2898) and the arrow's
+        // Image AbilityButtonFlip (z -180); 0: both at rest.
+        if let Some(n) = panel.find_mut(&format!("{arrow}/Image")) {
+            n.rt.rot = if self.abilities_hidden { 180.0 } else { 0.0 };
+        }
+        panel.set_active(&format!("{shifter}/AbilitiesContainer"), !self.abilities_hidden);
+        let mut buttons = Vec::with_capacity(groups.len());
+        for (i, g) in groups.iter().enumerate() {
+            let mut b = tpl.clone();
+            b.name = format!("B{i}");
             let ready = g.ready > 0;
-            draw_circle(c.x, c.y, size * 0.5, Color::from_rgba(40, 30, 20, 200));
-            draw_circle_lines(c.x, c.y, size * 0.5, 6.0 * s, if ready { Color::from_rgba(255, 220, 60, 255) } else { Color::from_rgba(90, 70, 50, 255) });
             let tw = &game.towers[g.tower];
             let tower = &game.tower_defs[tw.def].0;
             // The ability's own icon ("...AA": MonkeyPiratesUpgradeIconAA, RapidShotAA), by the
@@ -777,64 +816,57 @@ impl Hud {
                 let up = game.tower_tiers[tw.def].as_ref()?.upgrades.iter().find(|x| Some(&x.name) == upgrade.as_ref())?;
                 up.icon.clone().or_else(|| self.icon(&up.name, tower, up.path, up.tier))
             });
-            let isz = 180.0 * s;
-            match icon.as_deref().and_then(|n| self.sprites.get(n)) {
-                Some(sp) => {
-                    let (w, h) = (sp.tex.width(), sp.tex.height());
-                    let k = isz / w.max(h);
-                    draw_texture_ex(&sp.tex, c.x - w * k / 2.0, c.y - h * k / 2.0, WHITE, DrawTextureParams {
-                        dest_size: Some(vec2(w * k, h * k)),
-                        ..Default::default()
-                    });
-                }
-                None => draw_circle(c.x, c.y, isz * 0.4, Color::from_rgba(120, 200, 255, 255)),
+            b.set_sprite("Icon", icon.as_deref());
+            b.set_img_color("Icon", if ready { WHITE } else { Color::new(0.5, 0.5, 0.5, 1.0) });
+            if let Some(img) = b.find_mut("CooldownEffect").and_then(|n| n.img.as_mut()) {
+                img.fill_amount = if ready { 0.0 } else { g.frac_left.clamp(0.0, 1.0) };
             }
-            if !ready {
-                // Clockwise pie from 12 o'clock over the part of the cooldown still to go.
-                let n = 48;
-                let a0 = -std::f32::consts::FRAC_PI_2;
-                let sweep = g.frac_left.clamp(0.0, 1.0) * std::f32::consts::TAU;
-                let rr = size * 0.5;
-                for k in 0..n {
-                    let (u0, u1) = (a0 + sweep * k as f32 / n as f32, a0 + sweep * (k + 1) as f32 / n as f32);
-                    draw_triangle(c, c + vec2(u0.cos(), u0.sin()) * rr, c + vec2(u1.cos(), u1.sin()) * rr, Color::from_rgba(0, 0, 0, 140));
-                }
+            b.set_interactable("", ready);
+            // ActiveEffect follows AbilityToSimulation.IsActive, the MaxGraveyardPip the Wizard
+            // paragon's ShowWizardParagonMaxGraveyardPip, GlowPulse OnTriggerHighlight (tutorial).
+            for n in ["ActiveEffect", "MaxGraveyardPip", "GlowPulse"] {
+                b.set_active(n, false);
             }
-            // AbilityButton.UpdateTimerCount: the seconds left only with Numerical Ability Timers
-            // on and some cooldown left (ToggleTimerCountVisibility), LocalizationManager.
-            // FormatFloat "F1" below 100 s, "F0" from 100.
-            if !ready && self.ability_timers && g.secs_left > 0.0 {
+            b.set_active("StackCountIcon", g.ready >= 2);
+            b.set_text("StackCountIcon/StackCount", &g.ready.to_string());
+            const TIMER: &str = "TimerCountContainer/TimerCount";
+            let timer = !ready && self.ability_timers && g.secs_left > 0.0;
+            b.set_active(TIMER, timer);
+            if timer {
                 let secs = if g.secs_left >= 100.0 { format!("{:.0}", g.secs_left) } else { format!("{:.1}", g.secs_left) };
-                self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: None,
-                    text: &secs,
-                    rect: r,
-                    size: 90.0 * s,
-                    color: WHITE,
-                    h_align: 2,
-                    v_align: 512,
-                    style: &self.green,
-                    bold: false,
-                    spacing: 0.0,
-                });
+                b.set_text(TIMER, &secs);
+                let f = g.frac_left.clamp(0.0, 1.0);
+                let c = Color::new(1.0, 1.0 - f, 1.0 - f, 1.0);
+                b.set_text_color(TIMER, c);
+                b.set_text_color(&format!("{TIMER}/SecondsText"), c);
             }
-            if g.total > 1 {
-                self.fonts.draw("Btd6FontTitleSDF", &TextBox { gradient: None,
-                    text: &format!("{}", g.ready),
-                    rect: Rect::new(r.right() - 70.0 * s, r.y - 10.0 * s, 80.0 * s, 80.0 * s),
-                    size: 70.0 * s,
-                    color: WHITE,
-                    h_align: 2,
-                    v_align: 512,
-                    style: &self.green,
-                    bold: false,
-                    spacing: 0.0,
-                });
-            }
-            if ready && is_mouse_button_pressed(MouseButton::Left) && m.distance(c) <= size * 0.5 {
-                out.push(Action::Ability(g.name.clone()));
-            }
-            self.ability_rects.push(r);
+            buttons.push(b);
         }
+        if let Some(r) = panel.find_mut(&row) {
+            r.children = buttons;
+        }
+        {
+            let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
+            draw_tree(&mut panel, full, &mut ctx);
+        }
+        if panel.active {
+            if let Some(r) = panel.rect(&arrow) {
+                self.ability_rects.push(r);
+            }
+            if panel.clicked(&arrow) {
+                self.abilities_hidden = !self.abilities_hidden;
+            }
+            for (i, g) in groups.iter().enumerate() {
+                let path = format!("{row}/B{i}");
+                if let Some(r) = panel.rect(&path) {
+                    self.ability_rects.push(r);
+                }
+                if g.ready > 0 && panel.clicked(&path) {
+                    out.push(Action::Ability(g.name.clone()));
+                }
+            }
+        }
+        self.ability_panel = Some(panel);
     }
 
     /// BuffManager.prefab over the selected tower at screen `at`: 100-unit icons in rows of up to
@@ -1063,15 +1095,14 @@ impl Hud {
         let (hide_lives,hide_round)=self.mod_ui.hidden_readouts(game);
         self.left.set_active("LeftGroup/LayoutGroup/HealthGroup",!hide_lives);
         self.right.set_active("Anim/RoundPanel/RoundGroup",!hide_round);
-        // (RustTD6 Utility's Infinite Lives / Cash: the count shows as ∞; DEVIATIONS.md.)
-        self.left.set_text(&format!("{lg}/HealthGroup/Health"), &if game.util_lives { "∞".to_owned() } else { format!("{:.0}", game.lives.max(0.0)) });
+        self.left.set_text(&format!("{lg}/HealthGroup/Health"), &format!("{:.0}", game.lives.max(0.0)));
         // ShieldDisplay.OnUpdate (VERIFIED-DECOMP @0x180ac6d60): shown while the shield is above 0,
         // text "+" + shield.ToString().
         self.left.set_active(&format!("{lg}/HealthGroup/ManaShield/HideMe"), game.shield > 0.0);
         if game.shield > 0.0 {
             self.left.set_text(&format!("{lg}/HealthGroup/ManaShield/HideMe/ShieldTxt"), &format!("+{}", game.shield));
         }
-        self.left.set_text(&format!("{lg}/CashGroup/Cash"), &if game.util_cash { "$∞".to_owned() } else { money(game.cash) });
+        self.left.set_text(&format!("{lg}/CashGroup/Cash"), &money(game.cash));
         // Simulation.ThriveStatusChanged: ThriveGlow by the cash while a Thrive runs.
         self.left.set_active(&format!("{lg}/CashGroup/ThriveGlow"), !game.thrives.is_empty());
         self.sandbox_resources(game,&mut out);

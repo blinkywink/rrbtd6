@@ -1148,7 +1148,7 @@ impl Hud {
                     // (Co-op: ContinueAction_Impl charges the presser when the match applies it, so
                     // a press that comes second, refused, costs nothing: only checked here.)
                     let affordable = || crate::local_profile::free_continue(&root) || crate::local_profile::get(&root).monkey_money >= game.continue_cost() as u64;
-                    if if self.menus.coop { affordable() } else { crate::local_profile::pay_continue(&root, game.continue_cost() as u64) } {
+                    if if self.menus.coop { affordable() } else { crate::local_profile::pay_continue(&root) } {
                         out.push(MenuAction::Continue);
                     } else {
                         let money = crate::local_profile::get(&root).monkey_money;

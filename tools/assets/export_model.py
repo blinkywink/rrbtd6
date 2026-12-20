@@ -125,6 +125,10 @@ def resolve(af, pptr):
     # same CAB name but different object IDs on disk.
     for loaded in list(_envs.values()):
         siblings = [sub for f in loaded.files.values() for sub in getattr(f, "files", {}).values()]
+        # (A bundle loaded from its decompressed files (load_bundle's _bundle_cache, after a
+        # MemoryError) holds them at the top level: without them every PPtr into the scene's own
+        # .sharedAssets read None, and the home pop-ups lost those materials' renderers.)
+        siblings += [f for f in loaded.files.values() if hasattr(f, "objects")]
         if not any(sub is af for sub in siblings):
             continue
         for sub in siblings:
@@ -135,7 +139,7 @@ def resolve(af, pptr):
         return None
     env = env_for_bundle(bundle)
     for f in env.files.values():
-        for sub in getattr(f, "files", {}).values():
+        for sub in [f, *getattr(f, "files", {}).values()]:
             if getattr(sub, "name", "") == ext and hasattr(sub, "objects"):
                 return sub.objects.get(pid)
     return None
@@ -496,11 +500,22 @@ SKIP = ()
 # too). EnableEventObjects.OnSkin @0x1813fae00: when none of its eventNames is active it destroys
 # its own GameObject, else SetActive(true) on its gameobjects; DisableEventObjects.OnSkin
 # @0x1813fa8b0: SetActive(false) on its gameobjects when one is active (HolidaySkin.OnSkin
-# @0x1813fd220: eventNames.Any(skins.Contains)). The settings' events (EventName enum order:
-# None 0, Halloween 1, Christmas 2, Race 3, Easter 4, Fireworks 5, ...); None is no active skin.
-EVENT_SETTINGS = (0, 1, 2, 4, 5)
+# @0x1813fd220: eventNames.Any(skins.Contains)). SwapEventObject.OnSkin @0x181405d60: when one is
+# active, display.SetActive(true) and Destroy its own GameObject. SwapEventTexture.OnSkin
+# @0x181406090: when one is active, its GameObject's MeshRenderer (else SkinnedMeshRenderer) gets
+# its materials (the home island's night sky and backdrop for Fireworks, Halloween / Christmas
+# island textures). SwapEventSprite only swaps the removed quest / chest platforms' sprites.
+# The settings' events (EventName enum order: None 0, Halloween 1, Christmas 2, Race 3, Easter 4,
+# Fireworks 5, FourthOfJuly 6, BastilleDay 7, ...); None is no active skin.
+EVENT_SETTINGS = (0, 1, 2, 4, 5, 6, 7)
 # (af name, GameObject path id) -> [("host", eventNames)] / [("on" | "off", eventNames)].
 EVENTS = {}
+# (af name, renderer GameObject path id) -> [(eventNames, materials PPtrs)] (SwapEventTexture).
+TEX_SWAPS = {}
+# SwapEventObjects on home island objects this game removed (DEVIATIONS.md: daily chest, quest
+# and event monkeys, gift box): their event displays stay hidden too.
+SWAP_REMOVED = ("MainMenuWorld/Interactive/DailyChest", "MainMenuWorld/Interactive/QuestMonkey",
+                "MainMenuWorld/Interactive/PatchQuestMonkeyGroup", "MainMenuWorld/Interactive/GiftBox")
 _monoscripts = {}
 
 
@@ -514,8 +529,22 @@ def monoscript_names():
     return _monoscripts
 
 
+def _go_path(af, go_pid):
+    go = af.objects[go_pid].read_typetree()
+    t = next(c["component"]["m_PathID"] for c in go["m_Component"]
+             if af.objects[c["component"]["m_PathID"]].type.name in ("Transform", "RectTransform"))
+    names = []
+    while t:
+        tt = af.objects[t].read_typetree()
+        names.append(af.objects[tt["m_GameObject"]["m_PathID"]].read_typetree()["m_Name"])
+        t = tt["m_Father"]["m_PathID"]
+    return "/".join(reversed(names))
+
+
 def event_rules(env):
+    """EVENTS' rules (and TEX_SWAPS, filled as it goes) of every HolidaySkin script in `env`."""
     rules = {}
+    TEX_SWAPS.clear()
     names = None
     for o in env.objects:
         if o.type.name != "MonoBehaviour" or o.assets_file.name.endswith(".sharedAssets"):
@@ -524,13 +553,23 @@ def event_rules(env):
             s = o.read_typetree()
         except Exception:
             continue
-        if "eventNames" not in s or "gameobjects" not in s:
+        if "eventNames" not in s:
             continue
         names = names or monoscript_names()
         cls = names.get(s["m_Script"]["m_PathID"])
-        if cls not in ("EnableEventObjects", "DisableEventObjects"):
-            continue
         af, ev = o.assets_file.name, frozenset(s["eventNames"])
+        host = s["m_GameObject"]["m_PathID"]
+        if cls == "SwapEventTexture":
+            TEX_SWAPS.setdefault((af, host), []).append((ev, s["materials"]))
+            continue
+        if cls == "SwapEventObject":
+            rules.setdefault((af, host), []).append(("off", ev))
+            d = s["display"]
+            if not d["m_FileID"] and d["m_PathID"] and not _go_path(o.assets_file, host).startswith(SWAP_REMOVED):
+                rules.setdefault((af, d["m_PathID"]), []).append(("on", ev))
+            continue
+        if cls not in ("EnableEventObjects", "DisableEventObjects") or "gameobjects" not in s:
+            continue
         if cls == "EnableEventObjects":
             rules.setdefault((af, s["m_GameObject"]["m_PathID"]), []).append(("host", ev))
         for g in s["gameobjects"]:
@@ -673,6 +712,26 @@ def add_renderer(r_obj, root_tr=None):
     else:
         if inactive_below:
             return
+    # SwapEventTexture on this renderer: one copy of the part per material set, each with the
+    # settings that show it.
+    # OnSkin also gives every MeshRenderer under the script's GameObject its materials
+    # (GetComponentsInChildren<MeshRenderer>: the Fireworks night SkyTerrain's clouds). The
+    # renderer's own swap comes first, then the nearest ancestor's.
+    variants = [(r["m_Materials"], events)]
+    swaps = list(TEX_SWAPS.get((af.name, r["m_GameObject"]["m_PathID"]), []))
+    if r_obj.type.name == "MeshRenderer" and TEX_SWAPS:
+        t = af.objects[tr_pid].read_typetree()["m_Father"]["m_PathID"]
+        while t and t != root_tr:
+            tt = af.objects[t].read_typetree()
+            swaps += TEX_SWAPS.get((af.name, tt["m_GameObject"]["m_PathID"]), [])
+            t = tt["m_Father"]["m_PathID"]
+    if swaps:
+        groups = {}
+        for e in (events if events is not None else EVENT_SETTINGS):
+            k = next((i for i, (ev, _) in enumerate(swaps) if e != 0 and e in ev), -1)
+            groups.setdefault(k, []).append(e)
+        variants = [(r["m_Materials"] if k < 0 else swaps[k][1], None if len(es) == len(EVENT_SETTINGS) else es)
+                    for k, es in groups.items()]
     skinned = r_obj.type.name == "SkinnedMeshRenderer"
     if skinned:
         mesh_obj = resolve(af, r["m_Mesh"])
@@ -730,7 +789,7 @@ def add_renderer(r_obj, root_tr=None):
         first, count = sbi.get("firstSubMesh", 0), sbi["subMeshCount"]
         tris = tris[first:first + count]
         world = v
-    for sub, mref in zip(tris, r["m_Materials"]):
+    for sub, mref, events in ((sub, mref, ev) for mats, ev in variants for sub, mref in zip(tris, mats)):
         mat_obj = resolve(af, mref)
         if mat_obj is None or mat_obj.type.name != "Material":
             continue

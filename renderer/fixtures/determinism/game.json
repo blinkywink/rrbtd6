@@ -1,0 +1,3889 @@
+{
+ "start": {
+  "cash": 60000,
+  "lives": 1000
+ },
+ "bloons": {
+  "Red": {
+   "speed": 35,
+   "maxHealth": 1,
+   "radius": 6.0,
+   "leakDamage": 1,
+   "children": [],
+   "sprite": null
+  },
+  "Blue": {
+   "speed": 40,
+   "maxHealth": 1,
+   "radius": 6.0,
+   "leakDamage": 2,
+   "children": [
+    "Red"
+   ],
+   "sprite": null
+  },
+  "Green": {
+   "speed": 45,
+   "maxHealth": 1,
+   "radius": 6.0,
+   "leakDamage": 3,
+   "children": [
+    "Blue"
+   ],
+   "sprite": null
+  },
+  "Yellow": {
+   "speed": 50,
+   "maxHealth": 1,
+   "radius": 6.0,
+   "leakDamage": 4,
+   "children": [
+    "Green"
+   ],
+   "sprite": null
+  },
+  "Pink": {
+   "speed": 55,
+   "maxHealth": 1,
+   "radius": 6.0,
+   "leakDamage": 5,
+   "children": [
+    "Yellow"
+   ],
+   "sprite": null
+  },
+  "Ceramic": {
+   "speed": 60,
+   "maxHealth": 8,
+   "radius": 6.0,
+   "leakDamage": 6,
+   "children": [
+    "Pink",
+    "Pink"
+   ],
+   "sprite": null
+  }
+ },
+ "towers": {
+  "Dart": {
+   "cost": 200,
+   "range": 32,
+   "radius": 6.0,
+   "icon": ""
+  },
+  "Tack": {
+   "cost": 280,
+   "range": 24,
+   "radius": 6.0,
+   "icon": ""
+  },
+  "Seeker": {
+   "cost": 350,
+   "range": 40,
+   "radius": 6.0,
+   "icon": ""
+  },
+  "Bomb": {
+   "cost": 500,
+   "range": 36,
+   "radius": 6.0,
+   "icon": ""
+  },
+  "Gambler": {
+   "cost": 400,
+   "range": 34,
+   "radius": 6.0,
+   "icon": ""
+  },
+  "Twin": {
+   "cost": 450,
+   "range": 30,
+   "radius": 6.0,
+   "icon": ""
+  }
+ },
+ "tower_tiers": {
+  "Dart": {
+   "tiers": {
+    "000": {
+     "range": 32,
+     "attacks": [
+      {
+       "range": 32,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "100": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 3,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "200": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 3,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "010": {
+     "range": 32,
+     "attacks": [
+      {
+       "range": 32,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.24,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "020": {
+     "range": 32,
+     "attacks": [
+      {
+       "range": 32,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.24,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "001": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.2,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "002": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.2,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "110": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 3,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "101": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 3,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "011": {
+     "range": 32,
+     "attacks": [
+      {
+       "range": 32,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.24,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "210": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 3,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "201": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 3,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "120": {
+     "range": 32,
+     "attacks": [
+      {
+       "range": 32,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.24,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "021": {
+     "range": 32,
+     "attacks": [
+      {
+       "range": 32,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.24,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "102": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.2,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "012": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.2,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "upgrades": [
+    {
+     "name": "U00",
+     "cost": 50,
+     "path": 0,
+     "tier": 0
+    },
+    {
+     "name": "U01",
+     "cost": 100,
+     "path": 0,
+     "tier": 1
+    },
+    {
+     "name": "U10",
+     "cost": 50,
+     "path": 1,
+     "tier": 0
+    },
+    {
+     "name": "U11",
+     "cost": 100,
+     "path": 1,
+     "tier": 1
+    },
+    {
+     "name": "U20",
+     "cost": 50,
+     "path": 2,
+     "tier": 0
+    },
+    {
+     "name": "U21",
+     "cost": 100,
+     "path": 2,
+     "tier": 1
+    }
+   ]
+  },
+  "Tack": {
+   "tiers": {
+    "000": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.56,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "100": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "200": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "010": {
+     "range": 28,
+     "attacks": [
+      {
+       "range": 28,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.44,
+         "emission": {
+          "kind": "Arc",
+          "count": 12,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.25
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "020": {
+     "range": 28,
+     "attacks": [
+      {
+       "range": 28,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.44,
+         "emission": {
+          "kind": "Arc",
+          "count": 12,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.25
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "001": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.56,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "002": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.56,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "110": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "101": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "011": {
+     "range": 28,
+     "attacks": [
+      {
+       "range": 28,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.44,
+         "emission": {
+          "kind": "Arc",
+          "count": 12,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.25
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "210": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "201": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "120": {
+     "range": 28,
+     "attacks": [
+      {
+       "range": 28,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.44,
+         "emission": {
+          "kind": "Arc",
+          "count": 12,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.25
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "021": {
+     "range": 28,
+     "attacks": [
+      {
+       "range": 28,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.44,
+         "emission": {
+          "kind": "Arc",
+          "count": 12,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.25
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "102": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.56,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "012": {
+     "range": 24,
+     "attacks": [
+      {
+       "range": 24,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.56,
+         "emission": {
+          "kind": "Arc",
+          "count": 8,
+          "angle": 360.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 0.2
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "upgrades": [
+    {
+     "name": "U00",
+     "cost": 50,
+     "path": 0,
+     "tier": 0
+    },
+    {
+     "name": "U01",
+     "cost": 100,
+     "path": 0,
+     "tier": 1
+    },
+    {
+     "name": "U10",
+     "cost": 50,
+     "path": 1,
+     "tier": 0
+    },
+    {
+     "name": "U11",
+     "cost": 100,
+     "path": 1,
+     "tier": 1
+    },
+    {
+     "name": "U20",
+     "cost": 50,
+     "path": 2,
+     "tier": 0
+    },
+    {
+     "name": "U21",
+     "cost": 100,
+     "path": 2,
+     "tier": 1
+    }
+   ]
+  },
+  "Seeker": {
+   "tiers": {
+    "000": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "100": {
+     "range": 44,
+     "attacks": [
+      {
+       "range": 44,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "200": {
+     "range": 44,
+     "attacks": [
+      {
+       "range": 44,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "010": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "020": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "001": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "002": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "110": {
+     "range": 44,
+     "attacks": [
+      {
+       "range": 44,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "101": {
+     "range": 44,
+     "attacks": [
+      {
+       "range": 44,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "011": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "210": {
+     "range": 44,
+     "attacks": [
+      {
+       "range": 44,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "201": {
+     "range": 44,
+     "attacks": [
+      {
+       "range": 44,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "120": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "021": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "102": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "012": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 250,
+          "lifespan": 2.0,
+          "seek": {
+           "distance": 999,
+           "turn_rate": 720,
+           "max_angle": 180,
+           "new_targets": true
+          }
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "upgrades": [
+    {
+     "name": "U00",
+     "cost": 50,
+     "path": 0,
+     "tier": 0
+    },
+    {
+     "name": "U01",
+     "cost": 100,
+     "path": 0,
+     "tier": 1
+    },
+    {
+     "name": "U10",
+     "cost": 50,
+     "path": 1,
+     "tier": 0
+    },
+    {
+     "name": "U11",
+     "cost": 100,
+     "path": 1,
+     "tier": 1
+    },
+    {
+     "name": "U20",
+     "cost": 50,
+     "path": 2,
+     "tier": 0
+    },
+    {
+     "name": "U21",
+     "cost": 100,
+     "path": 2,
+     "tier": 1
+    }
+   ]
+  },
+  "Bomb": {
+   "tiers": {
+    "000": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "100": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "200": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "010": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           },
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "020": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           },
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "001": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "002": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "110": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "101": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "011": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           },
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "210": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "201": {
+     "range": 40,
+     "attacks": [
+      {
+       "range": 40,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "120": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           },
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "021": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           },
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "102": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "012": {
+     "range": 36,
+     "attacks": [
+      {
+       "range": 36,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.6,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 300,
+          "lifespan": 1.0,
+          "on_contact": [
+           {
+            "projectile": {
+             "pierce": 4,
+             "radius": 3,
+             "damage": 1,
+             "immune": 0,
+             "speed": 200,
+             "lifespan": 0.15
+            },
+            "emission": {
+             "kind": "Arc",
+             "count": 6,
+             "angle": 360.0
+            }
+           }
+          ]
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "upgrades": [
+    {
+     "name": "U00",
+     "cost": 50,
+     "path": 0,
+     "tier": 0
+    },
+    {
+     "name": "U01",
+     "cost": 100,
+     "path": 0,
+     "tier": 1
+    },
+    {
+     "name": "U10",
+     "cost": 50,
+     "path": 1,
+     "tier": 0
+    },
+    {
+     "name": "U11",
+     "cost": 100,
+     "path": 1,
+     "tier": 1
+    },
+    {
+     "name": "U20",
+     "cost": 50,
+     "path": 2,
+     "tier": 0
+    },
+    {
+     "name": "U21",
+     "cost": 100,
+     "path": 2,
+     "tier": 1
+    }
+   ]
+  },
+  "Gambler": {
+   "tiers": {
+    "000": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "100": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "200": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "010": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single",
+          "random_angle": 30.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "020": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single",
+          "random_angle": 30.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "001": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.24,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 8,
+          "lower": 2,
+          "upper": 4
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "002": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.24,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 8,
+          "lower": 2,
+          "upper": 4
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "110": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "101": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "011": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single",
+          "random_angle": 30.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "210": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "201": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "120": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single",
+          "random_angle": 30.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "021": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.32,
+         "emission": {
+          "kind": "Single",
+          "random_angle": 30.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 5,
+          "lower": 3,
+          "upper": 6
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "102": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.24,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 8,
+          "lower": 2,
+          "upper": 4
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "012": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.24,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": {
+          "damage": 8,
+          "lower": 2,
+          "upper": 4
+         }
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "upgrades": [
+    {
+     "name": "U00",
+     "cost": 50,
+     "path": 0,
+     "tier": 0
+    },
+    {
+     "name": "U01",
+     "cost": 100,
+     "path": 0,
+     "tier": 1
+    },
+    {
+     "name": "U10",
+     "cost": 50,
+     "path": 1,
+     "tier": 0
+    },
+    {
+     "name": "U11",
+     "cost": 100,
+     "path": 1,
+     "tier": 1
+    },
+    {
+     "name": "U20",
+     "cost": 50,
+     "path": 2,
+     "tier": 0
+    },
+    {
+     "name": "U21",
+     "cost": 100,
+     "path": 2,
+     "tier": 1
+    }
+   ]
+  },
+  "Twin": {
+   "tiers": {
+    "000": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "100": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "200": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "010": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.4,
+         "emission": {
+          "kind": "Parallel",
+          "count": 3,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "020": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.4,
+         "emission": {
+          "kind": "Parallel",
+          "count": 3,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "001": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "002": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "110": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "101": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "011": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.4,
+         "emission": {
+          "kind": "Parallel",
+          "count": 3,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "210": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "201": {
+     "range": 34,
+     "attacks": [
+      {
+       "range": 34,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 2,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "120": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.4,
+         "emission": {
+          "kind": "Parallel",
+          "count": 3,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "021": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.28,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.4,
+         "emission": {
+          "kind": "Parallel",
+          "count": 3,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "102": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    },
+    "012": {
+     "range": 30,
+     "attacks": [
+      {
+       "range": 30,
+       "camo": false,
+       "weapons": [
+        {
+         "rate": 0.36,
+         "emission": {
+          "kind": "Single"
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 2,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        },
+        {
+         "rate": 0.48,
+         "emission": {
+          "kind": "Parallel",
+          "count": 2,
+          "spread": 8.0
+         },
+         "projectile": {
+          "pierce": 1,
+          "radius": 3,
+          "damage": 1,
+          "immune": 0,
+          "speed": 400,
+          "lifespan": 1.0
+         },
+         "crit": null
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "upgrades": [
+    {
+     "name": "U00",
+     "cost": 50,
+     "path": 0,
+     "tier": 0
+    },
+    {
+     "name": "U01",
+     "cost": 100,
+     "path": 0,
+     "tier": 1
+    },
+    {
+     "name": "U10",
+     "cost": 50,
+     "path": 1,
+     "tier": 0
+    },
+    {
+     "name": "U11",
+     "cost": 100,
+     "path": 1,
+     "tier": 1
+    },
+    {
+     "name": "U20",
+     "cost": 50,
+     "path": 2,
+     "tier": 0
+    },
+    {
+     "name": "U21",
+     "cost": 100,
+     "path": 2,
+     "tier": 1
+    }
+   ]
+  }
+ },
+ "rounds": [
+  [
+   {
+    "bloon": "Red",
+    "count": 60,
+    "start": 0,
+    "duration": 4
+   }
+  ],
+  [
+   {
+    "bloon": "Red",
+    "count": 30,
+    "start": 0,
+    "duration": 4
+   },
+   {
+    "bloon": "Blue",
+    "count": 24,
+    "start": 2,
+    "duration": 6
+   }
+  ],
+  [
+   {
+    "bloon": "Green",
+    "count": 30,
+    "start": 0,
+    "duration": 6
+   },
+   {
+    "bloon": "Blue",
+    "count": 30,
+    "start": 1,
+    "duration": 5
+   }
+  ],
+  [
+   {
+    "bloon": "Yellow",
+    "count": 24,
+    "start": 0,
+    "duration": 6
+   },
+   {
+    "bloon": "Pink",
+    "count": 12,
+    "start": 3,
+    "duration": 4
+   }
+  ],
+  [
+   {
+    "bloon": "Ceramic",
+    "count": 9,
+    "start": 0,
+    "duration": 4
+   },
+   {
+    "bloon": "Pink",
+    "count": 24,
+    "start": 1,
+    "duration": 6
+   }
+  ],
+  [
+   {
+    "bloon": "Ceramic",
+    "count": 18,
+    "start": 0,
+    "duration": 6
+   }
+  ]
+ ],
+ "bloon_mutator_data": {},
+ "map": {
+  "areas": [],
+  "path": [
+   [
+    -158,
+    -20
+   ],
+   [
+    -90,
+    -20
+   ],
+   [
+    -90,
+    -80
+   ],
+   [
+    -20,
+    -80
+   ],
+   [
+    -20,
+    70
+   ],
+   [
+    50,
+    70
+   ],
+   [
+    50,
+    -40
+   ],
+   [
+    110,
+    -40
+   ],
+   [
+    110,
+    60
+   ],
+   [
+    158,
+    60
+   ]
+  ]
+ },
+ "shop": [
+  {
+   "id": "Dart",
+   "cost": 200,
+   "set": 1,
+   "hero": false,
+   "icon": null
+  },
+  {
+   "id": "Tack",
+   "cost": 280,
+   "set": 1,
+   "hero": false,
+   "icon": null
+  },
+  {
+   "id": "Seeker",
+   "cost": 350,
+   "set": 1,
+   "hero": false,
+   "icon": null
+  },
+  {
+   "id": "Bomb",
+   "cost": 500,
+   "set": 1,
+   "hero": false,
+   "icon": null
+  },
+  {
+   "id": "Gambler",
+   "cost": 400,
+   "set": 1,
+   "hero": false,
+   "icon": null
+  },
+  {
+   "id": "Twin",
+   "cost": 450,
+   "set": 1,
+   "hero": false,
+   "icon": null
+  }
+ ],
+ "power_projectiles": {
+  "RoadSpikes": {
+   "pierce": 10,
+   "radius": 6,
+   "damage": 1,
+   "immune": 0,
+   "speed": 0,
+   "lifespan": 30.0
+  }
+ },
+ "power_towers": {
+  "FixtureTotem": {
+   "name": "FixtureTotem",
+   "tower": {
+    "cost": 0,
+    "range": 30,
+    "radius": 6.0,
+    "icon": ""
+   },
+   "tiers": {
+    "tiers": {
+     "000": {
+      "range": 30,
+      "attacks": [
+       {
+        "range": 30,
+        "camo": false,
+        "weapons": [
+         {
+          "rate": 0.4,
+          "emission": {
+           "kind": "Arc",
+           "count": 4,
+           "angle": 360.0
+          },
+          "projectile": {
+           "pierce": 1,
+           "radius": 3,
+           "damage": 1,
+           "immune": 0,
+           "speed": 400,
+           "lifespan": 1.0
+          },
+          "crit": null
+         }
+        ]
+       }
+      ]
+     }
+    },
+    "upgrades": []
+   }
+  }
+ }
+}

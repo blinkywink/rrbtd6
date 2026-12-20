@@ -1,8 +1,6 @@
 //! Not in BTD6 (see DEVIATIONS.md): the first time the game is opened, the home screen shows a
-//! CommonPopup with a carousel of four cards: the player's name (a text field prefilled with the
-//! profile's, saved to it on Let's Go!), what RustTD6 is, how it differs, and a choice of
-//! RustTD6 Utility switches (all Monkey Knowledge, infinite Monkey Money, infinite Powers; all on
-//! to start with), with where to change them later (Mods > RustTD6 Utility). The carousel's
+//! CommonPopup with a carousel of three cards: the player's name (a text field prefilled with the
+//! profile's, saved to it on Let's Go!), what RustTD6 is, and how it differs. The carousel's
 //! arrows and page pips are BTD6's own, from the home screen's featured-events banner
 //! (GameEventsUI FeaturedBanner). settings.json "welcome_v2_seen" remembers it was finished;
 //! RRBTD6_WELCOME shows it again (screenshots). The same popup shows other one-button notes
@@ -15,7 +13,6 @@ use std::path::Path;
 const LAYOUT: &str = "AnimatedObject/Layout";
 const CARD: &str = "AnimatedObject/Layout/Card";
 const PANEL: &str = "AnimatedObject/Layout/Card/Panel";
-const SWITCHES: &str = "AnimatedObject/Layout/Card/Panel/Switches";
 const PIPS: &str = "AnimatedObject/Layout/Card/PagePips";
 const NAME_BOX: &str = "AnimatedObject/Layout/Card/Panel/NameBox";
 const NAME_HINT: &str = "AnimatedObject/Layout/Card/Panel/Hint";
@@ -34,16 +31,13 @@ const PANEL_W: f32 = 1850.0;
 const PANEL_H: f32 = 1000.0;
 const CARD_H: f32 = 1150.0;
 const ARROW_X: f32 = PANEL_W / 2.0 + 125.0;
-/// The switch rows on the last card: top of the first, height, gap and width.
-const ROWS_TOP: f32 = 400.0;
-const ROW_H: f32 = 170.0;
-const ROW_GAP: f32 = 25.0;
+/// The width of the cards' texts and rows.
 const ROW_W: f32 = 1600.0;
 /// Each card's title: plain text at its top (no ribbon banner, no logo glyph).
 const TITLE_Y: f32 = -40.0;
 const TITLE_H: f32 = 130.0;
-/// Title, body, confirm label of each page; the first asks the name, the last has the switches.
-const PAGES: [(&str, &str, &str); 4] = [
+/// Title, body, confirm label of each page; the first asks the name.
+const PAGES: [(&str, &str, &str); 3] = [
     ("Welcome to RustTD6!",
      "Let's get started. What's your name?",
      "Next"),
@@ -52,54 +46,26 @@ const PAGES: [(&str, &str, &str); 4] = [
      "Next"),
     ("What's different",
      "Some things work a little differently here.",
-     "Next"),
-    ("Choose how you play",
-     "Skip the grind, or turn these off to earn everything yourself. You can change them any time: \
-Mods (home screen) > RustTD6 Utility.",
      "Let's Go!"),
 ];
 /// Each card's pictures (sprite, centre x from the card's left, centre y, width, height): the
 /// tutorial monkey says hello; Monkey Money, Knowledge and Mods for what's different.
-const ART: [&[(&str, [f32; 4])]; 4] = [
-    &[],
+const ART: [&[(&str, [f32; 4])]; 3] = [
     &[],
     &[],
     &[],
 ];
 /// The info cards' rows (picture, one line), from the website's About and FAQ: what RustTD6
 /// is, then how it differs from BTD6.
-const ROWS: [&[(&str, &str)]; 4] = [
+const ROWS: [&[(&str, &str)]; 3] = [
     &[],
     &[("MainMenuUiAtlas/OptionsBtn", "Configure everything from Settings > Advanced."),
       ("MainMenuUiAtlas/CoopQuickMatchBtn", "Private co-op with friends, with your mods shared with everyone."),
       ("MainMenuUiAtlas/MagicBtn", "Add mods for new towers, bloons, rounds and modes, or make your own.")],
-    &[("MainMenuUiAtlas/HomeMonkeysBtn", "Every tower, upgrade and hero is unlocked from the start."),
-      ("MainMenuUiAtlas/LeaderboardsBtn", "In-game purchases and all competitive modes have been removed. You can still play bosses."),
+    &[("MainMenuUiAtlas/HomeMonkeysBtn", "Every tower, upgrade, hero and all Monkey Knowledge is unlocked. Switch Knowledge items off on the Knowledge screen."),
+      ("MonkeyMoneyShop", "Everything that costs Monkey Money is free. In-game purchases and competitive modes have been removed; bosses stay."),
       ("MainMenuUiAtlas/SaveGameIcon", "Your BTD6 save and account are never touched. RustTD6 keeps its own progress.")],
-    &[],
 ];
-
-/// The switches the last page offers (RustTD6 Utility keys), all on at first.
-pub const CHOICES: [(&str, &str); 3] = [
-    ("all_knowledge", "All Monkey Knowledge"),
-    ("infinite_monkey_money", "Infinite Monkey Money"),
-    ("infinite_powers", "Infinite Powers"),
-];
-
-/// The game sprite for a RustTD6 Utility switch (the Monkey Knowledge / Monkey Money shop
-/// pictures, the Powers icon...), shown beside it here and on the Mods screen.
-pub fn switch_icon(key: &str) -> Option<&'static str> {
-    Some(match key {
-        "all_knowledge" => "KnowledgePointShop",
-        "infinite_monkey_money" => "MonkeyMoneyShop",
-        "infinite_powers" => "Ui/PowersIcon",
-        "unlimited_knowledge" => "Ui/KnowledgeIcon",
-        "free_continues" => "IngameUi/ContinueIcon",
-        "infinite_cash" => "Ui/CoinIcon",
-        "infinite_lives" => "Ui/LivesIcon",
-        _ => return None,
-    })
-}
 
 /// BTD6's carousel controls, from the featured-events banner (GameEventsUI
 /// Content/FeaturedBanner): ArrowPrev / ArrowNext (NextArrowSmallYellow, the previous one
@@ -188,8 +154,6 @@ pub struct WelcomePopup {
     /// Showing something else (`show`), not the welcome.
     other: bool,
     page: usize,
-    /// The last page's choices, CHOICES order.
-    pub choices: [bool; CHOICES.len()],
 }
 
 fn panel(name: &str, size: Vec2, color: Color, sprite: &str) -> Node {
@@ -229,19 +193,8 @@ fn text(body: &Node, name: &str, value: &str, h: i64, size: f32, min: f32, wrap:
     t
 }
 
-/// The ON / OFF switch (the Extras toggle's track and knob, as on the Mods screen).
-fn paint_switch(toggle: &mut Node, on: bool) {
-    if let Some(bg) = toggle.find_mut("Bg").and_then(|b| b.img.as_mut()) {
-        bg.color = if on { Color::from_rgba(129, 255, 0, 255) } else { Color::from_rgba(56, 32, 15, 255) };
-    }
-    if let Some(k) = toggle.find_mut("Knob") {
-        k.rt.pos.x = if on { 80.0 } else { -80.0 };
-    }
-}
-
-/// A card's contents (the inset panel's children): its pictures and text, or on the last
-/// card the text over the switch rows.
-fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICES.len()]) -> Vec<Node> {
+/// A card's contents (the inset panel's children): its pictures and text.
+fn card_contents(body: &Node, field: &Node, page: usize) -> Vec<Node> {
     let (title, words, _) = PAGES[page];
     let (title, words) = (crate::lang::ours(title), crate::lang::ours(words));
     let (title, words) = (title.as_str(), words.as_str());
@@ -291,38 +244,9 @@ fn card_contents(body: &Node, field: &Node, page: usize, choices: &[bool; CHOICE
         place(&mut p, vec2(0.0, 0.5), vec2(0.5, 0.5), vec2(*x, *y), vec2(*w, *h));
         out.push(p);
     }
-    if page + 1 < PAGES.len() {
-        let mut t = text(body, "Text", words, 1, 68.0, 44.0, true);
-        place(&mut t, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(680.0, 0.0), vec2(PANEL_W - 680.0 - 110.0, PANEL_H - 160.0));
-        out.push(t);
-        return out;
-    }
-    let mut t = text(body, "Text", words, 2, 52.0, 36.0, true);
-    place(&mut t, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -180.0), vec2(ROW_W + 100.0, ROWS_TOP - 200.0));
+    let mut t = text(body, "Text", words, 1, 68.0, 44.0, true);
+    place(&mut t, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(680.0, 0.0), vec2(PANEL_W - 680.0 - 110.0, PANEL_H - 160.0));
     out.push(t);
-    let mut rows = Node::from_json(&serde_json::json!({"name":"Switches","active":true}));
-    place(&mut rows, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -ROWS_TOP), vec2(ROW_W, ROW_H * CHOICES.len() as f32 + ROW_GAP * (CHOICES.len() - 1) as f32));
-    for (i, (key, label)) in CHOICES.iter().enumerate() {
-        // Each row a dark strip: the switch's icon, its name, its switch; the whole row toggles.
-        let mut row = panel(&format!("sw_{key}"), vec2(ROW_W, ROW_H), Color::new(0.0, 0.0, 0.0, 0.22), "SmallSquareWhiteRound");
-        place(&mut row, vec2(0.5, 1.0), vec2(0.5, 1.0), vec2(0.0, -(ROW_H + ROW_GAP) * i as f32), vec2(ROW_W, ROW_H));
-        row.button = true;
-        if let Some(sprite) = switch_icon(key) {
-            let mut icon = picture("Icon", sprite);
-            place(&mut icon, vec2(0.0, 0.5), vec2(0.5, 0.5), vec2(115.0, 0.0), vec2(140.0, 140.0));
-            row.children.push(icon);
-        }
-        let mut name = text(body, "Label", &crate::lang::ours(label), 1, 60.0, 40.0, false);
-        place(&mut name, vec2(0.0, 0.5), vec2(0.0, 0.5), vec2(240.0, 0.0), vec2(ROW_W - 640.0, 150.0));
-        row.children.push(name);
-        let mut toggle = Node::from_json(&serde_json::json!({"name":"Toggle","active":true}));
-        place(&mut toggle, vec2(1.0, 0.5), vec2(1.0, 0.5), vec2(-50.0, 0.0), vec2(330.0, 150.0));
-        toggle.children = vec![panel("Bg", vec2(250.0, 85.0), WHITE, "SmallSquareWhite"), panel("Knob", vec2(150.0, 150.0), WHITE, "BlueBtnCircleSmall")];
-        paint_switch(&mut toggle, choices[i]);
-        row.children.push(toggle);
-        rows.children.push(row);
-    }
-    out.push(rows);
     out
 }
 
@@ -391,7 +315,7 @@ impl WelcomePopup {
             x.color = WHITE;
         }
         field.children.push(t);
-        let mut w = Self { node, body, field, name: String::new(), name_error: false, opened_at: None, decided: false, other: false, page: 0, choices: [true; CHOICES.len()] };
+        let mut w = Self { node, body, field, name: String::new(), name_error: false, opened_at: None, decided: false, other: false, page: 0 };
         w.layout_page();
         w
     }
@@ -413,7 +337,7 @@ impl WelcomePopup {
 
     /// Texts, card, arrows, pips and buttons for the current page.
     fn layout_page(&mut self) {
-        let (page, choices) = (self.page, self.choices);
+        let page = self.page;
         let Some(n) = self.node.as_mut() else { return };
         let (title, _, confirm) = PAGES[page];
         Self::set_mode(n, true);
@@ -429,7 +353,7 @@ impl WelcomePopup {
             n.set_active(&format!("{PIPS}/Pip{i}/On"), i == page);
         }
         if let (Some(inset), Some(body)) = (n.find_mut(PANEL), self.body.as_ref()) {
-            inset.children = card_contents(body, &self.field, page, &choices);
+            inset.children = card_contents(body, &self.field, page);
         }
         self.paint_name(false);
     }
@@ -492,11 +416,9 @@ impl WelcomePopup {
         !self.other
     }
 
-    /// Saves the choices and that the welcome was finished: the switches go into settings'
-    /// mod_switches for RustTD6 Utility, which is enabled when any is on.
+    /// Saves that the welcome was finished.
     pub fn finish(&self, root: &Path) {
-        save_choices(root, &self.choices);
-        crate::modding::refresh_utility(root);
+        save_seen(root);
         // The name card's name, when it's one the profile takes and a change.
         if self.name_ok() && crate::local_profile::get(root).name != self.name.trim() && crate::local_profile::rename(root, &self.name).is_ok() {
             crate::frontend::account_preview::refresh_local(root);
@@ -578,21 +500,13 @@ impl WelcomePopup {
             self.paint_name((get_time() * 2.0) as i64 % 2 == 0);
         }
         let Some(n) = self.node.as_ref() else { return false };
-        let toggled = if ready && last {
-            CHOICES.iter().position(|(key, _)| n.clicked(&format!("{SWITCHES}/sw_{key}")))
-        } else {
-            None
-        };
         let prev = ready && self.page > 0 && (n.clicked(PREV) || is_key_pressed(KeyCode::Left));
         let next = ready && !last && (n.clicked(NEXT) || is_key_pressed(KeyCode::Right));
         let pip = if ready { (0..PAGES.len()).find(|i| n.clicked(&format!("{PIPS}/Pip{i}"))) } else { None };
         // (It can't be closed early: only Let's Go! on the last card finishes it.)
         let _ = escape;
         let finished = confirm && last;
-        if let Some(i) = toggled {
-            self.choices[i] = !self.choices[i];
-            self.layout_page();
-        } else if prev {
+        if prev {
             self.go(self.page - 1);
         } else if next || (confirm && !last) {
             self.go(self.page + 1);
@@ -609,32 +523,12 @@ impl WelcomePopup {
     }
 }
 
-/// Writes the welcome's choices to settings.json (mod_switches for rusttd6-utility, "mods" with
-/// it enabled when any is on) and marks the welcome seen.
-pub fn save_choices(root: &Path, choices: &[bool; CHOICES.len()]) {
+/// Marks the welcome seen in settings.json.
+pub fn save_seen(root: &Path) {
     let path = root.join("settings.json");
     let mut v: serde_json::Value = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
     if !v.is_object() {
         v = serde_json::json!({});
-    }
-    const ID: &str = "rusttd6-utility";
-    if !v["mod_switches"].is_object() {
-        v["mod_switches"] = serde_json::json!({});
-    }
-    if !v["mod_switches"][ID].is_object() {
-        v["mod_switches"][ID] = serde_json::json!({});
-    }
-    for (i, (key, _)) in CHOICES.iter().enumerate() {
-        v["mod_switches"][ID][*key] = serde_json::Value::Bool(choices[i]);
-    }
-    if choices.iter().any(|&c| c) {
-        if !v["mods"].is_array() {
-            v["mods"] = serde_json::json!([]);
-        }
-        let mods = v["mods"].as_array_mut().unwrap();
-        if !mods.iter().any(|m| m == ID) {
-            mods.push(serde_json::json!(ID));
-        }
     }
     v[SEEN] = serde_json::Value::Bool(true);
     // (In one step, as every other settings save: a write cut short keeps the old file.)
@@ -669,40 +563,19 @@ mod tests {
     fn every_text_is_translated() {
         let has = |s: &str| crate::lang_ours::OURS.iter().any(|(e, _)| *e == s);
         let texts = PAGES.iter().flat_map(|(t, w, c)| [*t, *w, *c])
-            .chain(ROWS.iter().flat_map(|r| r.iter().map(|(_, l)| *l)))
-            .chain(CHOICES.iter().map(|(_, l)| *l));
+            .chain(ROWS.iter().flat_map(|r| r.iter().map(|(_, l)| *l)));
         for t in texts {
             assert!(has(t), "{t:?} is not in lang_ours.rs");
         }
     }
 
     #[test]
-    fn welcome_choices_turn_on_rusttd6_utility_switches() {
-        let root = std::env::temp_dir().join(format!("rrbtd6-welcome-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("settings.json"), r#"{"mods":["other"],"mod_switches":{"rusttd6-utility":{"infinite_cash":true}}}"#).unwrap();
-        save_choices(&root, &[true, false, true]);
-        let v = crate::read_settings(&root);
-        assert_eq!(v["mods"], serde_json::json!(["other", "rusttd6-utility"]));
-        let sw = &v["mod_switches"]["rusttd6-utility"];
-        assert_eq!((sw["all_knowledge"].as_bool(), sw["infinite_monkey_money"].as_bool(), sw["infinite_powers"].as_bool(), sw["infinite_cash"].as_bool()),
-            (Some(true), Some(false), Some(true), Some(true)));
-        assert_eq!(v[SEEN], true);
-        // All off: the mod isn't switched on for it.
-        std::fs::write(root.join("settings.json"), "{}").unwrap();
-        save_choices(&root, &[false, false, false]);
-        assert!(crate::read_settings(&root)["mods"].is_null());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn welcome_choices_are_saved_in_one_step() {
+    fn welcome_seen_is_saved_in_one_step() {
         let root = crate::save_file::tests::folder("welcome");
         std::fs::write(root.join("settings.json"), r#"{"hero":"Quincy"}"#).unwrap();
         // A save cut short earlier left a half-written temporary file: it is replaced, not read.
         std::fs::write(root.join("settings.json.tmp"), b"{\"her").unwrap();
-        save_choices(&root, &[true, false, false]);
+        save_seen(&root);
         let v = crate::read_settings(&root);
         assert_eq!((v["hero"].as_str(), v[SEEN].as_bool()), (Some("Quincy"), Some(true)));
         assert!(!root.join("settings.json.tmp").exists());
@@ -727,7 +600,7 @@ mod tests {
         let mut w = popup();
         w.name = "Player".into();
         let last = PAGES.len() - 1;
-        for page in [0, 1, 2, 3, 2, 1, 0] {
+        for page in [0, 1, 2, 1, 0] {
             w.go(page);
             assert_eq!(w.page, page);
             let n = w.node.as_ref().unwrap();
@@ -739,7 +612,6 @@ mod tests {
                 assert_eq!(pip.find("On").unwrap().active, i == page, "page {page} pip {i}");
                 assert_eq!(pip.img.as_ref().unwrap().sprite.as_deref(), Some("PagePipOff"));
             }
-            assert_eq!(n.find(SWITCHES).is_some(), page == last);
             assert_eq!(n.find(NAME_BOX).is_some(), page == 0);
             assert!(n.find(&format!("{PANEL}/Art0")).is_none());
             assert_eq!(n.find(&format!("{PANEL}/Diff0")).is_some(), page == 1 || page == 2);
@@ -770,8 +642,8 @@ mod tests {
         w.name = "Monkey Fan".into();
         w.paint_name(true);
         assert_eq!(w.node.as_ref().unwrap().find(&format!("{NAME_BOX}/Text")).unwrap().txt.as_ref().unwrap().text, "Monkey Fan|");
-        w.go(3);
-        assert_eq!(w.page, 3);
+        w.go(2);
+        assert_eq!(w.page, 2);
         // The field, the question and the hint sit apart inside the card.
         w.go(0);
         let n = w.node.as_ref().unwrap();
@@ -786,39 +658,15 @@ mod tests {
     }
 
     #[test]
-    fn switch_rows_have_icons_and_do_not_overlap() {
+    fn info_rows_and_carousel_controls_do_not_overlap() {
         let mut w = popup();
         w.name = "Player".into();
-        w.choices = [true, false, true];
         let last = PAGES.len() - 1;
         w.go(last);
         let n = w.node.as_ref().unwrap();
         let panel_rect = Rect::new(0.0, 0.0, PANEL_W, PANEL_H);
-        let rows = n.find(SWITCHES).unwrap();
-        let rows_rect = local_rect(rows, panel_rect.size());
-        assert!(inside(rows_rect, panel_rect));
-        let intro = local_rect(n.find(&format!("{PANEL}/Text")).unwrap(), panel_rect.size());
-        assert!(inside(intro, panel_rect) && !overlaps(intro, rows_rect));
-        let mut seen = Vec::new();
-        for (i, (key, _)) in CHOICES.iter().enumerate() {
-            let row = rows.find(&format!("sw_{key}")).unwrap();
-            let r = local_rect(row, rows_rect.size());
-            assert!(inside(r, Rect::new(0.0, 0.0, rows_rect.w, rows_rect.h)), "{key}");
-            assert!(seen.iter().all(|s| !overlaps(*s, r)), "{key}");
-            seen.push(r);
-            let parts: Vec<Rect> = ["Icon", "Label", "Toggle"].iter().map(|p| local_rect(row.find(p).unwrap(), r.size())).collect();
-            for (a, pa) in parts.iter().enumerate() {
-                assert!(inside(*pa, Rect::new(0.0, 0.0, r.w, r.h)), "{key} part {a}");
-                for pb in &parts[a + 1..] {
-                    assert!(!overlaps(*pa, *pb), "{key}");
-                }
-            }
-            assert_eq!(row.find("Icon").unwrap().img.as_ref().unwrap().sprite.as_deref(), switch_icon(key));
-            let knob = row.find("Toggle/Knob").unwrap().rt.pos.x;
-            assert_eq!(knob > 0.0, w.choices[i]);
-        }
         // The pictures and text of the info cards stay inside the card, apart.
-        for page in 1..last {
+        for page in 1..=last {
             let mut w = popup();
             w.name = "Player".into();
             w.go(page);

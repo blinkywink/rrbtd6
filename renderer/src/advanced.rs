@@ -52,6 +52,9 @@ pub struct Advanced {
     pub hide_double_cash:bool,
     pub hide_fast_track:bool,
     pub show_mods:bool,
+    /// 58.0's all-mods switch (ModRegistry.AllModsOn, unticked): no mod applies, each mod's own
+    /// enabled state is kept (`modding::enabled`).
+    pub all_mods_off:bool,
     /// Main menu: hide the Mailbox button.
     pub hide_mailbox:bool,
     pub double_cash_enabled:bool,
@@ -92,13 +95,101 @@ pub struct Advanced {
     /// Map select: the Custom Match button (ours; DEVIATIONS.md). Off hides it.
     pub custom_match_button: bool,
     /// Map Decorations (ours; DEVIATIONS.md): a DECORATIONS index, the holiday event whose map
-    /// and home island decorations show. Display only, per player.
-    pub map_decorations: u8,
+    /// and home island decorations show (Auto: by today's date). Display only, per player.
+    pub decorations: u8,
+    /// The first version's setting (2026-12-18, an index into None, Christmas, Halloween, Easter,
+    /// Fireworks): read once into `decorations`, never written.
+    #[serde(skip_serializing)]
+    pub map_decorations: Option<u8>,
 }
 
-/// Map Decorations options: label, BTD6 EventName (Halloween 1, Christmas 2, Easter 4,
-/// Fireworks 5; MapLoader.CheckAndLoadHolidaySkins, export_model.py EVENTS).
-pub const DECORATIONS: [(&str, u8); 5] = [("None", 0), ("Christmas", 2), ("Halloween", 1), ("Easter", 4), ("Fireworks", 5)];
+/// render3d::set_decorations: the event comes from today's date (`calendar_event`).
+pub const AUTO_EVENT: u8 = u8::MAX;
+/// Map Decorations options: label, BTD6 EventName (None 0, Halloween 1, Christmas 2, Easter 4,
+/// Fireworks 5, FourthOfJuly 6, BastilleDay 7; MapLoader.CheckAndLoadHolidaySkins,
+/// export_model.py EVENT_SETTINGS) or AUTO_EVENT.
+pub const DECORATIONS: [(&str, u8); 8] = [("Auto (calendar)", AUTO_EVENT), ("Off", 0), ("Halloween", 1), ("Christmas", 2),
+    ("Easter", 4), ("Fireworks / New Year", 5), ("4th of July", 6), ("Bastille Day", 7)];
+
+/// Easter Sunday of `year` (Gregorian; the anonymous Meeus/Jones/Butcher computus): (month, day).
+pub fn easter(year: i32) -> (u32, u32) {
+    let (a, b, c) = (year % 19, year / 100, year % 100);
+    let (d, e) = (b / 4, b % 4);
+    let g = (8 * b + 13) / 25;
+    let h = (19 * a + b - d - g + 15) % 30;
+    let (i, k) = (c / 4, c % 4);
+    let l = (32 + 2 * e + 2 * i - h - k) % 7;
+    let m = (a + 11 * h + 19 * l) / 433;
+    let month = (h + l - 7 * m + 90) / 25;
+    let day = (h + l - 7 * m + 33 * month + 19) % 32;
+    (month as u32, day as u32)
+}
+
+/// Day of the year (1 = 1 January) of a date.
+fn day_of_year(year: i32, month: u32, day: u32) -> u32 {
+    const BEFORE: [u32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    BEFORE[(month.clamp(1, 12) - 1) as usize] + day + u32::from(leap && month > 2)
+}
+
+/// The BTD6 EventName Map Decorations' Auto picks for a date (ours, DEVIATIONS.md). NinjaKiwi
+/// turns these on from its servers; these windows follow its past events, not its schedule:
+/// - Halloween 19 Oct - 2 Nov (the 2025 Halloween Collection Event, 19 Oct - 2 Nov 2025:
+///   https://www.bloonswiki.com/Collection_Event_(BTD6)).
+/// - Christmas 15 Dec - 5 Jan (the 2026 holiday Collection Event runs 23 Dec - 12 Jan:
+///   https://bloon.games/btd6-events/btd6-collection-event/; the skin covers the New Year, as
+///   BTD6 has no New Year skin: its Fireworks skin is the July one).
+/// - Easter: from 13 days before Easter Sunday to the day after (Easter 2025 ran 7 - 21 April
+///   for Easter Sunday 20 April 2025: bloonswiki.com, above).
+/// - Fourth of July 1 - 7 July, Bastille Day 8 - 15 July (the Fireworks Collection Event runs
+///   "early-mid July", for the national holidays celebrated with fireworks: bloonswiki.com, above;
+///   the July 2025 fireworks Odyssey ran 3 - 9 July).
+pub fn calendar_event(year: i32, month: u32, day: u32) -> u8 {
+    let (em, ed) = easter(year);
+    let (today, sunday) = (day_of_year(year, month, day), day_of_year(year, em, ed));
+    match (month, day) {
+        (10, 19..) | (11, ..=2) => 1,
+        (12, 15..) | (1, ..=5) => 2,
+        (7, 1..=7) => 6,
+        (7, 8..=15) => 7,
+        _ if today + 13 >= sunday && today <= sunday + 1 => 4,
+        _ => 0,
+    }
+}
+
+/// The computer's local date (DateTime.Now): year, month, day.
+pub fn local_date() -> (i32, u32, u32) {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct SystemTime { year: u16, month: u16, dow: u16, day: u16, hour: u16, minute: u16, second: u16, ms: u16 }
+        unsafe extern "system" { fn GetLocalTime(t: *mut SystemTime); }
+        let mut t = SystemTime { year: 0, month: 0, dow: 0, day: 0, hour: 0, minute: 0, second: 0, ms: 0 };
+        unsafe { GetLocalTime(&mut t) };
+        (t.year as i32, t.month as u32, t.day as u32)
+    }
+    #[cfg(unix)]
+    {
+        #[repr(C)]
+        struct Tm { sec: i32, min: i32, hour: i32, mday: i32, mon: i32, year: i32, wday: i32, yday: i32, isdst: i32, gmtoff: i64, zone: *const i8 }
+        unsafe extern "C" { fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm; }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: std::ptr::null() };
+        unsafe { localtime_r(&now, &mut tm) };
+        (tm.year + 1900, tm.mon as u32 + 1, tm.mday as u32)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        // (UTC: days since 1970-01-01 to a civil date, Howard Hinnant's algorithm.)
+        let z = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400) as i64 + 719468;
+        let (era, doe) = (z.div_euclid(146097), z.rem_euclid(146097));
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let (d, m) = ((doy - (153 * mp + 2) / 5 + 1) as u32, if mp < 10 { mp + 3 } else { mp - 9 } as u32);
+        ((yoe + era * 400 + i64::from(m <= 2)) as i32, m, d)
+    }
+}
 
 /// UI.LoadGameEnumerator (VERIFIED-DECOMP @0x180841fd0, Constants big/small...Scale): Big x2.0,
 /// Small x0.5 (both on: x1.0), Small Bosses x0.4.
@@ -122,10 +213,10 @@ impl Default for Advanced {
             // (A new install: 60 FPS, the Mods button shown.)
             show_fps: false, fps_cap: 60, vsync: true, render_scale: 1.0, sharpen: true, msaa: 4,
             hide_boss: false, skip_startup: false,hide_double_cash:false,hide_fast_track:false,
-            show_mods:true,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
+            show_mods:true,all_mods_off:false,hide_mailbox:false,double_cash_enabled:false,fast_track_enabled:false,
             fullscreen:false, window_size: None, background_cap: true, perf_overlay: false, shop_hotkeys: false, auto_update_mods: true,
             big_bloons: false, small_bloons: false, big_towers: false, small_towers: false, small_bosses: false,
-            bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true, custom_match_button: true, map_decorations: 0 }
+            bloon_scale: 1.0, boss_scale: 1.0, tower_scale: 1.0, map_wheel: false, mute_background: false, pause_unfocused: false, other_pictures: true, custom_match_button: true, decorations: 0, map_decorations: None }
     }
 }
 
@@ -173,10 +264,16 @@ impl Advanced {
         if settings["advanced"]["fullscreen"].is_null() {
             a.fullscreen = matches!(settings["advanced"]["window_mode"].as_u64(), Some(1 | 2));
         }
+        // The first Map Decorations setting (None, Christmas, Halloween, Easter, Fireworks; its
+        // None was the default, so it becomes Auto) when the new one isn't saved yet.
+        if let Some(old) = a.map_decorations.take()
+            && settings["advanced"]["decorations"].is_null() {
+                a.decorations = [0, 3, 2, 4, 5].get(old as usize).copied().unwrap_or(0);
+            }
         // (Screenshots: RRBTD6_DECORATIONS=<DECORATIONS index> under RRBTD6_AUTOTEST.)
         if std::env::var_os("RRBTD6_AUTOTEST").is_some()
             && let Some(k) = std::env::var("RRBTD6_DECORATIONS").ok().and_then(|v| v.parse::<u8>().ok()) {
-                a.map_decorations = k;
+                a.decorations = k;
             }
         a.disable_hidden_features();
         // `--bench`: no frame cap, no vsync (as the real game's perf mode).
@@ -196,8 +293,8 @@ impl Advanced {
         if self.hide_double_cash{self.double_cash_enabled=false;}
         if self.hide_fast_track{self.fast_track_enabled=false;}
         crate::custom_picture::set_show_others(self.other_pictures);
-        self.map_decorations = self.map_decorations.min(DECORATIONS.len() as u8 - 1);
-        crate::render3d::set_decorations(DECORATIONS[self.map_decorations as usize].1);
+        if self.decorations as usize >= DECORATIONS.len() { self.decorations = 0; }
+        crate::render3d::set_decorations(DECORATIONS[self.decorations as usize].1);
     }
 
     /// The main menu event kinds turned off.
@@ -258,8 +355,8 @@ impl Advanced {
             Row::Toggle("Pause When Unfocused",self.pause_unfocused,"In a single-player match, opens the pause menu when the window loses focus or is minimized. Not in co-op."),
             Row::Toggle("Show Other Players' Custom Pictures",self.other_pictures,"In co-op, shows the custom profile pictures and banners other players chose. Off, you see the default art instead. Yours is always shown to you."),
             Row::Toggle("Custom Match Button",self.custom_match_button,"Shows the Custom Match button on the map select screen: a single-player match with your own rules, map and mods. Off hides it."),
-            Row::Dropdown("Map Decorations", self.map_decorations as usize, DECORATIONS.iter().map(|(l, _)| l.to_string()).collect(),
-                "Shows a holiday event's decorations on the maps and the home island, as BTD6 does during that event. Display only: other players see their own choice."),
+            Row::Dropdown("Map Decorations", self.decorations as usize, DECORATIONS.iter().map(|(l, _)| l.to_string()).collect(),
+                "Shows a holiday event's decorations on the maps and the home island, as BTD6 does during that event. Auto follows today's date. Display only: other players see their own choice."),
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
@@ -338,21 +435,34 @@ impl Advanced {
                 self.window_size = *c;
             }
         if i + ROW_OFFSET == 26 && k < DECORATIONS.len() {
-            self.map_decorations = k as u8;
+            self.decorations = k as u8;
             self.disable_hidden_features();
         }
     }
 }
 
-/// The primary monitor's resolution (Windows: GetSystemMetrics SM_CXSCREEN / SM_CYSCREEN;
-/// macOS: primary display size in logical points, matching `set_window_size`).
-/// Elsewhere unknown: every preset is offered then.
+/// The primary monitor's resolution (Windows: its display mode in physical pixels, whatever the
+/// display scaling and whether the process is DPI aware yet: GetSystemMetrics gave 2048 x 1152 for
+/// a 2560 x 1440 monitor at 125% before miniquad's SetProcessDPIAware; macOS: primary display size
+/// in logical points, matching `set_window_size`). Elsewhere unknown: every preset is offered then.
 pub fn monitor_size() -> Option<[u32; 2]> {
     #[cfg(windows)]
     {
         #[link(name = "user32")]
         unsafe extern "system" {
             fn GetSystemMetrics(index: i32) -> i32;
+            fn EnumDisplaySettingsW(device: *const u16, mode: u32, devmode: *mut u8) -> i32;
+        }
+        // DEVMODEW: 220 bytes; dmSize (u16) at 68, dmPelsWidth / dmPelsHeight (u32) at 172 / 176.
+        let mut mode = [0u8; 220];
+        mode[68..70].copy_from_slice(&220u16.to_le_bytes());
+        const ENUM_CURRENT_SETTINGS: u32 = u32::MAX;
+        if unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, mode.as_mut_ptr()) } != 0 {
+            let w = u32::from_le_bytes(mode[172..176].try_into().unwrap());
+            let h = u32::from_le_bytes(mode[176..180].try_into().unwrap());
+            if w > 0 && h > 0 {
+                return Some([w, h]);
+            }
         }
         let (w, h) = unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) };
         if w > 0 && h > 0 {
@@ -451,6 +561,19 @@ mod hidden_features_tests{
         let b=Advanced::load(&serde_json::json!({"advanced":a}));
         assert_eq!((b.bloon_scale,b.boss_scale,b.tower_scale,b.extras()),(SIZE_MIN,0.4,SIZE_MAX,a.extras()));
         assert_eq!(Advanced::load(&serde_json::json!({"advanced":{"bloon_scale":99.0}})).bloon_scale,SIZE_MAX);
+    }
+    #[test]
+    fn map_decorations_calendar_and_old_settings(){
+        assert_eq!([easter(2024),easter(2025),easter(2026),easter(2027)],[(3,31),(4,20),(4,5),(3,28)]);
+        assert_eq!([calendar_event(2025,10,31),calendar_event(2025,12,25),calendar_event(2026,1,1),calendar_event(2025,7,4),
+            calendar_event(2025,7,14),calendar_event(2025,4,7),calendar_event(2025,4,21),calendar_event(2025,4,22),calendar_event(2025,6,1)],[1,2,2,6,7,4,4,0,0]);
+        assert_eq!(Advanced::default().decorations,0);assert_eq!(DECORATIONS[0].1,AUTO_EVENT);
+        let load=|v:serde_json::Value|Advanced::load(&serde_json::json!({"advanced":v})).decorations;
+        assert_eq!([0,1,2,3,4].map(|k|load(serde_json::json!({"map_decorations":k}))),[0,3,2,4,5]);
+        assert_eq!(load(serde_json::json!({"map_decorations":1,"decorations":6})),6);
+        let mut a=Advanced::default();a.pick(26 - ROW_OFFSET,7);
+        let saved=serde_json::to_value(&a).unwrap();assert!(saved["map_decorations"].is_null());
+        assert_eq!(load(saved),7);
     }
     #[test]
     fn mods_button_is_opt_in_and_visibility_roundtrips(){

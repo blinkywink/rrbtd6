@@ -271,6 +271,11 @@ TRANSLATED = {"Shader Graphs/Molotov"}
 SHADERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "local_extracted", "shaders")
 
 
+# A caller's lookup of a PPtr into a bundle not loaded here (export_home_event_fx.py: the home
+# scene's FireworksFX bursts take their GlowerStar material from another bundle), or None.
+EXTERNAL_RESOLVE = None
+
+
 def _pptr(af, pp):
     """The object a PPtr names, in `af` or in a loaded external file."""
     if not pp or not pp.get("m_PathID"):
@@ -479,6 +484,8 @@ def renderer(r, out_tex):
         # (A bundle's serialized files, or a loose one: unity default resources.) The last match.
         for sf in _files_named(r.assets_file.environment, ext, loose=True):
             mo = sf.objects.get(mats[0]["m_PathID"])
+    if mo is None and EXTERNAL_RESOLVE is not None:
+        mo = EXTERNAL_RESOLVE(r.assets_file, mats[0])
     if mo is None:
         return out
     m = mo.read_typetree()

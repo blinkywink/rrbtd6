@@ -38,6 +38,9 @@ pub struct Img {
     pub fill_center: bool,
     pub fill_method: i64,
     pub fill_amount: f32,
+    /// Radial360's m_FillOrigin (Bottom 0, Right 1, Top 2, Left 3) and m_FillClockwise, when the
+    /// prefab dump has them (older dumps: None, the radial drawn whole as before).
+    pub fill_radial: Option<(i64, bool)>,
     pub ppum: f32,
     pub enabled: bool,
     /// Drawn with the GrayscaleUI material (TowerPurchaseButton2D.SetNotEnoughCash).
@@ -363,6 +366,7 @@ impl Node {
                         fill_center: c.get("m_FillCenter").map(b).unwrap_or(true),
                         fill_method: c["m_FillMethod"].as_i64().unwrap_or(4),
                         fill_amount: f(&c["m_FillAmount"], 1.0),
+                        fill_radial: c["m_FillOrigin"].as_i64().map(|o| (o, c.get("m_FillClockwise").map(b).unwrap_or(true))),
                         ppum: f(&c["m_PixelsPerUnitMultiplier"], 1.0).max(0.01),
                         enabled,
                         gray: false,
@@ -1021,7 +1025,9 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     let t = T { o: pt.o + pt.k * pivot * (Vec2::ONE - scale), k: pt.k * scale };
     let screen = ctx.to_screen(t, r);
     let spin = (!half_turn && rot > 0.5 && rot < 359.5).then(|| {
-        let mirrored = (t.k.x < 0.0) != (t.k.y < 0.0);
+        // (Unity applies a node's own scale before its rotation, so only a mirror from its
+        // parents turns the angle round: HardModes/Sandbox's arrow, scale -1 and -30 degrees.)
+        let mirrored = (pt.k.x < 0.0) != (pt.k.y < 0.0);
         let a = if mirrored { rot } else { -rot }.to_radians();
         (a, ctx.point_to_screen(pt.o + pt.k * pivot))
     });
@@ -1206,6 +1212,10 @@ fn draw_image_inner(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Optio
             if a <= 0.0 {
                 return;
             }
+            if let (4, Some((origin, clockwise))) = (img.fill_method, img.fill_radial) {
+                draw_radial360(&s.tex, r, a, origin, clockwise, tint);
+                return;
+            }
             let (dst, src) = match img.fill_method {
                 0 => (Rect::new(r.x, r.y, r.w * a, r.h), Rect::new(0.0, 0.0, tw * a, th)),
                 1 => (Rect::new(r.x, r.y + r.h * (1.0 - a), r.w, r.h * a), Rect::new(0.0, th * (1.0 - a), tw, th * a)),
@@ -1229,6 +1239,44 @@ fn draw_image_inner(img: &Img, r: Rect, alpha: f32, flip: [bool; 2], spin: Optio
             });
         }
     }
+}
+
+/// Image.Type Filled, FillMethod Radial360 (Unity UI Image.RadialCut): the part of the sprite
+/// swept from `origin` (Bottom, Right, Top, Left) through `amount` of a full turn, clockwise or
+/// not, the cut running from the rect's centre out to its edge (a fan over the rect's
+/// boundary, its corners included, with the texture mapped across the whole rect).
+fn draw_radial360(tex: &Texture2D, r: Rect, amount: f32, origin: i64, clockwise: bool, tint: Color) {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+    if amount >= 1.0 {
+        draw_texture_ex(tex, r.x, r.y, tint, DrawTextureParams { dest_size: Some(r.size()), ..Default::default() });
+        return;
+    }
+    // Angles counter-clockwise from +x with y up; the origin's direction.
+    let a0 = match origin { 0 => -FRAC_PI_2, 1 => 0.0, 2 => FRAC_PI_2, _ => PI };
+    let sweep = amount * TAU * if clockwise { -1.0 } else { 1.0 };
+    let (lo, hi) = if sweep < 0.0 { (a0 + sweep, a0) } else { (a0, a0 + sweep) };
+    // The fan's angles: both ends plus every rect corner (odd multiples of 45 degrees) between.
+    let mut angles = vec![lo];
+    let mut k = ((lo - FRAC_PI_4) / FRAC_PI_2).floor() + 1.0;
+    loop {
+        let c = FRAC_PI_4 + k * FRAC_PI_2;
+        if c >= hi {
+            break;
+        }
+        angles.push(c);
+        k += 1.0;
+    }
+    angles.push(hi);
+    let point = |a: f32| {
+        let (u, v) = (a.cos(), a.sin());
+        let m = u.abs().max(v.abs()).max(1e-6);
+        let (fx, fy) = ((u / m + 1.0) * 0.5, (1.0 - v / m) * 0.5);
+        Vertex::new(r.x + fx * r.w, r.y + fy * r.h, 0.0, fx, fy, tint)
+    };
+    let mut vertices = vec![Vertex::new(r.x + r.w * 0.5, r.y + r.h * 0.5, 0.0, 0.5, 0.5, tint)];
+    vertices.extend(angles.iter().map(|&a| point(a)));
+    let indices = (1..angles.len() as u16).flat_map(|i| [0, i, i + 1]).collect();
+    draw_mesh(&Mesh { vertices, indices, texture: Some(tex.clone()) });
 }
 
 /// Unity's Mathf.Clamp: below `min` gives `min`, else above `max` gives `max` (no panic when

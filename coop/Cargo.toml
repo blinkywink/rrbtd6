@@ -18,6 +18,10 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
 
+[features]
+# Entry points for the cargo-fuzz targets in fuzz/ (rrbtd6_coop::fuzz); off in every build of the game.
+fuzzing = []
+
 [dev-dependencies]
 # Fuzz-style tests of the wire format (tests only).
 proptest = { version = "1", default-features = false, features = ["std"] }

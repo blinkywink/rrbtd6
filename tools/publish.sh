@@ -6,15 +6,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # The website's progress section first: recording counts and the last regression results
-# (website/count_progress.py, build_progress.py), committed on their own when they changed.
+# (website/count_progress.py, progress_history.py, build_progress.py), committed on their own when they changed.
 if [ -f website/count_progress.py ] && command -v python >/dev/null 2>&1; then
   # Recording names from the Mac (the recordings live there only).
   ssh -o ConnectTimeout=10 -i "$HOME/.ssh/verity_mac" evan@10.1.10.221 "cd rrbtd6-regress/research/dumps/recordings && ls *.rec; ls pending/*/*.rec; ls pending/*/*.rec.gz | sed 's/\.gz\$//'" > website/recordings_list.txt.new 2>/dev/null && [ -s website/recordings_list.txt.new ] && mv website/recordings_list.txt.new website/recordings_list.txt
   rm -f website/recordings_list.txt.new
-  python -I website/count_progress.py >/dev/null && python -I website/build_progress.py >/dev/null || echo "publish: website progress not updated"
-  if ! git diff --quiet -- website/progress.json website/public/index.html website/public/progress/index.html website/regression_last.txt 2>/dev/null; then
-    git add -- website/progress.json website/public/index.html website/public/progress/index.html website/regression_last.txt
-    git commit -q -m "Website: progress update" -- website/progress.json website/public/index.html website/public/progress/index.html website/regression_last.txt && echo "publish: website progress updated"
+  python -I website/count_progress.py >/dev/null && python -I website/progress_history.py >/dev/null && python -I website/build_progress.py >/dev/null || echo "publish: website progress not updated"
+  progress_files="website/progress.json website/progress_history.json website/public/index.html website/public/progress/index.html website/public/progress/sets/index.html website/regression_last.txt"
+  # shellcheck disable=SC2086 # (a list of paths without spaces)
+  if ! git diff --quiet -- $progress_files 2>/dev/null || [ -n "$(git ls-files --others --exclude-standard -- $progress_files)" ]; then
+    git add -- $progress_files
+    git commit -q -m "Website: progress update" -- $progress_files && echo "publish: website progress updated"
   fi
 fi
 REMOTE="${RRBTD6_PUBLIC_REMOTE:-public}"

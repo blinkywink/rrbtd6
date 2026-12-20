@@ -1,0 +1,2 @@
+# Co-op resync: a desynced client rebuilds from the match frames (stand-in data, renderer/src/coop_game.rs).
+coop_game::tests::a_desynced

@@ -194,9 +194,9 @@ impl LevelUp {
             }
             Page::Money(n) => sc.node.set_text(&format!("{screen}/Item/Quantity"), &n.to_string()),
             Page::Knowledge => {}
-            // InstaMonkeyRewardPanel.Bind (@0x18059ddd0): the tower's name, "a-b-c", the tiered
-            // tower's portrait, NEW! when new to the collection. HYPOTHESIS P-INSTABG: the
-            // container is InstaTier<n>Container by the top tier (at least 1).
+            // InstaMonkeyRewardPanel.Bind (VERIFIED-DECOMP 58.2 @0x1808d2ee0): the tower's name,
+            // "a-b-c", the tiered tower's portrait (TowerModel.portrait), NEW! when new to the
+            // collection. Item/BG is never set: the prefab's InstaTier1Container for every tier.
             Page::Insta(i) => {
                 if let Some(g) = self.gifts.get(i) {
                     let name = self.loc.get(&g.tower).cloned().unwrap_or_else(|| crate::spaced(&g.tower));
@@ -207,8 +207,6 @@ impl LevelUp {
                         .or_else(|| crate::menus::portrait_name(ctx.sprites, &g.tower, "000", None));
                     sc.node.set_sprite(&format!("{screen}/Item/Icon"), portrait.as_deref());
                     sc.node.set_active(&format!("{screen}/Item/Icon"), portrait.is_some());
-                    let top = (*g.tiers.iter().max().unwrap_or(&0)).max(1);
-                    sc.node.set_sprite(&format!("{screen}/Item/BG"), Some(&format!("InstaTier{top}Container")));
                     sc.pristine.set_active(&format!("{screen}/Item/NewPip"), g.new);
                     sc.node.set_active(&format!("{screen}/Item/NewPip"), g.new);
                 }

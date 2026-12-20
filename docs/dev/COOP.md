@@ -5,7 +5,7 @@ Private co-op is deterministic lockstep: the host orders every player's inputs i
 `Replica::apply_action` (tower actions only on the player's own towers) and acknowledges a state
 digest. Money goes through per-player wallets (`game/coop_cash.rs`): during an action
 `coop_actor(slot)` makes `game.cash` that player's balance. Protocol version: `coop/src/lib.rs`
-`VERSION` (24; 24: lobby profiles carry Monkey Knowledge, 20: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over, 19 lobby medals, 20 public profiles, host slot and Remove).
+`VERSION` (34: a desynced guest is resynced, below; 24: lobby profiles carry Monkey Knowledge, 20: 13 Beast Handler pets, 14 emotes, 15 Named Monkey names, 16 reconnecting, 17 host takeover, 18 a host that lost everyone joins whoever took over, 19 lobby medals, 20 public profiles, host slot and Remove).
 
 Clients on different platforms agree because the simulation's maths never calls the platform
 libm for floats: `game.rs` `DetMath` (`dsin`, `dcos`, `datan2`, `dhypot`, `dasin`, `dpowf`) gives
@@ -168,6 +168,27 @@ downloaded without asking.
   `AssetChunk`, paced under the host's 64-messages-a-second limit) and check the hash. A mod
   with art must be in a folder named after its ID.
 
+## Desyncs: detection and resync
+
+Every client acknowledges every frame with its state digest (`Replica::digest`: `Game::coop_digest`
+plus the replica's own state). The host compares each guest's against its own
+(`match_flow.rs` `check_digests`) and records the first frame that differed (`Desync{slot,frame}`).
+Then, while the guest has resyncs left (`MAX_RESYNCS`, 2 a match), the host resyncs it rather than
+taking it out: its acknowledgements in flight are forgotten, it counts as away (frames don't wait
+for it; the others see it away), and it gets `Wire::Resync{frame}`. The guest's connection hands
+the game every frame so far (`Event::Resync{frame,history}`); the game rebuilds as the match
+began (`Replica::resync`, from `Replica::start`), replays them as a backlog (the rejoin catch-up)
+and acknowledges each; the first frame still awaited that it acknowledges brings it back, its
+digest checked again. A desync that comes back after the resyncs are used up takes the guest out
+with the frame named ("went out of sync with the match at frame N"). There is no in-memory state
+snapshot sent from the host: the simulation has no full-state serializer (a save leaves out
+cooldowns and more, see the determinism guard), so the rebuild replays the match's own frames.
+Tests: `match_flow` (detection, budget, forgotten acknowledgements), `transport` (real loopback
+connections: a guest resynced and playing on, one taken out after its resyncs, a desync while
+another guest's connection drops and comes back), `coop_game`
+`a_desynced_client_rebuilds_from_the_match_frames_and_agrees_again` (two clients on stand-in data,
+no game data).
+
 ## Dropping out and rejoining
 
 As the game (NetworkedUnityToSimulation.OnOtherPlayerLeft / OnOtherPlayerRejoined): a guest whose
@@ -299,6 +320,19 @@ material (`RangeTexture`), white `CoopWhiteLine` edges 2.468 wide, all fading in
 - Known limits (design): the host orders every frame, so a malicious host can forge other players'
   inputs (signing inputs per player would close it); for 10 s after a takeover a rejoiner's frames
   the new host lacks are adopted by sequence order only.
+
+## Determinism guard (no game data)
+
+`renderer/src/determinism_tests.rs` runs the simulation from a hand-written fixture
+(`renderer/fixtures/determinism/game.json`, written by `make_fixture.py` beside it: six tower kinds
+on different parts of the sim, every Power the clone simulates, a tower Power) through a scripted
+match, and compares every frame's `coop_digest` plus named fields. Checks: the same match twice;
+a save taken at a round end at a random frame (`RRBTD6_DET_SEED`) loads back to the same save;
+two loads of that save play on identically. A failure names the first frame and field. A loaded
+game is not expected to equal the uninterrupted one (a map save leaves out weapon cooldowns, the
+projectile counter and statistics, as MapSaveLoader does); the ignored test
+`a_loaded_game_against_an_uninterrupted_one` prints where they part. Runs in the PR workflow
+(`.github/game-tests/determinism.txt`).
 
 ## Not yet
 

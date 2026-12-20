@@ -50,10 +50,9 @@ pub struct Manifest {
     /// IDs that cannot be enabled with this mod.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<String>,
-    /// Utility switches (UTILITY_SWITCHES) this mod offers, with their defaults; each can be turned on
-    /// or off in the Mods screen (`mod_switches`). Local single-player only: never in co-op rooms or
-    /// official events.
-    #[serde(default)] pub utility:BTreeMap<String,bool>,
+    /// The removed `utility` switches (the RustTD6 Utility mod's): still read, so a mod that has
+    /// them loads, and ignored.
+    #[serde(default,skip_serializing,rename="utility")] _utility:Option<serde::de::IgnoredAny>,
     /// Whether `content` refers to the mod's settings (`{"$setting": ...}`), worked out by `parse`.
     #[serde(skip)] uses_settings:bool,
     /// Mod API 2: engine-tracked statuses (`mod_status`), api_version 2 only.
@@ -68,75 +67,15 @@ pub struct Manifest {
     /// Mod API 2: key and mouse claims, and whether `on_mouse` gets moves (`mod_input`), api_version 2 only.
     #[serde(default,skip_serializing_if="Option::is_none")] pub input:Option<crate::mod_input::Decl>,
 }
-/// The utility switches a mod may offer: (key, label, what it does).
-pub const UTILITY_SWITCHES:&[(&str,&str,&str)]=&[
-    ("infinite_monkey_money","Infinite Monkey Money","Powers, Continues and Monkey Knowledge cost nothing."),
-    ("infinite_powers","Infinite Powers","Every Power is available and none are used up."),
-    ("all_knowledge","All Monkey Knowledge","Single-player games: every Monkey Knowledge, learned or not."),
-    ("unlimited_knowledge","Unlimited Knowledge Points","Learn any Monkey Knowledge without points."),
-    ("free_continues","Free Continues","Continuing after a defeat costs nothing."),
-    ("infinite_cash","Infinite Cash","Single-player games: cash never runs out."),
-    ("infinite_lives","Infinite Lives","Single-player games: lives never run out."),
-];
-/// Saved switch choices: mod ID -> switch -> on.
-pub type SwitchOverrides=BTreeMap<String,BTreeMap<String,bool>>;
-pub fn switch_overrides(root:&Path)->SwitchOverrides {
-    serde_json::from_value(crate::read_settings(root)["mod_switches"].clone()).unwrap_or_default()
-}
-impl Manifest {
-    /// This mod's switches with any saved choices applied (known keys the mod offers only).
-    pub fn switches(&self,overrides:&SwitchOverrides)->BTreeMap<String,bool>{
-        let saved=overrides.get(&self.id);
-        self.utility.iter().map(|(k,v)|(k.clone(),saved.and_then(|m|m.get(k)).copied().unwrap_or(*v))).collect()
-    }
-}
-static UTILITY:std::sync::RwLock<Option<HashSet<String>>>=std::sync::RwLock::new(None);
-/// The switches that are on in the enabled mods (re-read by `refresh_utility`).
-pub fn utility_on(key:&str)->bool{UTILITY.read().ok().and_then(|u|u.as_ref().map(|s|s.contains(key))).unwrap_or(false)}
-/// Re-reads which utility switches are on: at startup and whenever the enabled mods or their
-/// switches change.
-pub fn refresh_utility(root:&Path){
-    let enabled=enabled(root);
-    let overrides=switch_overrides(root);
-    let mut on=HashSet::new();
-    let catalog = Catalog::scan(&directory(root));
-    let active: Vec<_> = catalog.entries.iter().filter_map(|e| e.manifest.as_ref().ok())
-        .filter(|m| enabled.contains(&m.id)).collect();
-    let present: HashSet<_> = active.iter().map(|m| m.id.as_str()).collect();
-    // One declaration disables both incompatible mods' switches. Independent switches
-    // can still apply even if another part of the enabled set has an error.
-    let incompatible: HashSet<_> = conflicts_in(&active, &present)
-        .flat_map(|(mod_id, conflict_id)| [mod_id, conflict_id]).collect();
-    let eligible: Vec<_> = active.iter().copied().filter(|m| !incompatible.contains(m.id.as_str())).collect();
-    for m in ready_manifests(&eligible) {
-        for (key, value) in m.switches(&overrides) {
-            if value { on.insert(key); }
-        }
-    }
-    if let Ok(mut u)=UTILITY.write(){*u=Some(on);}
-}
-/// The RustTD6 Utility mod ships with the client: written into the mods folder when it isn't there
-/// (never overwriting an edited copy).
-pub const BUNDLED_UTILITY:&[u8]=include_bytes!("../../mods/rusttd6-utility/mod.json");
-/// Its art (original, made for RustTD6): the icon and gallery images, installed with it.
-const BUNDLED_UTILITY_ART:&[(&str,&[u8])]=&[
-    ("icon.png",include_bytes!("../../mods/rusttd6-utility/icon.png")),
-    ("gallery/gallery1.png",include_bytes!("../../mods/rusttd6-utility/gallery/gallery1.png")),
-    ("gallery/gallery2.png",include_bytes!("../../mods/rusttd6-utility/gallery/gallery2.png")),
-    ("gallery/gallery3.png",include_bytes!("../../mods/rusttd6-utility/gallery/gallery3.png")),
-];
-pub fn install_bundled(root:&Path){
-    let dir=directory(root).join("rusttd6-utility");
-    // (An installed copy from an older client version is replaced, so new switches appear; one with
-    // the same version is left as it is.)
-    if let Ok(bytes)=std::fs::read(dir.join("mod.json")) {
-        let bundled=Manifest::parse(BUNDLED_UTILITY).map(|m|m.version).ok();
-        if Manifest::parse(&bytes).ok().map(|m|m.version)==bundled{return;}
-    }
-    if std::fs::create_dir_all(dir.join("gallery")).is_ok(){
-        for (path,bytes) in BUNDLED_UTILITY_ART{let _=std::fs::write(dir.join(path),bytes);}
-        let _=std::fs::write(dir.join("mod.json"),BUNDLED_UTILITY);
-    }
+/// The RustTD6 Utility mod that older clients wrote into the mods folder: removed (its Monkey
+/// Knowledge and Monkey Money parts are built in now; DEVIATIONS.md). Only a folder whose manifest
+/// is that mod's ID goes.
+pub const OLD_UTILITY_ID:&str="rusttd6-utility";
+pub fn remove_old_utility(root:&Path){
+    let dir=directory(root).join(OLD_UTILITY_ID);
+    let Ok(bytes)=std::fs::read(dir.join("mod.json")) else{return};
+    let id=serde_json::from_slice::<serde_json::Value>(&bytes).ok().and_then(|v|v["id"].as_str().map(str::to_owned));
+    if id.as_deref()==Some(OLD_UTILITY_ID){let _=std::fs::remove_dir_all(&dir);}
 }
 /// A mod's setting values: starting cash and lives (new local Sandbox games), and the values of
 /// the mod's own settings (`values`, by name), which its content refers to.
@@ -290,7 +229,11 @@ impl Manifest {
     pub fn parse(bytes:&[u8])->Result<Self,String>{
         if bytes.len() as u64>MAX_MANIFEST{return Err("Manifest exceeds 4 MiB".into());}
         if let Some(problem)=encoding_problem(bytes){return Err(problem.into());}
-        let m:Self=serde_json::from_slice(bytes).map_err(|e|format!("Invalid manifest: {e}"))?;
+        // (The mistake's JSON path first, `content[2].op`, then serde's message with its line and column.)
+        let m:Self=serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(bytes)).map_err(|e|{
+            let path=e.path().to_string();
+            if path=="."{format!("Invalid manifest: {}",e.inner())}else{format!("Invalid manifest: {path}: {}",e.inner())}
+        })?;
         if !(1..=API_VERSION).contains(&m.api_version){return Err(format!("Requires mod API {}; this client supports 1-{API_VERSION}",m.api_version));}
         if !valid_mod_id(&m.id) {
             return Err("ID must be 1-64 lowercase letters, digits, dots, hyphens or underscores; start with a letter or digit".into());
@@ -368,9 +311,6 @@ impl Manifest {
         if m.content.len()>MAX_CONTENT_EDITS{return Err(format!("A mod may contain at most {MAX_CONTENT_EDITS} content edits"));}
         // (Each script has its own step budget and its own module instance, so their number is the limit.)
         if m.content.iter().filter(|e|matches!(e,content::Edit::Script{..})).count()>MAX_SCRIPTS{return Err(format!("A mod may have at most {MAX_SCRIPTS} scripts"));}
-        if let Some(k)=m.utility.keys().find(|k|!UTILITY_SWITCHES.iter().any(|(s,_,_)|s==k)){
-            return Err(format!("Unknown utility switch {k}"));
-        }
         for edit in &m.content{edit.validate()?;}
         let mut m=m;
         let refs=m.setting_refs()?;
@@ -397,15 +337,24 @@ impl Manifest {
 pub struct Entry {pub folder:String,pub manifest:Result<Manifest,String>}
 pub struct Catalog {pub entries:Vec<Entry>}
 pub fn directory(root:&Path)->PathBuf {root.parent().unwrap_or(root).join("mods")}
+/// The mods that apply: none while 58.0's all-mods switch is off (`selected` keeps the choice).
 pub fn enabled(root:&Path)->HashSet<String>{
+    if all_off(root){return HashSet::new();}
+    selected(root)
+}
+pub fn all_off(root:&Path)->bool{crate::read_settings(root)["advanced"]["all_mods_off"].as_bool()==Some(true)}
+/// The mods the player ticked in the Mod Manager (whether or not the all-mods switch lets them apply).
+pub fn selected(root:&Path)->HashSet<String>{
     let settings=crate::read_settings(root);
     settings["mods"].as_array().into_iter().flatten().filter_map(|v|v.as_str().map(str::to_owned)).collect()
 }
 impl Catalog {
     pub fn scan(dir:&Path)->Self{
         let mut folders:Vec<_>=match std::fs::read_dir(dir){
-            // (Dot folders are the catalogue's installs in progress, not mods.)
-            Ok(read)=>read.filter_map(Result::ok).filter(|e|e.file_type().is_ok_and(|t|t.is_dir())&&!e.file_name().to_string_lossy().starts_with('.')).map(|e|e.path()).collect(),
+            // (Dot folders are the catalogue's installs in progress, not mods. `examples` without a
+            // mod.json is the repo's folder of example mods, each one to copy into the Mods folder.)
+            Ok(read)=>read.filter_map(Result::ok).filter(|e|e.file_type().is_ok_and(|t|t.is_dir())&&!e.file_name().to_string_lossy().starts_with('.')
+                &&!(e.file_name()=="examples"&&!e.path().join("mod.json").exists())).map(|e|e.path()).collect(),
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Self{entries:Vec::new()},
             Err(e)=>return Self{entries:vec![Entry{folder:"Mods folder".into(),manifest:Err(format!("Cannot read mods folder: {}",e.kind()))}]},
         };
@@ -748,10 +697,6 @@ pub fn room_json(json:&str,packages:&[rrbtd6_coop::ModPackage])->Result<Option<S
 
 /// Called only while creating a fresh local Sandbox. Events and co-op never enter it.
 pub fn apply_new_sandbox(root:&Path,game:&mut crate::game::Game,local:bool){
-    // RustTD6 Utility: its in-game switches, fixed for this game as it starts (local only).
-    game.utility_local=local;
-    game.util_cash=local&&utility_on("infinite_cash");
-    game.util_lives=local&&utility_on("infinite_lives");
     if !local||!game.sandbox{return;}
     let selected=enabled(root);if selected.is_empty(){return;}
     match Catalog::scan(&directory(root)).compile_with(&selected,&overrides(root)){
@@ -779,43 +724,17 @@ mod tests{
     }
     fn manifest(id:&str)->serde_json::Value{json!({"api_version":1,"id":id,"name":"Practice","version":"1.0","on_new_sandbox":{"starting_cash":100000}})}
     #[test]
-    fn infinite_cash_and_lives_top_up_each_step(){
-        // (Needs the extracted game data, which CI doesn't have.)
-        if !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),"/../local_extracted/game/game.json")).exists(){return;}
-        let mut g=crate::game::tests_support::game();
-        g.util_cash=true;g.util_lives=true;g.cash=5.0;g.lives=1.0;
-        g.step();
-        assert!(g.cash>=1e8&&g.lives>=999_000.0);
-        let mut plain=crate::game::tests_support::game();plain.cash=5.0;plain.step();
-        assert!(plain.cash<1e8);
-    }
-    #[test]
-    fn utility_mod_ships_with_every_switch_off_and_saved_choices_win(){
-        let m=Manifest::parse(BUNDLED_UTILITY).unwrap();
-        assert_eq!(m.id,"rusttd6-utility");
-        assert_eq!(m.utility.len(),UTILITY_SWITCHES.len());
-        assert!(m.switches(&SwitchOverrides::new()).values().all(|on|!on));
-        let mut saved=SwitchOverrides::new();
-        saved.entry(m.id.clone()).or_default().insert("infinite_powers".into(),true);
-        let on=m.switches(&saved);
-        assert!(on["infinite_powers"]);assert!(!on["infinite_cash"]);
-        let mut bad=manifest("odd");bad["utility"]=json!({"fly":true});
-        assert!(Manifest::parse(bad.to_string().as_bytes()).unwrap_err().contains("Unknown utility switch"));
-    }
-    #[test]
-    fn bundled_utility_replaces_an_older_install_and_keeps_a_current_one(){
-        let base=std::env::temp_dir().join(format!("rusttd6-bundled-{}",std::process::id()));
-        let root=base.join("local_extracted");let file=directory(&root).join("rusttd6-utility/mod.json");
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let mut old:serde_json::Value=serde_json::from_slice(BUNDLED_UTILITY).unwrap();
-        old["version"]=json!("1.0.0");old["utility"].as_object_mut().unwrap().remove("all_knowledge");
-        std::fs::write(&file,old.to_string()).unwrap();
-        install_bundled(&root);
-        assert_eq!(std::fs::read(&file).unwrap(),BUNDLED_UTILITY);
-        let mut same:serde_json::Value=serde_json::from_slice(BUNDLED_UTILITY).unwrap();same["name"]=json!("Mine");
-        std::fs::write(&file,same.to_string()).unwrap();
-        install_bundled(&root);
-        assert!(String::from_utf8(std::fs::read(&file).unwrap()).unwrap().contains("Mine"));
+    fn an_old_utility_manifest_still_loads_and_its_folder_is_removed(){
+        let mut m=manifest("odd");m["utility"]=json!({"infinite_cash":true,"fly":false});
+        Manifest::parse(m.to_string().as_bytes()).unwrap();
+        let base=std::env::temp_dir().join(format!("rusttd6-old-utility-{}",std::process::id()));
+        let root=base.join("local_extracted");
+        let utility=directory(&root).join(OLD_UTILITY_ID);let other=directory(&root).join("other");
+        for (dir,id) in [(&utility,OLD_UTILITY_ID),(&other,"other")]{
+            std::fs::create_dir_all(dir).unwrap();std::fs::write(dir.join("mod.json"),manifest(id).to_string()).unwrap();
+        }
+        remove_old_utility(&root);
+        assert!(!utility.exists()&&other.exists());
         let _=std::fs::remove_dir_all(&base);
     }
     #[test]

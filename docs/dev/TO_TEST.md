@@ -156,7 +156,7 @@ widget field is named in the docs; the Rhai example mods run with no game data);
 
 Tested in the cloud on Linux with crafted and randomly damaged zips; not run in the game, on Windows or on macOS:
 
-- [ ] Mods screen > Browse: install RustTD6 Utility from the catalogue, then uninstall it and install it again: it installs
+- [ ] Mods screen > Browse: install a catalogue mod, then uninstall it and install it again: it installs
       as before, and no `.installing-…` folder is left in `local_extracted/mods`.
 - [ ] Windows: same, and the mod's files open in the game (names are unchanged; nothing in the real catalogue is refused).
 - [ ] Co-op: join a room with a mod you don't have: its art and pictures download and the match starts.
@@ -980,3 +980,12 @@ Built and link-checked in the cloud; the page was not opened in a browser:
       gallery shows a drawn card with its name.
 - [ ] Home page: "See the mods" sits under "Read the Mod API docs" in Make it yours, and the footer has a Mods link.
 - [ ] After this merges, the website workflow's "Mods gallery from the catalogue" step passes, and its daily run deploys.
+
+## RustTD6 Utility baked in (2026-12-18)
+Unit tests and RRBTD6_AUTOTEST screenshots only; not clicked through in the game:
+- [ ] Knowledge screen: every item learned, points 0, no Assign button; the tick switches one off (struck through) and on.
+- [ ] Powers screen: the buy button says Free; buying adds one, Monkey Money unchanged; using one in a game takes it.
+- [ ] Defeat > Continue costs nothing (Free) every time.
+- [ ] An old settings.json with "rusttd6-utility" in mods and mod_switches loads; both are gone after the start, and the
+      mods folder's rusttd6-utility is removed; no infinite cash or lives in any game.
+- [ ] Welcome popup (RRBTD6_WELCOME=1): three cards, three pips; Let's Go! on What's different.

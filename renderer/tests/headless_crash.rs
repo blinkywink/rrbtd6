@@ -12,7 +12,11 @@ mod platform {
     fn a_crash_without_a_display_writes_the_log_and_exits() {
         let home = std::env::temp_dir().join(format!("rrbtd6-headless-crash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        // The log as the launcher leaves it, with the player's home folder in some lines: the
+        // report keeps its last 200 lines, without the folder.
+        let log: String = (0..250).map(|i| format!("log line {i} in {}/Games/RustTD6\n", home.display())).collect();
+        std::fs::write(home.join("logs/game.log"), log).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_btd6-game"))
             .env_clear()
             .env("HOME", &home)
@@ -49,6 +53,11 @@ mod platform {
             .and_then(|e| std::fs::read_to_string(e.path()).ok())
             .unwrap_or_default();
         assert!(report.contains("RustTD6"), "no crash report in logs/; stderr: {stderr}");
+        for part in ["\nversion: ", "\nos: ", "\ngpu: ", "\nthread: ", "\nerror:\n", "\nbacktrace:\n", "\nlast 200 log lines:\n"] {
+            assert!(report.contains(part), "{part}\n{report}");
+        }
+        assert!(report.contains("log line 249 in ~/Games/RustTD6") && !report.contains("log line 49 in"), "{report}");
+        assert!(!report.contains(&home.display().to_string()), "the home folder is in the report:\n{report}");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

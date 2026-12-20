@@ -842,6 +842,11 @@ impl Crosspath {
 impl TowerTiers {
     /// Additional tiers exist only when declared in a content mod.
     pub fn extended_path_cap(&self, path: usize) -> u8 {
+        // A hero's levels are its upgrades (tiers 1..=19): its cap is its top level, not the modded
+        // tiers 6..=9 that a level 6..9 upgrade would otherwise look like (it capped heroes at 9).
+        if let Some(h) = &self.hero {
+            return if path == 0 { h.levels.iter().map(|l| l.level).max().unwrap_or(1) } else { 0 };
+        }
         self.upgrades.iter().filter(|u| u.path == path && (5..=8).contains(&u.tier))
             .map(|u| u.tier as u8 + 1).max().unwrap_or(5)
     }
@@ -1218,6 +1223,9 @@ pub struct Tier {
     /// TowerModel.portrait: the upgrade panel's portrait sprite.
     #[serde(default)]
     pub portrait: String,
+    /// TowerModel.instaIcon: the Insta Monkey collection's icon (insta_collection.rs).
+    #[serde(default)]
+    pub insta_icon: String,
     /// MonkeyCityModel: one tower of this kind a round costs x `mult` (a free Dart Monkey).
     #[serde(default)]
     pub free_tower: Option<FreeTower>,
@@ -4550,6 +4558,12 @@ pub struct CollectZone {
     pub wait: i64,
     #[serde(default)]
     pub filter: String,
+    /// CollectCashZoneModel.animateTower / rotate (CollectCashZone.PlayAnimation, 58.2
+    /// @0x1810343a0): the Banana Farmers' scoop and turn toward each banana they collect.
+    #[serde(default)]
+    pub animate: bool,
+    #[serde(default)]
+    pub rotate: bool,
 }
 
 /// CashModel (+ PickupModel.collectRadius when it has to be collected by hand).

@@ -82,15 +82,7 @@ fn load(root:&Path)->Profile {
         {
             if let Some(mut profile)=read(&root.join(file)){
                 if i>0&&root.join("local-profile.json").exists(){set_aside(root,what);}
-                // A profile from when wins gave trophies: their Monkey Money worth, once.
-                if !profile.money_migrated {
-                    let money=(profile.trophies as f64*7.5).round() as u64;
-                    profile.monkey_money=profile.monkey_money.saturating_add(money);
-                    profile.money_earned=profile.money_earned.saturating_add(money);
-                    profile.trophies=0;profile.money_migrated=true;
-                }
-                starter_gift(&mut profile);
-                migrate_ranks(&mut profile,ranks(root));
+                migrate(&mut profile,ranks(root));
                 return profile;
             }
         }
@@ -108,6 +100,19 @@ fn load(root:&Path)->Profile {
 }
 /// The starting gift, once per profile (a new one, or one made before the gift existed). The flag
 /// defaults to false, so an older file without it gets the gift.
+/// A saved profile brought up to this version, each step once (its flag says it's done): trophies
+/// into Monkey Money, the starting gift, ranks from the XP. (docs/dev/SAVE_FORMATS.md)
+pub(crate) fn migrate(profile:&mut Profile,ranks:&Ranks){
+    // A profile from when wins gave trophies: their Monkey Money worth, once.
+    if !profile.money_migrated {
+        let money=(profile.trophies as f64*7.5).round() as u64;
+        profile.monkey_money=profile.monkey_money.saturating_add(money);
+        profile.money_earned=profile.money_earned.saturating_add(money);
+        profile.trophies=0;profile.money_migrated=true;
+    }
+    starter_gift(profile);
+    migrate_ranks(profile,ranks);
+}
 fn starter_gift(profile:&mut Profile){
     if !profile.starter_money {
         profile.monkey_money=profile.monkey_money.saturating_add(STARTER_MONEY);
@@ -121,13 +126,10 @@ pub(crate) fn all_knowledge(root:&Path)->std::collections::BTreeSet<String>{
         .iter().filter_map(|v|v["id"].as_str().map(str::to_owned)).collect()).clone()
 }
 static ALL_KNOWLEDGE:OnceLock<std::collections::BTreeSet<String>>=OnceLock::new();
-/// The knowledge the Knowledge screen shows as learned: every item while RustTD6 Utility's All
-/// Monkey Knowledge is on (turning it off goes back to what was earned), else the learned ones.
+/// The knowledge the Knowledge screen shows as learned: every item, for every player
+/// (DEVIATIONS.md; the learned ones only before the item list is read).
 fn shown_knowledge(p:&Profile)->std::collections::BTreeSet<String>{
-    match ALL_KNOWLEDGE.get().filter(|_|crate::modding::utility_on("all_knowledge")) {
-        Some(all)=>all.clone(),
-        None=>p.knowledge.clone(),
-    }
+    ALL_KNOWLEDGE.get().filter(|all|!all.is_empty()).cloned().unwrap_or_else(||p.knowledge.clone())
 }
 /// The panel's tick: switches a learned (or given) item off or back on. False when it isn't one.
 pub(crate) fn toggle_knowledge(root:&Path,id:&str)->bool{
@@ -139,12 +141,11 @@ pub(crate) fn toggle_knowledge(root:&Path,id:&str)->bool{
 pub(crate) fn toggle_all_knowledge(root:&Path)->bool{
     update(root,|p|p.knowledge_disabled=!p.knowledge_disabled).is_ok()
 }
-/// The knowledge a single-player game plays with: the learned items, or every item with RustTD6
-/// Utility's All Monkey Knowledge.
+/// The knowledge a single-player game plays with: every item (DEVIATIONS.md).
 pub(crate) fn playing_knowledge(root:&Path)->std::collections::BTreeSet<String>{
     let p=get(root);
     if p.knowledge_disabled{return Default::default();}
-    let all=if crate::modding::utility_on("all_knowledge"){all_knowledge(root)}else{p.knowledge.clone()};
+    let all=Some(all_knowledge(root)).filter(|all|!all.is_empty()).unwrap_or_else(||p.knowledge.clone());
     // (Items switched off at the Knowledge panel's tick aren't played with.)
     all.into_iter().filter(|k|!p.knowledge_off.contains(k)).collect()
 }
@@ -228,38 +229,19 @@ pub(crate) fn coop_medal(p:&Profile)->(u8,u32){
     }
     best
 }
-/// A Power's price: its Monkey Money cost, as the game sells it.
-pub(crate) fn power_price(cost:i64)->u64{cost.max(0) as u64}
-/// A Monkey Knowledge's Monkey Money price (most have none; each also takes a knowledge point).
-pub(crate) fn knowledge_price(cost:i64)->u64{cost.max(0) as u64}
-/// Knowledge points to spend (ProfileModel.knowledgePoints).
-pub(crate) fn knowledge_points(p:&Profile)->u64{p.knowledge_points}
-/// RustTD6 Utility's Infinite Monkey Money (mods/rusttd6-utility): purchases cost nothing.
-fn free_money()->bool{crate::modding::utility_on("infinite_monkey_money")}
-pub(crate) fn buy_power(root:&Path,id:&str,price:u64)->bool{
-    let price=if free_money(){0}else{price};
-    if get(root).monkey_money<price{return false;}
-    update(root,|p|{p.monkey_money-=price;*p.powers.entry(id.to_owned()).or_insert(0)+=1;}).is_ok()
+/// Knowledge points to spend (ProfileModel.knowledgePoints): none, every item being learned.
+pub(crate) fn knowledge_points(_p:&Profile)->u64{0}
+/// Everything priced in Monkey Money is free (DEVIATIONS.md): a Power is added, nothing paid.
+pub(crate) fn buy_power(root:&Path,id:&str)->bool{
+    update(root,|p|{*p.powers.entry(id.to_owned()).or_insert(0)+=1;}).is_ok()
 }
-/// The Defeat screen's Continue (UnityToSimulation.ContinueAction_Impl, the presser's side): free
-/// when continuesUsed is 0, else Btd6Player.SpendMonkeyMoney(price); continuesUsed += 1.
-/// False (nothing paid) without the Monkey Money.
-pub(crate) fn pay_continue(root:&Path,price:u64)->bool{
-    let p=get(root);let price=if p.continues_used==0||free_money()||crate::modding::utility_on("free_continues"){0}else{price};
-    if p.monkey_money<price{return false;}
-    update(root,|p|{p.monkey_money-=price;p.continues_used+=1;}).is_ok()
+/// The Defeat screen's Continue (UnityToSimulation.ContinueAction_Impl, the presser's side):
+/// continuesUsed += 1; the price is free (DEVIATIONS.md).
+pub(crate) fn pay_continue(root:&Path)->bool{
+    update(root,|p|p.continues_used+=1).is_ok()
 }
-/// Whether the next Continue is the free first one (its popup says so: FirstTimeContinue).
-pub(crate) fn free_continue(root:&Path)->bool{get(root).continues_used==0||free_money()||crate::modding::utility_on("free_continues")}
-pub(crate) fn buy_knowledge(root:&Path,id:&str,price:u64)->bool{
-    let p=get(root);
-    let price=if free_money(){0}else{price};
-    // (Unlimited Knowledge Points: no point needed; RustTD6 Utility.)
-    let points=crate::modding::utility_on("unlimited_knowledge")||knowledge_points(&p)>0;
-    if p.knowledge.contains(id)||!points||p.monkey_money<price{return false;}
-    let free=crate::modding::utility_on("unlimited_knowledge");
-    update(root,|p|{p.monkey_money-=price;p.knowledge.insert(id.to_owned());if !free{p.knowledge_points=p.knowledge_points.saturating_sub(1);}}).is_ok()
-}
+/// Whether the next Continue is free (its popup says so): always (DEVIATIONS.md).
+pub(crate) fn free_continue(_root:&Path)->bool{true}
 /// The Monkey Money for a win: the game's for the difficulty and mode (MapInfoManager's 75 / 125 /
 /// 200, 300 for Impoppable and CHIMPS) times the map tier + 1 (beginner 0 .. expert 3), a fifth on a
 /// replay.
@@ -449,6 +431,8 @@ pub(crate) fn record_result(p:&mut Profile,map:&str,mode:&str,coop:bool,won:bool
     v[variant]=json!(1u64<<20);
 }
 pub(crate) fn preview(root:&Path)->Value {
+    // (Every item shows as learned: the list is read first.)
+    let _=all_knowledge(root);
     let p=get(root);
     let mut v=preview_of(p.clone());
     // The Trophy Store's ownership rows, in its catalogue order (ui/runtime/trophy_items.json).
@@ -525,7 +509,7 @@ fn preview_of(p:Profile)->Value {
     json!({"schema":1,"localProfile":true,"readOnly":true,"uploadsEnabled":false,
         "displayName":p.name,"downloadedAt":p.revision,"profileArtwork":{"profileAvatar":p.avatar,"profileBanner":p.banner},
         "profile":{"rank":if veteran{p.rank}else{level},"veteranRank":if veteran{level}else{0},"monkeyMoney":p.monkey_money,"lifetimeMonkeyMoney":p.money_earned,"trophies":0,
-            "knowledgePoints":if crate::modding::utility_on("unlimited_knowledge"){999}else{knowledge_points(&p)},
+            "knowledgePoints":knowledge_points(&p),
             "knowledgeDisabled":p.knowledge_disabled,
             // (Switched-off items are disabledKnowledge: learned, shown struck through.)
             "acquiredKnowledge":shown_knowledge(&p).into_iter().filter(|k|!p.knowledge_off.contains(k)).collect::<Vec<_>>(),
@@ -549,13 +533,18 @@ fn preview_of(p:Profile)->Value {
         }
     }
     use super::*;
-    #[test] fn prices_are_the_games_monkey_money(){
-        assert_eq!(power_price(375),375);
-        assert_eq!(power_price(-5),0);
-        assert_eq!(knowledge_price(0),0);
-        assert_eq!(knowledge_price(750),750);
+    #[test] fn monkey_money_buys_are_free_and_knowledge_needs_no_points(){
         let mut p=Profile::default();p.knowledge_points=2;p.knowledge.insert("A".into());
-        assert_eq!(knowledge_points(&p),2);
+        assert_eq!(knowledge_points(&p),0);
+        let root=std::env::temp_dir().join(format!("rrbtd6-free-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let p=load(&root);let money=p.monkey_money;
+        *state(&root).lock().unwrap()=p;
+        assert!(buy_power(&root,"MoabMine")&&buy_power(&root,"MoabMine"));
+        assert!(free_continue(&root)&&pay_continue(&root));
+        let p=get(&root);
+        assert_eq!((p.monkey_money,p.powers["MoabMine"],p.continues_used),(money,2,1));
+        let _=std::fs::remove_dir_all(&root);
     }
     #[test] fn trophies_from_before_become_their_monkey_money_once(){
         let root=std::env::temp_dir().join(format!("rrbtd6-money-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));

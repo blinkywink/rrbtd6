@@ -197,6 +197,13 @@ impl Frame{
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub struct MatchStart{pub room:Room,pub steps_per_frame:u8,pub seed:i32}
 
+/// A player whose state digest for `frame` differed from the host's: the first such frame.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Desync{pub slot:u8,pub frame:u64}
+/// Resyncs a player may have in one match before a desync takes them out of it: a desync that
+/// comes back after rebuilding the game from the match's frames is not a passing one.
+pub const MAX_RESYNCS:u8=2;
+
 #[derive(Default)]
 pub(crate) struct Flow{
     pub start:Option<MatchStart>,pub running:bool,
@@ -214,9 +221,11 @@ pub(crate) struct Flow{
     /// again), and each player's last input in a frame.
     base:u64,framed:[u64;MAX_PLAYERS],
     /// Players whose digest for a frame differs from the host's (the host's simulation is the
-    /// match's): the host takes them out (`take_diverged`), rather than one player's bad
-    /// acknowledgement ending everyone's match.
-    diverged:Vec<u8>,
+    /// match's), with the first such frame: the host resyncs them (`resync`) or takes them out
+    /// (`take_diverged`), rather than one player's bad acknowledgement ending everyone's match.
+    diverged:Vec<Desync>,
+    /// Resyncs each player has had this match (at most MAX_RESYNCS).
+    resyncs:[u8;MAX_PLAYERS],
     /// Each player's inputs that came ahead of their next sequence, or past the frame's per-player
     /// cap (by sequence): they go into frames in order as the gap fills or room frees up.
     held:[std::collections::BTreeMap<u64,Action>;MAX_PLAYERS],
@@ -376,7 +385,7 @@ impl Flow{
             match self.receipts.iter_mut().find(|(n,_)|*n==frame){
                 Some((_,acks)) if acks[i].is_none()=>{
                     acks[i]=Some(digest);self.away[i]=false;self.progress+=1;
-                    let acks=*acks;self.check_digests(&acks);
+                    let acks=*acks;self.check_digests(frame,&acks);
                 },
                 // The latest frame issued, every one before it acknowledged by the rest: caught up too.
                 None if frame.saturating_add(1)>=self.next=>{self.away[i]=false;self.progress+=1;},
@@ -391,19 +400,38 @@ impl Flow{
         acks[i]=Some(digest);
         let acks=*acks;
         self.progress+=1;
-        self.check_digests(&acks);
+        self.check_digests(frame,&acks);
         self.pop_acknowledged()
     }
-    /// Once the host's own digest for a frame is in, every other player's that differs marks them
-    /// as diverged (in the order found, once each).
-    fn check_digests(&mut self,acks:&[Option<[u8;32]>;MAX_PLAYERS]){
+    /// Once the host's own digest for frame `frame` is in, every other player's that differs marks
+    /// them as diverged at that frame (in the order found, once each until taken).
+    fn check_digests(&mut self,frame:u64,acks:&[Option<[u8;32]>;MAX_PLAYERS]){
         let Some(host)=acks[self.host as usize] else{return};
         for (s,d) in acks.iter().enumerate(){
-            if d.is_some_and(|d|d!=host)&&!self.diverged.contains(&(s as u8)){self.diverged.push(s as u8);}
+            if d.is_some_and(|d|d!=host)&&!self.diverged.iter().any(|x|x.slot==s as u8){self.diverged.push(Desync{slot:s as u8,frame});}
         }
     }
-    /// The players found diverged since the last call.
-    pub fn take_diverged(&mut self)->Vec<u8>{std::mem::take(&mut self.diverged)}
+    /// The players found diverged since the last call, each with the first frame whose digest
+    /// differed from the host's.
+    pub fn take_diverged(&mut self)->Vec<Desync>{std::mem::take(&mut self.diverged)}
+    /// Resync a diverged player instead of taking them out (true), while they have resyncs left
+    /// (MAX_RESYNCS a match). Their acknowledgements so far are forgotten and they count as away:
+    /// frames don't wait for them while they rebuild their game from the match's frames, and the
+    /// first frame still awaited that they acknowledge again brings them back, its digest checked.
+    pub fn resync(&mut self,slot:u8)->Result<bool,String>{
+        let slots=self.slots()?;
+        let i=slot as usize;
+        if !self.running||slot==self.host||!slots.contains(&i){return Err("Invalid resync".into());}
+        if self.resyncs[i]>=MAX_RESYNCS{return Ok(false);}
+        self.resyncs[i]+=1;
+        for (_,acks) in self.receipts.iter_mut(){acks[i]=None;}
+        self.diverged.retain(|d|d.slot!=slot);
+        self.away[i]=true;self.progress+=1;self.pop_acknowledged()?;
+        Ok(true)
+    }
+    /// Resyncs player `slot` has had this match.
+    #[cfg(test)]
+    pub fn resyncs(&self,slot:u8)->u8{self.resyncs.get(slot as usize).copied().unwrap_or(0)}
 }
 
 #[cfg(test)]mod tests{
@@ -516,15 +544,54 @@ name"));
         // Host first: the guest's different digest marks the guest.
         let mut f=running();f.advance().unwrap().unwrap();
         f.ack(0,1,[1;32]).unwrap();f.ack(1,1,[2;32]).unwrap();
-        assert_eq!(f.take_diverged(),vec![1]);assert!(f.take_diverged().is_empty(),"once");
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:1}]);assert!(f.take_diverged().is_empty(),"once");
         // Guest first (a liar can't blame the host): marked once the host's digest is in.
         let mut f=running();f.advance().unwrap().unwrap();
         f.ack(1,1,[9;32]).unwrap();assert!(f.take_diverged().is_empty(),"undecided without the host's");
-        f.ack(0,1,[1;32]).unwrap();assert_eq!(f.take_diverged(),vec![1]);
+        f.ack(0,1,[1;32]).unwrap();assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:1}]);
         // Agreeing digests mark no one; acks for unknown frames are refused, not fatal.
         let mut f=running();f.advance().unwrap().unwrap();
         f.ack(1,1,[1;32]).unwrap();f.ack(0,1,[1;32]).unwrap();assert!(f.take_diverged().is_empty());
         assert!(f.ack(1,99,[1;32]).is_err());
+    }
+    /// A desync names the first frame that differed; the player resyncs (away while it rebuilds,
+    /// its old acknowledgements forgotten) and is back once it acknowledges a frame still awaited
+    /// with the host's digest. One that differs again is found again; after MAX_RESYNCS, no more.
+    #[test]fn a_diverged_player_is_resynced_then_back_and_the_budget_is_kept(){
+        let mut f=running();
+        let mut frames=Vec::new();
+        for _ in 0..3{let fr=f.advance().unwrap().unwrap();frames.push(fr.number);f.ack(0,fr.number,[1;32]).unwrap();}
+        // The guest agrees on frame 1, parts from frame 2 on.
+        f.ack(1,1,[1;32]).unwrap();f.ack(1,2,[2;32]).unwrap();f.ack(1,3,[3;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:2}],"the first differing frame, once");
+        assert!(f.resync(1).unwrap());assert!(f.is_away(1));assert_eq!(f.resyncs(1),1);
+        // Frames go on without it meanwhile.
+        for _ in 0..2{let fr=f.advance().unwrap().expect("not held up");frames.push(fr.number);f.ack(0,fr.number,[1;32]).unwrap();}
+        // Rebuilt, it replays from frame 1: frames no longer awaited are skipped, the first one
+        // still awaited brings it back and is checked against the host's digest.
+        for &n in &frames{f.ack(1,n,[1;32]).unwrap();}
+        assert!(!f.is_away(1));assert!(f.take_diverged().is_empty());
+        // A desync that comes back: found again at its frame; one resync left, then none.
+        let fr=f.advance().unwrap().unwrap();f.ack(0,fr.number,[1;32]).unwrap();f.ack(1,fr.number,[5;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:fr.number}]);
+        assert!(f.resync(1).unwrap());
+        assert!(!f.resync(1).unwrap(),"after MAX_RESYNCS the player is taken out instead");
+        assert!(f.resync(0).is_err(),"the host's game is the match's");
+        assert!(f.resync(5).is_err());
+    }
+    /// Old bad acknowledgements don't count against a resynced player: acknowledgements still in
+    /// flight when it resynced are forgotten, so the host's own late one marks no one.
+    #[test]fn a_resync_forgets_the_acknowledgements_in_flight(){
+        let mut f=running();
+        let a=f.advance().unwrap().unwrap();let b=f.advance().unwrap().unwrap();
+        f.ack(1,a.number,[2;32]).unwrap();f.ack(1,b.number,[2;32]).unwrap();f.ack(0,a.number,[1;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:a.number}]);
+        f.resync(1).unwrap();
+        // The host's digest for b arrives after the resync: the old [2] for b was forgotten.
+        f.ack(0,b.number,[1;32]).unwrap();
+        assert!(f.take_diverged().is_empty());
+        f.ack(1,a.number,[1;32]).unwrap();f.ack(1,b.number,[1;32]).unwrap();
+        assert!(!f.is_away(1)&&f.take_diverged().is_empty());
     }
     /// A rejoining player's acknowledgement of frame u64::MAX (overflowed `frame+1`).
     #[test]fn huge_frame_numbers_from_a_peer_are_harmless(){

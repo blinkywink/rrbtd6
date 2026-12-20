@@ -1,6 +1,7 @@
 //! The game's log and its crash reports, both in `logs` beside the game. The game's output goes to
 //! logs/game.log (the last run's is kept as game.prev.log), and a crash writes
-//! logs/crash-<seconds>.txt (renderer/src/crash_report.rs). On the next start the launcher says so
+//! logs/crash-<seconds>.txt (renderer/src/crash_report.rs; the launcher's own crashes write the same
+//! kind of report, crash_report.rs here). On the next start the launcher says so
 //! once, with Open folder and Report on GitHub. Nothing is sent by itself: the GitHub button only
 //! opens a new-issue page prefilled with the version, the OS and the first backtrace lines, never a
 //! file path or anything else from the report.
@@ -46,7 +47,7 @@ pub fn unseen(install: &Path) -> Option<PathBuf> {
 
 /// A report's place in time from its name: crash-<seconds>.txt, then crash-<seconds>-<n>.txt for
 /// more in the same second.
-fn order(name: &str) -> Option<(u64, u32)> {
+pub(crate) fn order(name: &str) -> Option<(u64, u32)> {
     let stem = name.strip_prefix("crash-")?.strip_suffix(".txt")?;
     let (seconds, n) = stem.split_once('-').unwrap_or((stem, "0"));
     Some((seconds.parse().ok()?, n.parse().ok()?))
@@ -69,8 +70,10 @@ pub fn offer(install: &Path) {
     let text = fs::read_to_string(&report).unwrap_or_default();
     let (version, _, _) = summary(&text);
     crate::log(&format!("Crash report from an earlier run: {}", report.display()));
+    // (A report from the launcher itself, crash_report.rs, names the launcher.)
+    let what = if text.starts_with(crate::crash_report::FIRST_LINE) { "The RustTD6 launcher" } else { "RustTD6" };
     let body = format!(
-        "RustTD6{} closed because of an error last time. A crash report was saved on this computer; nothing was sent.\n\n\
+        "{what}{} closed because of an error last time. A crash report was saved on this computer; nothing was sent.\n\n\
          Report on GitHub opens a new bug report with the version, your system and the first lines of the error filled in. You can attach the whole report from the folder.",
         if version.is_empty() { String::new() } else { format!(" {version}") }
     );
@@ -138,7 +141,7 @@ pub fn summary(report: &str) -> (String, String, Vec<String>) {
 
 /// The Rust runtime's own frames at the top of a panic's backtrace.
 fn runtime_frame(name: &str) -> bool {
-    ["std::", "core::", "alloc::", "backtrace", "rust_begin_unwind", "__rust", "_rust", "btd6_game::crash_report::", "btd6_game::main::{{closure}}", "<alloc::boxed::Box"]
+    ["std::", "core::", "alloc::", "backtrace", "rust_begin_unwind", "__rust", "_rust", "btd6_game::crash_report::", "btd6_game::main::{{closure}}", "rrbtd6_launcher::crash_report::", "<alloc::boxed::Box"]
         .iter()
         .any(|p| name.starts_with(p))
 }

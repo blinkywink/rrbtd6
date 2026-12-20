@@ -52,11 +52,11 @@ const MODES: &str = "ModeSelectCanvas/ModeSelectScreen";
 const FORE: &str = "Canvas/ForegroundScreen";
 /// The CommonForeground controls each screen's CommonPanel turns on; off until a screen asks.
 /// 58.0 stacks Mod Manager, Perks and Change Hero in ButtonsLayoutGroup (a VerticalLayoutGroup).
-/// Social Season Perks are removed (DEVIATIONS.md 10), and so is 58.0's all-mods switch in the
-/// extra settings (RustTD6's Mods page turns mods on and off; DEVIATIONS.md 7).
-pub(crate) const FORE_HIDDEN: [&str; 9] = ["Heading", "CashInfo", "Knowledge", "ButtonsLayoutGroup/ChangeHeroButton",
+/// Social Season Perks are removed (DEVIATIONS.md 10). 58.0's all-mods switch (ExtraSettings/Mods)
+/// stays, shown only with Show Mods Button (CanSeeMods; DEVIATIONS.md 7).
+pub(crate) const FORE_HIDDEN: [&str; 8] = ["Heading", "CashInfo", "Knowledge", "ButtonsLayoutGroup/ChangeHeroButton",
     "ButtonsLayoutGroup/Perks", "ButtonsLayoutGroup/ModManager", "ButtonsLayoutGroup/ModManager/ModManagerButton/UpdatePip",
-    "ExtraSettings", "ExtraSettings/Mods"];
+    "ExtraSettings"];
 const SETTINGS: &str = "Canvas/SettingsScreen";
 const ACC: &str = "Canvas/AccessibilitySettings";
 const HOTKEYS: &str = "Canvas/HotkeysScreen";
@@ -169,8 +169,6 @@ pub enum FrontAction {
     Jukebox(jukebox::Change),
     Mods(Vec<String>),
     ModSettings(crate::modding::Overrides),
-    /// RustTD6 Utility switch choices (settings' mod_switches).
-    ModSwitches(crate::modding::SwitchOverrides),
     ReturnToPause,
     SelectHero(String),
     SelectSkin { hero: String, skin: String },
@@ -533,7 +531,7 @@ fn advanced_uniform_rows(content:&mut Node){
 
 pub struct FrontEnd {
     account_generation:u64,
-    map_group_key:Option<(usize,usize)>,map_group_began:Option<f64>,
+    
     motion_screen:Option<Screen>,motion_began:Option<f64>,motion_pending:bool,
     /// Coming back to the maps without their entrance animation: the screen is put in its opened
     /// state once (else an entrance left part-way stays frozen, its lower maps still small).
@@ -935,6 +933,11 @@ pub fn map_key(id: &str) -> String {
 }
 
 impl FrontEnd {
+    /// RRBTD6_FRONT=modes_hard: the mode screen for Hard (screenshots).
+    pub fn preview_hard_modes(&mut self) {
+        self.difficulty = 2;
+    }
+
     /// RRBTD6_FRONT=custommatch: the Custom Match screen with a default setup (screenshots).
     pub fn preview_custom_match(&mut self) {
         let map = self.list.first().map(|(_, k)| k.clone()).unwrap_or_default();
@@ -977,6 +980,9 @@ impl FrontEnd {
     pub fn coop_player_name(&self,slot:u8)->Option<String>{self.net.room.as_ref()?.players.iter().find(|p|p.slot==slot).map(|p|p.name.clone())}
     /// Frames received and not yet simulated (a rejoin's catch-up).
     pub fn coop_backlog(&self)->usize{self.net.frames.len()}
+    /// Out of sync with the host: the frame it was found at, once (the game is then rebuilt as the
+    /// match began and every frame so far, already queued, replayed).
+    pub fn coop_take_resync(&mut self)->Option<u64>{self.net.take_resync()}
     /// The saved co-op rejoin ticket exists; forget it (its match is over).
     pub fn coop_forget_rejoin(root:&Path){coop_session::Session::forget_ticket(root)}
     /// Rejoin Co-op: back into the saved match.
@@ -1045,7 +1051,7 @@ impl FrontEnd {
         // (ModRegistry's start: looks for newer versions of downloaded mods; mod_updates.rs.)
         crate::mod_updates::start(root);
         Self {
-            account_generation:0,map_group_key:None,map_group_began:None,motion_screen:None,motion_began:None,motion_pending:false,motion_snap:false,screen_motions:Vec::new(),
+            account_generation:0,motion_screen:None,motion_began:None,motion_pending:false,motion_snap:false,screen_motions:Vec::new(),
             dir: root.join("ui").join("prefabs"),
             screen: Screen::Main,
             main: None,
@@ -1222,7 +1228,7 @@ impl FrontEnd {
             Screen::Maps if self.maps.is_none() => {
                 self.maps = scene(&d.join(if self.coop_setup{"CoopMapSelectPrepared.json"}else{"MapSelectUI.json"}));
                 if let Some(m) = self.maps.as_mut() {
-                    for n in ["CommunityBtn", "SearchBtnObject", "DifficultyLockFillbar", "EditorMaps"] {
+                    for n in ["SearchBtnObject", "DifficultyLockFillbar", "EditorMaps"] {
                         m.set_active(&format!("{MAPS}/{n}"), false);
                     }
                     // Per-map account state: medals, unlock locks, "new", saved games.
@@ -1463,6 +1469,11 @@ impl FrontEnd {
         if !self.world_tried {
             self.world_tried = true;
             self.world = crate::render3d::Model::load(&self.root.join("models").join("mainmenu")).await;
+            // Seasonal props that belong to a removed home feature (DEVIATIONS.md "Home island"):
+            // Easter's nest sits under the daily chest, which this game doesn't have.
+            if let Some(w) = &mut self.world {
+                for path in ["MainMenuWorld/Seasonal/Easter/EasterDecor/EasterNest"] { w.hide_subtree(path); }
+            }
         }
     }
 
@@ -1491,7 +1502,7 @@ impl FrontEnd {
         let map_entrance=self.motion_screen.is_none() || self.motion_screen==Some(Screen::Main) || self.motion_screen==Some(Screen::Menu(MenuPage::Social));
         self.motion_screen=Some(self.screen);self.motion_began=None;self.motion_pending=true;
         if self.screen==Screen::Maps && !map_entrance{self.motion_pending=false;self.motion_snap=true;}
-        if self.screen==Screen::Maps{self.map_group_key=None;self.map_group_began=None;}
+        
         if self.screen==Screen::Extras{self.extras_scroll=0.0;}
         if self.screen==Screen::Advanced {
             self.adv_scroll=0.0;self.drag=None;self.adv_dropdown=None;
@@ -1535,7 +1546,7 @@ impl FrontEnd {
         self.draw_world_with_input(false).await;
     }
 
-    /// Draws the island behind the menus (MainMenuWorld's camera: perspective, 27 degrees,
+    /// Draws the island behind the menus (MainMenuWorld's camera: perspective, 21.7 / 28 degrees by aspect,
     /// at (0, -510, -726) pitched 19.2 degrees down).
     async fn draw_world(&mut self) {
         self.draw_world_with_input(true).await;
@@ -1554,7 +1565,7 @@ impl FrontEnd {
             position: pos,
             target: pos + fwd,
             up: crate::render3d::gl(0.0, pitch.cos(), pitch.sin()),
-            fovy: 26.991_467f32.to_radians(),
+            fovy: home_world::home_fov_degrees(aspect).to_radians(),
             aspect: Some(aspect),
             projection: Projection::Perspective,
             z_near: 100.0,
@@ -1832,6 +1843,8 @@ impl Hud {
                         if fe.mods_room&&fe.net.error{browser.report_error(&mut menu.node,fe.net.status.clone());}
                         // (The Mod Manager popup's OK and its dimmed background close it as Back does.)
                         if browser.take_close(){back=true;}
+                        browser.sync_all_off(fe.adv.all_mods_off);
+                        if let Some(off)=browser.take_all_mods(){fe.adv.all_mods_off=off;out=Some(FrontAction::Advanced(fe.adv.clone()));}
                     }
                     if let Some(ids)=menu.mods.as_mut().and_then(|m|m.pending.take()){
                         if fe.mods_room{fe.net.select_mods(&fe.root,ids);}
@@ -1841,7 +1854,6 @@ impl Hud {
                         }
                     }
                     else if let Some(settings)=menu.mods.as_mut().and_then(|m|m.pending_settings.take()){out=Some(FrontAction::ModSettings(settings));}
-                    else if let Some(switches)=menu.mods.as_mut().and_then(|m|m.pending_switches.take()){out=Some(FrontAction::ModSwitches(switches));}
                     if let Some(change)=menu.jukebox.as_mut().and_then(|j|j.pending.take()){out=Some(FrontAction::Jukebox(change));}
                     if back && menu.dismiss_search() {back=false;}
                     menu.animate();
@@ -2302,6 +2314,17 @@ impl Hud {
                         // (Not while its map is being picked.)
                         let shown=fe.adv.custom_match_button&&fe.solo_custom.is_none();
                         m.set_active(&format!("{MAPS}/{CUSTOM_BTN}"),shown);
+                        // MapSelectScreen.OpenMapBrowser: the Content Browser ("map select"), as Browse
+                        // Community; back returns here.
+                        let community=!fe.coop_setup&&fe.solo_custom.is_none();
+                        m.set_active(&format!("{MAPS}/CommunityBtn"),community);
+                        // (Its PipEventChecker "new" marks: nothing community-side is tracked as unseen.)
+                        m.set_active(&format!("{MAPS}/CommunityBtn/NewIcon"),false);
+                        m.set_active(&format!("{MAPS}/CommunityBtn/NewRibbon"),false);
+                        if community&&m.clicked(&format!("{MAPS}/CommunityBtn")){
+                            fe.mods_room=false;fe.mods_entry=1;fe.mods_from=Some(Screen::Maps);
+                            next=Some(Screen::Menu(MenuPage::Mods));
+                        }
                         if shown&&m.clicked(&format!("{MAPS}/{CUSTOM_BTN}")){
                             let map=fe.list.get(fe.map).map(|(_,key)|key.clone()).unwrap_or_default();
                             fe.solo_custom=Some(SoloCustom{rules:rrbtd6_coop::Challenge::default(),mods:Vec::new(),map});
@@ -2400,11 +2423,16 @@ impl Hud {
                     }
                     m.set_active(&format!("{MAPS}/PageRightBtn"),fe.page+1<pages || fe.tier+1<TIERS.len());
                     m.set_active(&format!("{MAPS}/PageLeftBtn"),fe.page>0 || fe.tier>0);
+                    // One pip per page of every difficulty (the game's MapPips run on across the
+                    // tiers: the selected tier's pages sit at their place in the whole row).
+                    let tier_pages:Vec<usize>=(0..TIERS.len()).map(|t|fe.list.iter().filter(|(map,_)|map.difficulty==t).count().div_ceil(6).max(1)).collect();
+                    let all_pages:usize=tier_pages.iter().sum();
+                    let at=tier_pages[..fe.tier.min(TIERS.len())].iter().sum::<usize>()+fe.page;
                     let pips_path = format!("{MAPS}/LayoutGroup/MapsAndPipsGroup/MapPips");
                     if let Some(pips) = m.find_mut(&pips_path) {
-                        pips.active = pages > 1;
-                        if pips.children.len() != pages {
-                            pips.children = (0..pages).map(|i| {
+                        pips.active = all_pages > 1;
+                        if pips.children.len() != all_pages {
+                            pips.children = (0..all_pages).map(|i| {
                                 let mut pip = fe.map_pip.clone();
                                 pip.name = format!("Pip{i}");
                                 pip.active = true;
@@ -2413,12 +2441,16 @@ impl Hud {
                             }).collect();
                         }
                         for (i, pip) in pips.children.iter_mut().enumerate() {
-                            pip.set_active("On", i == fe.page);
+                            pip.set_active("On", i == at);
                         }
                     }
-                    for i in 0..pages {
+                    for i in 0..all_pages {
                         if m.clicked(&format!("{pips_path}/Pip{i}")) {
-                            fe.page = i;
+                            let mut rest=i;
+                            for (t,&n) in tier_pages.iter().enumerate(){
+                                if rest<n{fe.tier=t;fe.page=rest;break;}
+                                rest-=n;
+                            }
                         }
                     }
                 }
@@ -2924,6 +2956,11 @@ impl Hud {
                     out=Some(FrontAction::Advanced(fe.adv.clone()));
                 }
             }
+            // 58.0's all-mods switch (ShowModsToggle: shown with CanSeeMods, ticked while AllModsOn;
+            // OnModsChanged flips it): every mod stops applying, each mod's own state is kept.
+            let path=format!("{FORE}/ExtraSettings/Mods");
+            fore.set_active(&path,fe.adv.show_mods);fore.set_active(&format!("{path}/Tick"),!fe.adv.all_mods_off);
+            if fe.adv.show_mods && fore.clicked(&path){fe.adv.all_mods_off=!fe.adv.all_mods_off;out=Some(FrontAction::Advanced(fe.adv.clone()));}
             fore.set_active(&format!("{FORE}/ExtraSettings/SocialSeasonPerks"),false);
         }
         if std::env::var_os("RRBTD6_TIMING").is_some()&&ui_background.elapsed().as_millis()>5 {eprintln!("ui-phase: background/bind {:.3} ms",ui_background.elapsed().as_secs_f64()*1000.0);}
@@ -2986,7 +3023,7 @@ impl Hud {
                     ("ButtonsLayoutGroup/ModManager",panel.mod_manager&&fe.adv.show_mods&&!editing),
                     // (Its pip: PipEventChecker event 8, a newer mod version the Mod Manager hasn't shown.)
                     ("ButtonsLayoutGroup/ModManager/ModManagerButton/UpdatePip",panel.mod_manager&&fe.adv.show_mods&&crate::mod_updates::unseen(&fe.root)),
-                    ("ExtraSettings",panel.extras&&!editing),("ExtraSettings/Mods",false),("ButtonsLayoutGroup/Perks",false),("Heading",!panel.heading.is_empty()&&!editing)] {
+                    ("ExtraSettings",panel.extras&&!editing),("ButtonsLayoutGroup/Perks",false),("Heading",!panel.heading.is_empty()&&!editing)] {
                     fore.set_active(&format!("{FORE}/{path}"),on);
                 }
                 fore.set_active(&format!("{FORE}/CashInfo/DEBUGBtn"),false);
@@ -2997,15 +3034,9 @@ impl Hud {
             if let Some((_,data,buttons,controller,clip))=fe.screen_motions.iter_mut().find(|(s,..)|*s==fe.screen){
                 if fe.motion_pending{button_motion::warm_visible(n,ctx.sprites);}
                 buttons.update(n);
-                if fe.screen==Screen::Maps && fe.map_group_key!=Some((fe.tier,fe.page)){
-                    if fe.map_group_key.is_some(){
-                        button_motion::warm_visible(n,ctx.sprites);
-                        fe.map_group_began=Some(get_time());
-                    }
-                    fe.map_group_key=Some((fe.tier,fe.page));
-                }
-                if fe.screen==Screen::Maps&& let Some(start)=fe.map_group_began
-                    && apply_animation(n,data,"MapGroup","Next",Some((get_time()-start) as f32)){fe.map_group_began=None;}
+                // (Paging sets MapGroup's AnimationIndex to 2, "Next", which no transition in its
+                // controller reaches: MapSelectTransition.NextPage/PrevPage/ShowPage -> UpdateMaps(2, ..)
+                // @0x18086ba90. The cards pop in only as the screen opens, index 0.)
                 if std::mem::take(&mut fe.motion_snap){
                     apply_animation(n,data,controller,clip,None);
                     if fe.screen==Screen::Maps{apply_animation(n,data,"MapGroup","Open",None);}
@@ -3014,7 +3045,7 @@ impl Hud {
                     let t=fe.motion_began.map(|start|(get_time()-start) as f32).unwrap_or(0.0);
                     let mut complete=apply_animation(n,data,controller,clip,Some(t));
                     if fe.screen==Screen::Monkeys{complete &= apply_animation(n,data,"MonkeyGroupAnimation","Open",Some(t));}
-                    if fe.screen==Screen::Maps && fe.map_group_began.is_none(){complete &= apply_animation(n,data,"MapGroup","Open",Some(t));}
+                    if fe.screen==Screen::Maps{complete &= apply_animation(n,data,"MapGroup","Open",Some(t));}
                     if complete && !fe.motion_pending{fe.motion_began=None;}
                 }
             }
@@ -3073,8 +3104,7 @@ impl Hud {
         }
         // Our first-run welcome (DEVIATIONS.md), on the home screen.
         if fe.screen == Screen::Main && fe.main.is_some() { self.welcome.maybe_open(&fe.root); }
-        // (Finishing it saves the RustTD6 Utility choices; the Mods page is rebuilt to show them.)
-        if self.welcome.is_welcome() && self.welcome.draw(full, &mut ctx) { self.welcome.finish(&fe.root); fe.pages.remove(&MenuPage::Mods); }
+        if self.welcome.is_welcome() && self.welcome.draw(full, &mut ctx) { self.welcome.finish(&fe.root); }
         else if !self.welcome.is_welcome() { self.welcome.draw(full, &mut ctx); }
         if let Some(choice) = self.coop_mods.draw(full, &mut ctx) { self.coop_mods_choice = Some(choice); }
         // The last co-op match can be rejoined (after closing the game): asked once on the home

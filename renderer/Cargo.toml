@@ -33,6 +33,8 @@ wasmi = { version = "2.0", features = ["deterministic"] }
 wasmparser = { version = "0.228", default-features = false, features = ["std"] }
 rhai = { version = "1.23", features = ["sync", "serde", "no_time"] }
 libm = "0.2.16"
+# A mod.json mistake named by its JSON path (`content[2].op`), modding.rs Manifest::parse.
+serde_path_to_error = "0.1"
 
 [dev-dependencies]
 wat = "1"

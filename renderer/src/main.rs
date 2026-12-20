@@ -84,6 +84,14 @@ mod round_bench;
 mod coop_game;
 #[cfg(test)]
 mod coop_replay_tests;
+#[cfg(test)]
+mod determinism_tests;
+#[cfg(test)]
+mod fuzz_inputs;
+#[cfg(test)]
+mod mod_json_examples_tests;
+#[cfg(test)]
+mod save_compat_tests;
 mod hud;
 mod particles;
 mod frontend;
@@ -389,10 +397,8 @@ fn restore_own_mods(root: &std::path::Path) -> bool {
     let Some(own) = settings.get("mods_restore").filter(|v| !v.is_null()).cloned() else { return false };
     let own: saved_games::ModSetup = serde_json::from_value(own).unwrap_or_default();
     save_setting(root, "mods", serde_json::json!(own.mods));
-    save_setting(root, "mod_switches", own.switches);
     save_setting(root, "mod_settings", own.settings);
     save_setting(root, "mods_restore", serde_json::Value::Null);
-    modding::refresh_utility(root);
     true
 }
 fn save_setting(root: &std::path::Path, key: &str, value: serde_json::Value) {
@@ -509,7 +515,7 @@ fn game_data_with(root: &std::path::Path, json: &str, hero: Option<&str>, map: &
     // Monkey Knowledge: the profile's owned items, in every mode but CHIMPS (as the game's knowledge
     // works); co-op's models come in `json` already (every player's knowledge, the loader above).
     let mode = read_settings(root)["mode"].as_str().unwrap_or("Medium").to_string();
-    // (RustTD6 Utility's All Monkey Knowledge: every item, local games only.)
+    // (Every player has all Monkey Knowledge, less the items switched off; DEVIATIONS.md.)
     let owned = if local_mods { local_profile::playing_knowledge(root) } else { local_profile::get(root).knowledge };
     let mk = (local_mods && mode != "CHIMPS" && !owned.is_empty()).then(|| knowledge_json(root, &owned)).flatten();
     let base = json;
@@ -678,10 +684,16 @@ fn apply_window_size(a: &advanced::Advanced) {
     if let (false, Some([w, h])) = (a.fullscreen, a.window_size) {
         // macOS sizes a window in points with the title bar (28) counted in, where
         // request_new_screen_size sends pixels: on a Retina screen that doubled the chosen size.
+        // Elsewhere set_window_size takes the client area in physical pixels (miniquad's Windows
+        // window is DPI aware), so a size is the monitor's pixels; request_new_screen_size scales
+        // by the display scaling first: 1920 x 1080 at 125% opened a 2400 x 1350 window.
         if cfg!(target_os = "macos") {
             miniquad::window::set_window_size(w, h + 28);
         } else {
-            request_new_screen_size(w as f32, h as f32);
+            miniquad::window::set_window_size(w, h);
+        }
+        if std::env::var_os("RRBTD6_TIMING").is_some() {
+            eprintln!("window size: asked {w} x {h}, dpi scale {}", miniquad::window::dpi_scale());
         }
     }
 }
@@ -1004,10 +1016,15 @@ async fn game_main() {
     lang::init(&root.join("text"));
     // (Mod shaders: --safe-mode-shaders, and Safe Mode after a run that stopped responding.)
     shader_guard::startup(&root);
-    // RustTD6 Utility ships with the client (mods/rusttd6-utility), its switches read once here and
-    // again whenever the Mods screen changes them.
-    modding::install_bundled(&root);
-    modding::refresh_utility(&root);
+    // The RustTD6 Utility mod older clients installed is gone (built in now; DEVIATIONS.md): its
+    // folder and its keys in settings.json.
+    modding::remove_old_utility(&root);
+    {
+        let mut v = read_settings(&root);
+        if settings_migrations::drop_old_utility(&mut v) {
+            let _ = settings_recovery::write(&settings_path(&root), &v);
+        }
+    }
     // Mods made with BTD6's own Mod Editor, imported in the background (docs/dev/OFFICIAL_MODS.md).
     official_mods::refresh_in_background(&root);
     uitree::set_loc(menus::load_loc(&root.join("text").join("English.xml")));
@@ -1749,6 +1766,7 @@ const VINE_END_FRAMES: i32 = 23;
         Some("difficulty") => frontend::Screen::Difficulty,
         Some("custommatch") => frontend::Screen::Difficulty,
         Some("modes") => frontend::Screen::Modes,
+        Some("modes_hard") => {front.preview_hard_modes();frontend::Screen::Modes}
         Some("settings") => frontend::Screen::Settings,
         Some("advanced") => frontend::Screen::Advanced,
         Some("hotkeys") => frontend::Screen::Hotkeys,
@@ -1761,6 +1779,9 @@ const VINE_END_FRAMES: i32 = 23;
         _ => frontend::Screen::Main,
     };
     if front_shot.as_deref() == Some("custommatch") { front.preview_custom_match(); }
+    // (Autotest home shots: every home motion model loaded first, so frame counts and
+    // RRBTD6_HOME_INTERACT_FRAME start from the finished island, not the static scene pose.)
+    if std::env::var_os("RRBTD6_AUTOTEST").is_some() && front_shot.as_deref() == Some("main") && startup.is_none() { front.prepare_home_entry().await; }
     let mut in_front = std::env::var("RRBTD6_AUTOTEST").is_err() || front_shot.is_some() || startup_test;
     if let Some(v) = saved_volumes {
         front.sliders[..3].copy_from_slice(&v);
@@ -2348,8 +2369,8 @@ const VINE_END_FRAMES: i32 = 23;
             for (slot,key,name) in std::mem::take(&mut runtime.replica.monkey_names){
                 if let Some(h)=hud.as_mut(){h.named.player_names.entry(slot).or_default().insert(key,name);}
             }
-            for (slot,cost) in std::mem::take(&mut runtime.replica.continues){
-                if slot==front.coop_slot(){let _=local_profile::pay_continue(&root,cost as u64);}
+            for (slot,_cost) in std::mem::take(&mut runtime.replica.continues){
+                if slot==front.coop_slot(){let _=local_profile::pay_continue(&root);}
             }
             // A co-op match is apart from the profiles (DEVIATIONS.md): the room's Powers are
             // infinite, none is taken from anyone's own.
@@ -2520,9 +2541,8 @@ const VINE_END_FRAMES: i32 = 23;
                                 // (For this match only: restore_own_mods puts the player's back.)
                                 if read_settings(&root).get("mods_restore").is_none_or(|v|v.is_null()){save_setting(&root,"mods_restore",serde_json::to_value(&current).unwrap_or_default());}
                                 save_setting(&root,"mods",serde_json::json!(s.mods.mods));
-                                save_setting(&root,"mod_switches",s.mods.switches.clone());
                                 save_setting(&root,"mod_settings",s.mods.settings.clone());
-                                modding::refresh_utility(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();
+                                front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();
                             }
                             solo_challenge=None;solo_custom=None;
                             front.coop_stop();coop_config=None;coop_runtime=None;coop_error=None;monkey_names_sent=false;
@@ -2578,11 +2598,8 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     save_settings(&root, v);
                 }
-                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));modding::refresh_utility(&root);front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
+                Some(frontend::FrontAction::Mods(ids))=>{save_setting(&root,"mods",serde_json::json!(ids));front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
                 Some(frontend::FrontAction::ModSettings(settings))=>{save_setting(&root,"mod_settings",serde_json::json!(settings));}
-                Some(frontend::FrontAction::ModSwitches(switches))=>{save_setting(&root,"mod_switches",serde_json::json!(switches));modding::refresh_utility(&root);
-                    // (All Monkey Knowledge / infinite money change what the Knowledge screen shows.)
-                    frontend::account_preview::refresh_local(&root);}
                 Some(frontend::FrontAction::Jukebox(change))=>{
                     save_setting(&root,"jukebox",serde_json::json!(change.tracks.iter().map(|(id,_)|id).collect::<Vec<_>>()));
                     audio.set_jukebox(&change);
@@ -2599,6 +2616,7 @@ const VINE_END_FRAMES: i32 = 23;
                     // Ambient Map Effects turned on / off: the map's tagged ambient effects go or
                     // start again (MapLoader.ToggleAllAmbientFx, particles::Particles::spawn_ambient).
                     let ambient_changed = a.ambient_fx != adv.ambient_fx;
+                    let mods_changed = a.all_mods_off != adv.all_mods_off;
                     adv = a;
                     particles.ambient_fx = adv.ambient_fx;
                     if ambient_changed {
@@ -2606,6 +2624,8 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                     if let Some(h) = hud.as_mut() { h.apply_advanced(&adv); }
                     save_setting(&root, "advanced", serde_json::to_value(&adv).unwrap_or_default());
+                    // The all-mods switch: the same refresh as changing the mod list.
+                    if mods_changed {front.refresh_maps(&root);maps=map_keys(&root);if let Some(h)=hud.as_mut(){h.sprites.refresh_mod_files(&root);}tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
                 }
                 Some(frontend::FrontAction::Hotkeys(b)) => {
                     save_setting(&root, "hotkeys", b.to_json());
@@ -3171,7 +3191,7 @@ const VINE_END_FRAMES: i32 = 23;
                 front.coop_input(rrbtd6_coop::Action::Power { id: id.clone(), at: mouse_world });
                 power_pick = None;
             } else if behaviors.is_some_and(|b| game.queue_power(&id, &b, mouse_world)) {
-                if !game.sandbox && !modding::utility_on("infinite_powers") {
+                if !game.sandbox {
                     let _ = local_profile::update(&root, |p| {
                         if let Some(n) = p.powers.get_mut(&id) {
                             *n = n.saturating_sub(1);

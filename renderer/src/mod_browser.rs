@@ -71,8 +71,6 @@ const BAD:Color=Color::new(1.0,0.69,0.36,1.0);
 struct Card {key:String,id:Option<String>,name:String,version:String,description:String,error:Option<String>,rules:SandboxRules,settings:SandboxSettings,changes:usize,#[allow(dead_code)] missing:bool,icon:Option<PathBuf>,
     /// The author, page accent colour and gallery images (manifest; files checked as the icon).
     author:String,accent:Option<String>,gallery:Vec<PathBuf>,
-    /// Utility switches (modding::UTILITY_SWITCHES order) with their current choice.
-    switches:Vec<(String,bool)>,
     /// Made in RustTD6's Mod Editor: its package file (Edit Mod opens it there).
     created:Option<PathBuf>,
     /// A BTD6-format mod (imported from a Mod Editor package: BTD6's saves, a community download
@@ -93,7 +91,7 @@ struct Card {key:String,id:Option<String>,name:String,version:String,description
 impl Card{
     fn blank(key:String,name:String)->Self{
         Card{key,id:None,name,version:String::new(),description:String::new(),error:None,rules:Default::default(),settings:Default::default(),changes:0,missing:false,icon:None,
-            author:String::new(),accent:None,gallery:Vec::new(),switches:Vec::new(),created:None,btd6:false,community:None,pending:false,studio:None,shaders:None,shader_problems:Vec::new(),input:None}
+            author:String::new(),accent:None,gallery:Vec::new(),created:None,btd6:false,community:None,pending:false,studio:None,shaders:None,shader_problems:Vec::new(),input:None}
     }
     /// Its shader problems: the last match load's, else what the Mods screen can check itself.
     fn shader_problems(&self)->Vec<String>{
@@ -283,7 +281,7 @@ fn plain_reasons(why:&[String])->String{
     if more>0{lines.push(format!("\u{2022} ...and {more} more."));}
     lines.join("\n")
 }
-fn cards(root:&Path,catalog:&Catalog,downloads:&[crate::community_mods::Info],enabled:&HashSet<String>,overrides:&Overrides,switch_overrides:&modding::SwitchOverrides)->Vec<Card>{
+fn cards(root:&Path,catalog:&Catalog,downloads:&[crate::community_mods::Info],enabled:&HashSet<String>,overrides:&Overrides)->Vec<Card>{
     let mut found=HashSet::new();
     let studio=|code:&Option<String>|code.as_ref().and_then(|c|downloads.iter().find(|d|&d.code==c)).and_then(|d|d.icon.clone());
     let mut rows:Vec<_>=catalog.entries.iter().map(|e|{
@@ -293,7 +291,6 @@ fn cards(root:&Path,catalog:&Catalog,downloads:&[crate::community_mods::Info],en
         Ok(m)=>{found.insert(m.id.clone());Card{key:m.id.clone(),id:Some(m.id.clone()),name:m.name.clone(),version:m.version.clone(),
             description:m.description.clone(),error:None,rules:m.resolved(overrides).unwrap_or_else(|_|m.on_new_sandbox.clone()),settings:m.settings.clone(),changes:m.content.len(),missing:false,icon:mod_icon(root,&e.folder,m.icon.as_deref()),
             author:m.author.clone(),accent:m.accent.clone(),gallery:mod_gallery(root,&e.folder,&m.gallery),
-            switches:{let on=m.switches(switch_overrides);modding::UTILITY_SWITCHES.iter().filter_map(|(k,_,_)|on.get(*k).map(|v|(k.to_string(),*v))).collect()},
             created:source.clone().filter(|p|crate::mod_package::is_created_source(p)),btd6:source.is_some(),studio:studio(&community),community,pending:false,
             shaders:m.shaders.as_ref().map(|s|s.about.clone()),
             shader_problems:m.shaders.as_ref().and_then(|s|Some(crate::mod_shaders::static_problems(&mod_dir(root,&e.folder)?,s))).unwrap_or_default(),
@@ -370,7 +367,7 @@ struct Extra{
     /// 58.0's Mod Manager popup (ModManagerUI.prefab, grafted as `{BASE}/ModManager`): its row
     /// (SubscribedModItem), whether it is the view shown (else RustTD6's full Mods screen), the
     /// list parts' own layout in either view, and OK / the dimmed background was pressed.
-    mm_row:Option<Node>,popup:bool,views:Vec<(String,[crate::uitree::Rt;2],[Option<crate::uitree::Layout>;2],[[i64;2];2])>,close:bool,
+    mm_row:Option<Node>,popup:bool,all_off:bool,all_off_req:Option<bool>,views:Vec<(String,[crate::uitree::Rt;2],[Option<crate::uitree::Layout>;2],[[i64;2];2])>,close:bool,
     /// 58.0's Content Browser (ContentBrowserUI, grafted as `{BASE}/ContentBrowser`) on its Mods
     /// tab: its mod card (ContentBrowserModPanel), whether it shows, its page, the Library tab
     /// (the mods added here) and its search field's text and focus.
@@ -425,7 +422,7 @@ const LISTING_PAGE:usize=50;
 struct NumberEdit {id:String,key:String,text:String,select_all:bool}
 pub(super) struct Browser {
     root:PathBuf,catalog:Catalog,selected:HashSet<String>,overrides:Overrides,rows:Vec<Card>,focus:Option<usize>,
-    query:String,search_focus:bool,search_select_all:bool,filter:ModFilter,pub reset_list:bool,edit:Option<NumberEdit>,icons_dirty:bool,template:Node,button:Node,body:Node,title:Node,notice:Option<String>,pub reset_details:bool,pub pending:Option<Vec<String>>,pub pending_settings:Option<Overrides>,switch_overrides:modding::SwitchOverrides,pub pending_switches:Option<modding::SwitchOverrides>,room:Option<(bool,Vec<String>)>,
+    query:String,search_focus:bool,search_select_all:bool,filter:ModFilter,pub reset_list:bool,edit:Option<NumberEdit>,icons_dirty:bool,template:Node,button:Node,body:Node,title:Node,notice:Option<String>,pub reset_details:bool,pub pending:Option<Vec<String>>,pub pending_settings:Option<Overrides>,room:Option<(bool,Vec<String>)>,
     extra:Extra,
     /// How the page opens (set_entry).
     entry:u8,
@@ -639,8 +636,8 @@ impl Browser {
                 if let Some(t)=b.find_mut("Text"){t.rt.size.x=550.0;}}
         }
         native_theme(node);
-        let mut browser=Self{root:root.to_owned(),catalog:Catalog::scan(&modding::directory(root)),selected:modding::enabled(root),overrides:modding::overrides(root),
-            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::Manager,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:modding::switch_overrides(root),pending_switches:None,room:None,extra:Extra::default(),entry:0,
+        let mut browser=Self{root:root.to_owned(),catalog:Catalog::scan(&modding::directory(root)),selected:modding::selected(root),overrides:modding::overrides(root),
+            rows:Vec::new(),focus:None,query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::Manager,reset_list:false,edit:None,icons_dirty:true,template,button,body,title,notice:None,reset_details:false,pending:None,pending_settings:None,room:None,extra:Extra::default(),entry:0,
             carousel:crate::welcome_popup::Carousel::load(&root.join("ui/prefabs")),design:Vec::new()};
         browser.extra.favourites=favourites::Favourites::load(root);
         browser.extra.imports_seen=crate::official_mods::finished();
@@ -766,7 +763,7 @@ impl Browser {
         node.set_text(&format!("{BASE}/TopInfo/Title"),"\u{E000} Mods");
         node.set_active(&format!("{BASE}/AvailableTracks/AddAllBtn"),true);node.set_active(&format!("{BASE}/Playlist/RemoveAllBtn"),true);
         node.set_active(&format!("{BASE}/Playlist/CreateModBtn"),true);
-        self.catalog=Catalog::scan(&modding::directory(&self.root));self.selected=modding::enabled(&self.root);self.overrides=modding::overrides(&self.root);
+        self.catalog=Catalog::scan(&modding::directory(&self.root));self.selected=modding::selected(&self.root);self.overrides=modding::overrides(&self.root);
         self.extra.order=read_order(&self.root);
         self.room=None;self.set_view(node,true);
         self.edit=None;self.search_focus=false;self.reset_list=true;self.room=None;self.notice=None;self.icons_dirty=true;self.rebuild(node);
@@ -799,6 +796,10 @@ impl Browser {
         node.set_active(&format!("{BASE}/Playlist/CreateModBtn"),false);
     }
     /// OK or the dimmed background of the Mod Manager popup was pressed: close the page as Back does.
+    /// 58.0's all-mods switch (ModRegistry.AllModsOn, unticked = off) as the front end holds it.
+    pub fn sync_all_off(&mut self,off:bool){self.extra.all_off=off;}
+    /// The popup's AllModsToggle pressed: the new "all mods off" value, for the front end to save.
+    pub fn take_all_mods(&mut self)->Option<bool>{self.extra.all_off_req.take()}
     pub fn take_close(&mut self)->bool{std::mem::take(&mut self.extra.close)}
     /// Grafts 58.0's Mod Manager popup (ModManagerUI.prefab) into the page as `{BASE}/ModManager`,
     /// its own list emptied (rows are SubscribedModItem clones in the page's scroll view, which
@@ -925,9 +926,9 @@ impl Browser {
             list.push(p);
         }
         if let Some(content)=node.find_mut(LIST){replace_children(content,list);}
-        // All Mods: on when every mod that can be is on (ExtraSettingsPanel's switch).
-        let all=self.rows.iter().filter(|c|!c.blocked()).collect::<Vec<_>>();
-        let on=!all.is_empty()&&all.iter().all(|c|c.id.as_ref().is_some_and(|id|self.selected.contains(id)));
+        // AllModsToggle shows ModRegistry.AllModsOn (SetService binds AllEnabled to it): the same
+        // flag as the Mods tick in the extra settings; each mod's own switch is kept.
+        let on=!self.extra.all_off;
         let toggle=format!("{BASE}/ModManager/Panel/AllModsToggle/Anim");
         if let Some(n)=node.find_mut(&format!("{toggle}/BtnOn")){n.rt.pos.x=if on{90.0}else{-90.0};}
         node.set_img_color(&format!("{toggle}/Bg"),if on{Color::from_rgba(129,255,0,255)}else{Color::new(0.2196,0.1255,0.0588,1.0)});
@@ -945,11 +946,8 @@ impl Browser {
         }
         if hit(node,&format!("{p}/Panel/Buttons/OkButton")){self.extra.close=true;return true;}
         if hit(node,&format!("{p}/Panel/AllModsToggle")){
-            let on=self.rows.iter().filter(|c|!c.blocked()).all(|c|c.id.as_ref().is_some_and(|id|self.selected.contains(id)));
-            let ids:Vec<String>=self.rows.iter().filter_map(|c|c.id.clone()).collect();
-            if on{for id in &ids{self.selected.remove(id);}}
-            else{self.selected.extend(self.rows.iter().filter(|c|!c.blocked()).filter_map(|c|c.id.clone()));}
-            let mut v:Vec<_>=self.selected.iter().cloned().collect();v.sort();self.pending=Some(v);self.notice=None;self.rebuild(node);return true;
+            self.extra.all_off=!self.extra.all_off;self.extra.all_off_req=Some(self.extra.all_off);
+            self.notice=None;self.rebuild(node);return true;
         }
         let in_list=node.in_view(&format!("{p}/Panel/List/Mask"),pointer);
         let ids=self.popup_ids();
@@ -2000,7 +1998,7 @@ impl Browser {
     fn load_rows(&mut self){
         let key=self.focus.and_then(|i|self.rows.get(i)).map(|r|r.key.clone());
         self.extra.downloads = crate::community_mods::list(&self.root);
-        self.rows=cards(&self.root,&self.catalog,&self.extra.downloads,&self.selected,&self.overrides,&self.switch_overrides);
+        self.rows=cards(&self.root,&self.catalog,&self.extra.downloads,&self.selected,&self.overrides);
         apply_order(&mut self.rows,&self.extra.order);
         self.focus=key.and_then(|k|self.rows.iter().position(|r|r.key==k)).or_else(||(!self.rows.is_empty()).then_some(0));
     }
@@ -2240,7 +2238,7 @@ impl Browser {
                 let mut effects=Vec::new();
                 if let Some(cash)=card.rules.starting_cash.filter(|_|card.settings.starting_cash.is_none()){effects.push(format!("Starting cash: ${}",super::account_preview::number(cash)));}
                 if let Some(lives)=card.rules.starting_lives.filter(|_|card.settings.starting_lives.is_none()){effects.push(format!("Starting lives: {}",super::account_preview::number(lives)));}
-                if effects.is_empty()&&card.rules==SandboxRules::default()&&card.changes==0&&card.switches.is_empty(){effects.push("No gameplay changes in this mod.".into());}
+                if effects.is_empty()&&card.rules==SandboxRules::default()&&card.changes==0{effects.push("No gameplay changes in this mod.".into());}
                 if !effects.is_empty(){
                     children.push(self.text("EffectsTitle","WHAT IT CHANGES",110.0,true));
                     children.push(self.para("Effects",&effects.join("\n"),52.0,0.0));
@@ -2256,21 +2254,11 @@ impl Browser {
                     }
                     children.extend(self.protos().setting_rows(&controls,&|k|card.rules.get(k),accent(card.accent.as_deref())));
                 }
-                // Utility switches: each a row with its icon, name and what it does, and the
-                // Extras-style switch (RustTD6 Utility). Local choices, so not shown while viewing a
-                // room's mod set.
-                if self.room.is_none()&&!card.switches.is_empty() {
-                    children.push(self.text("SwitchesTitle","SWITCHES",110.0,true));
-                    for (key,on) in &card.switches {
-                        let Some((_,label,what))=modding::UTILITY_SWITCHES.iter().find(|(k,_,_)|k==key) else{continue};
-                        children.push(self.switch_row(key,label,what,*on));
-                    }
-                }
             }
         }else{children.push(self.para("EmptyDetails","Select a mod to see its description and effects.",55.0,0.0));}
         if let Some(content)=node.find_mut(DETAILS){replace_children(content,children);}
     }
-    /// A Utility switch's row: a dark strip with its icon, its name over what it does, and the
+    /// A switch's row (a mod's shaders): a dark strip with its name over what it does, and the
     /// switch (`Toggle`) at the right end.
     fn switch_row(&self,key:&str,label:&str,what:&str,on:bool)->Node{
         let (text_x,right)=(190.0,380.0);
@@ -2280,11 +2268,6 @@ impl Browser {
         let mut row=block();row.name=format!("sw_{key}");row.rt.size=vec2(DW,height);row.le_pref=row.rt.size;
         let mut strip=panel("Strip",Vec2::ZERO,Color::new(0.0,0.0,0.0,0.16));
         strip.rt.amin=Vec2::ZERO;strip.rt.amax=Vec2::ONE;strip.rt.size=Vec2::ZERO;row.children.push(strip);
-        if let Some(sprite)=crate::welcome_popup::switch_icon(key){
-            let mut icon=panel("Icon",vec2(130.0,130.0),WHITE);
-            if let Some(img)=&mut icon.img{img.sprite=Some(sprite.into());img.kind=0;img.preserve=true;}
-            place(&mut icon,vec2(0.0,0.5),vec2(0.5,0.5),vec2(95.0,0.0),vec2(130.0,130.0));row.children.push(icon);
-        }
         let mut name=self.text("Value",label,72.0,false);
         place(&mut name,vec2(0.0,1.0),vec2(0.0,1.0),vec2(text_x,-15.0),vec2(text_w,72.0));
         if let Some(t)=&mut name.txt{t.size=56.0;t.max=56.0;t.min=40.0;t.auto=true;t.wrap=false;t.color=WHITE;}
@@ -2513,12 +2496,6 @@ impl Browser {
                     let on=crate::shader_guard::mod_on(&crate::read_settings(&self.root),id);
                     crate::shader_guard::set_mod_on(&self.root,id,!on);
                     self.rebuild(node);return true;
-                }
-            if self.room.is_none()
-                && let Some((key,on))=card.switches.iter().find(|(k,_)|hit(&format!("{DETAILS}/sw_{k}/Toggle"))) {
-                    let id=card.id.clone().unwrap_or_default();
-                    self.switch_overrides.entry(id).or_default().insert(key.clone(),!on);
-                    self.pending_switches=Some(self.switch_overrides.clone());self.notice=None;self.rebuild(node);return true;
                 }
             if hit(&format!("{DETAILS}/Header/ResetSettings")) {
                 if let Some(id)=&card.id{self.overrides.remove(id);}
@@ -3265,13 +3242,15 @@ mod tests {
         click(&mut browser,&mut node,&format!("{LIST}/Mod{a}/Button/ActionButtons/ModEnabledToggle"));
         assert_eq!(browser.pending.take().unwrap(),vec!["btd6-a"]);
         assert!(node.find(&format!("{LIST}/Mod{a}/Button/ActionButtons/ModEnabledToggle/InsertImage/Tick")).unwrap().active);
+        // AllModsToggle flips the all-mods switch only: every mod's own state is kept.
         click(&mut browser,&mut node,&format!("{BASE}/ModManager/Panel/AllModsToggle"));
-        let all=browser.pending.take().unwrap();assert!(all.contains(&"btd6-a".to_owned())&&all.contains(&"btd6-b".to_owned()));
+        assert_eq!(browser.take_all_mods(),Some(true));assert!(browser.pending.is_none());
         // Move Down on the top row: saved, and the game data applies in that order.
         click(&mut browser,&mut node,&format!("{LIST}/Mod{a}/Button/ListOrderButtons/MoveDownButton"));
         assert_eq!(read_order(&root)[..2],["btd6-b".to_owned(),"btd6-a".to_owned()]);
         let _=b;
         // Scrolled-off ModManager rows outside Panel/List/Mask do not intercept clicks.
+        browser.selected.insert("btd6-b".to_owned());
         let b_now=browser.rows.iter().position(|c|c.key=="btd6-b").unwrap();
         let mask_path=format!("{BASE}/ModManager/Panel/List/Mask");
         let b_toggle=format!("{LIST}/Mod{b_now}/Button/ActionButtons/ModEnabledToggle");
@@ -3566,7 +3545,7 @@ mod tests {
         let mut template=block();template.children=vec![body.clone()];template.children[0].name="TrackName".into();
         let button=block();
         let mut browser=Browser{root:PathBuf::new(),catalog:Catalog{entries},selected,overrides:Overrides::new(),rows:Vec::new(),focus:None,
-            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::RustTD6,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,switch_overrides:Default::default(),pending_switches:None,room:None,extra:Extra::default(),entry:0,
+            query:String::new(),search_focus:false,search_select_all:false,filter:ModFilter::RustTD6,reset_list:false,edit:None,icons_dirty:true,template,button,body:body.clone(),title:body,notice:None,reset_details:false,pending:None,pending_settings:None,room:None,extra:Extra::default(),entry:0,
             carousel:crate::welcome_popup::Carousel::built(),design:Vec::new()};
         let mut node=node;browser.rebuild(&mut node);(browser,node)
     }
@@ -3778,15 +3757,15 @@ mod tests {
     fn apart(rects:&[(&str,Rect)]){
         for (i,(a,ra)) in rects.iter().enumerate(){for (b,rb) in &rects[i+1..]{assert!(!overlaps(*ra,*rb),"{a} overlaps {b}: {ra:?} {rb:?}");}}
     }
-    fn utility()->(Browser,Node){
-        let manifest=Manifest::parse(include_bytes!("../../mods/rusttd6-utility/mod.json")).unwrap();
-        fixture(vec![Entry{folder:"rusttd6-utility".into(),manifest:Ok(manifest)},entry("beta")],HashSet::new())
+    fn long_mod()->(Browser,Node){
+        let manifest=Manifest::parse(include_bytes!("../../mods/ultimate-crosspathing/mod.json")).unwrap();
+        fixture(vec![Entry{folder:"ultimate-crosspathing".into(),manifest:Ok(manifest)},entry("beta")],HashSet::new())
     }
     #[test]
     fn list_rows_keep_name_summary_and_switch_apart(){
         let mut broken=entry("broken");broken.manifest=Err("Invalid JSON".into());
-        let utility=Entry{folder:"rusttd6-utility".into(),manifest:Manifest::parse(include_bytes!("../../mods/rusttd6-utility/mod.json"))};
-        let (_,node)=fixture(vec![utility,entry("plain"),broken],HashSet::new());
+        let long=Entry{folder:"ultimate-crosspathing".into(),manifest:Manifest::parse(include_bytes!("../../mods/ultimate-crosspathing/mod.json"))};
+        let (_,node)=fixture(vec![long,entry("plain"),broken],HashSet::new());
         for (i,summary) in [(0,"Summary"),(2,"Warning")]{
             let row=node.find(&format!("{LIST}/Mod{i}")).unwrap();
             let r=Rect::new(0.0,0.0,row.rt.size.x,row.rt.size.y);
@@ -3801,25 +3780,11 @@ mod tests {
         assert!(ROW_W<=LIST_PANE.1-LIST_PANE.0-2.0*SCROLL_INSET);
     }
     #[test]
-    fn utility_switches_are_iconed_slide_switches_in_rows_that_fit_their_text(){
-        let (mut browser,mut node)=utility();
+    fn details_blocks_header_and_number_rows_fit(){
+        let (_,node)=long_mod();
         let details=node.find(DETAILS).unwrap();
         assert!(details.children.iter().all(|c|c.rt.size.x<=DW+0.01),"blocks fit the details");
-        for (key,_,what) in modding::UTILITY_SWITCHES{
-            let row=node.find(&format!("{DETAILS}/sw_{key}")).unwrap();
-            let r=Rect::new(0.0,0.0,row.rt.size.x,row.rt.size.y);
-            let toggle=row.find("Toggle").unwrap();
-            // The Extras switch (track and knob), not an ON / OFF button.
-            assert!(toggle.find("Bg").is_some()&&toggle.find("BtnOn").is_some()&&toggle.txt.is_none()&&toggle.button);
-            assert_eq!(row.find("Icon").unwrap().img.as_ref().unwrap().sprite.as_deref(),crate::welcome_popup::switch_icon(key));
-            let parts:Vec<(&str,Rect)>=["Icon","Value","About","Toggle"].into_iter().map(|p|(p,within(row.find(p).unwrap(),r))).collect();
-            for (p,pr) in &parts{assert!(inside(*pr,r),"{key} {p} {pr:?} in {r:?}");}
-            apart(&parts);
-            assert!(row.find("About").unwrap().rt.size.y>=text_height(what,DW-570.0,42.0)-0.01);
-        }
-        // Each switch still flips its choice.
-        click(&mut browser,&mut node,&format!("{DETAILS}/sw_infinite_cash/Toggle"));
-        assert!(browser.pending_switches.take().unwrap()["rusttd6-utility"]["infinite_cash"]);
+        assert!(node.find(&format!("{DETAILS}/SwitchesTitle")).is_none(),"no utility switches");
         // The header's name / line / icon don't overlap, nor does the Reset button.
         let (_,node)=fixture(vec![Entry{folder:"p".into(),manifest:Manifest::parse(include_bytes!("../../mods/practice-start/mod.json"))}],HashSet::new());
         let header=node.find(&format!("{DETAILS}/Header")).unwrap();
@@ -3837,7 +3802,7 @@ mod tests {
     #[test]
     fn long_descriptions_get_room_and_the_gallery_uses_btd6_arrows_and_pips(){
         assert_eq!(wrapped_lines("one two three",7),2);assert_eq!(wrapped_lines("a\nb",80),2);
-        let (mut browser,mut node)=utility();
+        let (mut browser,mut node)=long_mod();
         let desc=node.find(&format!("{DETAILS}/Description")).unwrap();
         let text=&desc.txt.as_ref().unwrap().text;
         // At least as many lines as the text needs at half a size per character.

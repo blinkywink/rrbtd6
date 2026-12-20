@@ -1,6 +1,6 @@
 {
   "_how": "python website/count_progress.py (recording counts + website/regression_last.txt), then python website/build_progress.py. Sections: recorded scenarios that match the real game frame by frame / all recorded. Areas: rough estimates out of 10.",
-  "updated": "2026-12-18",
+  "updated": "2026-12-19",
   "areas": [
     [
       "Bloons & MOABs",
@@ -50,67 +50,67 @@
         [
           "Dart Monkey",
           760,
-          879
+          993
         ],
         [
           "Boomerang Monkey",
           449,
-          577
+          578
         ],
         [
           "Bomb Shooter",
           537,
-          561
+          567
         ],
         [
           "Tack Shooter",
           501,
-          508
+          513
         ],
         [
           "Ice Monkey",
           372,
-          438
+          444
         ],
         [
           "Glue Gunner",
           404,
-          411
+          413
         ],
         [
           "Desperado",
           351,
-          430
+          436
         ],
         [
           "Sniper Monkey",
           422,
-          462
+          472
         ],
         [
           "Monkey Sub",
           412,
-          433
+          495
         ],
         [
           "Monkey Buccaneer",
           352,
-          402
+          404
         ],
         [
           "Monkey Ace",
           372,
-          420
+          421
         ],
         [
           "Heli Pilot",
           348,
-          445
+          446
         ],
         [
           "Mortar Monkey",
           462,
-          508
+          594
         ],
         [
           "Dartling Gunner",
@@ -120,62 +120,62 @@
         [
           "Wizard Monkey",
           492,
-          551
+          591
         ],
         [
           "Super Monkey",
           428,
-          511
+          519
         ],
         [
           "Ninja Monkey",
           528,
-          566
+          571
         ],
         [
           "Alchemist",
           423,
-          487
+          530
         ],
         [
           "Druid",
           386,
-          529
+          534
         ],
         [
           "Mermonkey",
           340,
-          382
+          394
         ],
         [
           "Banana Farm",
           508,
-          540
+          548
         ],
         [
           "Spike Factory",
           307,
-          398
+          400
         ],
         [
           "Monkey Village",
           466,
-          496
+          540
         ],
         [
           "Engineer Monkey",
           402,
-          460
+          463
         ],
         [
           "Beast Handler",
           396,
-          416
+          419
         ],
         [
           "Skywarden",
           248,
-          343
+          346
         ],
         [
           "Bloonscrapper",
@@ -190,7 +190,7 @@
         [
           "Quincy",
           89,
-          97
+          114
         ],
         [
           "Gwendolin",
@@ -200,52 +200,52 @@
         [
           "Striker Jones",
           77,
-          78
+          79
         ],
         [
           "Obyn Greenfoot",
           74,
-          80
+          81
         ],
         [
           "Rosalia",
           77,
-          102
+          141
         ],
         [
           "Captain Churchill",
           60,
-          80
+          81
         ],
         [
           "Benjamin",
           74,
-          92
+          101
         ],
         [
           "Pat Fusty",
           61,
-          77
+          88
         ],
         [
           "Ezili",
           71,
-          92
+          101
         ],
         [
           "Adora",
           103,
-          124
+          132
         ],
         [
           "Etienne",
           74,
-          100
+          118
         ],
         [
           "Sauda",
           79,
-          92
+          101
         ],
         [
           "Admiral Brickell",
@@ -255,27 +255,27 @@
         [
           "Psi",
           75,
-          102
+          110
         ],
         [
           "Geraldo",
           111,
-          111
+          126
         ],
         [
           "Corvus",
           85,
-          108
+          120
         ],
         [
           "Silas",
           64,
-          95
+          103
         ],
         [
           "DanDMonke",
           41,
-          79
+          90
         ]
       ]
     ],
@@ -365,12 +365,12 @@
         [
           "Every tier vs DDT (round 93)",
           219,
-          287
+          288
         ],
         [
           "Tier 5 crosspaths vs regrow (round 17)",
           140,
-          161
+          162
         ],
         [
           "Tier 5 crosspaths vs black (round 20)",
@@ -433,9 +433,14 @@
           86
         ],
         [
+          "Random teams of 8 to 14 towers",
+          0,
+          650
+        ],
+        [
           "Other checks",
           23,
-          25
+          30
         ]
       ]
     ],
@@ -451,6 +456,16 @@
           "Targeting modes (Last, Close, Strong)",
           129,
           134
+        ],
+        [
+          "Stacks, buffs, sells and placement edge cases",
+          0,
+          227
+        ],
+        [
+          "Other checks",
+          0,
+          1
         ]
       ]
     ],
@@ -466,12 +481,22 @@
           "Every boss vs every tier 5 and hero",
           333,
           594
+        ],
+        [
+          "Long boss fights",
+          0,
+          19
         ]
       ]
     ],
     [
       "Maps",
       [
+        [
+          "Custom maps",
+          0,
+          7
+        ],
         [
           "Line of sight on every map",
           410,
@@ -481,6 +506,11 @@
           "Heroes on other maps",
           201,
           209
+        ],
+        [
+          "Single-map checks",
+          0,
+          15
         ],
         [
           "Map features",
@@ -503,6 +533,16 @@
           96
         ],
         [
+          "Every map with a Dart, Mortar or Sub",
+          0,
+          230
+        ],
+        [
+          "Map paths",
+          0,
+          4
+        ],
+        [
           "Tier 5 towers on other maps",
           25,
           25
@@ -510,13 +550,23 @@
         [
           "Other checks",
           59,
-          87
+          224
         ]
       ]
     ],
     [
       "Full games",
       [
+        [
+          "Every map, rounds 1 to 140",
+          0,
+          82
+        ],
+        [
+          "Long runs with 10 mixed towers",
+          0,
+          93
+        ],
         [
           "Long mixed games",
           0,
@@ -538,9 +588,14 @@
           400
         ],
         [
+          "Other modes with a mixed team",
+          0,
+          24
+        ],
+        [
           "Game modes",
           12,
-          12
+          59
         ],
         [
           "Every tier 5 in five modes",
@@ -640,7 +695,12 @@
         [
           "Tower combos",
           14,
-          20
+          36
+        ],
+        [
+          "Heroes with a supporting team",
+          0,
+          134
         ],
         [
           "Random towers & heroes, batch 1",
@@ -686,6 +746,11 @@
           "Paragons",
           11,
           12
+        ],
+        [
+          "Other checks",
+          0,
+          2
         ]
       ]
     ],
@@ -703,6 +768,11 @@
           4
         ],
         [
+          "Silas freezes",
+          0,
+          13
+        ],
+        [
           "Other checks",
           2,
           2
@@ -715,7 +785,7 @@
         [
           "Powers",
           14,
-          14
+          23
         ]
       ]
     ],
@@ -724,14 +794,14 @@
       [
         [
           "Other checks",
-          695,
-          763
+          696,
+          790
         ]
       ]
     ]
   ],
   "totals": [
-    15787,
-    19007
+    15788,
+    20868
   ]
 }

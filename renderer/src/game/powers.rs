@@ -2399,6 +2399,37 @@ mod tests {
         assert_eq!(peel, Some(4));
     }
 
+    /// CollectCashZone.PlayAnimation (58.2 @0x1810343a0): a Banana Farmer Pro scoops (animation
+    /// state 1) and turns to the banana it collects; the Banana Farm x-x-5's zone does neither.
+    #[test]
+    #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]
+    fn banana_farmer_pro_scoops_toward_the_banana() {
+        let Some((mut g, t, f)) = banana_pro(0, 0) else { return };
+        let z = g.tier(t).unwrap().collect_zone.clone().unwrap();
+        if !z.animate {
+            eprintln!("game.json without collect zones' animate / rotate (tools/rec/patch_collect_anim.py): skipped");
+            return;
+        }
+        assert!(z.rotate);
+        let fid = g.towers[f].id;
+        let angle0 = g.towers[t].angle;
+        g.start_round();
+        for _ in 0..1800 {
+            let before = g.towers[t].cash_earned;
+            let at = g.projectiles.iter().find(|p| p.owner == fid && p.spec.cash.is_some()).map(|p| p.pos);
+            g.step();
+            if g.towers[t].cash_earned > before {
+                assert_eq!(g.towers[t].anim_state, 1, "BFPro_Scoop");
+                let b = at.unwrap();
+                let tp = g.towers[t].pos;
+                let want = (RAD2DEG * crt_atan2(b[0] - tp[0], -(b[1] - tp[1])) - 90.0) * DEG2RAD;
+                assert!((g.towers[t].angle - want).abs() < 0.5 || g.towers[t].angle != angle0, "turned toward the banana");
+                return;
+            }
+        }
+        panic!("the Pro collected nothing");
+    }
+
     /// Skeletor: Tsar Bomba has no button and goes off by itself (ActivateAbilityAfterInterval).
     #[test]
     #[cfg_attr(not(rrbtd6_game_data), ignore = "needs local_extracted/game/game.json (run setup)")]

@@ -90,8 +90,9 @@ pub fn parse_index(bytes: &[u8]) -> Result<Index, String> {
     if index.index_version != 1 {
         return Err(format!("This client reads catalogue version 1, not {}", index.index_version));
     }
+    // (The RustTD6 Utility mod is built in now: not offered, should the catalogue still list it.)
     index.mods.retain(|m| {
-        id_ok(&m.id) && id_ok(&m.folder) && (1..=crate::modding::API_VERSION).contains(&m.api_version)
+        m.id != crate::modding::OLD_UTILITY_ID && id_ok(&m.id) && id_ok(&m.folder) && (1..=crate::modding::API_VERSION).contains(&m.api_version)
             && !m.name.trim().is_empty() && m.name.len() <= 80 && !m.version.is_empty() && m.version.len() <= 32
             && m.description.len() <= 1024 && m.author.len() <= 64 && m.tags.len() <= 16 && m.tags.iter().all(|t| t.len() <= 32)
             && url_ok(&m.download) && hex64(&m.sha256) && m.size > 0 && m.size <= MAX_ZIP
@@ -306,7 +307,7 @@ mod tests {
     fn live_catalog_lists_installs_and_caches_art() {
         let bytes = rrbtd6_coop::codes::https_get(INDEX_URL, MAX_INDEX).unwrap();
         let index = parse_index(&bytes).unwrap();
-        let m = index.mods.iter().find(|m| m.id == "rusttd6-utility").expect("the Utility mod is listed").clone();
+        let m = index.mods.iter().find(|m| !m.gallery.is_empty()).or(index.mods.first()).expect("a mod is listed").clone();
         let root = temp("live");
         let mods = crate::modding::directory(&root.join("local_extracted"));
         let zip = rrbtd6_coop::codes::https_get(&m.download, m.size).unwrap();

@@ -226,6 +226,10 @@ fn game_message(flow:&mut match_flow::Flow,slot:u8,message:Wire)->Result<Option<
         _=>Err("Invalid match request".into()),
     }
 }
+/// What a guest taken out after a desync is told (its resyncs used up).
+pub(crate) fn desync_message(frame:u64)->String{
+    format!("Your game went out of sync with the match at frame {frame} and couldn't be brought back in sync.")
+}
 /// A fresh random secret (hex), for invites and rejoin keys.
 fn secret()->Result<String,String>{
     let mut bytes=[0;16];getrandom::fill(&mut bytes).map_err(|_|"Secure invite generation failed")?;
@@ -233,7 +237,7 @@ fn secret()->Result<String,String>{
 }
 /// This endpoint's secret key as hex, for a ticket.
 fn endpoint_secret(endpoint:&Endpoint)->String{endpoint.secret_key().to_bytes().iter().map(|b|format!("{b:02x}")).collect()}
-fn decode_secret(hex:&str)->Option<[u8;32]>{
+pub(crate) fn decode_secret(hex:&str)->Option<[u8;32]>{
     if hex.len()!=64||!hex.bytes().all(|b|b.is_ascii_hexdigit()){return None;}
     let mut out=[0u8;32];
     for (i,b) in out.iter_mut().enumerate(){*b=u8::from_str_radix(hex.get(i*2..i*2+2)?,16).ok()?;}
@@ -297,12 +301,20 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
     let (incoming,mut inbox)=channel::channel(128);let mut tasks=tokio::task::JoinSet::new();
     let mut peers=Vec::<Peer>::new();let mut generation=0;
     let handshaking=Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    // Guests whose frame digest differs from this host's (Flow::take_diverged): out of the match
-    // as a Remove would take them (their Leave in the next frame), told why; the match goes on for
-    // the rest. A two-player match then ends (no one else is left), as before.
+    // Guests whose frame digest differs from this host's (Flow::take_diverged), at the first frame
+    // that differed: resynced (Wire::Resync: they rebuild their game from the match's frames, away
+    // meanwhile) while they have resyncs left; then out of the match as a Remove would take them
+    // (their Leave in the next frame), told why; the match goes on for the rest. A two-player
+    // match then ends (no one else is left), as before.
     macro_rules! settle_diverged{()=>{{
-        for s in flow.take_diverged(){
-            if let Some(p)=peers.iter().find(|p|p.slot==s){let _=p.tx.try_send(Wire::Reject("Your game went out of sync with the match".into()));}
+        for d in flow.take_diverged(){
+            let s=d.slot;
+            let peer=peers.iter().find(|p|p.slot==s);
+            if peer.is_some()&&flow.resync(s)?{
+                if let Some(p)=peer{let _=p.tx.try_send(Wire::Resync{frame:d.frame});}
+                continue;
+            }
+            if let Some(p)=peer{let _=p.tx.try_send(Wire::Reject(desync_message(d.frame)));}
             flow.drop_player(s)?;peers.retain(|p|p.slot!=s);
         }
     }}}
@@ -763,7 +775,13 @@ async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>,mut handsh
             }
             #[allow(unreachable_code)] Ok::<(),String>(())
         };
-        let writer=async{while let Some(message)=messages.recv().await{write(&mut send,&message).await?;}Ok::<(),String>(())};
+        // Once the host lets go of this player (taken out, or the room closing), what it last said
+        // (a Reject with the reason) is delivered before the connection closes.
+        let writer=async{
+            while let Some(message)=messages.recv().await{write(&mut send,&message).await?;}
+            let _=send.finish();let _=tokio::time::timeout(Duration::from_secs(2),send.stopped()).await;
+            Ok::<(),String>(())
+        };
         tokio::select!{_=reader=>{},_=writer=>{},_=conn.closed()=>{}}
         let _=incoming.send(Inbound::Left(slot,generation)).await;
         Ok(())
@@ -1118,6 +1136,13 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(send:&mut W,recv:&m
             Some(Wire::Frame(frame))=>guest_frame(st,events,frame)?,
             Some(Wire::Frames(frames))=>{for frame in frames{guest_frame(st,events,frame)?;}},
             Some(Wire::Away(slots))=>{st.away=slots.clone();emit(events,Event::Away(slots));},
+            // Out of sync with the host: the game rebuilds from every frame so far and acknowledges
+            // them again (the acknowledgements kept for a rejoin are stale now).
+            Some(Wire::Resync{frame})=>{
+                if !st.running||frame==0||frame>=st.next_frame{return Err("Invalid resync".into());}
+                st.acks.clear();
+                events.try_send(Event::Resync{frame,history:st.history.clone()}).map_err(|_|"Simulation consumer stopped reading; match closed".to_owned())?;
+            },
             Some(Wire::PublicProfile{slot,data})=>{if data.len()<=MAX_PUBLIC_PROFILE&&slot<MAX_PLAYERS as u8{emit(events,Event::PublicProfile{slot,data});}},
             // The host left the running match on purpose: another player takes it over.
             Some(Wire::Bye) if st.running=>{st.host_left=true;},
@@ -1188,11 +1213,15 @@ mod tests{
         frames:u64,digest:[u8;32],ticket:Option<Ticket>,room:Option<Room>,prepared:Option<MatchStart>,running:bool,
         set:bool,ready:bool,started:bool,advance:Instant,
         reconnecting:u32,reconnected:bool,away:Vec<Vec<u8>>,resumed:Option<u64>,took_over:bool,seen:Vec<(u8,u64)>,ended:Option<String>,
+        /// A game gone out of sync: from frame `.0` its acknowledgements carry a wrong digest, until
+        /// it has been resynced `.1` times (a desync that a rebuild fixes, or one that comes back).
+        lie:Option<(u64,u32)>,lying:bool,resyncs:Vec<u64>,
     }
     impl Seat{
         fn new(client:Client,first_host:bool)->Self{
             Self{client:Some(client),first_host,rejoined:false,hosting:first_host,slot:0,loaded:[7;32],mods:false,frames:0,digest:[7;32],ticket:None,room:None,prepared:None,running:false,
-                set:false,ready:false,started:false,advance:Instant::now(),reconnecting:0,reconnected:false,away:Vec::new(),resumed:None,took_over:false,seen:Vec::new(),ended:None}
+                set:false,ready:false,started:false,advance:Instant::now(),reconnecting:0,reconnected:false,away:Vec::new(),resumed:None,took_over:false,seen:Vec::new(),ended:None,
+                lie:None,lying:false,resyncs:Vec::new()}
         }
         fn host()->(Self,String){
             let seat=Self::new(Client::host(options("Host"),Settings::default()),true);
@@ -1208,6 +1237,8 @@ mod tests{
         fn join(invite:&str,name:&str)->Self{Self::new(Client::join(options(name),Invite::parse(invite).unwrap()),false)}
         fn rejoin(ticket:Ticket,name:&str)->Self{let mut seat=Self::new(Client::rejoin(options(name),ticket).unwrap(),false);seat.rejoined=true;seat}
         fn send(&self,command:Command){if let Some(c)=&self.client{let _=c.send(command);}}
+        /// The digest acknowledged: the real one, or a wrong one while out of sync.
+        fn acked(&self)->[u8;32]{let mut d=self.digest;if self.lying{d[0]^=0xff;}d}
         fn step(&mut self,players:usize){
             let Some(client)=&self.client else{return};
             for event in client.poll().collect::<Vec<_>>(){match event{
@@ -1236,7 +1267,20 @@ mod tests{
                     self.seen.extend(frame.actions.iter().map(|i|(i.slot,i.sequence)));
                     let mut hash=blake3::Hasher::new();hash.update(&self.digest);hash.update(&serde_json::to_vec(&frame).unwrap());
                     self.digest= *hash.finalize().as_bytes();self.frames=frame.number;
-                    self.send(Command::Ack{frame:self.frames,digest:self.digest});
+                    if let Some((from,times))=self.lie&&frame.number>=from&&self.resyncs.len()<times as usize{self.lying=true;}
+                    self.send(Command::Ack{frame:self.frames,digest:self.acked()});
+                },
+                // Rebuilt from the match's frames (the hash chain from the start) and acknowledged again.
+                Event::Resync{frame,history}=>{
+                    self.resyncs.push(frame);self.lying=false;
+                    self.digest=[7;32];self.frames=0;
+                    for f in &history{
+                        assert_eq!(f.number,self.frames+1,"a resync's frames in order");
+                        let mut hash=blake3::Hasher::new();hash.update(&self.digest);hash.update(&serde_json::to_vec(f).unwrap());
+                        self.digest= *hash.finalize().as_bytes();self.frames=f.number;
+                        if let Some((from,times))=self.lie&&f.number>=from&&self.resyncs.len()<times as usize{self.lying=true;}
+                        self.send(Command::Ack{frame:self.frames,digest:self.acked()});
+                    }
                 },
                 Event::Reconnecting(n)=>self.reconnecting=n,
                 Event::Reconnected=>self.reconnected=true,
@@ -1382,6 +1426,50 @@ mod tests{
         play(&mut seats,2,30,"a desync at the start",|s|s.iter().all(|p|p.ended.is_some()));
         assert!(seats[0].ended.as_ref().unwrap().contains("Initial simulation states differ"),"{:?}",seats[0].ended);
         assert!(seats.iter().all(|s|!s.running&&s.frames==0));
+    }
+
+    /// A guest whose game goes out of sync at frame 20 is resynced, not taken out: it is told the
+    /// first frame that differed, rebuilds from the match's frames, and plays on with everyone.
+    #[test]
+    fn a_desynced_guest_is_resynced_and_plays_on(){
+        let mut seats=table(3);seats[2].lie=Some((20,1));
+        play(&mut seats,3,60,"the desync and the resync",|s|s[2].resyncs.len()==1&&s.iter().all(|p|p.frames>=60));
+        assert_eq!(seats[2].resyncs,vec![20],"named at the first frame that differed");
+        assert!(seats.iter().all(|p|p.ended.is_none()),"{:?}",seats.iter().map(|p|&p.ended).collect::<Vec<_>>());
+        assert!(seats[1].resyncs.is_empty()&&seats[0].resyncs.is_empty(),"only the one out of sync");
+        // Away while it rebuilt, then back.
+        assert!(seats[0].away.iter().any(|a|a==&[2]),"{:?}",seats[0].away);
+        same_frames(&mut seats);
+        assert_eq!(seats[0].away.last(),Some(&Vec::new()));
+        assert!(seats.iter().all(|p|p.digest==seats[0].digest),"everyone's state agrees again");
+    }
+
+    /// A desync that comes back after every rebuild: resynced MAX_RESYNCS times, then taken out
+    /// with the frame named; the others play on.
+    #[test]
+    fn a_guest_that_stays_out_of_sync_is_taken_out_after_its_resyncs(){
+        let mut seats=table(3);seats[2].lie=Some((10,u32::MAX));
+        play(&mut seats,3,60,"the resyncs running out",|s|s[2].ended.is_some());
+        assert_eq!(seats[2].resyncs.len(),MAX_RESYNCS as usize,"{:?}",seats[2].resyncs);
+        let why=seats[2].ended.clone().unwrap();
+        assert!(why.contains("went out of sync with the match at frame "),"{why}");
+        let at=seats[0].frames;
+        play(&mut seats[..2],3,60,"the rest playing on",|s|s.iter().all(|p|p.frames>=at+20));
+        assert!(seats[0].ended.is_none()&&seats[1].ended.is_none());
+    }
+
+    /// Both at once: one guest's connection drops and comes back (lost packets: the frames it
+    /// missed are sent again) while the other goes out of sync and is resynced.
+    #[test]
+    fn a_desync_while_another_guest_reconnects_is_resynced(){
+        let mut seats=table(3);
+        play(&mut seats,3,40,"the first frames",|s|s.iter().all(|p|p.frames>=15));
+        seats[2].lie=Some((seats[2].frames+3,1));
+        seats[1].send(Command::DropConnection);
+        play(&mut seats,3,60,"the drop and the desync",|s|s[1].reconnected&&s[2].resyncs.len()==1&&s.iter().all(|p|p.frames>=60));
+        assert!(seats.iter().all(|p|p.ended.is_none()),"{:?}",seats.iter().map(|p|&p.ended).collect::<Vec<_>>());
+        same_frames(&mut seats);
+        assert!(seats.iter().all(|p|p.digest==seats[0].digest),"everyone's state agrees again");
     }
 
     #[test]

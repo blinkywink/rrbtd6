@@ -44,7 +44,7 @@ def run(*args):
 class RuleTests(unittest.TestCase):
     def test_shipped_mods_pass(self):
         files = sorted((ROOT / "mods").glob("*/mod.json"))
-        self.assertGreaterEqual(len(files), 3)
+        self.assertGreaterEqual(len(files), 2)
         for file in files:
             self.assertEqual(checker.problems(json.loads(file.read_text(encoding="utf-8")), SCHEMA), [], file)
 

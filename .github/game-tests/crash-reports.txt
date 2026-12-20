@@ -1,2 +1,3 @@
-# Crash reports (renderer/src/crash_report.rs); the launcher's side runs with the launcher's tests.
+# Crash reports (renderer/src/crash_report.rs; renderer/tests/headless_crash.rs runs under platform::); the launcher's side,
+# launcher/src/crash_report.rs and launcher/tests/launcher_crash.rs, runs with the launcher's tests.
 crash_report::

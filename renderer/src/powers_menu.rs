@@ -232,9 +232,8 @@ impl Hud {
         // CHIMPS ("Clicks"). RoundDisabled (@0x180ae0420): a Power not usable between rounds while
         // no round runs.
         let mode_off = game.mode_name == "Clicks";
-        // RustTD6 Utility's Infinite Powers (single player): every Power, "∞" as in sandbox.
         // A co-op match: every Power the room allows, infinite (apart from the profile).
-        let infinite = game.sandbox || game.coop_wallets.is_some() || (game.utility_local && crate::modding::utility_on("infinite_powers"));
+        let infinite = game.sandbox || game.coop_wallets.is_some();
         let in_mask = n.in_view(&format!("{UI}/Mask"), mouse_position().into());
         for (i, item) in menu.items.iter().enumerate() {
             let b = format!("{SORTER}/Power{i}");

@@ -1,0 +1,2 @@
+# Determinism guard: the sim from a hand-written fixture run twice, saves loaded twice, the save round-trip (renderer/src/determinism_tests.rs).
+determinism_tests::

@@ -862,7 +862,7 @@ icon, author and version, and whether it's installed, out of date or not install
 <p>The site's <a href="/mod-gallery/">Mods page</a> lists the same catalogue. To list your own mod there, see the catalogue repository's README.</p>
 
 <h2 id="controls">Switches and settings</h2>
-<p>A mod's page shows the controls its author declared: ON / OFF buttons for <a href="/docs/manifest/#utility">utility switches</a> and number
+<p>A mod's page shows the controls its author declared: number
 boxes with + and - for <a href="/docs/manifest/#settings">settings</a>. Click a number to type one: Enter saves, Escape cancels. A value
 outside the range, or off the step, is refused and the saved one stays. Your choices are kept when the mod is disabled.</p>
 
@@ -901,7 +901,6 @@ page("manifest", "Content API", "The manifest",
     ["<code>content</code>", "no", "List of content operations (see <a href='/docs/content/'>Content operations</a>)"],
     ["<code>author</code>, <code>icon</code>, <code>gallery</code>", "no", "Shown on the mod's page: the author (64 bytes), an icon PNG and up to 8 gallery screenshots (<a href='/docs/mods-menu/'>The Mods menu</a>)"],
     ["<code>accent</code>", "no", "Colours the mod page's title and headings: one of <code>blue</code>, <code>green</code>, <code>red</code>, <code>orange</code>, <code>yellow</code>, <code>purple</code>, <code>pink</code>, <code>teal</code>"],
-    ["<code>utility</code>", "no", "On/off switches the mod offers, with their defaults, shown as buttons on the Mods screen: <code>infinite_monkey_money</code>, <code>infinite_powers</code>, <code>all_knowledge</code>, <code>unlimited_knowledge</code>, <code>free_continues</code>, <code>infinite_cash</code>, <code>infinite_lives</code>. Local single-player only: never in co-op rooms or official events"],
     ["<code>statuses</code>", "no", "API 2 only: <a href='/docs/statuses/'>status</a> declarations, at most 32"],
     ["<code>shaders</code>", "no", "API 2 only: <a href='/docs/shaders/'>GLSL fragment hooks</a> (<code>targets</code>, <code>about</code>) and the data textures and uniforms they read (<code>data</code>, <code>uniforms</code>); hooks are at most 16 KiB each and 64 KiB in all. The SDK writes it: <code>shader_hook</code>, <code>shader_data</code>, <code>shader_uniform</code>"],
     ["<code>icons</code>", "no", "API 2 only: <a href='/docs/visuals/#icons'>icon PNGs</a> under <code>assets/</code>, at most 32"],
@@ -927,22 +926,6 @@ page("manifest", "Content API", "The manifest",
 rejected. Definitions are deserialized before use; an invalid content transaction leaves the base data unchanged
 and reports its error in the client log.</p>
 {note("A manifest is limited to 4 MiB and 100,000 content edits.", "warn")}
-<h2 id="utility">Optional: utility switches</h2>
-<p><code>utility</code> is an object of on/off switches the mod offers, each with its default. The Mods screen shows each as an
-ON / OFF button; the player's choices are saved on their computer and apply while the mod is enabled.</p>
-{code('''"utility": { "infinite_powers": false, "infinite_cash": true }''', "json")}
-{table(["Switch", "What it does"], [
-    ["<code>infinite_monkey_money</code>", "Powers, Continues and Knowledge cost nothing"],
-    ["<code>infinite_powers</code>", "Every Power is usable and none is used up"],
-    ["<code>all_knowledge</code>", "Single-player games play with every Monkey Knowledge, learned or not"],
-    ["<code>unlimited_knowledge</code>", "Knowledge without points"],
-    ["<code>free_continues</code>", "Continues are free"],
-    ["<code>infinite_cash</code>", "Cash that never runs out, in single-player games"],
-    ["<code>infinite_lives</code>", "Lives that never run out, in single-player games"],
-])}
-<p>Switches never apply in co-op rooms or official events. Game switches take effect from the next new or restarted game.
-The client ships a <strong>RustTD6 Utility</strong> mod with all seven, off by default.</p>
-
 <h2 id="sandbox">Optional: Sandbox starting values</h2>
 <p>A mod can also set the cash and lives a new local Sandbox starts with, and let players adjust them from the mod's settings:</p>
 {code('''"on_new_sandbox": { "starting_cash": 100000 },

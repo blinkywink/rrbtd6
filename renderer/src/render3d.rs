@@ -252,10 +252,19 @@ pub fn gl(x: f32, y: f32, z: f32) -> Vec3 {
 }
 
 /// Settings > Map Decorations: the BTD6 EventName whose HolidaySkin objects show (0: none;
-/// 1 Halloween, 2 Christmas, 4 Easter, 5 Fireworks). Display only, per player.
-static DECORATIONS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// 1 Halloween, 2 Christmas, 4 Easter, 5 Fireworks, 6 FourthOfJuly, 7 BastilleDay), or
+/// advanced::AUTO_EVENT: today's (advanced::calendar_event). Display only, per player.
+static DECORATIONS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(crate::advanced::AUTO_EVENT);
 pub fn set_decorations(event: u8) { DECORATIONS.store(event, std::sync::atomic::Ordering::Relaxed); }
-pub fn decorations() -> u8 { DECORATIONS.load(std::sync::atomic::Ordering::Relaxed) }
+pub fn decorations() -> u8 {
+    match DECORATIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        crate::advanced::AUTO_EVENT => {
+            let (y, m, d) = crate::advanced::local_date();
+            crate::advanced::calendar_event(y, m, d)
+        }
+        e => e,
+    }
+}
 
 pub struct Model {
     /// CPU meshes retained for streaming/transformed draws. Before directly
@@ -264,6 +273,9 @@ pub struct Model {
     pub names: Vec<String>,
     paths: Vec<String>,
     hidden: Vec<bool>,
+    /// Per part: hidden by its caller (removeables sold, the home island's removed objects,
+    /// animated stand-ins); `hidden` is this or hidden by Map Decorations.
+    base_hidden: Vec<bool>,
     /// Per part: the decoration events that show it (meta.json "events": under a map's or the
     /// home island's EnableEventObjects / DisableEventObjects, tools/assets/export_model.py
     /// EVENTS); None for every part shown whatever the setting.
@@ -641,7 +653,7 @@ impl Model {
         transparent_order.sort_by_key(|&i| fxs[i].as_ref().map_or(0, |f| f.queue));
         let hidden = inactive;
         let tweens = load_tweens(dir, &mesh_part);
-        let mut model=Model { parts, names, paths: scene_paths, hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order,gpu_map:None, blend, dynamic, gpu_parts: Default::default(), tweens };
+        let mut model=Model { parts, names, paths: scene_paths, base_hidden: hidden.clone(), hidden, events, decor: u8::MAX, grads, fx: fxs, transparent_order,gpu_map:None, blend, dynamic, gpu_parts: Default::default(), tweens };
         model.sync_decorations();
         if dir.file_name().is_some_and(|n|n.to_string_lossy().starts_with("map_")){
             model.gpu_map=crate::static_map::Geometry::build(&model,&mut budget).await;
@@ -655,6 +667,7 @@ impl Model {
         let off = self.decoration_off(part);
         if let Some(h) = self.hidden.get_mut(part) {
             *h = hidden || off;
+            self.base_hidden[part] = hidden;
         }
     }
 
@@ -671,7 +684,7 @@ impl Model {
         self.decor = e;
         for i in 0..self.hidden.len() {
             if self.events.get(i).is_some_and(|e| e.is_some()) {
-                self.hidden[i] = self.decoration_off(i);
+                self.hidden[i] = self.base_hidden[i] || self.decoration_off(i);
             }
         }
     }
@@ -704,12 +717,22 @@ impl Model {
         let mut found = false;
         for (i, candidate) in self.paths.iter().enumerate() {
             if candidate == path || candidate.strip_prefix(path).is_some_and(|s| s.starts_with('/')) {
-                self.hidden[i] = hidden || self.events.get(i).and_then(|e| e.as_ref()).is_some_and(|e| !e.contains(&self.decor));
+                self.hidden[i] = hidden || self.decoration_off(i);
+                self.base_hidden[i] = hidden;
                 found = true;
             }
         }
         found
     }
+
+    /// Whether Map Decorations hides any part at or under `path` (the home island's animated
+    /// stand-ins for scene objects an event swaps out: home_world.rs).
+    pub fn decoration_off_under(&self, path: &str) -> bool {
+        self.subtree_parts(path).into_iter().any(|i| self.decoration_off(i))
+    }
+
+    /// The Map Decorations event the parts are shown for (`sync_decorations`).
+    pub fn decoration_event(&self) -> u8 { self.decor }
 
     pub fn subtree_parts(&self, path: &str) -> Vec<usize> {
         self.paths.iter().enumerate().filter_map(|(i, candidate)|
@@ -1027,7 +1050,7 @@ pub fn extract_part(m: &Model, name: &str) -> Option<(Model, Vec3)> {
     let tip = v.iter().map(|x| x.position - c).max_by(|a, b| a.length().total_cmp(&b.length()))?;
     let verts = v.iter().map(|x| Vertex { position: x.position - c, ..*x }).collect();
     let part = Mesh { vertices: verts, indices: p.indices.clone(), texture: p.texture.clone() };
-    Some((Model { parts: vec![part], names: vec![name.into()], paths: vec![String::new()], hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(),gpu_map:None, blend: vec![0], dynamic: vec![false], gpu_parts: Default::default(), tweens: Vec::new() }, tip.normalize_or_zero()))
+    Some((Model { parts: vec![part], names: vec![name.into()], paths: vec![String::new()], hidden: vec![false], base_hidden: vec![false], events: vec![None], decor: 0, grads: vec![None], fx: vec![None], transparent_order: Vec::new(),gpu_map:None, blend: vec![0], dynamic: vec![false], gpu_parts: Default::default(), tweens: Vec::new() }, tip.normalize_or_zero()))
 }
 
 /// Draws `m` (centred) at GL position `at`, rotating its `axis` onto `dir` (both GL space).

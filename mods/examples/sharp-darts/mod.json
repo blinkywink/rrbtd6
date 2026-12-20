@@ -1,0 +1,14 @@
+{
+  "api_version": 1,
+  "id": "sharp-darts",
+  "name": "Sharp Darts",
+  "version": "1.0",
+  "description": "A new tower variant: a Dart Monkey copy that costs more and throws darts that pierce three bloons, placed in the shop right after the Dart Monkey.",
+  "author": "RustTD6 examples",
+  "content": [
+    { "op": "tower", "id": "SharpDartMonkey", "base": "DartMonkey", "patch": { "cost": 260 } },
+    { "op": "set", "path": "/tower_tiers/SharpDartMonkey/tiers/000/attacks/0/weapons/0/projectile/pierce", "value": 3 },
+    { "op": "shop", "tower": "SharpDartMonkey", "after": "DartMonkey" },
+    { "op": "text", "entries": { "SharpDartMonkey": "Sharp Dart Monkey" } }
+  ]
+}

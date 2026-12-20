@@ -1,7 +1,9 @@
 """Export every upgrade / ability icon in Assets/ResizedImages/UI/UpgradeIcons/ that
 local_extracted/ui/upgrades doesn't have yet (hero ability "...AA" icons, Corvus's spells...).
+The Pro Powers' upgrade icons (UpgradeIcons/Powers/<Power>/: PowerProUpgradeModel.icon) are saved
+as "<Power>__<name>" (BananaFarmerPro__BananaVacuum): their names are generic ("Cheer", "Condition").
 
-Skips Powers/, the unreleased Gadgeteer and Sheriff folders, and the tier-coded "001UpgradeIcon"
+Skips the unreleased Gadgeteer and Sheriff folders, and the tier-coded "001UpgradeIcon"
 sets (export_tower_assets.py exports those with a tower prefix). Names with non-ASCII letters are
 saved ASCII-folded too ("Pouākai" -> "Pouakai"), as the renderer looks them up.
 
@@ -51,6 +53,14 @@ for base, ks in by_name.items():
         dst = os.path.join(OUT, f"{folder}__{base}")
         if os.path.exists(dst):
             continue
+        jobs.append({"out": OUT, "paths": [k], "name_prefix": folder + "__"})
+# The Pro Powers' upgrade / ability icons, each as "<Power folder>__<name>" (export_upgrade_xp.py
+# maps PowerProUpgradeModel names to them; the Banana Farmer Pro's TSM upgrade buttons had none).
+for k in paths:
+    if not (k.startswith("Assets/ResizedImages/UI/UpgradeIcons/Powers/") and k.lower().endswith(".png")):
+        continue
+    folder = k.split("/")[5]
+    if not os.path.exists(os.path.join(OUT, f"{folder}__{os.path.basename(k)}")):
         jobs.append({"out": OUT, "paths": [k], "name_prefix": folder + "__"})
 if jobs:
     manifest = "local_extracted/.missing_icon_jobs.json"

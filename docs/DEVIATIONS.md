@@ -182,7 +182,9 @@ places the clone is meant to differ, by the owner's request.
   a spinner, the seconds so far, the importer's last progress line and the mods waiting tops the
   list, and if the import failed it says why and to press Reload Mods. Messages show on the
   sub-header strip. 58.0's all-mods switch in the extra settings (next to Double Cash / Fast
-  Track) is hidden.
+  Track) is kept: it shows with Show Mods Button (CanSeeMods), unticking it (saved as
+  `advanced.all_mods_off`) stops every mod applying while each mod's own enabled state is kept
+  (`modding::enabled` is empty; the Mod Manager keeps showing the selection via `modding::selected`)). The Mod Manager popup's All Mods toggle is the same flag (as in 58.0: SetService binds it to AllModsOn). Matches that bring their own mods (challenges, Custom, co-op rooms) still apply them.
 - **Mod versions** (docs/dev/research/mod-versions.md): as in 58.2, a newer version is never
   installed by itself; the Mod Manager button's pip, the row's Update and the Content Browser
   card's update pip show it, and the player takes it (the old version is not kept). Differences:
@@ -226,7 +228,7 @@ places the clone is meant to differ, by the owner's request.
   own Mods screen, only for RustTD6 mods (its Manager and Browse tabs are not shown there; pressing a row in the popup does
   nothing).
   RustTD6's own Mods screen shows no tabs: its list (mods in RustTD6's own format: content, UI
-  and visual mods and the RustTD6 Utility with its switches and settings, All Mods, and the online
+  and visual mods with their settings, All Mods, and the online
   catalogue's mods with Install / Update under them) starts right under the search box, plus Open
   Mods Folder, Create Mod and Reload Mods. (The Mod Manager / Browse Mods / RustTD6 Mods tabs of
   earlier versions still exist in the code but are hidden there.) The Enabled / Disabled
@@ -521,8 +523,7 @@ with the same mod icon as the home screen. No per-frame file scanning or image d
 - (2026-12-01) Mod pages show the manifest's `author`, `icon` (any PNG in the folder), an
   `accent` colour for the title and headings, and a `gallery` of up to 8 screenshots at the
   top, clicked through with arrows and dots. Authors can label, describe and group their
-  settings (`label`, `description`, `section`). The bundled RustTD6 Utility (1.2.0) has an
-  original icon and three gallery images.
+  settings (`label`, `description`, `section`).
 - (2026-12-01; the Online tab is gone since, the catalogue's mods now sit in RustTD6's own Mods
   list) The Mods screen's Online tab is the RustTD6 mod catalogue
   (github.com/blinkywink/rusttd6-mods): icons, authors, installed / update / not installed,
@@ -534,9 +535,7 @@ with the same mod icon as the home screen. No per-frame file scanning or image d
   back button, about 4100 x 2260 canvas units at 16:9 instead of the Jukebox's 3660 x 1904),
   with Open Mods Folder, the title and Reload Mods in one header row, a wider list (search box
   over four equal filter buttons; rows with the name over a two-line summary) and a wider
-  details pane whose texts are sized to their content. RustTD6 Utility's switches are rows
-  with the switch's game icon (Monkey Knowledge / Monkey Money shop pictures, Powers, Coin,
-  Lives...), its name over what it does, and the Extras-style sliding switch. Gallery arrows
+  details pane whose texts are sized to their content. Gallery arrows
   and dots are BTD6's carousel controls (the featured-events banner's NextArrowSmallYellow
   arrows and PagePip pips).
 
@@ -712,17 +711,16 @@ claimed from the single final capture (concurrent asset work affects timings).
 ## First-run welcome popup (2026-10-31, pages 2026-11-30)
 
 - The first time the game is opened (also once for players from before the pages), the home
-  screen shows a popup (the game's CommonPopup, widened to 2700) with a carousel of four cards:
+  screen shows a popup (the game's CommonPopup, widened to 2700) with a carousel of three cards:
   BTD6's carousel arrows either side (the featured-events banner's) and its page pips under the
   card (clickable; Left / Right keys too), a Next / Let's Go! button below. **Welcome to RustTD6!** asks the name in a text field (LinkAccountUI's input box) prefilled with the profile name, 1 to 24
   characters, needed to go on; **What is RustTD6?** (faster and more customizable; the tutorial
-  monkey), **What's different** (Monkey Money, XP and Knowledge are earned as in BTD6; mods
-  change single-player games only; Monkey Money, Knowledge and Mods pictures), and **Choose how
-  you play**: a row per switch with its icon for All Monkey Knowledge, Infinite Monkey Money
-  and Infinite Powers, all ON to start with, and where to change them later (Mods > RustTD6
-  Utility). **Let's Go!** saves them as RustTD6 Utility's switches (enabling that mod when any
-  is on) and the name to the profile. It can't be closed early: Escape does nothing, only
-  Let's Go! on the last card finishes it.
+  monkey), and **What's different** (2026-12-18: every tower, upgrade, hero and all Monkey
+  Knowledge is unlocked, Knowledge items switched off on the Knowledge screen; everything that
+  costs Monkey Money is free; in-game purchases and competitive modes removed, bosses stay; the
+  BTD6 save is never touched). **Let's Go!** on it saves the name to the profile. It can't be
+  closed early: Escape does nothing, only Let's Go! on the last card finishes it. (The earlier
+  fourth card, **Choose how you play** with the RustTD6 Utility switches, is gone with that mod.)
   settings.json `welcome_v2_seen` remembers it was finished.
 
 ## Owned upgrade description: hold, then release (2026-11-01)
@@ -777,20 +775,20 @@ claimed from the single final capture (concurrent asset work affects timings).
   as the game's MainMenuUI does.
 - Every player starts with 5,000 Monkey Money (a profile made before this gets it once). It isn't
   counted in Lifetime Monkey Money.
-- The client comes with a **RustTD6 Utility** mod (Mods screen) whose switches, all off by default,
-  give all Monkey Knowledge (learned or not), infinite Monkey Money, infinite Powers, unlimited
-  Knowledge points, free Continues, and infinite cash or lives in single-player games (never in co-op or official events).
-  With unlimited Knowledge points the Knowledge screens' points counter (under Monkey Money, top
-  right) shows ∞.
-- Learned Monkey Knowledge can be switched off one item at a time (the Knowledge panel's tick;
-  it shows struck through and isn't played with) and back on. With RustTD6 Utility's All Monkey
-  Knowledge on, the Knowledge screen shows every item as learned; switching it off shows what was
-  earned again.
-- Monkey Money is spent only on Powers, at the game's prices (375 for the ones the game only sells
-  for real money) and on Monkey Knowledge's Monkey Money prices. Knowledge points come from the
-  ranks whose reward is one, as in the game. Bought Powers are used from the in-game Powers menu, and learned
-  Knowledge applies in single-player games (not CHIMPS), as in the game. Towers and upgrades are all
-  unlocked; Monkey Knowledge is learned item by item.
+- (2026-12-18, replaces the bundled RustTD6 Utility mod and its switches, which are removed with
+  infinite cash, infinite lives and unlimited Knowledge points; an older settings file's Utility
+  keys and enabled entry, and an older save's, are dropped as they load; mods' own cheats through
+  the mod API are unchanged.) **Monkey Knowledge:** every player has all of it, always. The
+  Knowledge screen shows every item learned, with no Assign button or price, and the points counter
+  shows 0. Each item can be switched off one at a time (the Knowledge panel's tick; it shows struck
+  through and isn't played with) and back on; that tick is the only control. Knowledge applies in
+  single-player games (not CHIMPS), as in the game; the co-op lobby's Knowledge row is unchanged.
+- **Monkey Money is never spent.** It is earned as above (the balance and Lifetime Monkey Money
+  grow), but everything priced in it is free: the Powers screen shows the game's "Free" text where
+  the price was (the game's Free, as its Defeat screen shows a free Continue), and buying a Power
+  costs nothing and adds one to the inventory (Powers are not infinite: using one takes it, as in
+  the game); every Continue is free. Bought Powers are used from the in-game Powers menu. Towers and
+  upgrades are all unlocked.
 - The co-op lobby's settings panel has four evenly spaced rows (Difficulty, Game Mode, Powers,
   Knowledge) instead of the game's two; the panel is taller, with the lobby code and Rewards in a
   strip under the rows and the player slots moved down to match.
@@ -837,8 +835,7 @@ claimed from the single final capture (concurrent asset work affects timings).
   and co-op, into the local profile) and browsed in the Powers page's Insta Monkeys tab with the
   game's completion borders, but they can never be placed or used: there is no in-game Insta
   menu and no buy button. The gift's random draw is not the game's UnityEngine.Random sequence.
-  In co-op the screen waits for the home screen (a co-op match can't pause). HYPOTHESIS: the
-  screen's container art is chosen by the top tier.
+  In co-op the screen waits for the home screen (a co-op match can't pause).
 - No Monkey Money, Powers or Trophy Store item is bought with real money: their buttons never open
   the support popup (only the real-money shop's packs did).
 - Every Trophy Store item is owned, all always shown: nothing is hidden, nothing says Limited Time,
@@ -978,10 +975,22 @@ claimed from the single final capture (concurrent asset work affects timings).
 
 ## Map Decorations setting (2026-12-18)
 
-- Settings > Visuals > Map Decorations: None (default), Christmas, Halloween, Easter or Fireworks.
-  BTD6 shows these only while NinjaKiwi runs that event (MapLoader.CheckAndLoadHolidaySkins with
-  the server's active skin); here the player picks one. The chosen event's objects show the way the
-  game's EnableEventObjects / DisableEventObjects scripts set them on every map and on the home
-  island's Seasonal group (static props: not their particles, click animations or the event
-  versions of the windmill, pop-ups and event monkeys). Display only and per player: nothing goes
-  over the network or into the simulation, so co-op players may each pick a different one.
+- Settings > Visuals > Map Decorations: Auto (calendar, the default), Off, Halloween, Christmas,
+  Easter, Fireworks / New Year, 4th of July or Bastille Day. BTD6 shows these only while NinjaKiwi
+  runs that event (MapLoader.CheckAndLoadHolidaySkins with the server's active skin); here the
+  player picks one, or Auto picks one by the computer's local date (advanced.rs calendar_event):
+  Halloween 19 Oct - 2 Nov, Christmas 15 Dec - 5 Jan, Easter from 13 days before Easter Sunday to
+  the day after, 4th of July 1 - 7 July, Bastille Day 8 - 15 July. The windows follow past events,
+  not NinjaKiwi's schedule: Halloween 2025 ran 19 Oct - 2 Nov and Easter 2025 7 - 21 April
+  (https://www.bloonswiki.com/Collection_Event_(BTD6)), the 2026 holiday event 23 Dec - 12 Jan
+  (https://bloon.games/btd6-events/btd6-collection-event/), the Fireworks one "early-mid July".
+  BTD6 has no New Year skin; the Fireworks, FourthOfJuly and BastilleDay skins look the same on
+  maps and the home island except the event monkey. The first version's saved None becomes Auto.
+- The chosen event's objects show the way the game's EnableEventObjects / DisableEventObjects /
+  SwapEventObject / SwapEventTexture scripts set them on every map and on the home island
+  (the night sky and backdrop for Fireworks, Halloween and Christmas island textures, event
+  windmill, trees, fountain and pop-ups, snowfall and firework bursts). Not shown: the map event
+  objects' particles (Monkey Meadow's confetti), a clicked windmill's speed-up (SpeedUpSlowDownRotation,
+  base and event windmills alike) and the removed objects' event versions
+  (daily chest, event monkeys, gift box), and Easter's nest that sits under the daily chest. The Christmas Boomerang (in the snowy pine left of the hut) stays out of sight until the tree is clicked (the game's scene shows its boomerang sticking out at rest; the owner's choice). Display only and per player: nothing goes over the
+  network or into the simulation, so co-op players may each pick a different one.

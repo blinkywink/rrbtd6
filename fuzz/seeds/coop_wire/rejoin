@@ -1,0 +1,1 @@
+{"Rejoin": {"version": 34, "token": "t", "identity": "i", "slot": 1, "key": "k", "next_frame": 4, "acks": [[3, [9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]]], "ahead": [], "host": false}}

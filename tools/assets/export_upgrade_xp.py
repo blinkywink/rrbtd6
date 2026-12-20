@@ -21,8 +21,10 @@ for line in (root/'decoded/named/objects.jsonl').open(encoding='utf8'):
         path=catalog.get(f.get('portrait') or '')
         if isinstance(path,str):paragon_portraits[f['baseId']]=Path(path).stem
         continue
-    if item['type']!='UpgradeModel':continue
-    f=item['f'];costs[f['_name']]=f['xpCost']
+    # (PowerProUpgradeModel: a Pro Power's upgrades, icons under UpgradeIcons/Powers/<Power>/.)
+    if item['type'] not in ('UpgradeModel','PowerProUpgradeModel'):continue
+    f=item['f']
+    if item['type']=='UpgradeModel':costs[f['_name']]=f['xpCost']
     # The icon SpriteReference's GUID -> exported sprite file. Icons sharing a file name across
     # towers were exported with their folder as a prefix ("TackShooter__FasterShootingUpgradeIcon");
     # tier-code icons with the tower's name (Desperado/100UpgradeIcon: Desperado100UpgradeIcon).

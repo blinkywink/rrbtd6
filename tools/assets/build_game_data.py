@@ -4044,13 +4044,17 @@ def main():
                 "collect_zone": next(({"attract": b["f"].get("attractRange", 0.0), "collect": b["f"].get("collectRange", 0.0),
                                        "lerp": b["f"].get("lerpMultiplier", 0.0), "use_range": bool(b["f"].get("useTowerRange")),
                                        "camo": bool(b["f"].get("onlyAttractsCamo")), "wait": int(b["f"].get("minEmitWaitTimeFrames", 0)),
-                                       "filter": b["f"].get("towerFilter") or ""}
+                                       "filter": b["f"].get("towerFilter") or "",
+                                       # CollectCashZone.PlayAnimation (58.2 @0x1810343a0): animateTower /
+                                       # rotate (both Banana Farmers; not Banana Farm x-x-5).
+                                       "animate": bool(b["f"].get("animateTower")), "rotate": bool(b["f"].get("rotate"))}
                                       for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "CollectCashZoneModel"), None),
                 # Its further CollectCashZones, in behaviour order (Banana Farmer Pro 0-1-0+: the camo one).
                 "collect_zone_more": [{"attract": b["f"].get("attractRange", 0.0), "collect": b["f"].get("collectRange", 0.0),
                                        "lerp": b["f"].get("lerpMultiplier", 0.0), "use_range": bool(b["f"].get("useTowerRange")),
                                        "camo": bool(b["f"].get("onlyAttractsCamo")), "wait": int(b["f"].get("minEmitWaitTimeFrames", 0)),
-                                       "filter": b["f"].get("towerFilter") or ""}
+                                       "filter": b["f"].get("towerFilter") or "",
+                                       "animate": bool(b["f"].get("animateTower")), "rotate": bool(b["f"].get("rotate"))}
                                       for b in items(tobj["f"]["behaviors"]) if b and b["type"] == "CollectCashZoneModel"][1:],
                 # BloonscrapperModel (58.0's Bloonscrapper): capacity, suction, shredding, scrap and its
                 # deposit, the eject WindModel and the shred hit projectile (Bloonscrapper.Process
@@ -4347,6 +4351,9 @@ def main():
                 "tsm_theme": f.get("towerSelectionMenuThemeId") or "Default",
                 # TowerModel.portrait: the upgrade panel's portrait (TSMThemeDefault.TowerInfoChanged).
                 "portrait": sprite_ref(f.get("portrait")),
+                # TowerModel.instaIcon: the Insta Monkey collection's icon (InstaTowerDisplay.Init
+                # @0x180bdea20 loads GetTower(id, a, b, c).instaIcon).
+                "insta_icon": sprite_ref(f.get("instaIcon")),
                 "sounds": {"place": behavior_sounds(items(f["behaviors"]), "CreateSoundOnTowerPlaceModel", ["sound1", "sound2"]),
                            "upgrade": behavior_sounds(items(f["behaviors"]), "CreateSoundOnUpgradeModel", ["sound"]),
                            "sell": behavior_sounds(items(f["behaviors"]), "CreateSoundOnSellModel", ["sound"]),
