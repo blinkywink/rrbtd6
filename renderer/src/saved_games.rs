@@ -482,7 +482,14 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
 /// Towers are created with their saved tiers (CreateTower with the tiered model: here placed and
 /// upgraded, the cash put back after), then Tower.SetSaveData's fields. Err: a tower that can't
 /// be rebuilt.
+/// The largest object id a save may hold. Real ids count up from 1 per tower and projectile, so
+/// a save past this is damaged; refusing it keeps id arithmetic (`id + 1`) from overflowing.
+const MAX_SAVED_ID: u64 = 1 << 53;
+
 pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
+    if s.next_id > MAX_SAVED_ID || s.towers.iter().map(|t| t.id).chain(s.subs.iter().map(|t| t.id)).any(|id| id > MAX_SAVED_ID) {
+        return Err("an object id is out of range".into());
+    }
     g.freeplay_seed = s.freeplay_seed;
     g.cash = 1e12;
     // The removeables bought before (their areas free for the towers on them).
