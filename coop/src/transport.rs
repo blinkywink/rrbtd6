@@ -310,7 +310,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
         for d in flow.take_diverged(){
             let s=d.slot;
             let peer=peers.iter().find(|p|p.slot==s);
-            if peer.is_some()&&flow.resync(s)?{
+            if peer.is_some()&&flow.resync(s,d.frame)?{
                 if let Some(p)=peer{let _=p.tx.try_send(Wire::Resync{frame:d.frame});}
                 continue;
             }
@@ -465,6 +465,7 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                             // (The frames it has are out there: this host's game may have them.)
                             flush!(acks.iter().map(|a|a.0).max().unwrap_or(0).max(next_frame.saturating_sub(1)));
                             // (A bad one is ignored, not the end of the room; a differing digest marks it.)
+                            flow.rejoining(slot);
                             for (frame,digest) in acks{let _=flow.ack(slot,frame,digest);}
                             peers.push(Peer{slot,generation,tx,cursor:Some(next_frame.max(1)),heard:Instant::now()});
                             Ok((slot,generation,state.room.clone(),key))
