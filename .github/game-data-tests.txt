@@ -1,0 +1,18 @@
+# Game tests that read the extracted game (local_extracted/game/game.json), which is never in the
+# repository: pr.yml's "Every other game test" step skips these names (one per line, # comments).
+# A new test that needs the game's data should skip itself when the file is missing; list it here
+# only when it can't.
+game::beast_tests::blood_sacrifice_effect
+game::double_cash::tests::coop_double_cash_doubles_each_players_own_share
+game::double_cash::tests::double_cash_doubles_start_and_doubled_income_only
+game::double_cash::tests::double_cash_is_refused_in_chimps_and_by_a_challenge
+game::double_cash::tests::fast_track_skips_a_quarter_of_the_rounds_and_pays_them_in_500s
+game::map_logic::tests::gated_click_opens_with_click_active
+game::mod_versus_tests::twin_lanes_registers_validates_and_needs_its_model
+game::mod_versus_tests::versus_lanes_extras_on_stand_in_data
+game::mod_versus_tests::versus_lanes_late_waves_on_stand_in_data
+game::mod_versus_tests::versus_lanes_match_on_stand_in_data_wasm
+game::mod_versus_tests::versus_lanes_rules_on_stand_in_data
+game::mod_versus_tests::versus_lanes_waves_and_a_tie_on_stand_in_data
+# Reads the example mods' built .wasm files, which aren't in the repository either.
+mod_wasm::tests::the_example_mods_are_far_under_the_load_caps
