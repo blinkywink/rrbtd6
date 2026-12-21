@@ -226,6 +226,11 @@ pub(crate) struct Flow{
     diverged:Vec<Desync>,
     /// Resyncs each player has had this match (at most MAX_RESYNCS).
     resyncs:[u8;MAX_PLAYERS],
+    /// A resynced player still rebuilding: the frame its game went out of sync at. Its
+    /// acknowledgements of later frames are the old game's, sent before the Resync reached it, and
+    /// are ignored until the rebuild's replay (which starts from the match's first frame) acknowledges
+    /// one at or before it.
+    rebuilding:[Option<u64>;MAX_PLAYERS],
     /// Each player's inputs that came ahead of their next sequence, or past the frame's per-player
     /// cap (by sequence): they go into frames in order as the gap fills or room frees up.
     held:[std::collections::BTreeMap<u64,Action>;MAX_PLAYERS],
@@ -382,6 +387,11 @@ impl Flow{
         // A rejoining player replays the frames it missed: those no longer awaited are skipped,
         // and its first one still awaited means it has caught up (FinishRejoining).
         if self.away[i]{
+            // (Resynced: the old game's acknowledgements still on the way don't count.)
+            if let Some(from)=self.rebuilding[i]{
+                if frame>from{return Ok(());}
+                self.rebuilding[i]=None;
+            }
             match self.receipts.iter_mut().find(|(n,_)|*n==frame){
                 Some((_,acks)) if acks[i].is_none()=>{
                     acks[i]=Some(digest);self.away[i]=false;self.progress+=1;
@@ -418,17 +428,22 @@ impl Flow{
     /// (MAX_RESYNCS a match). Their acknowledgements so far are forgotten and they count as away:
     /// frames don't wait for them while they rebuild their game from the match's frames, and the
     /// first frame still awaited that they acknowledge again brings them back, its digest checked.
-    pub fn resync(&mut self,slot:u8)->Result<bool,String>{
+    /// `frame`: the first frame that differed (Desync::frame).
+    pub fn resync(&mut self,slot:u8,frame:u64)->Result<bool,String>{
         let slots=self.slots()?;
         let i=slot as usize;
         if !self.running||slot==self.host||!slots.contains(&i){return Err("Invalid resync".into());}
         if self.resyncs[i]>=MAX_RESYNCS{return Ok(false);}
-        self.resyncs[i]+=1;
+        self.resyncs[i]+=1;self.rebuilding[i]=Some(frame);
         for (_,acks) in self.receipts.iter_mut(){acks[i]=None;}
         self.diverged.retain(|d|d.slot!=slot);
         self.away[i]=true;self.progress+=1;self.pop_acknowledged()?;
         Ok(true)
     }
+    /// Player `slot` is rejoining with the acknowledgements it kept. One that was resynced may have
+    /// dropped before the Resync reached it, so the rebuild may never have started: its acknowledgements
+    /// count again (a stale digest is then found and resynced as before).
+    pub fn rejoining(&mut self,slot:u8){if let Some(r)=self.rebuilding.get_mut(slot as usize){*r=None;}}
     /// Resyncs player `slot` has had this match.
     #[cfg(test)]
     pub fn resyncs(&self,slot:u8)->u8{self.resyncs.get(slot as usize).copied().unwrap_or(0)}
@@ -564,7 +579,7 @@ name"));
         // The guest agrees on frame 1, parts from frame 2 on.
         f.ack(1,1,[1;32]).unwrap();f.ack(1,2,[2;32]).unwrap();f.ack(1,3,[3;32]).unwrap();
         assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:2}],"the first differing frame, once");
-        assert!(f.resync(1).unwrap());assert!(f.is_away(1));assert_eq!(f.resyncs(1),1);
+        assert!(f.resync(1,2).unwrap());assert!(f.is_away(1));assert_eq!(f.resyncs(1),1);
         // Frames go on without it meanwhile.
         for _ in 0..2{let fr=f.advance().unwrap().expect("not held up");frames.push(fr.number);f.ack(0,fr.number,[1;32]).unwrap();}
         // Rebuilt, it replays from frame 1: frames no longer awaited are skipped, the first one
@@ -574,19 +589,57 @@ name"));
         // A desync that comes back: found again at its frame; one resync left, then none.
         let fr=f.advance().unwrap().unwrap();f.ack(0,fr.number,[1;32]).unwrap();f.ack(1,fr.number,[5;32]).unwrap();
         assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:fr.number}]);
-        assert!(f.resync(1).unwrap());
-        assert!(!f.resync(1).unwrap(),"after MAX_RESYNCS the player is taken out instead");
-        assert!(f.resync(0).is_err(),"the host's game is the match's");
-        assert!(f.resync(5).is_err());
+        assert!(f.resync(1,fr.number).unwrap());
+        assert!(!f.resync(1,fr.number).unwrap(),"after MAX_RESYNCS the player is taken out instead");
+        assert!(f.resync(0,1).is_err(),"the host's game is the match's");
+        assert!(f.resync(5,1).is_err());
     }
     /// Old bad acknowledgements don't count against a resynced player: acknowledgements still in
     /// flight when it resynced are forgotten, so the host's own late one marks no one.
+    /// The guest's acknowledgements sent before its Resync arrived (later frames, from its game that
+    /// was still out of sync) reach the host after it resynced the guest. They must not count as the
+    /// rebuilt game's: that would bring the guest back with a stale digest, find it out of sync again
+    /// and spend its next resync (or take it out) though the rebuild never ran.
+    #[test]fn acknowledgements_sent_before_a_resync_dont_count_as_the_rebuilt_games(){
+        let mut f=running();
+        let mut frames=Vec::new();
+        for _ in 0..4{let fr=f.advance().unwrap().unwrap();frames.push(fr.number);f.ack(0,fr.number,[1;32]).unwrap();}
+        // The guest agrees on frame 1 and parts at frame 2; the host sees that and resyncs it.
+        f.ack(1,frames[0],[1;32]).unwrap();f.ack(1,frames[1],[2;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:frames[1]}]);
+        assert!(f.resync(1,frames[1]).unwrap());
+        // Its acknowledgements for frames 3 and 4 were already on the way: stale, still out of sync.
+        f.ack(1,frames[2],[3;32]).unwrap();f.ack(1,frames[3],[4;32]).unwrap();
+        assert!(f.take_diverged().is_empty(),"a stale acknowledgement isn't the rebuilt game's");
+        assert!(f.is_away(1),"still rebuilding: frames don't wait for it");
+        // The rebuild replays from the first frame and agrees: back, with its resync budget intact.
+        for &n in &frames{f.ack(1,n,[1;32]).unwrap();}
+        assert!(!f.is_away(1)&&f.take_diverged().is_empty());
+        assert_eq!(f.resyncs(1),1);
+    }
+    /// A resynced guest that drops and rejoins before its Resync arrived kept only its old game's
+    /// acknowledgements: on rejoining they count again, so the old desync is found (and resynced)
+    /// rather than the guest staying away for good.
+    #[test]fn a_resynced_guest_rejoining_has_its_acknowledgements_counted_again(){
+        let mut f=running();
+        let mut frames=Vec::new();
+        for _ in 0..3{frames.push(f.advance().unwrap().unwrap().number);}
+        f.ack(0,frames[0],[1;32]).unwrap();f.ack(0,frames[1],[1;32]).unwrap();
+        f.ack(1,frames[0],[2;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:frames[0]}]);
+        assert!(f.resync(1,frames[0]).unwrap());
+        f.rejoining(1);
+        // Its kept acknowledgement of frame 3, still awaited: counted, and the host's own marks it.
+        f.ack(1,frames[2],[2;32]).unwrap();assert!(!f.is_away(1));
+        f.ack(0,frames[2],[1;32]).unwrap();
+        assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:frames[2]}]);
+    }
     #[test]fn a_resync_forgets_the_acknowledgements_in_flight(){
         let mut f=running();
         let a=f.advance().unwrap().unwrap();let b=f.advance().unwrap().unwrap();
         f.ack(1,a.number,[2;32]).unwrap();f.ack(1,b.number,[2;32]).unwrap();f.ack(0,a.number,[1;32]).unwrap();
         assert_eq!(f.take_diverged(),vec![Desync{slot:1,frame:a.number}]);
-        f.resync(1).unwrap();
+        f.resync(1,a.number).unwrap();
         // The host's digest for b arrives after the resync: the old [2] for b was forgotten.
         f.ack(0,b.number,[1;32]).unwrap();
         assert!(f.take_diverged().is_empty());
