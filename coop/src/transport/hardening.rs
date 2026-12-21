@@ -518,8 +518,7 @@ async fn guest_session_drains_commands_when_writes_stall(){
 async fn lagged_and_jittered_guest_session_handles_bursts_and_40_frames(){
     async fn lag_pipe<R:AsyncRead+Unpin,W:AsyncWrite+Unpin>(mut rx:R,mut tx:W,mut step:u64){
         let mut buf=[0u8;4096];
-        loop{
-            let Ok(n)=rx.read(&mut buf).await else{break};
+        while let Ok(n)=rx.read(&mut buf).await{
             if n==0{break;}
             step=step.wrapping_mul(6364136223846793005).wrapping_add(1);
             // 120..189 ms one-way (~240..378 ms RTT with jitter).
