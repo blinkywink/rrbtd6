@@ -3850,12 +3850,39 @@ def main():
     os.makedirs(os.path.join(pub, "mods"), exist_ok=True)
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "README.md"), encoding="utf-8", newline="") as src, \
             open(os.path.join(pub, "mods", "reference.md"), "w", encoding="utf-8", newline="") as dst:
-        dst.write(src.read())
+        dst.write(reference_links(src.read(), os.path.join(pub, "mods")))
     # The manifest's JSON schema, for editors (the manifest page says how).
     with open(os.path.join(pub, "..", "..", "mods", "mod.schema.json"), encoding="utf-8") as src, \
             open(os.path.join(pub, "mods", "mod.schema.json"), "w", encoding="utf-8", newline="") as dst:
         dst.write(src.read())
     print(f"wrote {len(PAGES)} pages to {OUT}")
+
+
+def reference_links(text, served):
+    """mods/README.md's relative links, for its copy at rusttd6.com/mods/reference.md: a file served
+    beside the copy (the same file in `served`) by its name, anything else on GitHub. Without this
+    they point at paths the site doesn't have (../tools/modsdk.py, ultimate-crosspathing/mod.json)."""
+    root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+    def fix(m):
+        target = m.group(1)
+        if re.match(r"[a-z]+:", target) or target.startswith(("#", "/")):
+            return m.group(0)
+        path, frag = (target.split("#", 1) + [""])[:2]
+        if not path:
+            return m.group(0)
+        full = os.path.normpath(os.path.join(root, "mods", path))
+        rel = os.path.relpath(full, root).replace(os.sep, "/")
+        if rel.startswith(".."):
+            return m.group(0)
+        beside = os.path.join(served, os.path.basename(full))
+        if os.path.isfile(full) and os.path.isfile(beside) and open(full, "rb").read() == open(beside, "rb").read():
+            new = os.path.basename(full)
+        else:
+            new = f"{GH}/{'tree' if os.path.isdir(full) else 'blob'}/main/{rel}"
+        return f"]({new}{'#' + frag if frag else ''})"
+
+    return re.sub(r"\]\(([^)\s]+)\)", fix, text)
 
 
 if __name__ == "__main__":

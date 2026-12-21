@@ -1,13 +1,13 @@
 # RustTD6 mod API 1
 
-[Website guide](https://rusttd6.com/docs/) · [Schema](mod.schema.json) · [SDK](../tools/modsdk.py) · [Check a hand-written mod.json](../tools/mod_check.py)
+[Website guide](https://rusttd6.com/docs/) · [Schema](mod.schema.json) · [SDK](modsdk.py) · [Check a hand-written mod.json](https://github.com/blinkywink/rrbtd6/blob/main/tools/mod_check.py)
 
 Mods are authored in files, not an in-game editor. Author scripts run only on an explicit build
 command. The native client loads generated data and optional embedded Rhai event scripts, never Python or injected DLLs.
 
 ## Quick start
 
-Copy [the example](../website/public/mods/quickstart.py) to `mods/quickstart/mod.py`, then run:
+Copy [the example](quickstart.py) to `mods/quickstart/mod.py`, then run:
 
 ```text
 python tools/modsdk.py build mods/quickstart/mod.py
@@ -269,7 +269,7 @@ starts from a copy of the left parent, model and all), recorded per tower in
 `tower_tiers[...].look_like`. States the game can't read after merging are left out, so the
 rules simply don't offer them. Upgrade prices and paragons are unchanged.
 
-[`mods/ultimate-crosspathing`](ultimate-crosspathing/mod.json) is the full example: it lets every
+[`mods/ultimate-crosspathing`](https://github.com/blinkywink/rrbtd6/blob/main/mods/ultimate-crosspathing/mod.json) is the full example: it lets every
 path reach tier 5 at once (up to 5-5-5), with a Max Tiers setting. To install it, copy that folder
 into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it on.
 
