@@ -35,10 +35,12 @@ pub enum Click {
 }
 
 /// The game's clips for setups without ui_sounds.json (the values it exports).
-const FALLBACK: [(&str, &str); 7] = [
+const FALLBACK: [(&str, &str); 10] = [
     ("MenuManager.buttonClick2Sound", "UIClick02"), ("MenuManager.return2Sound", "UIReturn02"),
     ("Popup.clickSound", "UIClick01"), ("InGame.clickSound", "UIClick02"), ("RightMenu.clickSound", "UIClick01"),
     ("TowerSelectionMenu.returnSound", "UIReturn01"), ("MenuManager.buttonClickSound", "UIClick01"),
+    ("CoopPlayerSliderPanel.cashReceivedSound", "UIGetGold"), ("CoopPlayerSliderPanel.alertSound", "UIAlert"),
+    ("UiCoopManager.disconnectedSound", "UIDisconnected"),
 ];
 /// TSMThemeDefault's buttons, the same way.
 const TSM_FALLBACK: [(&str, &str); 5] = [("TargetTypeForwards", "UIReturn01"), ("TargetTypeBackwards", "UIReturn01"),

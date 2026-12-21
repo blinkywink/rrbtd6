@@ -11549,14 +11549,30 @@ impl Game {
         !self.overlaps_towers(p, r, &my_foot, deck)
     }
 
-    /// Map.CanPlace's tower half (Map.OverlapsOtherEntity, see `can_place`): a footprint
-    /// `my_foot` of radius `r` at `p` overlaps a tower other than `skip`.
-    fn overlaps_towers(&self, p: [f32; 2], r: f32, my_foot: &crate::data::Footprint, skip: Option<usize>) -> bool {
+    /// Two tower footprints (`p` with radius `r` / optional rect, `q` with `er` / optional rect) overlap.
+    pub(crate) fn footprints_overlap(p: [f32; 2], r: f32, my_rect: Option<[f32; 2]>, q: [f32; 2], er: f32, other_rect: Option<[f32; 2]>) -> bool {
         let aabb = |c: [f32; 2], wh: [f32; 2]| ([c[0] - wh[0] * 0.5, c[1] - wh[1] * 0.5], [c[0] + wh[0] * 0.5, c[1] + wh[1] * 0.5]);
         let box_circle = |b: ([f32; 2], [f32; 2]), c: [f32; 2], rr: f32| {
             let (x, y) = (c[0].clamp(b.0[0], b.1[0]), c[1].clamp(b.0[1], b.1[1]));
             (x - c[0]) * (x - c[0]) + (y - c[1]) * (y - c[1]) < rr * rr
         };
+        match (my_rect, other_rect) {
+            (None, None) => {
+                let rr = r + er;
+                rr * rr > (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2)
+            }
+            (None, Some(wh)) => box_circle(aabb(q, wh), p, r),
+            (Some(wh), None) => box_circle(aabb(p, wh), q, er),
+            (Some(a), Some(b)) => {
+                let (x, y) = (aabb(p, a), aabb(q, b));
+                x.0[0] < y.1[0] && y.0[0] < x.1[0] && x.0[1] < y.1[1] && y.0[1] < x.1[1]
+            }
+        }
+    }
+
+    /// Map.CanPlace's tower half (Map.OverlapsOtherEntity, see `can_place`): a footprint
+    /// `my_foot` of radius `r` at `p` overlaps a tower other than `skip`.
+    fn overlaps_towers(&self, p: [f32; 2], r: f32, my_foot: &crate::data::Footprint, skip: Option<usize>) -> bool {
         for (i, t) in self.towers.iter().enumerate() {
             if Some(i) == skip {
                 continue;
@@ -11578,19 +11594,7 @@ impl Game {
             if ef.no_block || er <= 0.0 || t.redeploying {
                 continue;
             }
-            let hit = match (my_foot.rect, ef.rect) {
-                (None, None) => {
-                    let rr = r + er;
-                    rr * rr > (t.pos[0] - p[0]).powi(2) + (t.pos[1] - p[1]).powi(2)
-                }
-                (None, Some(wh)) => box_circle(aabb(t.pos, wh), p, r),
-                (Some(wh), None) => box_circle(aabb(p, wh), t.pos, er),
-                (Some(a), Some(b)) => {
-                    let (x, y) = (aabb(p, a), aabb(t.pos, b));
-                    x.0[0] < y.1[0] && y.0[0] < x.1[0] && x.0[1] < y.1[1] && y.0[1] < x.1[1]
-                }
-            };
-            if hit {
+            if Self::footprints_overlap(p, r, my_foot.rect, t.pos, er, ef.rect) {
                 return true;
             }
         }
@@ -11603,16 +11607,7 @@ impl Game {
             if ef.no_block || er <= 0.0 {
                 continue;
             }
-            let hit = match (my_foot.rect, ef.rect) {
-                (None, None) => (r + er) * (r + er) > (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2),
-                (None, Some(wh)) => box_circle(aabb(q, wh), p, r),
-                (Some(wh), None) => box_circle(aabb(p, wh), q, er),
-                (Some(a), Some(b)) => {
-                    let (x, y) = (aabb(p, a), aabb(q, b));
-                    x.0[0] < y.1[0] && y.0[0] < x.1[0] && x.0[1] < y.1[1] && y.0[1] < x.1[1]
-                }
-            };
-            if hit {
+            if Self::footprints_overlap(p, r, my_foot.rect, q, er, ef.rect) {
                 return true;
             }
         }
@@ -13785,8 +13780,13 @@ impl Game {
     /// Price of tower `def` placed at `p`, after discounts (TowerManager.GetTowerCost
     /// @0x180c2a420: rounded half-to-even to a multiple of 5).
     pub fn place_cost(&self, def: usize, p: [f32; 2]) -> f64 {
+        self.place_cost_after(def, p, 0)
+    }
+
+    /// As `place_cost`, excluding `free_used` free-tower charges already queued in co-op.
+    pub(crate) fn place_cost_after(&self, def: usize, p: [f32; 2], free_used: i32) -> f64 {
         // (TowerManager.GetTowerCost: 0 while a free tower of its baseId is in the inventory.)
-        if self.free_tower_count(def) > 0 {
+        if self.free_tower_count(def) > free_used {
             return 0.0;
         }
         let d = self.discount(def, p, None, None, 0, "");

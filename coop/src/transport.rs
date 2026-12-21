@@ -53,7 +53,7 @@ impl Client{
         Ok((Self::spawn(options,Role::Check(invite,ticket,tx)),rx))
     }
     fn spawn(options:Options,role:Role)->Self{
-        let (tx,commands)=channel::channel(64);let (events,rx)=mpsc::sync_channel(256);
+        let (tx,commands)=channel::channel(256);let (events,rx)=mpsc::sync_channel(65536);
         let stop=Arc::new(AtomicU8::new(RUNNING));let shutdown=stop.clone();let failed=events.clone();
         let finished=Arc::new(AtomicBool::new(false));let done=Finished(finished.clone());let spawn_failed=finished.clone();
         let parked=Arc::new(std::sync::Mutex::new(None));let held=parked.clone();
@@ -329,8 +329,9 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
     let mut public:HashMap<u8,String>=HashMap::new();
     let mut leaving:Vec<u8>=Vec::new();let mut announced_away:Vec<u8>=Vec::new();
     let mut pump=tokio::time::interval(Duration::from_millis(20));
-    // Players whose outgoing queue was full (send_peers).
+    // Players whose outgoing queue was full (send_peers), and advance ticks deferred while IN_FLIGHT is full.
     let mut stalled:Vec<(u8,u64)>=Vec::new();
+    let mut pending_advances:u8=0;
     // A reason the room can't go on: every player is told it before the room closes (otherwise a
     // guest only sees the connection go).
     macro_rules! fail{($e:expr)=>{{
@@ -385,11 +386,9 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 }},
                 // (Held just after a takeover, for the others to come back first, and for a while after
                 // losing every player.)
-                Some(Command::Advance)=>{if hold.is_none()&&!holding(&lost)&&let Some(frame)=flow.advance()?{
-                    send_peers(&peers,&Wire::Frame(frame.clone()),&mut stalled);history.push(frame);
-                }},
+                Some(Command::Advance)=>{if hold.is_none()&&!holding(&lost){match flow.advance()?{Some(frame)=>{send_peers(&peers,&Wire::Frame(frame.clone()),&mut stalled);history.push(frame);},None if flow.running=>{pending_advances=pending_advances.saturating_add(1).min(2);},_=>{}}}},
                 Some(Command::Loaded(digest))=>{if let Some(w)=game_message(&mut flow,me,Wire::Loaded(digest))?{publish_match(&peers,events,w,&mut stalled)?;}},
-                Some(Command::Input{sequence,action})=>{game_message(&mut flow,me,Wire::Input{sequence,action})?;},
+                Some(Command::Input{sequence,action})=>{if let Err(e)=flow.input(me,sequence,action){emit(events,Event::Error(e));}},
                 Some(Command::Ack{frame,digest})=>{game_message(&mut flow,me,Wire::Ack{frame,digest})?;settle_diverged!();},
                 Some(Command::Leave)|None=>{
                     // Leaving a running match on purpose: the others carry it on (one of them hosts).
@@ -593,6 +592,11 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
                 next_frame:published as u64+1,acks:Vec::new(),ahead:history[published.saturating_sub(IN_FLIGHT)..published].to_vec(),host:true,build:Some(options.build.clone())};
             probe=Some(tokio::spawn(find_host(endpoint.clone(),candidates,hello,me)));
         }
+        // Flush deferred host advances as soon as in-flight acknowledgements free capacity.
+        while pending_advances>0&&flow.running&&hold.is_none()&&!holding(&lost){
+            let Some(frame)=flow.advance()? else{break};
+            pending_advances-=1;send_peers(&peers,&Wire::Frame(frame.clone()),&mut stalled);history.push(frame);
+        }
         // No one else to wait for: this host's game has every frame.
         if !flow.others_awaited()&&!holding(&lost){flush!(u64::MAX);}
         // Catching-up players: the history, a batch at a time, then live.
@@ -624,7 +628,8 @@ async fn serve(endpoint:&Endpoint,options:&Options,hosting:Hosting,mut commands:
         if let Some((until,slots))=&hold&&(Instant::now()>=*until||slots.iter().all(|&s|!flow.is_away(s)||flow.slots_left(s))){hold=None;}
         if flow.waiting(){
             if progress!=flow.progress||waiting_since.is_none(){waiting_since=Some(Instant::now());}
-            if waiting_since.is_some_and(|t:Instant|t.elapsed()>Duration::from_secs(30)){fail!("A player stopped loading or acknowledging simulation frames".into());}
+            let limit=if flow.running{30}else{45};
+            if waiting_since.is_some_and(|t:Instant|t.elapsed()>Duration::from_secs(limit)){fail!("A player stopped loading or acknowledging simulation frames".into());}
         }else{waiting_since=None;}
         if before!=state.room.revision{
             // Pruning changes the room too. Publish that revision to survivors now,
@@ -753,7 +758,7 @@ async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>,mut handsh
             let _=tokio::time::timeout(Duration::from_secs(2),send.stopped()).await;
             return Ok(());
         }
-        let (tx,mut messages)=channel::channel(32);let (reply,answer)=oneshot::channel();
+        let (tx,mut messages)=channel::channel(256);let (reply,answer)=oneshot::channel();
         incoming.send(Inbound::Join{hello,peer:conn.remote_id().to_string(),tx,reply}).await.map_err(error)?;
         let accepted=answer.await.map_err(error)?;
         handshaking.done();
@@ -770,7 +775,7 @@ async fn serve_peer(conn:Connection,incoming:channel::Sender<Inbound>,mut handsh
             loop{
                 let message=read(&mut recv).await?;
                 if window.elapsed()>Duration::from_secs(1){window=Instant::now();count=0;}
-                count+=1;if count>64{return Err("Too many room requests".into());}
+                count+=1;if count>512{return Err("Too many room requests".into());}
                 incoming.send(Inbound::Message(slot,generation,message)).await.map_err(error)?;
             }
             #[allow(unreachable_code)] Ok::<(),String>(())
@@ -809,20 +814,27 @@ impl Fetch{
     fn add(&mut self,files:Vec<AssetFile>,room:&Room){
         for f in files{if room.mods.iter().flat_map(|m|m.files()).any(|g|*g==f)&&!self.queue.iter().any(|q|q.digest==f.digest)&&!self.active.as_ref().is_some_and(|a|a.file.digest==f.digest){self.total=self.total.saturating_add(f.size);self.queue.push(f);}}
     }
-    /// Asks for the next chunks (up to four outstanding, at most 8 requests per 250 ms window).
-    async fn pump<W:AsyncWrite+Unpin>(&mut self,send:&mut W)->Result<(),String>{
+    /// Builds the next chunk requests (up to four outstanding, at most 8 requests per 250 ms window).
+    fn requests(&mut self)->Vec<Wire>{
         // Empty files are written by the player directly; nothing to ask for.
         self.queue.retain(|f|f.size>0);
         if self.active.is_none(){
-            if self.queue.is_empty(){return Ok(());}
+            if self.queue.is_empty(){return Vec::new();}
             let file=self.queue.remove(0);
             self.active=Some(Download{file,bytes:Vec::new(),early:Default::default(),asked:0,since:tokio::time::Instant::now(),retries:0});
         }
-        let Some(d)=&mut self.active else{return Ok(())};
+        let Some(d)=&mut self.active else{return Vec::new()};
+        let mut out=Vec::new();
         while d.asked<d.file.size&&d.asked.saturating_sub(d.bytes.len() as u64)<4*mods::ASSET_CHUNK as u64&&self.window.len()<8{
-            write(send,&Wire::AssetRequest{digest:d.file.digest.clone(),offset:d.asked}).await?;
+            out.push(Wire::AssetRequest{digest:d.file.digest.clone(),offset:d.asked});
             d.asked+=mods::ASSET_CHUNK as u64;self.window.push(tokio::time::Instant::now());
         }
+        out
+    }
+    /// Asks for the next chunk requests over `send` (used directly by unit tests).
+    #[cfg(test)]
+    async fn pump<W:AsyncWrite+Unpin>(&mut self,send:&mut W)->Result<(),String>{
+        for w in self.requests(){write(send,&w).await?;}
         Ok(())
     }
     /// A chunk; the whole file once it is complete and matches its hash. Err: the file can't be
@@ -982,14 +994,9 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,events:&Syn
                 let dropped=Instant::now();let mut back=None;let mut attempt=0;
                 while dropped.elapsed()<Duration::from_secs(RECONNECT_ATTEMPTS as u64+10){
                     attempt+=1;emit(events,Event::Reconnecting(attempt));
-                    // The game's inputs and acknowledgements keep coming meanwhile: kept for the rejoin.
+                    // Drain any already-queued game inputs/acks before building the rejoin message.
                     while let Ok(command)=commands.try_recv(){
-                        match command{
-                            Command::Input{sequence,action}=>st.unconfirmed.push_back((sequence,action)),
-                            Command::Ack{frame,digest}=>st.ack(frame,digest),
-                            Command::Leave=>return Ok(Next::Done),
-                            _=>{},
-                        }
+                        if !reconnect_command(&mut st,Some(command)){return Ok(Next::Done);}
                     }
                     // Host takeover: the host is gone (it left the match, or stayed unreachable a
                     // while): the lowest player still in it hosts from here, the rest go there.
@@ -1002,15 +1009,18 @@ async fn guest_loop(endpoint:&Endpoint,options:&Options,run:GuestRun,events:&Syn
                     let ahead=if target_slot!=st.host{st.history[st.history.len().saturating_sub(IN_FLIGHT)..].to_vec()}else{Vec::new()};
                     let rejoin=Wire::Rejoin{version:options.protocol(),token:invite.token.clone(),identity:options.identity.clone(),slot:st.slot,key:st.key.clone(),
                         next_frame:st.next_frame,acks:st.acks.iter().copied().collect(),ahead,host:false,build:Some(options.build.clone())};
-                    match open(endpoint,&target,&rejoin,4).await{
+                    // Keep draining commands during reconnect network waits so Client::send never overflows.
+                    let Some(opened)=drain_during(&mut commands,&mut st,open(endpoint,&target,&rejoin,4)).await else{return Ok(Next::Done);};
+                    match opened{
                         Ok((c,s,r,Wire::Welcome{version,slot,..})) if version==options.protocol()&&slot==st.slot=>{back=Some((c,s,r,target,target_slot));break;},
                         Ok((_,_,_,Wire::Reject(reason)))=>{emit(events,Event::Disconnected(explain_refusal(reason)));return Ok(Next::Done);},
-                        _=>tokio::time::sleep(Duration::from_secs(1)).await,
+                        _=>{if drain_during(&mut commands,&mut st,tokio::time::sleep(Duration::from_secs(1))).await.is_none(){return Ok(Next::Done);}},
                     }
                 }
                 let Some((c,s,mut r,target,target_slot))=back else{emit(events,Event::Disconnected(reason));return Ok(Next::Done);};
                 // Resume: the inputs past what the host has go again; the missed frames follow.
-                let sequence=match tokio::time::timeout(Duration::from_secs(12),read(&mut r)).await.map_err(|_|"Host did not answer the rejoin".to_owned())??{
+                let Some(resumed)=drain_during(&mut commands,&mut st,tokio::time::timeout(Duration::from_secs(12),read(&mut r))).await else{return Ok(Next::Done);};
+                let sequence=match resumed.map_err(|_|"Host did not answer the rejoin".to_owned())??{
                     Wire::Resume{sequence}=>sequence,_=>return Err("Invalid rejoin response".into()),
                 };
                 (conn,send,recv)=(c,s,r);
@@ -1067,18 +1077,46 @@ fn play_frame(st:&mut GuestState,events:&SyncSender<Event>,frame:Frame)->Result<
     st.next_frame+=1;st.history.push(frame.clone());match_event(events,&Wire::Frame(frame))
 }
 
+/// Applies one game command while a guest is reconnecting; returns false when leaving the room.
+fn reconnect_command(st:&mut GuestState,command:Option<Command>)->bool{
+    match command{
+        Some(Command::Input{sequence,action})=>{st.unconfirmed.push_back((sequence,action));true},
+        Some(Command::Ack{frame,digest})=>{st.ack(frame,digest);true},
+        Some(Command::Leave)|None=>false,
+        _=>true,
+    }
+}
+
+/// Awaits `fut` while draining `commands` into `st` so `Client::send` cannot fill during reconnect I/O.
+async fn drain_during<F:std::future::Future>(commands:&mut channel::Receiver<Command>,st:&mut GuestState,fut:F)->Option<F::Output>{
+    tokio::pin!(fut);
+    loop{
+        tokio::select!{
+            out=&mut fut=>return Some(out),
+            command=commands.recv()=>{if !reconnect_command(st,command){return None;}},
+        }
+    }
+}
+
 /// One connection's messages until the player leaves or it drops.
 async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(send:&mut W,recv:&mut R,st:&mut GuestState,fetch:&mut Fetch,commands:&mut channel::Receiver<Command>,events:&SyncSender<Event>)->Result<SessionEnd,String>{
     let (tx,mut inbox)=channel::channel(64);
     let receiver=async{loop{tx.send(read(recv).await?).await.map_err(error)?;}#[allow(unreachable_code)]Ok::<(),String>(())};
     tokio::pin!(receiver);
+    let (out_tx,mut out_rx)=channel::channel::<Wire>(256);
+    let writer=async{while let Some(w)=out_rx.recv().await{write(send,&w).await?;}Ok::<(),String>(())};
+    tokio::pin!(writer);
     use tokio::time::Instant;
     let start=Instant::now();let mut ping=tokio::time::interval(Duration::from_secs(1));let mut heard=Instant::now();
     // Before the match: the host's last refusal, the reason given if it then closes the connection.
     let mut refused:Option<String>=None;
     let mut fetch_tick=tokio::time::interval(Duration::from_millis(250));
-    macro_rules! send{($w:expr)=>{if let Err(e)=write(send,&$w).await{return Ok(SessionEnd::Dropped(e));}}}
+    macro_rules! send{($w:expr)=>{if let Err(e)=out_tx.try_send($w){
+        let why=match e{channel::error::TrySendError::Full(_)=>"Connection write queue is full".into(),channel::error::TrySendError::Closed(_)=>"Host disconnected".into()};
+        return Ok(SessionEnd::Dropped(why));
+    }}}
     loop{tokio::select!{
+        result=&mut writer=>return Ok(SessionEnd::Dropped(match result{Err(e)=>e,Ok(())=>"Host disconnected".into()})),
         result=&mut receiver=>{
             let _=result;
             // What came just before the connection closed still counts: a refusal, a goodbye.
@@ -1105,7 +1143,7 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(send:&mut W,recv:&m
             Some(Command::Settings(_)|Command::Mods(_)|Command::Assets(_))=>emit(events,Event::Error("Only the host can change the room".into())),
             Some(Command::Fetch(files))=>{
                 fetch.add(files,&st.room);
-                if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
+                for w in fetch.requests(){send!(w);}
             },
             Some(Command::Start)=>emit(events,Event::Error("Only the host can start the match".into())),
             // (The game may still ask for a moment after it stopped hosting.)
@@ -1114,7 +1152,12 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(send:&mut W,recv:&m
             Some(Command::Input{sequence,action})=>{st.unconfirmed.push_back((sequence,action.clone()));send!(Wire::Input{sequence,action});},
             Some(Command::Ack{frame,digest})=>{st.ack(frame,digest);send!(Wire::Ack{frame,digest});},
             Some(Command::DropConnection)=>return Ok(SessionEnd::Dropped("Connection dropped (test)".into())),
-            Some(Command::Leave)|None=>{let _=write(send,&Wire::Bye).await;return Ok(SessionEnd::Left);},
+            Some(Command::Leave)|None=>{
+                let _=out_tx.try_send(Wire::Bye);
+                drop(out_tx);
+                let _=tokio::time::timeout(Duration::from_millis(500),writer).await;
+                return Ok(SessionEnd::Left);
+            },
         },
         message=inbox.recv()=>{heard=Instant::now();match message{
             Some(Wire::Room(room))=>{
@@ -1177,7 +1220,7 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(send:&mut W,recv:&m
                         Err(e)=>{fetch.fail();emit(events,Event::Error(format!("Couldn't download a room mod file: {e}")));},
                     }
                     emit(events,Event::AssetProgress{done:fetch.received(),total:fetch.total});
-                    if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
+                    for w in fetch.requests(){send!(w);}
                 }
             },
             _=>{},
@@ -1185,7 +1228,7 @@ async fn guest_session<W:AsyncWrite+Unpin,R:AsyncRead+Unpin>(send:&mut W,recv:&m
         _=fetch_tick.tick()=>{
             fetch.window.clear();
             if let Err(e)=fetch.stalled(Instant::now()){emit(events,Event::Error(format!("Couldn't download a room mod file: {e}")));}
-            if let Err(e)=fetch.pump(send).await{return Ok(SessionEnd::Dropped(e));}
+            for w in fetch.requests(){send!(w);}
         },
         _=ping.tick()=>{
             // A crashed host's connection isn't seen to close for a while: its silence tells first
@@ -1534,6 +1577,39 @@ mod tests{
         let at=seats[1].frames;
         play(&mut seats,3,90,"the old host rejoining",|s|s[0].running&&s.iter().all(|p|p.frames>=at+10));
         assert!(!seats[0].hosting);
+        assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
+        same_frames(&mut seats);
+    }
+
+    #[test]
+    fn guest_commands_never_overflow_during_reconnect(){
+        let mut seats=table(2);
+        play(&mut seats,2,40,"the first frames",|s|s.iter().all(|p|p.frames>=2));
+        seats[1].send(Command::DropConnection);
+        play(&mut seats,2,40,"noticing the drop",|s|s[1].reconnecting>0);
+        // >256 commands sent across the 1s reconnect sleep: worker keeps draining them without blocking.
+        let c=seats[1].client.as_ref().unwrap();
+        for _batch in 0..5{
+            for _ in 0..100{c.send(Command::Advance).expect("command channel stayed drained during reconnect");}
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        seats[1].send(Command::Input{sequence:2,action:Action::StartRound});
+        let at=seats[0].frames;
+        play(&mut seats,2,60,"reconnecting after burst",|s|s[1].reconnected&&s.iter().all(|p|p.frames>=at+30));
+        assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
+        same_frames(&mut seats);
+    }
+
+    #[test]
+    fn a_guest_sending_startup_and_ack_bursts_never_disconnects(){
+        let mut seats=table(2);
+        play(&mut seats,2,40,"initial frame",|s|s.iter().all(|p|p.frames>=1));
+        // Burst 80 inputs immediately (simulating Named Monkeys + cursor + 3x speed Acks in <1s).
+        for seq in 2..=81u64{
+            seats[1].send(Command::Input{sequence:seq,action:Action::Pointer{at:[seq as f32,10.0]}});
+        }
+        let target=seats[0].frames+40;
+        play(&mut seats,2,60,"burst frames",|s|s.iter().all(|p|p.frames>=target)&&s[1].seen.contains(&(1,81)));
         assert!(seats.iter().all(|s|s.ended.is_none()),"{:?}",seats.iter().map(|s|s.ended.clone()).collect::<Vec<_>>());
         same_frames(&mut seats);
     }

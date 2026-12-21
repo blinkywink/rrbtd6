@@ -1658,12 +1658,16 @@ const VINE_END_FRAMES: i32 = 23;
     let mut monkey_names_sent=false;
     // Co-op placement areas: when the current placement began (their fade-in).
     let mut coop_area_fade: Option<f64> = None;
+    // Co-op start PlaceTowerHere hint deadline (shown 5 s after dismissing the Co-op popup).
+    let mut coop_area_hint_until: Option<f64> = None;
     // The co-op "Reconnecting..." helper message is showing.
     let mut coop_reconnect_shown = false;
     // The co-op players last seen away (to say who dropped or came back).
     let mut coop_away_seen: Vec<u8> = Vec::new();
     let mut coop_error:Option<String>=None;
     let mut coop_mouse_at=0.0f64;
+    let mut coop_collect_at=0.0f64;
+    let mut coop_last_pointer: Option<[f32; 2]> = None;
     // Mods' key and mouse events (`mod_input`): nothing is captured until a match's script listens.
     let mut mod_capture=mod_input::Capture::default();
     // Mods' camera, look and pointer lock, as this player sees them (`mod_camera`).
@@ -2192,6 +2196,7 @@ const VINE_END_FRAMES: i32 = 23;
             let worker_mode=worker_mode.or_else(||solo_challenge.as_ref().map(|s|s.0.clone()));
             let worker_knowledge:std::collections::BTreeSet<String>=coop_config.as_ref().filter(|c|c.room.settings.knowledge==rrbtd6_coop::KNOWLEDGE_ALL&&!c.room.settings.challenge.as_ref().is_some_and(|x|x.disable_mk))
                 .map(|_|local_profile::all_knowledge(&root)).unwrap_or_default();
+            let coop_mk=!worker_knowledge.is_empty();
             // P-DOUBLECASH: single player the settings' Double Cash; co-op each player's own
             // (PlayerProfile.double_cash, every peer from the same room).
             let worker_double=adv.double_cash_enabled;
@@ -2289,6 +2294,11 @@ const VINE_END_FRAMES: i32 = 23;
                 coop_runtime=Some(runtime);coop_error=area_error;speed=1;auto_start=true;acc=0.0;
                 // Auto start is on in a match; a player who has switched it off before (the saved choice) turns it off at the start.
                 if read_settings(&root)["auto_start"].as_bool()==Some(false){front.coop_input(rrbtd6_coop::Action::AutoStart{value:false});}
+                // UiCoopManager.ShowYourAreaOnLoadPopup: queued after any mode popup (e.g. CHIMPS), skipped on rejoin.
+                coop_area_hint_until = None;
+                if !front.coop_rejoining() && let Some(h) = hud.as_mut() {
+                    h.mode_popup.start_coop(&game.difficulty, &game.mode_name);
+                }
                 // Each match: the names go again (the HUD, with the others' names, is new).
                 monkey_names_sent=false;
             }}
@@ -2296,15 +2306,33 @@ const VINE_END_FRAMES: i32 = 23;
             // on the fly (a hitch as the map appears): every tower's base model, each shop tower's
             // first-tier model (the one in hand when placing) and the MOAB-class models. The
             // background threads stage them; the loading screen keeps drawing in between.
-            // Only selectable towers need warm models. Other heroes and towers
-            // excluded by this mode stay lazy until they can actually be used.
-            let shop: Vec<usize> = game.shop.iter().filter_map(|item|game.tower_defs.iter().position(|(id,_)|*id==item.id)).collect();
-            for d in &shop {
-                if let Some(dir) = tier_index[*d].get("000").or(tier_index[*d].get("100")) {
-                    if !tier_anims.contains_key(&(*d, dir.clone())) {
-                        prefetch.request(mod_assets::tier(&root,game.tower_model(*d),dir));
+            // Only selectable towers and co-op players' lobby heroes need warm models. Other heroes and
+            // towers excluded by this mode stay lazy until they can actually be used.
+            let mut shop: Vec<usize> = game.shop.iter().filter_map(|item|game.tower_defs.iter().position(|(id,_)|*id==item.id)).collect();
+            if let Some(config) = &coop_config {
+                for p in &config.room.players {
+                    if let Some(d) = game.tower_defs.iter().position(|(id,_)| *id == p.profile.hero) {
+                        if !shop.contains(&d) { shop.push(d); }
                     }
                 }
+            }
+            let warm_tier_dirs = |d: usize| -> Vec<String> {
+                let mut dirs = Vec::new();
+                if let Some(dir) = tier_index[d].get("000").or(tier_index[d].get("100")) {
+                    dirs.push(dir.clone());
+                }
+                // Empowered Heroes MK places co-op heroes directly at level 3.
+                if game.hero_def(d).is_some() && coop_mk {
+                    if let Some(dir) = tier_index[d].get("300") {
+                        if !dirs.contains(dir) { dirs.push(dir.clone()); }
+                    }
+                }
+                dirs
+            };
+            let warm: Vec<(usize, String)> = shop.iter().flat_map(|&d| warm_tier_dirs(d).into_iter().map(move |dir| (d, dir)))
+                .filter(|key| !tier_anims.contains_key(key)).collect();
+            for (d, dir) in &warm {
+                prefetch.request(mod_assets::tier(&root,game.tower_model(*d),dir));
             }
             let moabs: Vec<String> = {
                 let mut v: Vec<String> = game.defs.iter().flat_map(|d| d.model.iter().cloned().chain(d.damage_models.iter().map(|m| m.model.clone()))).collect();
@@ -2313,17 +2341,13 @@ const VINE_END_FRAMES: i32 = 23;
                 v.retain(|m| !bloon_models.contains_key(m));
                 v
             };
-            for (k, d) in shop.iter().enumerate() {
-                for upcoming in shop.iter().skip(k).take(4){
-                    if let Some(dir)=tier_index[*upcoming].get("000").or(tier_index[*upcoming].get("100")){
-                        if !tier_anims.contains_key(&(*upcoming,dir.clone())){prefetch.request(mod_assets::tier(&root,game.tower_model(*upcoming),dir));}
-                    }
+            for (k, (d, dir)) in warm.iter().enumerate() {
+                for (upcoming_d, upcoming_dir) in warm.iter().skip(k).take(4){
+                    if !tier_anims.contains_key(&(*upcoming_d,upcoming_dir.clone())){prefetch.request(mod_assets::tier(&root,game.tower_model(*upcoming_d),upcoming_dir));}
                 }
-                if let Some(dir) = tier_index[*d].get("000").or(tier_index[*d].get("100")).cloned() {
-                    if !tier_anims.contains_key(&(*d, dir.clone())) {
-                        let path = mod_assets::tier(&root,game.tower_model(*d),&dir);
-                        tier_anims.insert((*d, dir),loading_task(prefetch.load_cooperative(&path),&mut front,&mut hud,&mut audio,adv.fps_cap).await);
-                    }
+                if !tier_anims.contains_key(&(*d, dir.clone())) {
+                    let path = mod_assets::tier(&root,game.tower_model(*d),dir);
+                    tier_anims.insert((*d, dir.clone()),loading_task(prefetch.load_cooperative(&path),&mut front,&mut hud,&mut audio,adv.fps_cap).await);
                 }
                 mark(&format!("warm tower {}",game.tower_defs[*d].0));
                 if let Some(h) = hud.as_mut() { front.draw_loading(h); }
@@ -2372,6 +2396,23 @@ const VINE_END_FRAMES: i32 = 23;
             for (slot,_cost) in std::mem::take(&mut runtime.replica.continues){
                 if slot==front.coop_slot(){let _=local_profile::pay_continue(&root);}
             }
+            for (from, to, amount) in std::mem::take(&mut runtime.replica.donations) {
+                let me = front.coop_slot();
+                if to == me {
+                    ui_sound::play("CoopPlayerSliderPanel.cashReceivedSound", 1.0, "CoopPlayerSliderPanel.ReceivedCash");
+                    if let Some(h) = hud.as_mut() {
+                        let name = front.coop_player_name(from).unwrap_or_else(|| format!("Player {}", from + 1));
+                        h.coop_message(from, &format!("{name}: +{}", hud::money(amount)));
+                    }
+                } else if from == me {
+                    audio::queue_ui_sound("UISell", 0.9, 0.0);
+                }
+            }
+            for slot in std::mem::take(&mut runtime.replica.cash_requests) {
+                if slot != front.coop_slot() {
+                    ui_sound::play("CoopPlayerSliderPanel.alertSound", 1.0, "CoopPlayerSliderPanel.ReceivedNotification");
+                }
+            }
             // A co-op match is apart from the profiles (DEVIATIONS.md): the room's Powers are
             // infinite, none is taken from anyone's own.
             runtime.replica.powers_used.clear();
@@ -2382,8 +2423,13 @@ const VINE_END_FRAMES: i32 = 23;
             // Restarted: nothing held of the old game stays (selection, end screen, effects).
             if std::mem::take(&mut runtime.replica.restarted){
                 (placing,selected,picking,ability_pick)=(None,None,None,None);
+                coop_area_hint_until = None;
                 pops.clear();end_shown=false;review=review::Review::default();
                 refresh_models_after_menu=true;
+                if !std::mem::take(&mut runtime.resynced) && !runtime.catching_up && let Some(h) = hud.as_mut() {
+                    h.mode_popup.start(&game.mode_name, game.sandbox, game.round, game.cash);
+                    h.mode_popup.start_coop(&game.difficulty, &game.mode_name);
+                }
             }
             game.removed.clear();speed=runtime.replica.speed as u32;auto_start=runtime.replica.auto_start;
             if std::env::var_os("RRBTD6_COOP_PLAYTEST").is_some()&&autotest.is_some()&&front.coop_running(){
@@ -2455,6 +2501,7 @@ const VINE_END_FRAMES: i32 = 23;
                     (placing,selected,picking,ability_pick)=(None,None,None,None);
                     front.begin_loading();pending_map=Some(config.room.settings.map.clone());
                     coop_config=Some(config);coop_runtime=None;coop_error=None;monkey_names_sent=false;
+                    coop_last_pointer=None;coop_collect_at=0.0;
                     (end_shown,menu)=(false,None);review=review::Review::default();speed=1;auto_start=false;acc=0.0;in_front=false;
                 }
                 Some(frontend::FrontAction::PlayChallenge(planned)) => {
@@ -2815,7 +2862,7 @@ const VINE_END_FRAMES: i32 = 23;
                             in_front = true;
                             front.return_home();
                             if restore_own_mods(&root){front.refresh_maps(&root);maps=map_keys(&root);h.sprites.refresh_mod_files(&root);tower_visual_ids.clear();proj_displays.clear();proj_tried.clear();proj_anims.clear();extra_models.clear();extra_kind.clear();mod_prop_models.clear();projectile_upload=None;prefetch=anim::Prefetch::default();warm_projectiles.clear();warm_towers.clear();}
-                            coop_config=None;coop_runtime=None;coop_error=None;
+                            coop_config=None;coop_runtime=None;coop_error=None;coop_area_hint_until=None;
                             (placing, selected, picking, ability_pick) = (None, None, None, None);
                             acc = 0.0;
                             end_shown = false; review = review::Review::default();
@@ -2862,9 +2909,9 @@ const VINE_END_FRAMES: i32 = 23;
                             if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Continue);}
                             // (DefeatScreen.RunContinue @0x180b73400 -> the bridge's ContinueAction, in the
                             // simulation: no map save is involved; Lose already removed it.)
-                            else{game.continue_after_defeat();saved_games::dump(&game,"defeat-continue");}
+                            else{game.continue_after_defeat();saved_games::dump(&game,"defeat-continue");
                             end_shown = false; review = review::Review::default();
-                            close = true;
+                            close = true;}
                         }
                     }
                 }
@@ -3054,8 +3101,10 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
         }
-        // Hero: pick up the hero in the shop's hero slot.
-        if binds.pressed("hero") && !game.towers.iter().any(|t| game.hero_def(t.def).is_some()) {
+        // Hero: pick up the hero in the shop's hero slot (only blocked once this player placed theirs).
+        let hero_placed = coop_runtime.as_ref().is_some_and(|r| r.pending_hero())
+            || game.towers.iter().any(|t| game.hero_def(t.def).is_some() && game.is_mine(t.id));
+        if binds.pressed("hero") && !hero_placed {
             let slot = game.shop.iter().find(|s| s.hero).map(|s| s.id.clone());
             if let Some(d) = (0..game.tower_defs.len()).find(|&d| Some(&game.tower_defs[d].0) == slot.as_ref()) {
                 placing = Some(d);
@@ -3144,10 +3193,19 @@ const VINE_END_FRAMES: i32 = 23;
         game.cursor = None;
         if in_map && mouse_world[0] < 1e8 {
             if coop_runtime.is_some(){
-                if get_time()-coop_mouse_at>=0.1{
-                    front.coop_input(rrbtd6_coop::Action::Pointer{at:mouse_world});
-                    if placing.is_none(){front.coop_input(rrbtd6_coop::Action::Collect{at:mouse_world});}
-                    coop_mouse_at=get_time();
+                let now = get_time();
+                let moved = coop_last_pointer.is_none_or(|p| (p[0] - mouse_world[0]).hypot(p[1] - mouse_world[1]) > 0.25);
+                if moved && now - coop_mouse_at >= 0.1 {
+                    front.coop_input(rrbtd6_coop::Action::Pointer { at: mouse_world });
+                    coop_last_pointer = Some(mouse_world);
+                    coop_mouse_at = now;
+                }
+                if placing.is_none()
+                    && game.projectiles.iter().any(|p| p.spec.cash.is_some())
+                    && (moved || now - coop_collect_at >= 0.25)
+                {
+                    front.coop_input(rrbtd6_coop::Action::Collect { at: mouse_world });
+                    coop_collect_at = now;
                 }
             }else{game.pointer = Some(mouse_world);game.cursor = Some(mouse_world);}
         }
@@ -3341,26 +3399,49 @@ const VINE_END_FRAMES: i32 = 23;
             if place_def != Some(def) {
                 (place_mode, place_cursor) = (0, mouse_world);
                 place_last_valid = None;
+                if mouse_world[0] < 1e8 {
+                    place_at = mouse_world;
+                }
             }
-            // (The spot's validity as the range circle shows it.)
-            macro_rules! place_ok {
-                ($at:expr) => {{ let at: [f32; 2] = $at; game.can_place_here(def, at) && game.cash >= game.place_cost(def, at) }};
-            }
-            let mut last = place_cursor;
+            let last = place_cursor;
             if mouse_world[0] < 1e8 {
                 place_cursor = mouse_world;
             }
             let cursor = place_cursor;
+            // Update place_at before click/release checks so placement never tests a stale frame or previous tower spot.
+            let on_place_btn = hud.as_ref().is_some_and(|h| h.over_placement_button(vec2(mx, my)));
+            match place_mode {
+                0 if !on_place_btn && mouse_world[0] < 1e8 => place_at = cursor,
+                1 => {
+                    // Constants.worldXMin/Max, worldZMin/Max.
+                    place_at[0] = (place_at[0] + (cursor[0] - last[0]) * 0.33).clamp(-150.0, 150.0);
+                    place_at[1] = (place_at[1] + (cursor[1] - last[1]) * 0.33).clamp(-116.0, 116.0);
+                }
+                _ => {}
+            }
             // TryPlace at entityPositionWorld; an invalid one first snaps to lastValidPosition
             // (snap_place) and places nothing.
             macro_rules! try_place {
                 () => {
-                    if !place_ok!(place_at) && snap_place(&mut place_at, place_last_valid) {
-                    } else if coop_runtime.is_some() {
-                        // (Never off the map: past the co-op bound the match would end.)
-                        if place_at.iter().all(|v| v.abs() <= 4096.0) {
+                    if !placement_valid(&game, coop_runtime.as_ref(), def, place_at) && snap_place(&mut place_at, place_last_valid) {
+                    } else if let Some(runtime) = coop_runtime.as_mut() {
+                        // Never drop the tower or send Action::Place when local checks already reject it.
+                        if runtime.place_ok(&game, def, place_at) && place_at.iter().all(|v| v.abs() <= 4096.0) {
+                            let before = front.coop_sequence();
                             front.coop_input(rrbtd6_coop::Action::Place { kind: game.tower_defs[def].0.clone(), at: place_at });
+                            if front.coop_sequence() > before {
+                                runtime.queue_place(&game, front.coop_sequence(), def, place_at);
+                            }
                             placing = None;
+                        } else if let Some(h) = hud.as_mut() {
+                            let cost = game.place_cost_after(def, place_at, runtime.pending_free(&game.tower_defs[def].0));
+                            let (key, fallback) = if (game.cash - runtime.pending_cash()) < cost {
+                                ("NotEnoughCash", "Not enough cash")
+                            } else {
+                                ("InvalidLocation", "Can't place tower there")
+                            };
+                            let msg = h.menus.loc.get(key).cloned().unwrap_or_else(|| fallback.to_owned());
+                            h.helper.set(&msg, 1.5);
                         }
                     } else if game.place(def, place_at) {
                         placing = None;
@@ -3387,11 +3468,10 @@ const VINE_END_FRAMES: i32 = 23;
             if placing.is_some() && is_mouse_button_pressed(MouseButton::Left) {
                 // CursorDown: unless on the confirm / cancel button, a press within 10 of the
                 // tower picks it up (cursorMode 0), anywhere else nudges it (cursorMode 1).
-                if !hud.as_ref().is_some_and(|h| h.over_placement_button(vec2(mx, my))) {
+                if !on_place_btn {
                     let d = [cursor[0] - place_at[0], cursor[1] - place_at[1]];
                     place_mode = if d[0] * d[0] + d[1] * d[1] < 100.0 { 0 } else { 1 };
                 }
-                last = cursor;
             }
             if placing.is_some() && is_mouse_button_released(MouseButton::Left) {
                 // CursorUp: released off the world cancels (CancelAllPlacementActions). Drag &
@@ -3410,20 +3490,11 @@ const VINE_END_FRAMES: i32 = 23;
                     place_mode = 2;
                 }
             }
-            match place_mode {
-                0 => place_at = cursor,
-                1 => {
-                    // Constants.worldXMin/Max, worldZMin/Max.
-                    place_at[0] = (place_at[0] + (cursor[0] - last[0]) * 0.33).clamp(-150.0, 150.0);
-                    place_at[1] = (place_at[1] + (cursor[1] - last[1]) * 0.33).clamp(-116.0, 116.0);
-                }
-                _ => {}
-            }
             // InputManager.Update @0x180dbf520 with towerPlacementSnappingEnabled (+0x39): a valid
             // entityPositionWorld becomes lastValidPosition; one more than
             // TowerSnappingData.towerSnappingDistance (40) from it clears it.
             if placing.is_some() && adv.tower_snapping && snapping_on() {
-                if place_ok!(place_at) {
+                if placement_valid(&game, coop_runtime.as_ref(), def, place_at) {
                     place_last_valid = Some(place_at);
                 } else if let Some(v) = place_last_valid {
                     let d = ((v[0] - place_at[0]).powi(2) + (v[1] - place_at[1]).powi(2)).sqrt();
@@ -3494,8 +3565,8 @@ const VINE_END_FRAMES: i32 = 23;
         if selected.is_some_and(|t| t >= game.towers.len()) {
             selected = None;
         }
-        // Upgrade path hotkeys, change targeting (Shift: backwards), sell.
-        if let Some(t) = selected {
+        // Upgrade path hotkeys, change targeting (Shift: backwards), sell (only on own towers in co-op).
+        if let Some(t) = selected.filter(|&t| coop_runtime.as_ref().is_none_or(|r| r.replica.owns(front.coop_slot(), game.towers[t].id))) {
             for (a, path) in [("upgrade1", 0), ("upgrade2", 1), ("upgrade3", 2)] {
                 if binds.pressed(a) {
                     if game.next_is_paragon(t, path) && game.paragon_quote(t).is_some() {
@@ -4006,8 +4077,17 @@ const VINE_END_FRAMES: i32 = 23;
             // the tower in hand: UpdateSnappingGraphicPosition @0x180dbf170) at lastValidPosition
             // while the tower is on an invalid spot.
             let snap_ghost = placing
-                .filter(|&def| adv.tower_snapping && snapping_on() && !(game.can_place_here(def, place_at) && game.cash >= game.place_cost(def, place_at)))
+                .filter(|&def| adv.tower_snapping && snapping_on() && !placement_valid(&game, coop_runtime.as_ref(), def, place_at))
                 .and(place_last_valid);
+            if let Some(runtime) = &coop_runtime {
+                for p in &runtime.pending_places {
+                    let in_hand = tier_index[p.def].get("000").or(tier_index[p.def].get("100"));
+                    let model = in_hand.and_then(|dir| tier_anims.get(&(p.def, dir.clone()))).and_then(|m| m.as_ref());
+                    if let Some(m) = model.or(tower_anims[p.def].as_ref()) {
+                        m.draw_shadow([p.at[0], 0.0, p.at[1]], std::f32::consts::PI);
+                    }
+                }
+            }
             if let (Some(def), true) = (placing, in_map || place_mode != 0) {
                 let in_hand=tier_index[def].get("000").or(tier_index[def].get("100"));
                 let model=in_hand.and_then(|dir|tier_anims.get(&(def,dir.clone()))).and_then(|m|m.as_ref());
@@ -4023,7 +4103,15 @@ const VINE_END_FRAMES: i32 = 23;
             // the others' CoopAreaProject: the range lookup's invalid red, INFERRED from the
             // material; CoopWhiteLine edges, LineRenderer width 2.468, texture alpha 128 times
             // _Color 0.6745), fading in over MPB_LerpFloatOnEnable's 0.25 s (_Alpha).
-            coop_area_fade = placing.map(|_| coop_area_fade.unwrap_or_else(get_time));
+            if placing.is_some() && coop_area_hint_until.take().is_some() {
+                if let Some(h) = hud.as_mut() { h.helper.set("", -1.0); }
+            }
+            coop_area_fade = if placing.is_some() || coop_area_hint_until.is_some_and(|u| get_time() < u) {
+                Some(coop_area_fade.unwrap_or_else(get_time))
+            } else {
+                coop_area_hint_until = None;
+                None
+            };
             if let (Some(since), Some(areas)) = (coop_area_fade, game.coop_areas.as_ref().filter(|_| coop_runtime.is_some())) {
                 let k = ((get_time() - since) / 0.25).clamp(0.0, 1.0) as f32;
                 let me = front.coop_slot();
@@ -4039,8 +4127,13 @@ const VINE_END_FRAMES: i32 = 23;
             }
             // Range circles lie on the ground, under towers and bloons (in the Accessibility style).
             render3d::RANGE_STYLE.store(adv.range_circle.min(3), std::sync::atomic::Ordering::Relaxed);
+            if let Some(runtime) = &coop_runtime {
+                for p in &runtime.pending_places {
+                    render3d::range_disc(p.at[0], p.at[1], placement_radius(&game.tower_defs[p.def].1), true);
+                }
+            }
             if let (Some(def), true) = (placing, in_map || place_mode != 0) {
-                let ok = game.can_place_here(def, place_at) && game.cash >= game.place_cost(def, place_at);
+                let ok = placement_valid(&game, coop_runtime.as_ref(), def, place_at);
                 render3d::range_disc(place_at[0], place_at[1], placement_radius(&game.tower_defs[def].1), ok);
             }
             if let Some(t) = selected {
@@ -6308,10 +6401,21 @@ const VINE_END_FRAMES: i32 = 23;
                     ..Default::default()
                 });
             }
+            if let Some(runtime) = &coop_runtime {
+                for p in &runtime.pending_places {
+                    let c = view.to_screen(p.at);
+                    let (rgb, fill_a, _) = render3d::range_colours(true);
+                    draw_circle(c.x, c.y, placement_radius(&game.tower_defs[p.def].1) * view.s, Color::from_rgba(rgb[0], rgb[1], rgb[2], fill_a));
+                    if let Some(tx) = tower_tex.get(p.def).and_then(Option::as_ref) {
+                        let size = 20.0 * view.s;
+                        draw_texture_ex(tx, c.x - size / 2.0, c.y - size / 2.0, Color::new(1.0, 1.0, 1.0, 0.7), DrawTextureParams { dest_size: Some(vec2(size, size)), ..Default::default() });
+                    }
+                }
+            }
             // Placement preview.
             if let Some(def) = placing {
                 if in_map || place_mode != 0 {
-                    let ok = game.can_place_here(def, place_at) && game.cash >= game.place_cost(def, place_at);
+                    let ok = placement_valid(&game, coop_runtime.as_ref(), def, place_at);
                     let c = view.to_screen(place_at);
                     // The range lookup's fill colour (see render3d::range_colours).
                     let (rgb, fill_a, _) = render3d::range_colours(ok);
@@ -6433,13 +6537,26 @@ const VINE_END_FRAMES: i32 = 23;
                 let now: Vec<u8> = front.coop_away().to_vec();
                 let gone = now.iter().find(|s| !coop_away_seen.contains(s)).map(|&s| (s, "CoopDisconnected", "Disconnected"));
                 let back = coop_away_seen.iter().find(|s| !now.contains(s)).map(|&s| (s, "PlayerRejoinedGame", "has rejoined the game"));
+                if gone.is_some() {
+                    ui_sound::play("UiCoopManager.disconnectedSound", 1.0, "UiCoopManager.Disconnected");
+                }
                 if let Some((slot, key, fallback)) = gone.or(back) {
                     let name = front.coop_player_name(slot).unwrap_or_else(|| format!("Player {}", slot + 1));
                     let text = h.menus.loc.get(key).cloned().unwrap_or_else(|| fallback.to_owned());
-                    h.helper.set(&format!("{name} {}", text.to_lowercase()), 3.0);
+                    let msg = format!("{name} {}", text.to_lowercase());
+                    h.coop_message(slot, &msg);
+                    h.helper.set(&msg, 3.0);
                 }
                 coop_away_seen = now;
             }
+            if let Some(runtime) = coop_runtime.as_mut() {
+                if let Some((_kind, _at)) = runtime.rejected_places.drain(..).last() && wait.is_none() {
+                    let msg = h.menus.loc.get("InvalidLocation").cloned().unwrap_or_else(|| "Couldn't place tower there".into());
+                    h.helper.set(&msg, 2.0);
+                }
+            }
+            h.coop_pending_cash = coop_runtime.as_ref().map_or(0.0, |r| r.pending_cash());
+            h.coop_pending_hero = coop_runtime.as_ref().is_some_and(|r| r.pending_hero());
             // A pet move's DeployCIData.helperMsg ("Select Point In Range"), localized, while it lasts.
             if pet_pick.is_some() != pet_pick_was {
                 pet_pick_was = pet_pick.is_some();
@@ -6601,6 +6718,13 @@ const VINE_END_FRAMES: i32 = 23;
                         // <StartMatchApop>b__281_0: UnityToSimulation.StartRound.
                         if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::StartRound);}
                         else if !game.round_active {game.start_round();}
+                    }
+                    hud::Action::CoopAreaHint => {
+                        if game.coop_areas.as_ref().is_some_and(|a| !a.areas.is_empty()) {
+                            coop_area_hint_until = Some(get_time() + 5.0);
+                            let msg = h.menus.loc.get("CoopBuildZoneMessage").cloned().unwrap_or_else(|| "Build your monkey towers in the green area".into());
+                            h.helper.set(&msg, 5.0);
+                        }
                     }
                     hud::Action::Go => {
                         if coop_runtime.is_some(){front.coop_input(if game.round_active{rrbtd6_coop::Action::Speed{value:if speed==1{3}else{1}}}else{rrbtd6_coop::Action::StartRound});}
@@ -7207,6 +7331,11 @@ mod hover_draw_tests {
 const TOWER_SNAPPING_DISTANCE: f32 = 40.0;
 
 /// RRBTD6_NO_TOWER_SNAPPING: Tower Placement Snapping as if off.
+/// Placement check shared by the range preview, snapping, and click handler.
+fn placement_valid(game: &Game, coop: Option<&coop_game::Runtime>, def: usize, at: [f32; 2]) -> bool {
+    coop.map_or_else(|| game.can_place_now(def, at, 0.0, 0, false), |r| r.place_ok(game, def, at))
+}
+
 fn snapping_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("RRBTD6_NO_TOWER_SNAPPING").is_none())

@@ -4,7 +4,7 @@ use super::*;
 use std::collections::VecDeque;
 
 pub const STEPS_PER_FRAME:u8=6;
-pub const IN_FLIGHT:usize=8;
+pub const IN_FLIGHT:usize=16;
 pub(crate) const INPUTS_PER_PLAYER:usize=32;
 
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]

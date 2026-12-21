@@ -15,6 +15,8 @@ pub(super) struct Session{
     pub status:String,pub error:bool,pub host:bool,pub revision:u64,pub latency:Option<u32>,
     /// This player is rejoining after a dropped connection.
     pub reconnecting:bool,
+    /// Started this session via Rejoin Co-op (cold rejoin into an in-progress match).
+    pub rejoining:bool,
     pub prepared:Option<MatchStart>,pub running:bool,pub frames:std::collections::VecDeque<Frame>,sequence:u64,
     start_requested:bool,test_readied:bool,
     mod_job:Option<std::sync::mpsc::Receiver<Result<(Vec<rrbtd6_coop::ModPackage>,rrbtd6_coop::AssetStore),String>>>,
@@ -135,6 +137,7 @@ impl Session{
         let Some(ticket)=Self::saved_ticket(root) else{return false};
         if !self.offer.live.as_ref().is_some_and(|(live,_)|live==&ticket){return false;}
         self.leave();self.root=Some(root.to_owned());self.invite=Some(ticket.invite.clone());
+        self.rejoining=true;
         self.status="Rejoining...".into();self.error=false;
         match Client::rejoin(Self::options(root),ticket){
             Ok(client)=>{self.client=Some(client);self.revision+=1;true},
@@ -190,7 +193,7 @@ impl Session{
         self.ticket=None;self.away.clear();self.public_profiles.clear();self.public_sent=None;self.public_checked=0.0;
         self.client=None;self.room=None;self.slot=None;self.invite=None;self.room_code=None;self.host=false;
         self.error=false;self.status.clear();self.latency=None;self.revision+=1;
-        self.prepared=None;self.running=false;self.frames.clear();self.sequence=0;
+        self.prepared=None;self.running=false;self.frames.clear();self.sequence=0;self.rejoining=false;
         self.start_requested=false;self.test_readied=false;self.mod_job=None;self.mod_next=None;
         self.profile_sent=None;self.fetching=None;self.pics_known.clear();self.pics_asked=0.0;
     }
@@ -259,6 +262,7 @@ impl Session{
             if !ready&&room.players.len()>1{self.send(Command::Ready(true));}
         }
     }
+    pub fn sequence(&self)->u64{self.sequence}
     pub fn input(&mut self,action:Action){
         if !self.running||self.error{return;}
         if let Some(client)=&self.client{
@@ -284,7 +288,7 @@ impl Session{
                 Event::RoomCode(code)=>{self.room_code=Some(code);},
                 Event::Joined{slot}=>{self.slot=Some(slot);self.status="Connected".into();self.error=false;},
                 Event::Room(room)=>{self.room=Some(room);self.status="Connected".into();self.error=false;},
-                Event::Error(e)=>{self.status=e;self.error=true;},
+                Event::Error(e)=>{self.status=e;if !self.running{self.error=true;}},
                 Event::Disconnected(e)=>{
                     // The host says this slot is gone: nothing left to rejoin.
                     if e.contains("unable to rejoin")&& let Some(root)=&self.root{Self::forget_ticket(root);}

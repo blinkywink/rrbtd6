@@ -955,6 +955,7 @@ impl FrontEnd {
     pub fn coop_poll(&mut self){self.net.poll();}
     pub fn coop_send(&mut self,command:rrbtd6_coop::Command){self.net.send(command);}
     pub fn coop_input(&mut self,action:rrbtd6_coop::Action){self.net.input(action);}
+    pub fn coop_sequence(&self)->u64{self.net.sequence()}
     pub fn coop_frame(&mut self)->Option<rrbtd6_coop::Frame>{self.net.frames.pop_front()}
     pub fn coop_running(&self)->bool{self.net.running&&!self.net.error&&self.net.active()}
     pub fn coop_host(&self)->bool{self.net.host}
@@ -966,6 +967,8 @@ impl FrontEnd {
     pub fn coop_ping(&self)->Option<u32>{self.net.latency}
     /// Rejoining after a dropped connection; another player is, and the match waits.
     pub fn coop_reconnecting(&self)->bool{self.net.reconnecting}
+    /// Rejoining an already-running co-op match (Rejoin Co-op).
+    pub fn coop_rejoining(&self)->bool{self.net.rejoining}
     /// Other players away (their connection dropped; the match goes on).
     pub fn coop_away(&self)->&[u8]{&self.net.away}
     /// Who hosts the match now.
@@ -1441,6 +1444,7 @@ impl FrontEnd {
     pub fn loading_closing(&self) -> bool { self.loading.as_ref().is_some_and(|s| s.closing()) }
 
     pub fn draw_loading(&mut self, hud: &mut Hud) {
+        if self.coop_in_room() { self.coop_poll(); }
         if self.loading.is_none() { self.loading = loading::LoadingScreen::load(&self.root); }
         if let Some(screen) = &mut self.loading { screen.draw(hud); }
     }

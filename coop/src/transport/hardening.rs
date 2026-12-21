@@ -496,6 +496,82 @@ async fn a_bad_mod_file_chunk_loses_the_file_not_the_connection(){
     assert!(events.iter().any(|e|matches!(e,Event::Error(e) if e.starts_with("Couldn't download a room mod file"))),"{events:?}");
     assert!(fetch.active.is_none()&&fetch.total==0);
 }
+#[tokio::test(start_paused=true)]
+async fn guest_session_drains_commands_when_writes_stall(){
+    let (guest_end,host_end)=tokio::io::duplex(64);
+    let _host=host_end; // Held open, never read from, so writes fill the pipe and stall.
+    let (mut r,mut w)=tokio::io::split(guest_end);
+    let (tx,mut commands)=channel::channel(256);let (events,_rx)=mpsc::sync_channel(256);
+    let mut st=guest_state(room(2),1,true);let mut fetch=Fetch::default();
+    let feeder=tokio::spawn(async move{
+        // Send >256 Acks steadily while writer is stalled; commands must keep draining cleanly.
+        for frame in 1..=300{
+            if tx.try_send(Command::Ack{frame,digest:[0;32]}).is_err(){break;}
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    let end=guest_session(&mut w,&mut r,&mut st,&mut fetch,&mut commands,&events).await.unwrap();
+    feeder.abort();
+    assert!(matches!(end,SessionEnd::Dropped(_)),"expected clean session drop when writes stall, got left");
+}
+#[tokio::test(start_paused=true)]
+async fn lagged_and_jittered_guest_session_handles_bursts_and_40_frames(){
+    async fn lag_pipe<R:AsyncRead+Unpin,W:AsyncWrite+Unpin>(mut rx:R,mut tx:W,mut step:u64){
+        let mut buf=[0u8;4096];
+        loop{
+            let Ok(n)=rx.read(&mut buf).await else{break};
+            if n==0{break;}
+            step=step.wrapping_mul(6364136223846793005).wrapping_add(1);
+            // 120..189 ms one-way (~240..378 ms RTT with jitter).
+            tokio::time::sleep(Duration::from_millis(120+(step%70))).await;
+            if tx.write_all(&buf[..n]).await.is_err(){break;}
+        }
+    }
+    let (guest_io,guest_pipe)=tokio::io::duplex(1<<16);
+    let (host_pipe,host_io)=tokio::io::duplex(1<<16);
+    let (gr,gw)=tokio::io::split(guest_pipe);
+    let (hr,hw)=tokio::io::split(host_pipe);
+    let t1=tokio::spawn(lag_pipe(gr,hw,1));
+    let t2=tokio::spawn(lag_pipe(hr,gw,99));
+    let (mut r,mut w)=tokio::io::split(guest_io);
+    let (tx,mut commands)=channel::channel(256);let (events,rx)=mpsc::sync_channel(4096);
+    let mut st=guest_state(room(2),1,true);let mut fetch=Fetch::default();
+    let got_inputs=Arc::new(std::sync::atomic::AtomicUsize::new(0));let got_acks=Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (gi,ga)=(got_inputs.clone(),got_acks.clone());
+    let host=tokio::spawn(async move{
+        let (mut hr,mut hw)=tokio::io::split(host_io);
+        let reader=tokio::spawn(async move{
+            while let Ok(msg)=read(&mut hr).await{
+                match msg{Wire::Input{..}=>{gi.fetch_add(1,Ordering::Relaxed);},Wire::Ack{..}=>{ga.fetch_add(1,Ordering::Relaxed);},_=>{}}
+            }
+        });
+        for n in 1..=40u64{
+            write(&mut hw,&Wire::Frame(Frame{number:n,actions:Vec::new()})).await.unwrap();
+            if n%8==0{tokio::time::sleep(Duration::from_millis(80)).await;}
+        }
+        // Let buffered Acks & Inputs finish traveling across the 300 ms RTT pipe, then close cleanly.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        write(&mut hw,&Wire::Bye).await.unwrap();
+        let _=reader.await;
+    });
+    let feeder=tokio::spawn(async move{
+        for seq in 1..=30u64{tx.send(Command::Input{sequence:seq,action:Action::Pointer{at:[seq as f32,0.0]}}).await.unwrap();}
+        for frame in 1..=40u64{
+            tx.send(Command::Ack{frame,digest:[1;32]}).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        std::future::pending::<()>().await;
+    });
+    let end=guest_session(&mut w,&mut r,&mut st,&mut fetch,&mut commands,&events).await.unwrap();
+    feeder.abort();host.abort();drop((r,w));t1.abort();t2.abort();
+    // Host closing with Bye while st.running sets host_left, then after HOST_SILENT drops cleanly.
+    assert!(matches!(end,SessionEnd::Dropped(_)));
+    let frames=rx.try_iter().filter(|e|matches!(e,Event::Frame(_))).count();
+    assert_eq!(frames,40,"all 40 frames received over 300 ms jittered pipe");
+    assert_eq!(got_inputs.load(Ordering::Relaxed),30,"all 30 inputs arrived across jitter");
+    assert_eq!(got_acks.load(Ordering::Relaxed),40,"all 40 acks arrived across jitter");
+    assert_eq!(st.next_frame,41);
+}
 
 // Text a player types or pastes, and files on disk, are untrusted too: an invite, a room code or
 // link, and a saved ticket's secret must give an answer or a refusal, never a panic.

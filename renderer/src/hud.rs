@@ -85,6 +85,8 @@ pub enum Action {
     Go,
     /// Apopalypse's warning popup Play: start the rounds (UnityToSimulation.StartRound).
     StartRounds,
+    /// Co-op load popup's OK: flash the green placement zone helper (PlaceTowerHere).
+    CoopAreaHint,
     Upgrade(usize),
     Sell,
     SellRemoveable,
@@ -221,6 +223,9 @@ pub struct Hud {
     /// (TSMThemeDefault.TowerInfoChanged's coopPlayerIcons; TowerManager.CanUpgradeTower and
     /// SellTower only for the owner).
     pub coop_selected_owner: Option<(u8, bool)>,
+    /// Local co-op cash and hero slot committed to unconfirmed queued placements.
+    pub coop_pending_cash: f64,
+    pub coop_pending_hero: bool,
     /// Review Map mode (InGame.isReviewMapMode): the shop shows ReviewMapReturn, nothing can change.
     pub review: bool,
     /// Ability buttons drawn this frame (screen px).
@@ -555,6 +560,8 @@ impl Hud {
             shader_dialog: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_end_view: None,
             coop_selected_owner: None,
+            coop_pending_cash: 0.0,
+            coop_pending_hero: false,
             review: false,
             remove: crate::rejoin_popup::RejoinPopup::load(&dir, &menus.loc),
             coop_mods: crate::coop_mods_popup::ModsPopup::load(&dir),
@@ -1257,14 +1264,14 @@ impl Hud {
             }
         for (i, item) in game.shop.iter().enumerate() {
             let b = format!("{list}/Sorter/Tower{i}");
-            let afford = game.cash >= item.cost;
+            let afford = (game.cash - self.coop_pending_cash) >= item.cost;
             // TowerPurchaseButton2D.SetNotEnoughCash: bg and icon get the GrayscaleUI material,
             // the cost text notEnoughCashTextColor (1, 0, 0).
             // LockTowerModModel / LockTowerSetModModel: SetLocked shows the lock over a grey tile.
             let locked = game.locked.contains(&item.id);
             // One hero per game: once it's placed its tile is greyed out and can't be picked up.
             // (Co-op: each player's own hero, UnityToSimulation.IsTowerPlaced(owner).)
-            let hero_out = item.hero && game.towers.iter().any(|t| game.hero_def(t.def).is_some() && game.is_mine(t.id));
+            let hero_out = item.hero && (self.coop_pending_hero || game.towers.iter().any(|t| game.hero_def(t.def).is_some() && game.is_mine(t.id)));
             self.shop.set_active(&format!("{b}/Button/Locked"), locked);
             self.shop.set_active(&format!("{b}/Button/Text"), !locked);
             self.shop.set_img_gray(&format!("{b}/Button"), !afford || locked || hero_out);
@@ -2227,8 +2234,10 @@ impl Hud {
         if self.mode_popup.is_open() {
             out.clear();
             let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
-            if self.mode_popup.draw(full, &mut ctx) == Some(crate::mode_popup::Answer::StartRounds) {
-                out.push(Action::StartRounds);
+            match self.mode_popup.draw(full, &mut ctx) {
+                Some(crate::mode_popup::Answer::StartRounds) => out.push(Action::StartRounds),
+                Some(crate::mode_popup::Answer::CoopOk) => out.push(Action::CoopAreaHint),
+                Some(crate::mode_popup::Answer::Ok) | None => {}
             }
         }
         out

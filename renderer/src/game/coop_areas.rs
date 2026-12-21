@@ -88,6 +88,24 @@ impl Game {
     pub fn can_place_here(&self, def: usize, p: [f32; 2]) -> bool {
         self.can_place(def, p) && self.coop_view.is_none_or(|me| self.coop_wallets.is_none() || self.coop_area_allows(me, p))
     }
+
+    /// Full UI placement readiness check matching `place_at_inner`: locks, per-player hero limit,
+    /// challenge limits, affordability (accounting for queued co-op cash/free charges), and terrain.
+    pub fn can_place_now(&self, def: usize, p: [f32; 2], extra_spent: f64, free_used: i32, hero_pending: bool) -> bool {
+        if def >= self.tower_defs.len() || self.locked.iter().any(|x| *x == self.tower_defs[def].0) {
+            return false;
+        }
+        if self.hero_def(def).is_some()
+            && (hero_pending || self.towers.iter().any(|t| t.sub.is_none() && self.hero_def(t.def).is_some() && self.is_mine(t.id)))
+        {
+            return false;
+        }
+        if self.challenge_room(def) == Some(0) {
+            return false;
+        }
+        let cost = self.place_cost_after(def, p, free_used);
+        (self.cash - extra_spent) >= cost && self.challenge_cash() >= cost && self.can_place_here(def, p)
+    }
 }
 
 #[cfg(test)]

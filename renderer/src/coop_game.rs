@@ -21,6 +21,9 @@ pub struct Replica{
     remaining:u8,
     pub placed:Vec<(u8,u64)>,
     pub requests:[Option<u64>;MAX_PLAYERS],
+    /// Cash donations executed (from, to, amount) and cash requests (slot) for UI sounds.
+    pub donations:Vec<(u8,u8,f64)>,
+    pub cash_requests:Vec<u8>,
     /// Each player's lobby hero (Simulation.StockStandardTowerInventory(inventory, playerHero):
     /// their own inventory holds only their hero, one of it; two players may pick the same one).
     pub heroes:[Option<String>;MAX_PLAYERS],
@@ -52,7 +55,7 @@ pub struct Replica{
 impl Replica{
     pub fn new(slots:Vec<u8>)->Result<Self,String>{
         if slots.len()<2||slots.len()>MAX_PLAYERS||!slots.contains(&0)||slots.iter().enumerate().any(|(i,s)|*s as usize>=MAX_PLAYERS||slots[..i].contains(s)){return Err("Invalid co-op players".into());}
-        Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:true,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],
+        Ok(Self{slots,owners:BTreeMap::new(),pointers:[None;MAX_PLAYERS],sequences:[0;MAX_PLAYERS],frame:0,speed:1,auto_start:true,remaining:0,placed:Vec::new(),requests:[None;MAX_PLAYERS],donations:Vec::new(),cash_requests:Vec::new(),
             heroes:Default::default(),powers:BTreeMap::new(),continues:Vec::new(),powers_used:Vec::new(),powers_count:[0;MAX_PLAYERS],emotes:Vec::new(),monkey_names:Vec::new(),gifted:[0.0;MAX_PLAYERS],received:[0.0;MAX_PLAYERS],freeplay_confirmed:[false;MAX_PLAYERS],start:None,restarted:false})
     }
     pub fn owns(&self,slot:u8,id:u64)->bool{self.owners.get(&id)==Some(&slot)}
@@ -62,7 +65,7 @@ impl Replica{
         let players=start.coop_wallets.as_ref().map(|w|w.players.clone()).unwrap_or_default();
         *g=start;
         if players!=self.slots{g.coop_wallets=None;}
-        self.owners.clear();self.pointers=[None;MAX_PLAYERS];self.placed.clear();self.requests=[None;MAX_PLAYERS];
+        self.owners.clear();self.pointers=[None;MAX_PLAYERS];self.placed.clear();self.requests=[None;MAX_PLAYERS];self.donations.clear();self.cash_requests.clear();
         self.gifted=[0.0;MAX_PLAYERS];self.received=[0.0;MAX_PLAYERS];self.freeplay_confirmed=[false;MAX_PLAYERS];self.powers_count=[0;MAX_PLAYERS];
         self.speed=1;self.restarted=true;
         let _=self.prepare(g);
@@ -224,12 +227,13 @@ impl Replica{
                 // The actor fields are only a compatibility view. Synchronize them
                 // after the transfer before the wrapper saves that view back.
                 let accepted=g.coop_wallets.as_mut().is_some_and(|w|w.transfer(slot,*to,*amount));
+                if accepted{self.donations.push((slot,*to,*amount));}
                 g.coop_restore_cash();accepted
             },
             Action::RequestCash=>{
                 let previous=self.requests[slot as usize];
                 if previous.is_some_and(|at|self.frame.saturating_sub(at)<50){return false;}
-                self.requests[slot as usize]=Some(self.frame);true
+                self.requests[slot as usize]=Some(self.frame);self.cash_requests.push(slot);true
             },
             Action::Place{kind,at}=>{
                 let Some(def)=g.tower_defs.iter().position(|(id,_)|id==kind)else{return false;};
@@ -457,22 +461,72 @@ impl Replica{
     }
 }
 
+/// UI-only optimistic record of a locally queued `Action::Place` until its frame executes.
+#[derive(Clone,Debug)]
+pub struct PendingPlace{pub seq:u64,pub def:usize,pub kind:String,pub at:[f32;2],pub cost:f64,pub is_hero:bool,pub free_used:bool}
+
 pub struct Runtime{pub replica:Replica,acc:f32,host_acc:f32,
     /// Replaying a backlog of frames (a rejoin's catch-up: the game's CoopSyncingPopup).
-    pub catching_up:bool}
+    pub catching_up:bool,
+    /// Optimistic local placements awaiting their host frame (never enters simulation state).
+    pub pending_places:Vec<PendingPlace>,
+    /// Local `Action::Place` inputs rejected by the simulation, surfaced once for HUD feedback.
+    pub rejected_places:Vec<(String,[f32;2])>,
+    /// True when `restarted` came from a mid-match resync rather than a user `Action::Restart`.
+    pub resynced:bool}
 /// More frames queued than this: replay them as fast as a frame's time allows.
 const CATCH_UP_BACKLOG:usize=2*rrbtd6_coop::IN_FLIGHT;
 /// A render frame's time for replaying (the rest draws the frame).
 const CATCH_UP_BUDGET:std::time::Duration=std::time::Duration::from_millis(40);
 impl Runtime{
-    pub fn new(slots:Vec<u8>,g:&mut Game)->Result<Self,String>{let mut replica=Replica::new(slots)?;replica.prepare(g)?;Ok(Self{replica,acc:0.0,host_acc:0.0,catching_up:false})}
+    pub fn new(slots:Vec<u8>,g:&mut Game)->Result<Self,String>{let mut replica=Replica::new(slots)?;replica.prepare(g)?;Ok(Self{replica,acc:0.0,host_acc:0.0,catching_up:false,pending_places:Vec::new(),rejected_places:Vec::new(),resynced:false})}
+    /// Queues a local `Action::Place` ghost and cash/hero reservation until its frame arrives.
+    pub fn queue_place(&mut self,g:&Game,seq:u64,def:usize,at:[f32;2]){
+        let Some((kind,_))=g.tower_defs.get(def) else{return};
+        let used=self.pending_free(kind);
+        let free_used=g.free_tower_count(def)>used;
+        let cost=g.place_cost_after(def,at,used);
+        self.pending_places.push(PendingPlace{seq,def,kind:kind.clone(),at,cost,is_hero:g.hero_def(def).is_some(),free_used});
+    }
+    pub fn pending_cash(&self)->f64{self.pending_places.iter().map(|p|p.cost).sum()}
+    pub fn pending_free(&self,kind:&str)->i32{self.pending_places.iter().filter(|p|p.free_used&&p.kind==kind).count() as i32}
+    pub fn pending_hero(&self)->bool{self.pending_places.iter().any(|p|p.is_hero)}
+    /// True if placing `def` at `p` overlaps an unconfirmed local placement ghost.
+    pub fn pending_overlaps(&self,g:&Game,def:usize,p:[f32;2])->bool{
+        let Some((_,d))=g.tower_defs.get(def) else{return false};
+        let my_foot=d.foot.clone().unwrap_or_default();
+        if my_foot.ignore_overlap{return false;}
+        self.pending_places.iter().any(|q|{
+            let Some((_,od))=g.tower_defs.get(q.def) else{return false};
+            let ef=od.foot.clone().unwrap_or_default();
+            !ef.no_block&&od.radius>0.0&&Game::footprints_overlap(p,d.radius,my_foot.rect,q.at,od.radius,ef.rect)
+        })
+    }
+    /// Placement validity in co-op including local pending cash, free charges, hero slot, and ghosts.
+    pub fn place_ok(&self,g:&Game,def:usize,p:[f32;2])->bool{
+        let Some((kind,_))=g.tower_defs.get(def) else{return false};
+        g.can_place_now(def,p,self.pending_cash(),self.pending_free(kind),self.pending_hero())&&!self.pending_overlaps(g,def,p)
+    }
+    fn begin_frame(&mut self,g:&mut Game,frame:&Frame,me:u8)->Result<(),String>{
+        let results=self.replica.begin(g,frame)?;
+        for (input,accepted) in frame.actions.iter().zip(results){
+            if input.slot==me&&!accepted&& let Action::Place{kind,at}=&input.action{
+                self.rejected_places.push((kind.clone(),*at));
+            }
+        }
+        let done_seq=self.replica.sequences[me as usize];
+        self.pending_places.retain(|p|p.seq>done_seq);
+        if self.replica.restarted{self.pending_places.clear();self.rejected_places.clear();}
+        Ok(())
+    }
     pub fn update(&mut self,g:&mut Game,front:&mut crate::frontend::FrontEnd,dt:f32)->Result<(),String>{
         front.coop_poll();
         if front.coop_failed(){return Err(front.coop_status().to_owned());}
-        if !front.coop_running(){self.acc=0.0;self.host_acc=0.0;g.coop_project_cash(front.coop_slot());return Ok(());}
+        let me=front.coop_slot();
+        if !front.coop_running(){self.acc=0.0;self.host_acc=0.0;g.coop_project_cash(me);return Ok(());}
         // Out of sync with the host: rebuilt as the match began; the queued frames (every one so
         // far) replay below as a backlog, acknowledged again.
-        if front.coop_take_resync().is_some(){self.replica.resync(g)?;self.acc=0.0;}
+        if front.coop_take_resync().is_some(){self.replica.resync(g)?;self.acc=0.0;self.pending_places.clear();self.rejected_places.clear();self.resynced=true;}
         g.coop_restore_cash();
         if front.coop_host(){
             self.host_acc+=dt.min(0.25)*self.replica.speed as f32;
@@ -486,23 +540,29 @@ impl Runtime{
         self.catching_up=front.coop_backlog()>CATCH_UP_BACKLOG;
         if self.catching_up{
             let began=std::time::Instant::now();
-            while began.elapsed()<CATCH_UP_BUDGET{
+            // Cap catch-up frames per render frame so synchronous Ack bursts don't flood the channel.
+            let mut acks=0usize;
+            while began.elapsed()<CATCH_UP_BUDGET&&acks<32{
                 if !self.replica.active(){
                     let Some(frame)=front.coop_frame()else{break};
-                    self.replica.begin(g,&frame)?;
+                    self.begin_frame(g,&frame,me)?;
                 }
                 if self.replica.step(g){
                     let digest=self.replica.digest(g);
                     front.coop_send(rrbtd6_coop::Command::Ack{frame:self.replica.frame,digest});
+                    acks+=1;
                 }
             }
-            self.acc=0.0;g.coop_project_cash(front.coop_slot());return Ok(());
+            self.acc=0.0;g.coop_project_cash(me);return Ok(());
         }
-        self.acc+=dt.min(0.25)*self.replica.speed as f32;
+        // Drain mild jitter backlogs smoothly so input delay doesn't accumulate across spikes.
+        let backlog=front.coop_backlog();
+        let drain_scale=if backlog>=4{1.35}else if backlog>=2{1.15}else{1.0};
+        self.acc+=dt.min(0.25)*self.replica.speed as f32*drain_scale;
         while self.acc>=1.0/crate::game::FPS{
             if !self.replica.active(){
                 let Some(frame)=front.coop_frame()else{self.acc=0.0;break;};
-                self.replica.begin(g,&frame)?;
+                self.begin_frame(g,&frame,me)?;
             }
             if self.replica.step(g){
                 let digest=self.replica.digest(g);
@@ -515,7 +575,7 @@ impl Runtime{
             }
             self.acc-=1.0/crate::game::FPS;
         }
-        g.coop_project_cash(front.coop_slot());Ok(())
+        g.coop_project_cash(me);Ok(())
     }
 }
 
@@ -990,5 +1050,55 @@ impl Runtime{
         assert_eq!(found,Some(40),"the desync is seen at the frame it happened");
         assert!(ga.popped>0,"a real match was played: darts popped bloons");
         assert!(rb.owns(1,gb.towers.iter().find(|t|t.sub.is_none()&&t.pos==spots[spots.len()/2]).unwrap().id),"ownership rebuilt too");
+    }
+
+    #[test]fn pending_places_reserve_cash_free_footprint_and_surface_rejections(){
+        let mut g=stand_in();
+        // Two players share 500 -> 250 each; give player 0 one free Dart.
+        g.cash=500.0;
+        g.free_towers.push(("Dart".into(),1));
+        let mut rt=Runtime::new(vec![0,1],&mut g).unwrap();
+        g.coop_project_cash(0);
+        let spots=stand_in_spots(&g);assert!(spots.len()>=3);
+        assert!(rt.place_ok(&g,0,spots[0]));
+        // First queued Dart uses the free charge (cost 0) and blocks its footprint + free count.
+        rt.queue_place(&g,1,0,spots[0]);
+        assert_eq!(rt.pending_cash(),0.0);
+        assert_eq!(rt.pending_free("Dart"),1);
+        assert!(!rt.place_ok(&g,0,spots[0]),"same spot overlaps pending ghost");
+        assert!(rt.place_ok(&g,0,spots[1]),"250 cash covers a second non-free 200 Dart");
+        // Second queued Dart consumes 200 of the 250 cash, leaving 50 (< 200 for a third).
+        rt.queue_place(&g,2,0,spots[1]);
+        assert_eq!(rt.pending_cash(),200.0);
+        assert!(!rt.place_ok(&g,0,spots[2]),"not enough cash left for a third 200 Dart");
+        // Frame 1 executes slot 0's seq 1 & 2, plus a doomed seq 3 placed on top of spots[0].
+        let frame=Frame{number:1,actions:vec![
+            input(0,1,Action::Place{kind:"Dart".into(),at:spots[0]}),
+            input(0,2,Action::Place{kind:"Dart".into(),at:spots[1]}),
+            input(0,3,Action::Place{kind:"Dart".into(),at:spots[0]}),
+        ]};
+        rt.begin_frame(&mut g,&frame,0).unwrap();
+        assert!(rt.pending_places.is_empty(),"settled sequences drained");
+        assert_eq!(rt.rejected_places,vec![("Dart".into(),spots[0])],"rejected placement surfaced once");
+    }
+
+    #[test]fn donate_and_cash_request_record_events_once_and_clear_on_resync(){
+        let mut g=stand_in();
+        g.cash=1000.0;
+        let mut rt=Runtime::new(vec![0,1],&mut g).unwrap();
+        rt.replica.start=Some(Box::new(g.clone()));
+        let frame=Frame{number:1,actions:vec![
+            input(0,1,Action::RequestCash),
+            input(1,1,Action::Donate{to:0,amount:100.0}),
+        ]};
+        rt.begin_frame(&mut g,&frame,0).unwrap();
+        assert_eq!(rt.replica.cash_requests,vec![0]);
+        assert_eq!(rt.replica.donations.len(),1);
+        assert_eq!(rt.replica.donations[0].0,1);
+        assert_eq!(rt.replica.donations[0].1,0);
+        assert!(rt.replica.donations[0].2>0.0);
+        rt.replica.resync(&mut g).unwrap();
+        assert!(rt.replica.cash_requests.is_empty());
+        assert!(rt.replica.donations.is_empty());
     }
 }
