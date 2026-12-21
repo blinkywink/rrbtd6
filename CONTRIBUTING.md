@@ -15,12 +15,27 @@ Thanks for helping out. A few rules keep the project accurate and legally clean.
 
 Follow [Building](README.md#building-developers). Extraction needs your own copy of BTD6.
 
+Most changes (launcher, co-op, mods, menus, saves, settings, the website) can be built and tested
+without BTD6 or its extracted data. You need [Rust](https://rustup.rs) and, per system:
+
+- **Linux:** the X11, OpenGL and ALSA development packages, e.g. on Debian or Ubuntu
+  `sudo apt install build-essential pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev`
+  (Fedora and Arch: see the top of `tools/build_linux.sh`).
+- **macOS:** the Xcode command line tools (`xcode-select --install`).
+- **Windows:** nothing more. Run the `sh` commands below from Git Bash (it comes with Git for
+  Windows); PowerShell and cmd can't run `.sh` files.
+
+Without `local_extracted/`, `sh tools/check.sh --rust` skips the game tests that need the game's
+data (listed in `.github/game-data-tests.txt`), as the pull request checks do. A new test that needs
+the data should skip itself when the file is missing; list it there only when it can't.
+
 ## Before opening a pull request
 
 Run what your change touches:
 
 ```sh
 cargo check --workspace
+cargo test -p rrbtd6-launcher -p rrbtd6-coop
 sh tools/check.sh --rust
 ```
 

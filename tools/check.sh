@@ -1,7 +1,8 @@
 #!/bin/sh
 # check.sh [--rust] [--only <pattern>]: run the unit tests with short output (one line per test file;
 # the tail of the log only for a failure). Full logs: $TMPDIR/rrbtd6_check/<name>.log.
-# --rust adds `cargo test -j 2 --bin btd6-game` (about 3 min). Exit status: number of failures.
+# --rust adds `cargo test -j 2 --bin btd6-game` (about 3 min; without local_extracted/ the tests that
+# need the game's data are skipped). Exit status: number of failures.
 cd "$(dirname "$0")/.." || exit 1
 rust=0; only=""
 while [ $# -gt 0 ]; do
@@ -27,7 +28,14 @@ for t in tools/tests/test_*.py; do
 done
 echo "python: $pass passed, $fails failed${skip:+, skipped (missing numpy/soundfile/zstandard, a built binary or a local-only input):$skip}"
 if [ "$rust" = 1 ]; then
-  if (cd renderer && cargo test -j 2 --bin btd6-game) > "$logs/cargo.log" 2>&1; then
+  # Without the extracted game (a checkout with no BTD6 data, as in CI), skip the tests that read it:
+  # the names in .github/game-data-tests.txt, as the pull request checks do.
+  set --
+  if [ ! -f local_extracted/game/game.json ]; then
+    for name in $(sed 's/#.*//' .github/game-data-tests.txt); do set -- "$@" --skip "$name"; done
+    echo "rust: no local_extracted/game/game.json, so the $(($# / 2)) tests that need it are skipped"
+  fi
+  if (cd renderer && cargo test -j 2 --bin btd6-game -- "$@") > "$logs/cargo.log" 2>&1; then
     grep -E "^test result" "$logs/cargo.log" | tail -1
   else
     fails=$((fails + 1)); echo "FAIL cargo test (log $logs/cargo.log)"
