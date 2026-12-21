@@ -339,3 +339,19 @@ fn compiling_a_mod_onto_game_data_without_a_heroes_list_keeps_it_readable() {
     assert_eq!(v["start"]["cash"], json!(1234));
     assert!(v.get("heroes").is_none_or(|h| !h.is_null()));
 }
+/// Found by this fuzzer (RRBTD6_FUZZ_SEED=1, 20000 inputs): a tower id at the top of u64
+/// overflowed `id + 1` when the load picks the next id. Refused as damaged now.
+#[test]
+fn a_save_with_an_id_out_of_range_is_refused_not_a_crash() {
+    let mut save: Value = serde_json::from_slice(&save_seed()).unwrap();
+    for (field, value) in [("tower", json!(u64::MAX)), ("next_id", json!(u64::MAX))] {
+        let mut bad = save.clone();
+        if field == "tower" { bad["towers"][0]["id"] = value; } else { bad["next_id"] = value; }
+        let parsed = crate::saved_games::parse(&serde_json::to_vec(&bad).unwrap()).unwrap();
+        let mut g = stand_in();
+        assert!(crate::saved_games::restore(&mut g, &parsed).is_err(), "{field}");
+    }
+    save["towers"][0]["id"] = json!(5);
+    let mut g = stand_in();
+    crate::saved_games::restore(&mut g, &crate::saved_games::parse(&serde_json::to_vec(&save).unwrap()).unwrap()).unwrap();
+}
