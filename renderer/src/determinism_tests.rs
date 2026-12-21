@@ -435,3 +435,77 @@ fn a_difference_is_named_with_its_frame_and_field() {
     let msg = err.downcast_ref::<String>().cloned().unwrap_or_default();
     assert!(msg.contains("first difference at frame 601") && msg.contains(&format!("(id {id}).dist")), "{msg}");
 }
+
+/// Maths calls in the simulation that go to the system's maths library (sin, cos, atan2, hypot,
+/// powf...): Windows', macOS's and glibc's differ in the last bit often enough to split a co-op
+/// match between them, which is why the simulation has `DetMath` (dsin, datan2, dhypot, dpowf...).
+/// This test fails on a new one outside test code, naming it. `KNOWN` lists the calls already
+/// there, each with why it was left; change one to its `d...` form (and take it off the list) only
+/// with recordings, since on macOS and Linux its result can change.
+#[test]
+fn simulation_maths_goes_through_detmath() {
+    const KNOWN: [(&str, &str); 3] = [
+        // A rotation for the release effect's heading (muzzle_fx): drawn only.
+        ("game.rs", "let rot = (pos[0] - from[0]).atan2(pos[1] - from[1]).to_degrees();"),
+        // The eject effect's rotation for a shot turned by a grid rotation: drawn only.
+        ("game.rs", "Some(g) => { let gd = game_dir(g); gd[0].atan2(gd[1]).to_degrees() }"),
+        // Blowback's range check (blowback_wind): simulation-facing, a distance right at the
+        // range could be in on one system and out on another.
+        ("game.rs", "((p[0] - at[0]).hypot(p[1] - at[1]) <= r).then_some(m)"),
+    ];
+    const CALLS: [&str; 18] = [".sin(", ".cos(", ".tan(", ".atan2(", ".atan(", ".asin(", ".acos(", ".powf(", ".exp(", ".exp2(", ".ln(", ".log10(", ".log2(", ".hypot(", ".cbrt(", ".sin_cos(", ".tanh(", ".sinh("];
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![src.join("game.rs")];
+    let mut sub: Vec<_> = std::fs::read_dir(src.join("game")).unwrap().flatten().map(|e| e.path()).collect();
+    sub.sort();
+    files.extend(sub.into_iter().filter(|p| p.extension().is_some_and(|x| x == "rs")));
+    let mut found = Vec::new();
+    let mut known_seen = [false; KNOWN.len()];
+    for path in &files {
+        let name = path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+        // Whole test files, and the DetMath / CRT copies themselves.
+        if name.ends_with("_tests.rs") || name.starts_with("game/det_") || name == "game/crt_powf.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let mut i = 0;
+        while i < lines.len() {
+            let line = lines[i];
+            // A `#[cfg(test)]` module or function: skipped to its closing brace.
+            if line.trim_start().starts_with("#[cfg(test)]") {
+                let mut j = i + 1;
+                while j < lines.len() && lines[j].trim_start().starts_with("#[") {
+                    j += 1;
+                }
+                let head = lines.get(j).map_or("", |l| l.trim_start());
+                let item = ["mod ", "pub mod ", "pub(crate) mod ", "fn ", "pub fn ", "pub(crate) fn ", "impl "].iter().any(|k| head.starts_with(k));
+                if item && head.contains('{') {
+                    let mut depth = 0i64;
+                    let mut k = j;
+                    while k < lines.len() {
+                        depth += lines[k].matches('{').count() as i64 - lines[k].matches('}').count() as i64;
+                        if depth <= 0 {
+                            break;
+                        }
+                        k += 1;
+                    }
+                    i = k + 1;
+                    continue;
+                }
+            }
+            let code = line.split("//").next().unwrap_or("");
+            if CALLS.iter().any(|c| code.contains(c)) {
+                let trimmed = line.trim();
+                match KNOWN.iter().position(|(f, l)| *f == name && *l == trimmed) {
+                    Some(k) => known_seen[k] = true,
+                    None => found.push(format!("{name}:{}: {trimmed}", i + 1)),
+                }
+            }
+            i += 1;
+        }
+    }
+    assert!(found.is_empty(), "maths that differs between Windows, macOS and Linux (use DetMath's d... form):\n{}", found.join("\n"));
+    let gone: Vec<_> = KNOWN.iter().zip(known_seen).filter(|(_, seen)| !seen).map(|(k, _)| k.1).collect();
+    assert!(gone.is_empty(), "no longer in the simulation, take them off KNOWN:\n{}", gone.join("\n"));
+}
