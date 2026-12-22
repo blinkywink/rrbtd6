@@ -1087,6 +1087,11 @@ fn get(url: &str) -> Result<ureq::Response> {
 /// releases list none).
 fn verify(remote: &serde_json::Value, name: &str, path: &Path) -> Result<()> {
     let Some(want) = remote["sha256"][name].as_str() else { return Ok(()) };
+    check_sha256(name, path, want)
+}
+
+/// A downloaded file against the SHA-256 it should have; a file that doesn't match is deleted.
+fn check_sha256(name: &str, path: &Path, want: &str) -> Result<()> {
     let got = system::sha256_hex(&fs::read(path)?).ok_or("could not hash the download")?;
     if !got.eq_ignore_ascii_case(want) {
         let _ = fs::remove_file(path);
@@ -1456,7 +1461,8 @@ fn ensure_python_from(dir: &Path,tools:&Path) -> Result<PathBuf> {
         {
             // A standalone build (python-build-standalone): unpacks to python/ beside the launcher.
             let archive = dir.join("python.tgz");
-            download(&unix_python_url(), &archive)?;
+            let (url, sha256) = unix_python();
+            fetch_checked(&url, &archive, &download, |path| check_sha256("Python", path, sha256))?;
             check(Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(dir))?;
             fs::remove_file(&archive)?;
         }
@@ -1510,14 +1516,24 @@ fn python_bin(root: &Path) -> PathBuf {
 }
 
 /// Python for macOS and Linux: python-build-standalone's install-only build of PYTHON_VERSION
-/// (the same release on every system, so extraction runs the same Python everywhere).
+/// (the same release on every system, so extraction runs the same Python everywhere), and the
+/// SHA-256 its release lists for that file (its SHA256SUMS), which the download must match.
+/// Changing TAG or PYTHON_VERSION means taking the four new sums from that release's SHA256SUMS.
 #[cfg(not(windows))]
-fn unix_python_url() -> String {
+fn unix_python() -> (String, &'static str) {
     const TAG: &str = "20241219";
-    let triple = if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") { "aarch64-apple-darwin" } else { "x86_64-apple-darwin" }
-    } else if cfg!(target_arch = "aarch64") { "aarch64-unknown-linux-gnu" } else { "x86_64-unknown-linux-gnu" };
-    format!("https://github.com/astral-sh/python-build-standalone/releases/download/{TAG}/cpython-{PYTHON_VERSION}+{TAG}-{triple}-install_only.tar.gz")
+    let (triple, sha256) = if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            ("aarch64-apple-darwin", "a67dd58f6290f7b932620b955145f39eaad0d240328164233a63583edccb78cb")
+        } else {
+            ("x86_64-apple-darwin", "ca0a5df026b84cb93a57bad021ff0fdc7c877cc0ce7e47b49a718689148a6067")
+        }
+    } else if cfg!(target_arch = "aarch64") {
+        ("aarch64-unknown-linux-gnu", "c991fe7da0fdcdc35738169c02b966d23e69dbf3e33a6dd73d157fc9d14325ad")
+    } else {
+        ("x86_64-unknown-linux-gnu", "a5b258f032085bd4bd5c7c5265b52144991051ef77048a0405de80e2608ec2ec")
+    };
+    (format!("https://github.com/astral-sh/python-build-standalone/releases/download/{TAG}/cpython-{PYTHON_VERSION}+{TAG}-{triple}-install_only.tar.gz"), sha256)
 }
 
 /// The release tag of the prepared runtime for these requirements (release.yml makes it when
@@ -1978,6 +1994,29 @@ mod update_tests{
         assert_eq!(group_total(&[Some(600),Some(300),Some(100)]),Some(1000));
         assert_eq!(group_total(&[Some(600),None]),None);
         assert_eq!(group_total(&[]),None);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn the_python_download_is_pinned_to_its_checksum(){
+        let (url,sha256)=unix_python();
+        assert!(url.starts_with("https://github.com/astral-sh/python-build-standalone/releases/download/"),"{url}");
+        assert!(url.contains(&format!("cpython-{PYTHON_VERSION}+")),"{url}");
+        assert!(sha256.len()==64&&sha256.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()),"{sha256}");
+        // Every build has its own sum: a copy-paste slip would give two the same.
+        let all=["a67dd58f6290f7b932620b955145f39eaad0d240328164233a63583edccb78cb","ca0a5df026b84cb93a57bad021ff0fdc7c877cc0ce7e47b49a718689148a6067",
+                 "c991fe7da0fdcdc35738169c02b966d23e69dbf3e33a6dd73d157fc9d14325ad","a5b258f032085bd4bd5c7c5265b52144991051ef77048a0405de80e2608ec2ec"];
+        assert!(all.contains(&sha256));
+        // A Python archive that doesn't match is deleted, with the error the setup window names.
+        let dir=download_dir("python-sum");
+        let to=dir.join("python.tgz");
+        fs::write(&to,b"not python").unwrap();
+        let error=check_sha256("Python",&to,sha256).unwrap_err().to_string();
+        assert!(!to.exists());
+        assert_eq!(Problem::of(&error).heading,"A download arrived damaged");
+        fs::write(&to,b"python").unwrap();
+        check_sha256("Python",&to,&system::sha256_hex(b"python").unwrap()).unwrap();
+        assert!(to.exists());
     }
 
     #[test]
