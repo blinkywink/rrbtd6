@@ -410,7 +410,10 @@ impl Problem {
             return Problem { heading: "A download arrived damaged", retry: true, pick_folder: false,
                 body: "A file RustTD6 downloaded arrived damaged, twice. That usually means an unstable connection, or a network or antivirus web filter that changes downloads. Press Try again, or try another network." };
         }
-        if has(&["dns", "connect", "timed out", "timeout", "network", "resolve", "github", "403", "429", "502", "503", "certificate", "tls", "response body closed"]) {
+        // "status code 5..": any server error (GitHub's own outages: 500, 504 as much as 502, 503).
+        // A garbled answer ("decoding chunks", "bad status") is the network's doing too.
+        if has(&["dns", "connect", "timed out", "timeout", "network", "resolve", "github", "403", "429", "502", "503", "certificate", "tls", "response body closed",
+            "status code 5", "decoding chunks", "bad status"]) {
             return Problem { heading: "Couldn't download RustTD6", retry: true, pick_folder: false,
                 body: "RustTD6 couldn't reach GitHub, where it downloads from. Check your internet connection, then press Try again. School and work networks sometimes block GitHub." };
         }
@@ -1186,7 +1189,8 @@ fn download_with(agent: &ureq::Agent, url: &str, to: &Path, pause: Duration) -> 
                 }
                 return Ok(());
             }
-            Err(e) if e.to_string().contains("404") => {
+            // The server's own "not found", not "404" anywhere in the message (a port, a version).
+            Err(e) if e.downcast_ref::<ureq::Error>().is_some_and(|e| matches!(e, ureq::Error::Status(404, _))) => {
                 let _ = fs::remove_file(&part);
                 return Err(e);
             }
@@ -1951,6 +1955,11 @@ mod update_tests{
         let error=download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap_err().to_string();
         assert!(error.contains("404"),"{error}");
         assert_eq!(server.join().unwrap().len(),1);
+        // Any other failure is retried, even when "404" is in the address (a port, a version).
+        let error_500=b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+        let (url,server)=serve(vec![error_500.clone(),error_500.clone(),error_500]);
+        download_with(&ureq::agent(),&format!("{url}?v=0.404"),&to,Duration::from_millis(1)).unwrap_err();
+        assert_eq!(server.join().unwrap().len(),3);
         let cut=b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n".to_vec();
         let (url,server)=serve(vec![cut.clone(),cut.clone(),cut]);
         let error=download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap_err().to_string();
@@ -1958,6 +1967,34 @@ mod update_tests{
         // Worded so the setup window shows the "check your connection" screen.
         assert_eq!(Problem::of(&error).heading,"Couldn't download RustTD6","{error}");
         assert!(!to.exists() && !dir.join("tools.part").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn server_errors_and_garbled_answers_show_the_connection_screen(){
+        let dir=download_dir("server-errors");
+        let to=dir.join("tools.zip");
+        for answer in [
+            &b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"[..],
+            b"HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            // Cut inside a chunked answer, and an answer that isn't HTTP.
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabcd\r\n",
+            b"hello\r\n\r\n",
+        ]{
+            let (url,server)=serve(vec![answer.to_vec();3]);
+            let error=download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap_err().to_string();
+            assert_eq!(server.join().unwrap().len(),3,"retried: {error}");
+            assert_eq!(Problem::of(&error).heading,"Couldn't download RustTD6","{error}");
+            assert!(!to.exists() && !dir.join("tools.part").exists());
+        }
+        // A server error that clears up on the next try is just a slower download.
+        let (url,server)=serve(vec![
+            b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd".to_vec(),
+        ]);
+        download_with(&ureq::agent(),&url,&to,Duration::from_millis(1)).unwrap();
+        assert_eq!(server.join().unwrap().len(),2);
+        assert_eq!(fs::read(&to).unwrap(),b"abcd");
         fs::remove_dir_all(dir).unwrap();
     }
 
