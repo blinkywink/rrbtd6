@@ -176,11 +176,18 @@ RESERVED_KEYS = {"Escape", "Enter", "NumEnter", "F1", "F2", "F3", "F4", "F5", "F
                  "LeftShift", "RightShift", "LeftCtrl", "RightCtrl", "LeftAlt", "RightAlt", "LeftMeta", "RightMeta"}
 
 
+# The mod API versions the game loads (renderer/src/modding.rs API_VERSION is the newest): a manifest
+# with any other api_version, or one that isn't a whole number, is refused when the game loads it.
+API_VERSIONS = (1, 2)
+
+
 class Mod:
     author_directory = Path(".")
     def __init__(self, identifier, name, version="1.0.0", description="", api_version=1):
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", identifier):
             raise ValueError("Use a lowercase mod ID, starting with a letter or digit")
+        if type(api_version) is not int or api_version not in API_VERSIONS:
+            raise ValueError(f"api_version is {' or '.join(map(str, API_VERSIONS))} (a number), not {api_version!r}")
         self.id = identifier
         self.directory = self.author_directory
         self.manifest = dict(api_version=api_version, id=identifier, name=name, version=version,
