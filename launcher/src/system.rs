@@ -357,16 +357,25 @@ pub fn ask(title: &str, text: &str, yes_no_cancel: bool) -> i32 {
         let flags = if yes_no_cancel { 0x3 | 0x20 } else { 0x30 } | 0x10000;
         unsafe { ffi::MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide(title).as_ptr(), flags) }
     }
+    // No message box here: nobody can answer, so the safe choice, Cancel. ("No" was picked before,
+    // which in setup's error screen meant "Try again", forever, with nobody there to stop it.)
     #[cfg(not(windows))]
     {
         println!("{title}: {text}");
-        if yes_no_cancel { 7 } else { 1 }
+        if yes_no_cancel { 2 } else { 1 }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(windows))]
+    #[test]
+    fn a_question_nobody_can_answer_is_cancelled() {
+        assert_eq!(ask("RustTD6", "Install here?", true), 2);
+        assert_eq!(ask("RustTD6", "Done.", false), 1);
+    }
+
     #[test]
     fn a_folder_picked_one_step_off_still_finds_btd6() {
         let root = std::env::temp_dir().join(format!("rrbtd6-near-{}", std::process::id()));
