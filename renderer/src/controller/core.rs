@@ -4,6 +4,7 @@ use super::pad::{Button, Pads};
 use super::play::Play;
 use super::settings::Settings;
 use super::shape;
+use super::targets::{self, Target};
 use macroquad::math::{Vec2, vec2};
 use macroquad::prelude::KeyCode;
 
@@ -58,6 +59,8 @@ pub struct MatchView {
     /// The middle of the map, and one map unit, on the screen.
     pub centre: Vec2,
     pub unit: f32,
+    /// Powers, Geraldo's shop or the bloon menu is open and the hand is at it.
+    pub in_menu: bool,
     /// The pointer is over a list of the HUD that scrolls.
     pub over_list: bool,
     /// Buttons of the HUD while they show: Lock & Drop's tick, the tower panel's Sell, Powers (in
@@ -98,8 +101,10 @@ const SPEED: f32 = 0.9;
 const SLOWEST: f32 = 0.2;
 /// How much finer the middle of the stick is.
 const CURVE: f32 = 2.0;
-/// One D-pad step: this part of the window's height (about half a unit of the map).
-const STEP: f32 = 1.0 / 450.0;
+/// One D-pad step while something is held: this part of the window's height.
+const STEP: f32 = 1.0 / 90.0;
+/// Wheel notches for a D-pad press with no button that way.
+const SCROLL_STEP: f32 = 2.0;
 /// Wheel notches a second at full tilt.
 const SCROLL: f32 = 12.0;
 /// Pressing A pushes the thumb and the stick with it: the pointer holds still this long unless the
@@ -121,6 +126,8 @@ pub struct Core {
     /// The pointer, this frame's moves included.
     pub(super) here: Vec2,
     pub match_play: Play,
+    /// The buttons on the screen.
+    pub targets: Vec<Target>,
     /// Keys that go up as the next frame starts.
     tapped: Vec<KeyCode>,
 }
@@ -177,14 +184,45 @@ impl Core {
     pub fn step(&mut self, place: Place, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
         if self.unplugged(false, out) { return; }
         self.lift(now, out);
-        self.point(now, settings, true, 1.0, out);
-        if self.pads.pressed.has(Button::South) { self.press(now.time, out); }
-        if self.pads.pressed.has(Button::East) && self.escape_is_safe(place, game) { self.tap(KeyCode::Escape, out); }
-        if self.pads.pressed.has(Button::Start) && (place != Place::Match || game.modal) {
-            self.tap(if place == (Place::Menu { pause: true }) { KeyCode::Escape } else { KeyCode::Enter }, out);
+        let busy = self.match_play.busy();
+        self.acts(out);
+        if !busy { self.point(now, settings, 1.0, out); }
+        self.walk(now, out);
+        let pressed = self.pads.pressed;
+        if pressed.has(Button::South) { self.press(now.time, out); }
+        if pressed.has(Button::East) {
+            if self.escape_is_safe(place, game) { self.tap(KeyCode::Escape, out); }
+            // (A popup over the main menu has a button of its own to close it.)
+            else if place != Place::Match && let Some(close) = self.targets.iter().find(|t| t.close).copied() {
+                self.go(close.rect.center(), out);
+                self.match_play.click_here(out);
+            }
         }
+        // The pages, which the game turns with the arrow keys.
+        if place != Place::Match {
+            if pressed.has(Button::L1) { self.tap(KeyCode::Left, out); }
+            if pressed.has(Button::R1) { self.tap(KeyCode::Right, out); }
+        }
+        if pressed.has(Button::Start) && place == (Place::Menu { pause: true }) { self.tap(KeyCode::Escape, out); }
         self.scroll(now, settings, out);
         self.pads.end_frame();
+    }
+
+    /// The D-pad: to the next button that way. With none there it scrolls. While A holds something
+    /// (a slider) it moves that in steps.
+    pub(super) fn walk(&mut self, now: Now, out: &mut impl Out) {
+        for (i, (button, way)) in DIRECTIONS.into_iter().enumerate() {
+            let held = self.pads.held.has(button) || self.pads.pressed.has(button);
+            if !self.repeat[i].tick(held, now.time) { continue; }
+            if self.clicking || self.targets.is_empty() {
+                let to = (self.here + way * (STEP * now.size.y)).clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
+                self.go(to, out);
+            } else if let Some(at) = targets::next(&self.targets, self.here, way) {
+                self.go(at, out);
+            } else if way.y != 0.0 {
+                out.wheel(-way.y * SCROLL_STEP);
+            }
+        }
     }
 
     pub(super) fn scroll(&mut self, now: Now, settings: &Settings, out: &mut impl Out) {
@@ -193,18 +231,11 @@ impl Core {
     }
 
     /// The left stick moves the pointer, the left trigger slows it. By time, not by frame, and a
-    /// frame that took long doesn't throw the pointer across the screen. `steps`: the D-pad moves it
-    /// in steps; `drag`: slower by this.
-    /// True when it was moved.
-    pub(super) fn point(&mut self, now: Now, settings: &Settings, steps: bool, drag: f32, out: &mut impl Out) -> bool {
+    /// frame that took long doesn't throw the pointer across the screen. `drag`: slower by
+    /// this. True when it was moved.
+    pub(super) fn point(&mut self, now: Now, settings: &Settings, drag: f32, out: &mut impl Out) -> bool {
         let slow = 1.0 - (1.0 - SLOWEST) * self.pads.l2().clamp(0.0, 1.0);
         let mut to = self.here;
-        if steps {
-            for (i, (button, way)) in DIRECTIONS.into_iter().enumerate() {
-                let held = self.pads.held.has(button) || self.pads.pressed.has(button);
-                if self.repeat[i].tick(held, now.time) { to += way * (STEP * slow * now.size.y); }
-            }
-        }
         let mut stick = shape::dead_zone(self.pads.left(), settings.left_dead);
         if now.time < self.steady_until && stick.length() < STEADY_LIMIT { stick = Vec2::ZERO; }
         let push = shape::curve(stick, CURVE);

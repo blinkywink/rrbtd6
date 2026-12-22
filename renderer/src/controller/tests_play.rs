@@ -337,3 +337,15 @@ fn over_a_list_the_right_stick_scrolls() {
     assert!(d.wheel < -10.0);
     assert_eq!((d.did(), d.board.view.selected), (vec![], None));
 }
+
+#[test]
+fn with_powers_open_the_dpad_walks_its_buttons() {
+    let mut d = row();
+    d.board.view.in_menu = true;
+    d.board.view.selected = Some(1);
+    d.core.targets = [500.0, 600.0].map(|y| super::targets::Target { rect: Rect::new(1700.0, y, 80.0, 80.0), close: false }).to_vec();
+    d.pointer = vec2(1740.0, 540.0);
+    assert_eq!((d.tap(Button::Down), d.pointer), (vec![], vec2(1740.0, 640.0)), "and buys no upgrade");
+    d.board.view.in_menu = false;
+    assert_eq!(d.tap(Button::Down), [ask("upgrade3")]);
+}

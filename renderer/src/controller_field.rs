@@ -62,6 +62,7 @@ impl Ask for Field<'_> {
             over_hud: self.over_hud(pointer),
             centre: self.layout().map.center(),
             unit: (self.to_screen([5.0, 0.0]) - self.to_screen([-5.0, 0.0])).length() / 10.0,
+            in_menu: hud.is_some_and(|h| h.menu_open()) && (self.selected.is_none() || self.over_hud(pointer)),
             over_list: hud.is_some_and(|h| h.over_list(pointer)),
             confirm: hud.and_then(|h| h.confirm_button()),
             sell: hud.and_then(|h| h.sell_button()),

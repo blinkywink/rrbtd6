@@ -6,6 +6,7 @@ use super::play::{Ability, Field, Item, Tower};
 use super::pad::{Axis, Button, Event, Pads};
 use super::settings::Settings;
 use super::shape;
+use super::targets::{self, Target};
 use macroquad::math::{Rect, Vec2, vec2};
 use macroquad::prelude::KeyCode;
 use serde_json::json;
@@ -288,10 +289,10 @@ fn b_goes_back_but_never_quits_or_pauses() {
 fn the_menu_button_pauses_and_resumes() {
     assert_eq!(Desk::new(Place::Match).tap(Button::Start), [Did::Pause]);
     assert_eq!(Desk::new(Place::Menu { pause: true }).tap(Button::Start), [Did::KeyDown(KeyCode::Escape), Did::KeyUp(KeyCode::Escape)]);
-    assert_eq!(Desk::new(Place::Front).tap(Button::Start), [Did::KeyDown(KeyCode::Enter), Did::KeyUp(KeyCode::Enter)]);
+    assert_eq!(Desk::new(Place::Front).tap(Button::Start), [], "nothing to pause");
     let mut d = Desk::new(Place::Match);
     d.board.view.modal = true;
-    assert_eq!(d.tap(Button::Start), [Did::KeyDown(KeyCode::Enter), Did::KeyUp(KeyCode::Enter)], "a name being typed is confirmed");
+    assert_eq!(d.tap(Button::Start), [], "a popup is answered first");
 }
 
 #[test]
@@ -392,7 +393,7 @@ fn the_dpad_steps_and_the_right_stick_scrolls() {
     let mut d = Desk::new(Place::Front);
     let at = d.pointer;
     d.tap(Button::Right);
-    assert_eq!(d.pointer, at + vec2(SIZE.y / 450.0, 0.0), "one tap, one step");
+    assert_eq!(d.pointer, at + vec2(SIZE.y / 90.0, 0.0), "no buttons known: one tap, one step");
     d.tap(Button::Up);
     assert!(d.pointer.y < at.y, "up is up");
     d.axis(Axis::RightY, 1.0).frames(60);
@@ -411,6 +412,95 @@ fn damaged_settings_cost_only_themselves() {
     let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25 };
     assert_eq!(read(mine.to_json()), mine);
     assert_eq!((d.speed() * 100.0).round(), 100.0);
+}
+
+/// A page: a title bar with two buttons, a column of three, a large card with a small button in it.
+fn page() -> Vec<Target> {
+    [(100.0, 50.0, 120.0, 60.0), (1700.0, 50.0, 120.0, 60.0), (300.0, 300.0, 400.0, 80.0), (300.0, 400.0, 400.0, 80.0), (300.0, 500.0, 400.0, 80.0), (1000.0, 300.0, 600.0, 400.0), (1500.0, 320.0, 60.0, 60.0)]
+        .map(|(x, y, w, h)| Target { rect: Rect::new(x, y, w, h), close: false }).to_vec()
+}
+
+#[test]
+fn the_dpad_goes_from_button_to_button() {
+    let mut d = Desk::new(Place::Front);
+    d.core.targets = page();
+    let c = |i: usize| page()[i].rect.center();
+    d.pointer = c(0);
+    let mut go = |b: Button| { d.tap(b); d.pointer };
+    assert_eq!([Button::Down, Button::Down, Button::Down].map(&mut go), [c(2), c(3), c(4)]);
+    assert_eq!([Button::Right, Button::Left].map(&mut go), [c(5), c(4)], "across and back");
+    assert_eq!([Button::Up, Button::Up, Button::Up].map(&mut go), [c(3), c(2), c(0)]);
+    assert_eq!([Button::Right, Button::Right].map(&mut go), [c(1), c(1)], "the end of the row");
+    d.pointer = c(5);
+    d.tap(Button::Up);
+    assert!(d.pointer == c(6) || d.pointer == c(1), "a button inside a card can be reached: {}", d.pointer);
+    // Every button can be reached from every other.
+    for from in 0..page().len() {
+        let (mut seen, mut todo) = (vec![from], vec![from]);
+        while let Some(i) = todo.pop() {
+            for (_, way) in super::core::DIRECTIONS {
+                let Some(at) = targets::next(&page(), c(i), way) else { continue };
+                let j = (0..page().len()).find(|j| c(*j) == at).unwrap();
+                if !seen.contains(&j) { seen.push(j); todo.push(j); }
+            }
+        }
+        assert_eq!(seen.len(), page().len(), "from {from}: {seen:?}");
+    }
+    assert_eq!(d.did(), [], "and none of it presses anything");
+}
+
+#[test]
+fn the_dpad_scrolls_where_there_is_no_button_and_moves_a_held_slider() {
+    let mut d = Desk::new(Place::Front);
+    d.core.targets = page();
+    d.pointer = page()[4].rect.center();
+    let at = d.pointer;
+    d.core.targets.truncate(5);
+    d.tap(Button::Down);
+    assert_eq!((d.wheel, d.pointer), (-2.0, at));
+    d.hold(Button::South).frame().hold(Button::Right).frame().free(Button::Right).frame();
+    assert_eq!(d.pointer, at + vec2(12.0, 0.0));
+    d.free(Button::South).frame();
+    assert_eq!(d.did(), [Did::Down, Did::Up]);
+}
+
+#[test]
+fn b_closes_a_popup_over_the_main_menu_with_its_own_button() {
+    for (place, clicks) in [(Place::Home, true), (Place::Title, true), (Place::Front, false)] {
+        let mut d = Desk::new(place);
+        d.core.targets = page();
+        d.core.targets[3].close = true;
+        let did = d.tap(Button::East);
+        assert_eq!(did == [Did::Down, Did::Up], clicks, "{did:?}");
+        assert_eq!(d.pointer == page()[3].rect.center(), clicks);
+        assert!(!clicks || !did.contains(&Did::KeyDown(KeyCode::Escape)));
+    }
+}
+
+#[test]
+fn the_bumpers_turn_pages() {
+    let mut d = Desk::new(Place::Front);
+    assert_eq!(d.tap(Button::R1), [Did::KeyDown(KeyCode::Right), Did::KeyUp(KeyCode::Right)]);
+    assert_eq!(d.tap(Button::L1), [Did::KeyDown(KeyCode::Left), Did::KeyUp(KeyCode::Left)]);
+}
+
+#[test]
+fn the_screens_say_which_buttons_they_have() {
+    let mut out = Vec::new();
+    let r = Rect::new;
+    targets::turn(true, SIZE, &mut out);
+    assert!(targets::watching());
+    let whole = |x: Rect, name: &str| targets::seen(x, x, name);
+    whole(r(100.0, 100.0, 200.0, 50.0), "Page/PlayButton");
+    whole(r(102.0, 101.0, 196.0, 48.0), "PlayButton");
+    whole(r(0.0, 0.0, SIZE.x, SIZE.y), "Dim");
+    whole(r(500.0, 100.0, 90.0, 50.0), "Popup/Buttons/CancelButton");
+    targets::seen(r(100.0, 900.0, 200.0, 10.0), r(100.0, 900.0, 200.0, 80.0), "a row scrolled almost out");
+    whole(r(-300.0, 100.0, 200.0, 50.0), "off the screen");
+    targets::turn(true, SIZE, &mut out);
+    assert_eq!(out, [Target { rect: r(100.0, 100.0, 200.0, 50.0), close: false }, Target { rect: r(500.0, 100.0, 90.0, 50.0), close: true }]);
+    targets::turn(false, SIZE, &mut out);
+    assert!(out.is_empty() && !targets::watching(), "unplugged: nobody asks");
 }
 
 /// The controller can only press what a mouse and keyboard can: no part of it names the

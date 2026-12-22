@@ -148,6 +148,7 @@ pub fn is_any_key_down() -> bool {
 /// Return the last pressed char.
 /// Each "get_char_pressed" call will consume a character from the input queue.
 pub fn get_char_pressed() -> Option<char> {
+    inject::LISTENING.store(true, std::sync::atomic::Ordering::Relaxed);
     let context = get_context();
 
     context.chars_pressed_queue.pop_front()
@@ -237,6 +238,18 @@ pub fn get_dropped_files() -> Vec<DroppedFile> {
 pub mod inject {
     use crate::{get_context, KeyCode, MouseButton};
     use miniquad::{EventHandler, KeyMods};
+
+    pub(super) static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Whether anything asked for typed letters since the last call: a text field has the keyboard.
+    pub fn listening() -> bool {
+        LISTENING.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Forgets what was typed, without being a text field.
+    pub fn drop_characters() {
+        get_context().chars_pressed_queue.clear();
+    }
 
     fn handler() -> crate::Stage {
         crate::Stage {

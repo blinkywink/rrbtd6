@@ -78,6 +78,13 @@ pub struct Play {
 }
 
 impl Play {
+    pub fn busy(&self) -> bool { !self.acts.is_empty() }
+    /// A click where the hand is, over the next frames.
+    pub fn click_here(&mut self, out: &mut impl Out) {
+        self.acts.push_back(Act::Up);
+        out.button(true);
+    }
+
     /// Nothing goes on by itself: a hold or a click half done.
     pub fn stop(&mut self, out: &mut impl Out) {
         // (The button is down when its Up is what's left.)
@@ -124,7 +131,7 @@ impl Core {
         self.acts(out);
         // (Slower over a tower, so it's easier to stop on one. Not while looking for a place.)
         let drag = if game.on_tower && !game.in_hand() { 0.6 } else { 1.0 };
-        if !busy && self.point(now, settings, false, drag, out) { (self.match_play.visit, self.match_play.hop) = (None, None); }
+        if !busy && self.point(now, settings, drag, out) { (self.match_play.visit, self.match_play.hop) = (None, None); }
 
         self.sell(&game, now, out);
         self.abilities(field, &game, out);
@@ -135,7 +142,7 @@ impl Core {
     }
 
     /// Clicks that take more than one frame.
-    fn acts(&mut self, out: &mut impl Out) {
+    pub(super) fn acts(&mut self, out: &mut impl Out) {
         while let Some(act) = self.match_play.acts.pop_front() {
             match act {
                 Act::To(at) => self.go(at, out),
@@ -267,7 +274,10 @@ impl Core {
                 self.press(now.time, out);
             }
         }
-        if game.selected.is_some() && !game.in_hand() && self.match_play.sale.is_none() {
+        if game.in_menu && !game.in_hand() {
+            // (As in any menu.)
+            if self.match_play.visit.is_none() { self.walk(now, out); }
+        } else if game.selected.is_some() && !game.in_hand() && self.match_play.sale.is_none() {
             for (button, action) in [(Button::Up, "upgrade1"), (Button::Right, "upgrade2"), (Button::Down, "upgrade3"), (Button::Left, "targeting")] {
                 if pressed.has(button) { out.ask(action); }
             }
@@ -299,8 +309,7 @@ impl Core {
             Some(t) if game.selected == Some(id) => { self.go(t.at, out); self.match_play.hop = None; }
             Some(t) if !t.covered => {
                 self.go(t.at, out);
-                self.match_play.acts.push_back(Act::Up);
-                out.button(true);
+                self.match_play.click_here(out);
                 self.match_play.hop = None;
             }
             // The panel of the tower that's selected lies over it: that closes first, and the click

@@ -2,6 +2,20 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 3: menus (Claude, 2026-12-22)
+
+Tested in the cloud with made-up screens; the game's real screens weren't there to try:
+
+- [ ] Go through every screen with the D-pad and A only: main menu, maps, modes, heroes, monkeys, settings, hotkeys, store,
+      profile, co-op lobby, custom rules, Mod Manager, Mod Editor. Note any button the D-pad can't reach or jumps past.
+- [ ] A popup is open: the D-pad stays inside it. On the main menu B closes it and never quits the game.
+- [ ] Long lists: down at the last row scrolls on, and the new rows can be reached.
+- [ ] Volume sliders: D-pad onto the handle, hold A, left and right move it.
+- [ ] Maps and monkeys: LB / RB turn the pages.
+- [ ] Steam Deck, started from Steam: A on a name, a room code or the mod search opens Steam's keyboard, and it closes
+      after. Started from Big Picture on a PC: the same. Clicked with a mouse: it stays away.
+- [ ] In a match, View, then the D-pad through Powers; the same with Geraldo's shop and the bloon menu.
+
 ## Controller 2: in a match (Claude, 2026-12-22)
 
 Tested in the cloud with made-up pads against made-up matches and the determinism fixture; no real controller, no real game

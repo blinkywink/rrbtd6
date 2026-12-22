@@ -1003,7 +1003,9 @@ claimed from the single final capture (concurrent asset work affects timings).
 - The controller moves the same cursor as the mouse and presses the same button, keys and hotkeys, so matches, co-op and saves
   can't tell the difference. Both can be used at once.
 - Everywhere: left stick cursor (LT slows it), A press, B back (never quits or pauses), right stick scroll, Menu pause. In
-  menus the D-pad steps the cursor.
+  menus the D-pad goes from button to button and scrolls where there's none (with A held on a slider it moves that), LB / RB
+  turn pages, and on the main menu B presses an open popup's own close button, since Escape there quits. Text fields ask Steam for its on-screen
+  keyboard on a Steam Deck or in Big Picture; there's none of our own.
 - In a match: RB / LB take the next / previous tower that can be bought in hand (the first press the last one again); the right
   stick jumps to the next tower that way and selects it; D-pad up / right / down buy the top / middle / bottom path and left
   changes targeting; RT puts the cursor on the next ready ability and A uses it; X starts the round or changes speed; Y held for

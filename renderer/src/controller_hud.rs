@@ -35,6 +35,9 @@ impl Hud {
     /// Something that scrolls lies under this point: the shop, Powers, the bloon menu.
     pub fn over_list(&self, p: Vec2) -> bool { Self::layout().shop.contains(p) || self.powers.covers(p) || self.sandbox_blocks(p) }
 
+    /// Powers, Geraldo's shop or the bloon menu is open.
+    pub fn menu_open(&self) -> bool { self.powers.open || self.geraldo.open || self.sandbox.open }
+
     /// The ability bar's icons, in its order; none while the bar is folded away. (Its own arrow is
     /// the first rect.)
     pub fn ability_buttons(&self) -> impl Iterator<Item = Vec2> { self.ability_rects.iter().skip(1).map(|r| r.center()) }

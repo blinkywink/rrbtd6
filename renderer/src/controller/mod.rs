@@ -7,15 +7,18 @@
 //! - `device`: reads the pads on a thread of its own; `pad`: all of them as one, with edges.
 //! - `shape`: dead zones, curves, repeat; `core`: what each button does, as events; `play`: the same
 //!   in a match, which it sees through `Field` (controller_field.rs: to look at, not to touch).
+//! - `targets`: the buttons on the screen, for the D-pad; `keyboard`: Steam's, for text fields.
 //!
 //! Nothing here draws: what a player sees are the game's own screens and cursor.
 //! - Here: the hooks main.rs and the menus call. Without a controller each is one check.
 mod core;
 mod device;
+mod keyboard;
 pub(crate) mod pad;
 mod play;
 mod settings;
 mod shape;
+mod targets;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
@@ -23,6 +26,7 @@ mod tests_play;
 
 pub use self::core::{MatchView, Place};
 pub use self::play::{Ability, Field, Item, Tower};
+pub use self::targets::{seen, watching};
 use self::core::{Core, Now, Out};
 use macroquad::input::inject;
 use macroquad::prelude::*;
@@ -30,7 +34,7 @@ use settings::Settings;
 use std::cell::RefCell;
 
 #[derive(Default)]
-struct State { core: Core, settings: Option<Settings>, asked: Asked, played: bool, drag: bool }
+struct State { core: Core, settings: Option<Settings>, asked: Asked, played: bool, drag: bool, keyboard: keyboard::Keyboard, pad_last: bool }
 
 /// What the controller wants that isn't a click or a key.
 #[derive(Default)]
@@ -84,11 +88,16 @@ pub fn frame(root: &std::path::Path, place: Place) {
     let events = device::take();
     STATE.with_borrow_mut(|s| {
         if events.is_empty() && !s.core.pads.connected() { return; }
-        let State { core, settings, asked, played, .. } = s;
+        let State { core, settings, asked, played, keyboard, pad_last, .. } = s;
+        // (Nothing of ours is in this frame yet: these are the mouse's and the keyboard's own.)
+        if is_mouse_button_pressed(MouseButton::Left) || get_last_key_pressed().is_some() { *pad_last = false; }
         let settings = settings.get_or_insert_with(|| Settings::load(&crate::read_settings(root)));
         *asked = Asked::default();
         ANY.set(false);
         for event in events { core.pads.apply(event); }
+        *pad_last |= core.pads.pressed != Default::default();
+        keyboard.frame(inject::listening(), *pad_last, get_time());
+        targets::turn(core.pads.connected(), vec2(screen_width(), screen_height()), &mut core.targets);
         let mut out = GameInput { asked };
         if !in_front() { core.let_go(&mut out); return; }
         // (A match has its turn in `play`, once this frame's game and camera are there. While it's
