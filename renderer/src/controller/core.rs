@@ -1,5 +1,6 @@
 //! What the controller does, as pointer and key events (`Out`): no drawing, no devices and no way
 //! to the simulation, so all of it runs in tests with made-up pads.
+use super::binds::Hands;
 use super::pad::{Button, Pads};
 use super::play::Play;
 use super::settings::Settings;
@@ -118,6 +119,8 @@ pub const DIRECTIONS: [(Button, Vec2); 4] = [(Button::Up, vec2(0.0, -1.0)), (But
 #[derive(Default)]
 pub struct Core {
     pub pads: Pads,
+    /// This frame's buttons in a match, as bound.
+    pub(super) hands: Hands,
     /// The left mouse button is down because of us.
     clicking: bool,
     steady_until: f64,
@@ -186,7 +189,7 @@ impl Core {
         self.lift(now, out);
         let busy = self.match_play.busy();
         self.acts(out);
-        if !busy { self.point(now, settings, 1.0, out); }
+        if !busy { self.point(now, settings, self.pads.l2(), 1.0, out); }
         self.walk(now, out);
         let pressed = self.pads.pressed;
         if pressed.has(Button::South) { self.press(now.time, out); }
@@ -225,18 +228,21 @@ impl Core {
         }
     }
 
+    /// The stick that doesn't move the hand.
+    pub(super) fn other_stick(&self, settings: &Settings) -> Vec2 { if settings.swap_sticks { self.pads.left() } else { self.pads.right() } }
+
     pub(super) fn scroll(&mut self, now: Now, settings: &Settings, out: &mut impl Out) {
-        let y = shape::curve(shape::dead_zone(self.pads.right(), settings.right_dead), CURVE).y;
+        let y = shape::curve(shape::dead_zone(self.other_stick(settings), settings.right_dead), CURVE).y;
         if y != 0.0 { out.wheel(y * SCROLL * now.dt); }
     }
 
     /// The left stick moves the pointer, the left trigger slows it. By time, not by frame, and a
-    /// frame that took long doesn't throw the pointer across the screen. `drag`: slower by
-    /// this. True when it was moved.
-    pub(super) fn point(&mut self, now: Now, settings: &Settings, drag: f32, out: &mut impl Out) -> bool {
-        let slow = 1.0 - (1.0 - SLOWEST) * self.pads.l2().clamp(0.0, 1.0);
+    /// frame that took long doesn't throw the pointer across the screen. `slow`: how
+    /// far the trigger is in; `drag`: slower by this. True when it was moved.
+    pub(super) fn point(&mut self, now: Now, settings: &Settings, slow: f32, drag: f32, out: &mut impl Out) -> bool {
+        let slow = 1.0 - (1.0 - SLOWEST) * slow.clamp(0.0, 1.0);
         let mut to = self.here;
-        let mut stick = shape::dead_zone(self.pads.left(), settings.left_dead);
+        let mut stick = shape::dead_zone(if settings.swap_sticks { self.pads.right() } else { self.pads.left() }, settings.left_dead);
         if now.time < self.steady_until && stick.length() < STEADY_LIMIT { stick = Vec2::ZERO; }
         let push = shape::curve(stick, CURVE);
         if push != Vec2::ZERO {

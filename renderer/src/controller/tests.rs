@@ -409,7 +409,7 @@ fn damaged_settings_cost_only_themselves() {
     assert_eq!(Settings::load(&json!({})), d);
     let odd = read(json!({ "cursor_speed": 1e30, "left_dead": -4, "right_dead": 0.3 }));
     assert_eq!((odd.cursor_speed, odd.left_dead, odd.right_dead), (1.0, 0.0, 0.3));
-    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25 };
+    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25, swap_sticks: true, ..d.clone() };
     assert_eq!(read(mine.to_json()), mine);
     assert_eq!((d.speed() * 100.0).round(), 100.0);
 }

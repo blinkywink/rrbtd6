@@ -2627,6 +2627,8 @@ impl Hud {
                         back = false;
                         if is_key_pressed(KeyCode::Escape) {
                             fe.rebinding = None;
+                        } else if crate::controller::rebind(&fe.root, &a) {
+                            fe.rebinding = None;
                         } else if let Some(k) = crate::keybinds::any_pressed() {
                             fe.binds.set(&a, k);
                             fe.rebinding = None;
@@ -2653,7 +2655,8 @@ impl Hud {
                         m.set_text(&format!("{r}/Text"), &label);
                         let waiting = fe.rebinding.as_deref() == Some(a.as_str());
                         let key = fe.binds.keys.get(&a).map_or("", |k| kb::key_name(*k));
-                        m.set_text(&format!("{r}/Button/Text"), if waiting { "..." } else { key });
+                        let key = crate::controller::hotkey_text(&a, key);
+                        m.set_text(&format!("{r}/Button/Text"), if waiting { "..." } else { &key });
                         m.set_active(&format!("{r}/BgSelected"), waiting);
                         if fe.rebinding.is_none() && m.clicked(&format!("{r}/Button")) {
                             fe.rebinding = Some(a.clone());
@@ -2687,6 +2690,7 @@ impl Hud {
                     fe.cursor_tick = m.rect(&format!("{sl}/Slider/Handle Slide Area"));
                     if m.clicked(&format!("{HOTKEYS}/RestoreBtn")) {
                         fe.binds = kb::Keybinds::defaults();
+                        crate::controller::restore_buttons(&fe.root);
                         out = Some(FrontAction::Hotkeys(fe.binds.clone()));
                     }
                     let wheel = crate::hud::wheel_notches();

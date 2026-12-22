@@ -2,6 +2,14 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 4: changing buttons (Claude, 2026-12-22)
+
+- [ ] Settings > Hotkeys with a controller connected: the rows show key and button ("Space / X"), and it fits the button's
+      width, also for long names ("Backspace / Y").
+- [ ] A on a row, then a controller button: it's bound, swaps with the row that had it, works in a match and after a restart.
+- [ ] B while a row waits cancels. The same button again takes it off. Restore brings all of them back.
+- [ ] No controller connected: the screen looks as before.
+
 ## Controller 3: menus (Claude, 2026-12-22)
 
 Tested in the cloud with made-up screens; the game's real screens weren't there to try:

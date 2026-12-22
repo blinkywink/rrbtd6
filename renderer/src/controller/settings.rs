@@ -8,10 +8,13 @@ pub struct Settings {
     pub cursor_speed: f32,
     pub left_dead: f32,
     pub right_dead: f32,
+    /// The right stick moves the hand and the left one jumps.
+    pub swap_sticks: bool,
+    pub buttons: super::binds::Binds,
 }
 
 impl Default for Settings {
-    fn default() -> Self { Self { cursor_speed: 0.5, left_dead: 0.15, right_dead: 0.2 } }
+    fn default() -> Self { Self { cursor_speed: 0.5, left_dead: 0.15, right_dead: 0.2, swap_sticks: false, buttons: Default::default() } }
 }
 
 fn number(v: &Value, key: &str, low: f32, high: f32, default: f32) -> f32 {
@@ -26,11 +29,13 @@ impl Settings {
             cursor_speed: number(v, "cursor_speed", 0.0, 1.0, d.cursor_speed),
             left_dead: number(v, "left_dead", 0.0, 0.5, d.left_dead),
             right_dead: number(v, "right_dead", 0.0, 0.5, d.right_dead),
+            swap_sticks: v["swap_sticks"].as_bool().unwrap_or(false),
+            buttons: super::binds::Binds::load(&v["buttons"]),
         }
     }
 
     pub fn to_json(&self) -> Value {
-        json!({ "cursor_speed": self.cursor_speed, "left_dead": self.left_dead, "right_dead": self.right_dead })
+        json!({ "cursor_speed": self.cursor_speed, "left_dead": self.left_dead, "right_dead": self.right_dead, "swap_sticks": self.swap_sticks, "buttons": self.buttons.to_json() })
     }
 
     /// The slider as a factor: a quarter to four times the default speed, each half of the slider

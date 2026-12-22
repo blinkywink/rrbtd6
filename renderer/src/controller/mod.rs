@@ -7,10 +7,12 @@
 //! - `device`: reads the pads on a thread of its own; `pad`: all of them as one, with edges.
 //! - `shape`: dead zones, curves, repeat; `core`: what each button does, as events; `play`: the same
 //!   in a match, which it sees through `Field` (controller_field.rs: to look at, not to touch).
+//! - `binds`: which button does what in a match.
 //! - `targets`: the buttons on the screen, for the D-pad; `keyboard`: Steam's, for text fields.
 //!
 //! Nothing here draws: what a player sees are the game's own screens and cursor.
 //! - Here: the hooks main.rs and the menus call. Without a controller each is one check.
+mod binds;
 mod core;
 mod device;
 mod keyboard;
@@ -34,7 +36,7 @@ use settings::Settings;
 use std::cell::RefCell;
 
 #[derive(Default)]
-struct State { core: Core, settings: Option<Settings>, asked: Asked, played: bool, drag: bool, keyboard: keyboard::Keyboard, pad_last: bool }
+struct State { core: Core, settings: Option<Settings>, asked: Asked, played: bool, drag: bool, keyboard: keyboard::Keyboard, pad_last: bool, pressed: Option<pad::Button> }
 
 /// What the controller wants that isn't a click or a key.
 #[derive(Default)]
@@ -88,13 +90,14 @@ pub fn frame(root: &std::path::Path, place: Place) {
     let events = device::take();
     STATE.with_borrow_mut(|s| {
         if events.is_empty() && !s.core.pads.connected() { return; }
-        let State { core, settings, asked, played, keyboard, pad_last, .. } = s;
+        let State { core, settings, asked, played, keyboard, pad_last, pressed, .. } = s;
         // (Nothing of ours is in this frame yet: these are the mouse's and the keyboard's own.)
         if is_mouse_button_pressed(MouseButton::Left) || get_last_key_pressed().is_some() { *pad_last = false; }
         let settings = settings.get_or_insert_with(|| Settings::load(&crate::read_settings(root)));
         *asked = Asked::default();
         ANY.set(false);
         for event in events { core.pads.apply(event); }
+        *pressed = core.pads.pressed.first().filter(|b| !matches!(b, pad::Button::South | pad::Button::East));
         *pad_last |= core.pads.pressed != Default::default();
         keyboard.frame(inject::listening(), *pad_last, get_time());
         targets::turn(core.pads.connected(), vec2(screen_width(), screen_height()), &mut core.targets);
@@ -123,6 +126,36 @@ pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
 
 /// Whether the controller pressed this action's hotkey this frame (keybinds.rs).
 pub fn asked(action: &str) -> bool { ANY.get() && STATE.with_borrow(|s| s.asked.actions.iter().any(|a| a == action)) }
+
+/// The Hotkeys screen: a row's text with the controller's button for it beside the key, while a
+/// controller is connected.
+pub fn hotkey_text(action: &str, key: &str) -> String {
+    STATE.with_borrow(|s| match s.settings.as_ref().filter(|_| s.core.pads.connected()).and_then(|x| x.buttons.button(action)) {
+        Some(b) if key.is_empty() => binds::name(b).to_string(),
+        Some(b) => format!("{key} / {}", binds::name(b)),
+        None => key.to_string(),
+    })
+}
+
+/// While a row there waits for a key: a controller button pressed instead is bound and saved.
+pub fn rebind(root: &std::path::Path, action: &str) -> bool {
+    STATE.with_borrow_mut(|s| {
+        // (Pressed this frame: `step` has been and gone, so its copy.)
+        let Some(button) = s.pressed.take() else { return false };
+        let Some(settings) = s.settings.as_mut() else { return false };
+        settings.buttons.set(action, button);
+        crate::save_setting(root, "controller", settings.to_json());
+        true
+    })
+}
+
+/// The Hotkeys screen's Restore button: the sheet's buttons too.
+pub fn restore_buttons(root: &std::path::Path) {
+    STATE.with_borrow_mut(|s| if let Some(settings) = s.settings.as_mut() {
+        settings.buttons = Default::default();
+        crate::save_setting(root, "controller", settings.to_json());
+    });
+}
 
 /// Settings' Cursor Speed row (the game's own, `path`), shown while a controller is connected.
 pub fn speed_slider(menu: &mut crate::uitree::Node, path: &str, root: &std::path::Path) {

@@ -1012,6 +1012,10 @@ claimed from the single final capture (concurrent asset work affects timings).
   half a second sells; View opens Powers (sandbox: the bloon menu).
 - With a controller, A on a shop tile takes the tower (a mouse drags it), A within 4 units of a spot that fits uses that spot,
   and in Lock & Drop one A both locks and confirms.
+- Settings > Hotkeys takes controller buttons too: while a row waits for a key, press one. Rows show it beside the key while a
+  controller is connected. A taken button swaps, the same button again takes it off, Restore brings the sheet back. A and B
+  stay press and back, and menus don't change. settings.json "controller" also has "swap_sticks" (true: the right stick moves
+  the cursor), "left_dead" and "right_dead" (dead zones, 0 to 0.5).
 - Settings shows the game's own Cursor Speed slider while a controller is connected: a quarter to four times the normal
   speed, saved in settings.json "controller". BTD6 on PC keeps that row hidden.
 - Unplugging the last controller during a single-player match pauses it. Nothing held at that moment is clicked.
