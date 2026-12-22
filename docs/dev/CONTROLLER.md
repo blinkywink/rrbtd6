@@ -30,7 +30,7 @@ A first game, with only the sheet: RB (a Dart Monkey is in the hand), left stick
 selected, so D-pad up buys its top path. X starts the round. RB, stick, A for the next tower. Right stick back to the first one,
 D-pad to upgrade it. RT, A when an ability is ready.
 
-Status (2026-12-22): design. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
+Status (2026-12-22): built, in the PRs of section 8. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
 and a settings screen of its own. The test for this one: **a player reads the sheet once and can then play the whole game on the
 screens it already has.** Nobody has held a real controller to it yet. Times below are worked out on paper.
 
@@ -221,12 +221,16 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   buttons) is a button on the screen already: hand and A.
 - **Unplugged** in the middle of something: what was held is let go without a click, the tower stays in hand, nothing is placed or
   sold. A single-player match pauses.
+- **Changing buttons**: in the game's own Settings > Hotkeys. A row that waits for a key takes a controller button too, and shows it
+  beside the key. A button that's taken swaps, the same button again takes it off, Restore brings the sheet back. A and B stay press
+  and back, and menus stay as they are, so nobody can lock themselves out. For another hand or a worn pad, settings.json
+  "controller" has "swap_sticks", "left_dead" and "right_dead": there's no control for those on an existing screen.
 - **Mouse and controller** both work at any moment, with nothing to switch, because there's nothing on the screen to change.
 
 **Checks:** every action is reached (section 1's table, by a button or the hand). Nothing urgent is more than two presses away except a
 single ability far down the bar. Selling needs a hold, leaving a match goes through the pause menu, and the main menu's Escape,
 which quits at once, is never sent. One stick, A and B are enough for the whole game, with either hand once the buttons can be
-changed (build plan, 5).
+changed (build plan, 4).
 
 ## 6. What can't be done without new UI
 
@@ -252,11 +256,10 @@ the module's source never names the simulation. With no controller connected, ea
 
 | | What | Then you can |
 |---|---|---|
-| 1 | Hand, A, B, LT, scrolling, Menu, Cursor Speed, plugging in and out: **#132, as it is** (its D-pad steps and its Menu as Enter go in step 3) | play everything, slowly |
-| 2 | In a match: RB / LB, right stick, D-pad, RT, X, Y, View. **Replaces what's in #133**; its jumping, upgrades and the same-as-a-mouse test are reused, its wheel, ring, letters and layer go | play the sheet |
-| 3 | Menus: D-pad from button to button, pages, popups | use every menu without aiming |
-| 4 | Steam's keyboard when a text field opens | type on a Deck |
-| 5 | Changing buttons in the game's own Hotkeys screen (press a controller button where it waits for a key), saved with the hotkeys; damaged settings; either hand | make it yours |
+| 1 (#132) | Hand, A, B, LT, scrolling, Menu, Cursor Speed, plugging in and out | play everything, slowly |
+| 2 (#133) | In a match: RB / LB, right stick, D-pad, RT, X, Y, View | play the sheet |
+| 3 (#135) | Menus: D-pad from button to button, pages, popups, Steam's keyboard when a text field opens | use every menu without aiming, type on a Deck |
+| 4 | Changing buttons in the Hotkeys screen, saved; damaged settings | make it yours |
 
 ## 9. Open questions, for a real controller
 
