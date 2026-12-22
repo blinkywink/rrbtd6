@@ -412,6 +412,17 @@ page("quick-start", "Getting started", "Quick start",
   <li>Python 3.10 or newer (only for building; nothing runs in Python during play).</li>
 </ul>
 
+<h2 id="systems">On Windows, macOS and Linux</h2>
+<p>RustTD6 installs into a folder of its own. The SDK is in its <code>tools</code> folder and your mods go in its
+<code>mods</code> folder; <strong>Open Mods Folder</strong> on the Mods screen opens it. Setup also puts a Python
+there, so you don't have to install one.</p>
+{table(["System", "Installation folder", "Its Python"], [
+    ["Windows", "<code>%LOCALAPPDATA%\\RustTD6</code> (or the folder you picked in setup)", "<code>python\\python.exe</code>"],
+    ["macOS", "<code>~/Library/Application Support/RustTD6</code>", "<code>python/bin/python3</code>"],
+    ["Linux", "<code>~/.local/share/RustTD6</code>", "<code>python/bin/python3</code>"],
+])}
+<p>Your own Python works too: <code>py</code> or <code>python</code> on Windows, <code>python3</code> on macOS and Linux.</p>
+
 <h2 id="write">1. Write the mod</h2>
 <p>Save this as <code>mods/quickstart/mod.py</code>, next to your game. <a href="/mods/quickstart.py" download>Download it</a>.</p>
 {code('''# The SDK supplies Mod when it builds this script.
@@ -428,6 +439,18 @@ mod.mode("training", base="Medium", cash=2000, lives=300)''', "python")}
 <h2 id="build">2. Build its manifest</h2>
 <p>From the installation folder:</p>
 {code("python tools/modsdk.py build mods/quickstart/mod.py", "shell")}
+<p>With the Python that setup installed, on each system:</p>
+{code("""# Windows (PowerShell)
+cd $env:LOCALAPPDATA\\RustTD6
+.\\python\\python.exe tools\\modsdk.py build mods\\quickstart\\mod.py
+
+# macOS
+cd ~/Library/Application\\ Support/RustTD6
+python/bin/python3 tools/modsdk.py build mods/quickstart/mod.py
+
+# Linux
+cd ~/.local/share/RustTD6
+python/bin/python3 tools/modsdk.py build mods/quickstart/mod.py""", "shell")}
 <p>This writes <code>mods/quickstart/mod.json</code>. You can also generate the same JSON from another language.</p>
 
 <h2 id="enable">3. Enable it</h2>
@@ -663,7 +686,8 @@ Rust or your script does a lot of work every step.</p>
 <h2 id="needs">You need</h2>
 <ul>
   <li><code>api_version=2</code> in the mod (<code>Mod(..., api_version=2)</code>): Wasm scripts start at <a href="/docs/api2/">API 2</a>.</li>
-  <li>Rust 1.85 or newer, with the Wasm target: <code>rustup target add wasm32-unknown-unknown</code></li>
+  <li>Rust 1.85 or newer, with the Wasm target: <code>rustup target add wasm32-unknown-unknown</code>. On Windows,
+  macOS and Linux alike, <a href="https://rustup.rs">rustup.rs</a> installs Rust; run the target command after it in a new terminal.</li>
   <li>Python 3.10 or newer, to build the manifest</li>
   <li>The <a href="{GH}">RustTD6 repository</a>: the Rust SDK is <a href="{GH}/tree/main/tools/modsdk-rs"><code>tools/modsdk-rs</code></a></li>
 </ul>

@@ -70,6 +70,13 @@ d.dataset.docLang=v.lang;d.dataset.docApi=v.api;d.classList.add("js")}());</scri
   <li>Python 3.10 or newer (only for building; nothing runs in Python during play).</li>
 </ul>
 
+<h2 id="systems">On Windows, macOS and Linux</h2>
+<p>RustTD6 installs into a folder of its own. The SDK is in its <code>tools</code> folder and your mods go in its
+<code>mods</code> folder; <strong>Open Mods Folder</strong> on the Mods screen opens it. Setup also puts a Python
+there, so you don't have to install one.</p>
+<div class="table"><table><thead><tr><th>System</th><th>Installation folder</th><th>Its Python</th></tr></thead><tbody><tr><td>Windows</td><td><code>%LOCALAPPDATA%\RustTD6</code> (or the folder you picked in setup)</td><td><code>python\python.exe</code></td></tr><tr><td>macOS</td><td><code>~/Library/Application Support/RustTD6</code></td><td><code>python/bin/python3</code></td></tr><tr><td>Linux</td><td><code>~/.local/share/RustTD6</code></td><td><code>python/bin/python3</code></td></tr></tbody></table></div>
+<p>Your own Python works too: <code>py</code> or <code>python</code> on Windows, <code>python3</code> on macOS and Linux.</p>
+
 <h2 id="write">1. Write the mod</h2>
 <p>Save this as <code>mods/quickstart/mod.py</code>, next to your game. <a href="/mods/quickstart.py" download>Download it</a>.</p>
 <div class="code-wrap"><pre class="code" data-lang="python"><code><span class="tok-c"># The SDK supplies Mod when it builds this script.</span>
@@ -86,6 +93,18 @@ mod.mode(<span class="tok-s">&quot;training&quot;</span>, base=<span class="tok-
 <h2 id="build">2. Build its manifest</h2>
 <p>From the installation folder:</p>
 <div class="code-wrap"><pre class="code" data-lang="shell"><code>python tools/modsdk.py build mods/quickstart/mod.py</code></pre></div>
+<p>With the Python that setup installed, on each system:</p>
+<div class="code-wrap"><pre class="code" data-lang="shell"><code><span class="tok-c"># Windows (PowerShell)</span>
+cd $env:LOCALAPPDATA\RustTD6
+.\python\python.exe tools\modsdk.py build mods\quickstart\mod.py
+
+<span class="tok-c"># macOS</span>
+cd ~/Library/Application\ Support/RustTD6
+python/bin/python3 tools/modsdk.py build mods/quickstart/mod.py
+
+<span class="tok-c"># Linux</span>
+cd ~/.local/share/RustTD6
+python/bin/python3 tools/modsdk.py build mods/quickstart/mod.py</code></pre></div>
 <p>This writes <code>mods/quickstart/mod.json</code>. You can also generate the same JSON from another language.</p>
 
 <h2 id="enable">3. Enable it</h2>
@@ -106,7 +125,7 @@ A match already in progress keeps the definitions it started with.</p>
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/"><span>Previous</span>Overview</a><a class="next" href="/docs/first-script/"><span>Next</span>Your first script</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#needs">You need</a></li><li><a href="#write">1. Write the mod</a></li><li><a href="#build">2. Build its manifest</a></li><li><a href="#enable">3. Enable it</a></li><li><a href="#play">4. Play</a></li><li><a href="#iterate">Edit, rebuild, reload</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#needs">You need</a></li><li><a href="#systems">On Windows, macOS and Linux</a></li><li><a href="#write">1. Write the mod</a></li><li><a href="#build">2. Build its manifest</a></li><li><a href="#enable">3. Enable it</a></li><li><a href="#play">4. Play</a></li><li><a href="#iterate">Edit, rebuild, reload</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">
