@@ -260,6 +260,7 @@ mod tests {
     /// Commands show as `#id {field id: value}`.
     #[test]
     fn commands_in_the_buffer() {
+        let _one_at_a_time = super::unit_tests::BUFFER.lock().unwrap_or_else(|p| p.into_inner());
         use std::format;
         let all = |from: usize| {
             let mut b = super::queued(from);
@@ -305,6 +306,11 @@ mod tests {
         assert_eq!(super::rtd6_commands() as usize, (&raw const super::COMMAND_HEADER) as usize as u32 as usize);
     }
 }
+
+/// Native unit tests of the parts that don't call the game: maths, text, references, encodings.
+#[cfg(test)]
+#[path = "unit_tests.rs"]
+mod unit_tests;
 
 /// Answers for the hook that is running (`before_damage`, `before_fire`, `before_leak`): what the game does with the event. The last call of each wins.
 pub mod decide {
