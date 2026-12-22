@@ -36,6 +36,10 @@ libm = "0.2.16"
 # A mod.json mistake named by its JSON path (`content[2].op`), modding.rs Manifest::parse.
 serde_path_to_error = "0.1"
 
+# Controllers (src/controller/device.rs; docs/dev/CONTROLLER.md for the choice). Not on iOS, where gilrs has no backend.
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+gilrs = "0.11"
+
 [dev-dependencies]
 wat = "1"
 

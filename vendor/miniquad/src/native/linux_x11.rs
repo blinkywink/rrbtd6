@@ -144,9 +144,11 @@ impl X11Display {
                 event_handler.mouse_leave_event();
             }
             9 => {
+                crate::window::set_other_window_active(false);
                 event_handler.window_restored_event();
             }
             10 => {
+                crate::window::set_other_window_active(true);
                 event_handler.window_minimized_event();
             }
             22 => {

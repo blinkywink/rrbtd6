@@ -138,6 +138,20 @@ pub mod window {
         UNFOCUSED.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    static OTHER_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// (rrbtd6) Whether another window has the keyboard, for controllers, which every window hears
+    /// (Windows as `is_unfocused`; X11 FocusIn / FocusOut; false elsewhere). Apart from
+    /// `is_unfocused`, which pauses and mutes the game and stays as it was.
+    pub fn other_window_active() -> bool {
+        is_unfocused() || OTHER_WINDOW.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_other_window_active(on: bool) {
+        OTHER_WINDOW.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
     #[allow(dead_code)]
     pub(crate) fn set_minimized(on: bool) {
         MINIMIZED.store(on, std::sync::atomic::Ordering::Relaxed);

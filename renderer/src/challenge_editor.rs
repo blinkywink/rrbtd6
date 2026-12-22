@@ -1464,7 +1464,7 @@ impl ChallengeEditor {
             }
             if crate::text_input::backspace_repeat() { text.pop(); }
         } else {
-            while get_char_pressed().is_some() {}
+            macroquad::input::inject::drop_characters();
         }
         let (title, body, ok, cancel) = match self.ask.as_ref() {
             Some(Ask::Name { rename, text }) => (if rename.is_some() { "Rename Preset" } else { "Save Preset" }, format!("Name:\n{text}|"), "Ok", Some("Cancel")),

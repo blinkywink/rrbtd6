@@ -2588,6 +2588,7 @@ impl Hud {
                         let pct = if k == 3 { 50.0 + fe.sliders[k] * 100.0 } else { fe.sliders[k] * 100.0 };
                         m.set_text(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/PercentText"), &format!("{}%", pct.round()));
                     }
+                    crate::controller::speed_slider(m, &format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/CursorSpeed"), &fe.root);
                     if fe.sliders[..3] != before[..3] {
                         out = Some(FrontAction::Volume([fe.sliders[0], fe.sliders[1], fe.sliders[2]]));
                     } else if fe.sliders[3] != before[3] {

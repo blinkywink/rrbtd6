@@ -2,6 +2,55 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 3: menus (Claude, 2026-12-22)
+
+Tested in the cloud with made-up screens; the game's real screens weren't there to try:
+
+- [ ] Go through every screen with the D-pad and A only: main menu, maps, modes, heroes, monkeys, settings, hotkeys, store,
+      profile, co-op lobby, custom rules, Mod Manager, Mod Editor. Note any button the D-pad can't reach or jumps past.
+- [ ] A popup is open: the D-pad stays inside it. On the main menu B closes it and never quits the game.
+- [ ] Long lists: down at the last row scrolls on, and the new rows can be reached.
+- [ ] Volume sliders: D-pad onto the handle, hold A, left and right move it.
+- [ ] Maps and monkeys: LB / RB turn the pages.
+- [ ] Steam Deck, started from Steam: A on a name, a room code or the mod search opens Steam's keyboard, and it closes
+      after. Started from Big Picture on a PC: the same. Clicked with a mouse: it stays away.
+- [ ] In a match, View, then the D-pad through Powers; the same with Geraldo's shop and the bloon menu.
+
+## Controller 2: in a match (Claude, 2026-12-22)
+
+Tested in the cloud with made-up pads against made-up matches and the determinism fixture; no real controller, no real game
+data:
+
+- [ ] Give someone the button sheet (docs/dev/CONTROLLER.md) and nothing else. Which lines do they forget or get wrong?
+- [ ] RB / LB: the tower comes into the hand, the shop marks its tile, shows its name and scrolls to it, also in the narrow
+      window's bottom shop. Greyed tiles are skipped. Held, it runs through at a speed you can stop on.
+- [ ] A on a shop tile takes that tower.
+- [ ] Right stick from tower to tower: does it go where you mean, also in a crowded base? Is the repeat while held right?
+- [ ] A tower under the upgrade panel: jumping onto it closes the panel and selects it, and never presses a button in it.
+- [ ] D-pad upgrades, targeting, and the temple and Paragon prompts behave like their hotkeys.
+- [ ] RT: the hand lands on the ability icons, A uses one and moves on, and it goes back where it was. One that needs a target
+      waits for A on the map.
+- [ ] Hold Y: the hand goes to the Sell button, and half a second later the tower is sold. Let go early and it isn't.
+- [ ] A in a tight gap places the tower; where it doesn't fit nothing happens and it stays in hand. Also with Lock & Drop.
+- [ ] View opens Powers, and the bloon menu in sandbox.
+- [ ] Co-op with one player on a controller: the same as with a mouse, no desync.
+
+## Controller 1: cursor and buttons (Claude, 2026-12-22)
+
+Tested in the cloud with made-up pads (unit tests on all three systems) and a real window on Linux; no real controller, no
+real game data:
+
+- [ ] Any pad, on each system you have: left stick moves the hand cursor, A clicks, B goes back, right stick scrolls lists.
+- [ ] Is the default speed right? Settings > Cursor Speed (only there while a pad is connected): does the row fit the
+      panel, does dragging it with the pad work, is it kept after a restart?
+- [ ] Left trigger slows the cursor. A tower can be put exactly where you want it with it and the D-pad.
+- [ ] Main menu: B does nothing. In a match with nothing selected: B does nothing, Menu pauses, Menu again resumes.
+- [ ] Hold a tower, pull the cable or switch the pad off: the game pauses, the tower isn't placed. Plug in again: works.
+- [ ] Start the game with no pad, then connect one. Same frame rate with and without.
+- [ ] Alt-tab away and press buttons: nothing happens in the game (Wayland: not covered).
+- [ ] Steam Deck, added as a non-Steam game: one press is one press, not two.
+- [ ] A Nintendo pad: A is the button at the bottom (marked B there).
+
 ## Log redaction (Claude, 2026-12-18)
 
 Tested in the cloud with unit tests on Linux (made-up paths, addresses, codes and ids); no real setup.log, crash log

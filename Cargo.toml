@@ -44,3 +44,6 @@ quad-snd = { path = "vendor/quad-snd" }
 # Builds for iOS (see the file's RustTD6 comment).
 netdev = { path = "vendor/netdev" }
 netwatch = { path = "vendor/netwatch" }
+
+# Controllers on Linux (gilrs): libudev opened while running, so neither a build nor a player needs it.
+libudev-sys = { path = "vendor/libudev-sys" }

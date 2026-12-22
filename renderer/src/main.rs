@@ -14,6 +14,8 @@
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod map_clicks;
+mod controller;
+mod controller_field;
 mod saved_games;
 mod presets;
 mod packed;
@@ -2117,6 +2119,7 @@ const VINE_END_FRAMES: i32 = 23;
     loop {
         // (Normally joined before the HUD; a frame that ended early still gets its real game back.)
         join_sim!();
+        controller::frame(&root, controller::Place::now(startup.is_some(), in_front.then_some(front.screen), menu.as_ref().map(|m| m.0)));
         MOD_MOUSE_CLAIMS.with(|c| c.set(0));
         mod_capture.tick();
         // A mod's pointer lock goes whenever the match isn't in front (menus, home) or the window
@@ -3030,6 +3033,14 @@ const VINE_END_FRAMES: i32 = 23;
                 let mask = (1..3u8).filter(|b| game.mod_input_claims.button(*b).is_some()).fold(0, |m, b| m | 1 << b);
                 MOD_MOUSE_CLAIMS.with(|c| c.set(mask));
             }
+        }
+        // The controller's buttons, as clicks, keys and hotkeys (controller.rs).
+        let pad = controller::play(|| controller_field::Field { game: &game, hud: hud.as_ref(), coop: coop_runtime.as_ref(), cam: view3d.then_some(&cam), flat: &view, size: vec2(vw, vh), selected, placing,
+            aiming: ability_pick.is_some() || picking.is_some() || pet_pick.is_some() || merge_pick.is_some() || item_pick.is_some() || power_pick.is_some(), popup: selected_removeable.is_some() || selected_gizmo.is_some() });
+        if pad.pause { open_menu = Some(menus::Menu::Pause); }
+        if let Some(d) = pad.tower.and_then(|id| game.tower_defs.iter().position(|(n, _)| *n == id)) {
+            (placing, selected) = (Some(d), None);
+            if let Some(h) = hud.as_mut() { h.show_tile(game.shop.iter().position(|s| s.id == game.tower_defs[d].0)); }
         }
         if game.sandbox {
             let mut acts = Vec::new();

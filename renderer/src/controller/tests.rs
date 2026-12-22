@@ -1,0 +1,517 @@
+//! Made-up pads, stepped frame by frame; what comes out is a list of events. A made-up match
+//! (`Board`) answers `Field` and does with the events what the game does. The match's own
+//! controls are tested in tests_play.rs.
+use super::core::{Core, MatchView, Now, Out, Place};
+use super::play::{Ability, Field, Item, Tower};
+use super::pad::{Axis, Button, Event, Pads};
+use super::settings::Settings;
+use super::shape;
+use super::targets::{self, Target};
+use macroquad::math::{Rect, Vec2, vec2};
+use macroquad::prelude::KeyCode;
+use serde_json::json;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(String), Take(String) }
+
+/// A window, a clock and a pointer that goes where it's told.
+pub struct Desk { pub core: Core, pub settings: Settings, place: Place, pub board: Board, pub time: f64, pub dt: f32, pub pointer: Vec2, pub wheel: f32, pub did: Vec<Did>, pub moves: usize }
+
+struct List<'a> { pointer: &'a mut Vec2, wheel: &'a mut f32, did: &'a mut Vec<Did>, moves: &'a mut usize }
+impl Out for List<'_> {
+    fn pointer(&mut self, at: Vec2) { *self.pointer = at; *self.moves += 1; }
+    fn button(&mut self, down: bool) { self.did.push(if down { Did::Down } else { Did::Up }); }
+    fn drop_button(&mut self) { self.did.push(Did::Dropped); }
+    fn wheel(&mut self, notches: f32) { *self.wheel += notches; }
+    fn key(&mut self, key: KeyCode, down: bool) { self.did.push(if down { Did::KeyDown(key) } else { Did::KeyUp(key) }); }
+    fn pause(&mut self) { self.did.push(Did::Pause); }
+    fn ask(&mut self, action: &str) { self.did.push(Did::Ask(action.into())); }
+    fn take(&mut self, tower: &str) { self.did.push(Did::Take(tower.into())); }
+}
+
+pub const SIZE: Vec2 = vec2(1920.0, 1080.0);
+
+/// A match of circles: what the game would answer, and what it would do with a click.
+#[derive(Default)]
+pub struct Board {
+    pub view: MatchView,
+    pub towers: Vec<(u64, Vec2)>,
+    pub cash: f64,
+    /// Nothing fits here.
+    pub blocked: Vec<Rect>,
+    /// The panel that lies over the map while a tower is selected.
+    pub panel: Option<Rect>,
+    pub lock_drop: bool,
+    locked: Option<Vec2>,
+    pressed: bool,
+    /// Times the tower in hand was let go where it doesn't fit: it stays lying there.
+    pub left_lying: usize,
+    /// The ability bar: ready or not, and whether it wants a target.
+    pub bar: Vec<(bool, bool)>,
+    /// Clicks that landed on the HUD.
+    pub hud_clicks: Vec<Vec2>,
+}
+
+/// The shop's side of the window, and Lock & Drop's tick.
+pub const SHOP: f32 = 1600.0;
+pub const TICK: Vec2 = vec2(1700.0, 900.0);
+/// The tower panel's Sell button, the Powers button, the first tile and the first ability.
+pub const SELL: Vec2 = vec2(1550.0, 1000.0);
+pub const POWERS: Vec2 = vec2(1880.0, 1040.0);
+pub const TILE: Vec2 = vec2(1650.0, 100.0);
+pub const BAR: Vec2 = vec2(300.0, 1040.0);
+const RADIUS: f32 = 30.0;
+
+impl Board {
+    fn over_hud(&self, at: Vec2) -> bool { at.x >= SHOP || self.view.selected.is_some() && self.panel.is_some_and(|r| r.contains(at)) }
+    fn tower_at(&self, at: Vec2) -> Option<u64> { self.towers.iter().find(|t| t.1.distance(at) <= RADIUS).map(|t| t.0) }
+
+    /// As the game does it: a tower is put down (or selected) as the button comes up.
+    fn take_in(&mut self, did: &[Did], pointer: Vec2) {
+        for what in did {
+            match what {
+                Did::Down => self.pressed = true,
+                Did::Dropped => self.pressed = false,
+                Did::Up if self.pressed => {
+                    self.pressed = false;
+                    if self.view.placing.is_some() {
+                        let at = if !self.lock_drop { Some(pointer) } else if pointer.distance(TICK) < 40.0 { self.locked } else { self.locked = Some(pointer); None };
+                        self.left_lying += at.is_some_and(|at| !self.fits(at)) as usize;
+                        if let Some(at) = at.filter(|at| self.fits(*at)) {
+                            let id = 100 + self.towers.len() as u64;
+                            self.towers.push((id, at));
+                            (self.view.placing, self.view.selected, self.locked) = (None, Some(id), None);
+                        }
+                    } else if self.view.aiming {
+                        self.view.aiming = false;
+                    } else if self.over_hud(pointer) {
+                        self.hud_clicks.push(pointer);
+                    } else {
+                        self.view.selected = self.tower_at(pointer).filter(|t| Some(*t) != self.view.selected);
+                    }
+                }
+                Did::KeyDown(KeyCode::Escape) => if self.view.in_hand() { (self.view.placing, self.view.aiming) = (None, false) } else { self.view.selected = None },
+                Did::Take(id) => (self.view.placing, self.view.selected) = (Some(id.clone()), None),
+                Did::Ask(a) if a.starts_with("ability") => {
+                    let (ready, aimed) = &mut self.bar[a["ability".len()..].parse::<usize>().unwrap() - 1];
+                    if std::mem::take(ready) && *aimed { self.view.aiming = true; }
+                }
+                Did::Ask(a) if a == "sell" => { let s = self.view.selected.take(); self.towers.retain(|t| Some(t.0) != s); }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Field for Board {
+    fn state(&self, pointer: Vec2) -> MatchView {
+        MatchView {
+            can_cancel: self.view.can_cancel || self.view.in_hand() || self.view.selected.is_some(),
+            on_tower: self.tower_at(pointer).is_some(),
+            over_hud: self.over_hud(pointer),
+            centre: vec2(SHOP / 2.0, SIZE.y / 2.0),
+            unit: 4.0,
+            over_list: pointer.x >= SHOP,
+            sell: self.view.selected.map(|_| SELL),
+            powers: Some(POWERS),
+            confirm: (self.lock_drop && self.view.placing.is_some()).then_some(TICK),
+            ..self.view.clone()
+        }
+    }
+    fn towers(&self) -> Vec<Tower> { self.towers.iter().map(|&(id, at)| Tower { id, at, covered: self.over_hud(at) }).collect() }
+    /// Hero, then ten more, each 100 dearer.
+    fn shop(&self) -> Vec<Item> {
+        let item = |id: String, cost, hero| Item { id, hero, can_buy: cost <= self.cash };
+        [item("Hero".into(), 600.0, true)].into_iter().chain((0..10).map(|i| item(format!("Tower{i}"), 200.0 + 100.0 * i as f64, false))).collect()
+    }
+    fn tile_at(&self, at: Vec2) -> Option<usize> { (0..11).find(|i| at.distance(TILE + vec2(0.0, 80.0 * *i as f32)) < 35.0) }
+    fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
+    fn fits(&self, at: Vec2) -> bool {
+        !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
+    }
+}
+
+impl Desk {
+    pub fn new(place: Place) -> Self {
+        let mut core = Core::default();
+        core.pads.apply(Event::Connected { pad: 0 });
+        Self { core, settings: Settings::default(), place, board: Board { cash: 1000.0, ..Default::default() }, time: 100.0, dt: 1.0 / 60.0, pointer: vec2(800.0, 540.0), wheel: 0.0, did: Vec::new(), moves: 0 }
+    }
+    pub fn send(&mut self, event: Event) -> &mut Self { self.core.pads.apply(event); self }
+    pub fn hold(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: true }) }
+    pub fn free(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: false }) }
+    pub fn axis(&mut self, axis: Axis, value: f32) -> &mut Self { self.send(Event::Axis { pad: 0, axis, value }) }
+    /// Pushes the right stick (y up) or lets it go.
+    pub fn right(&mut self, x: f32, y: f32) -> &mut Self { self.axis(Axis::RightX, x).axis(Axis::RightY, y) }
+    fn now(&mut self) -> Now {
+        self.time += self.dt as f64;
+        Now { dt: self.dt, time: self.time, size: SIZE, pointer: self.pointer }
+    }
+    pub fn frame(&mut self) -> &mut Self {
+        let (now, before) = (self.now(), self.did.len());
+        let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves };
+        if self.place == Place::Match { self.core.play(&self.board, now, &self.settings, &mut out) } else { self.core.step(self.place, &self.board.view, now, &self.settings, &mut out) }
+        self.board.take_in(&self.did[before..], self.pointer);
+        self
+    }
+    /// A frame of a match that isn't the made-up one.
+    pub fn play(&mut self, field: &dyn Field) -> Vec<Did> {
+        let now = self.now();
+        let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves };
+        self.core.play(field, now, &self.settings, &mut out);
+        self.did()
+    }
+    pub fn frames(&mut self, n: usize) -> &mut Self { for _ in 0..n { self.frame(); } self }
+    /// What happened since the last call.
+    pub fn did(&mut self) -> Vec<Did> { std::mem::take(&mut self.did) }
+    pub fn tap(&mut self, button: Button) -> Vec<Did> { self.hold(button).frame().free(button).frame().frame(); self.did() }
+}
+
+#[test]
+fn dead_zones_are_round_and_start_from_zero() {
+    for angle in 0..64 {
+        let way = Vec2::from_angle(angle as f32 * 0.1);
+        assert_eq!(shape::dead_zone(way * 0.149, 0.15), Vec2::ZERO);
+        let just = shape::dead_zone(way * 0.16, 0.15);
+        assert!(just.length() > 0.0 && just.length() < 0.02, "no jump at the edge");
+        assert!((shape::dead_zone(way * 0.6, 0.15).normalize() - way).length() < 1e-4, "the direction is kept");
+        assert!((shape::dead_zone(way * 0.95, 0.15).length() - 1.0).abs() < 1e-4, "a worn stick reaches full speed");
+        assert!(shape::dead_zone(way * 1.4, 0.15).length() <= 1.0001, "a square stick's corners aren't faster");
+    }
+    for bad in [vec2(f32::NAN, 0.0), vec2(f32::INFINITY, 1.0)] { assert_eq!(shape::dead_zone(bad, 0.15), Vec2::ZERO); }
+    assert_eq!(shape::curve(Vec2::ZERO, 2.0), Vec2::ZERO);
+    assert!((shape::curve(vec2(0.5, 0.0), 2.0).x - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn a_held_button_repeats_by_the_clock() {
+    let count = |fps: f64| { let mut r = shape::Repeat::default(); (0..(2.0 * fps) as usize).filter(|i| r.tick(true, *i as f64 / fps)).count() };
+    // Once at once, then from 0.35 s every 0.09 s for the rest of two seconds.
+    assert!((18..=20).contains(&count(240.0)), "{}", count(240.0));
+    assert!((15..=20).contains(&count(30.0)), "{}", count(30.0));
+    let mut r = shape::Repeat::default();
+    assert!(r.tick(true, 0.0) && !r.tick(true, 0.1) && r.tick(true, 5.0) && !r.tick(true, 5.01), "a long frame is one repeat");
+    assert!(!r.tick(false, 5.02) && r.tick(true, 5.03), "let go and pressed again");
+}
+
+#[test]
+fn a_pad_that_lies_still_does_nothing_at_all() {
+    let mut d = Desk::new(Place::Match);
+    // Sticks never rest at exactly zero.
+    d.axis(Axis::LeftX, 0.08).axis(Axis::LeftY, -0.1).axis(Axis::RightY, 0.12).axis(Axis::L2, 0.02).frames(600);
+    assert_eq!((d.did(), d.moves, d.wheel), (vec![], 0, 0.0));
+}
+
+#[test]
+fn the_cursor_moves_by_time_and_stays_in_the_window() {
+    let run = |fps: f32| { let mut d = Desk::new(Place::Front); d.dt = 1.0 / fps; d.pointer = vec2(100.0, 500.0); d.axis(Axis::LeftX, 1.0).frames((fps * 0.5) as usize); d.pointer };
+    let (slow, fast) = (run(30.0), run(240.0));
+    assert!((slow.x - fast.x).abs() < 2.0, "{slow} {fast}: not tied to the frame rate");
+    assert!((fast.x - 100.0 - 0.5 * 0.9 * SIZE.x).abs() < 2.0, "{fast}");
+    let mut d = Desk::new(Place::Front);
+    d.axis(Axis::LeftX, -1.0).axis(Axis::LeftY, 1.0).frames(300);
+    assert_eq!(d.pointer, Vec2::ZERO, "up and left, into the corner");
+    // One very long frame (a map loading) is a small step.
+    let mut d = Desk::new(Place::Front);
+    d.dt = 8.0;
+    d.axis(Axis::LeftX, 1.0).frame();
+    assert!(d.pointer.x < SIZE.x * 0.5 + 100.0);
+}
+
+#[test]
+fn the_left_trigger_and_the_slider_set_the_speed() {
+    let run = |slider: f32, trigger: f32| {
+        let mut d = Desk::new(Place::Match);
+        d.pointer = vec2(0.0, 500.0);
+        d.settings.cursor_speed = slider;
+        d.axis(Axis::L2, trigger).axis(Axis::LeftX, 1.0).frames(10);
+        d.pointer.x
+    };
+    let normal = run(0.5, 0.0);
+    assert!((run(0.5, 1.0) / normal - 0.2).abs() < 0.01);
+    assert!((run(0.5, 0.5) / normal - 0.6).abs() < 0.01, "further in, slower");
+    assert!((run(0.0, 0.0) / normal - 0.25).abs() < 0.01);
+    assert!(run(0.75, 0.0) / normal > 1.9);
+}
+
+#[test]
+fn a_is_a_click_and_a_quick_tap_still_counts() {
+    let mut d = Desk::new(Place::Match);
+    d.hold(Button::South).frame();
+    assert_eq!(d.did(), [Did::Down]);
+    d.frames(30);
+    assert_eq!(d.did(), [], "held, for dragging");
+    d.free(Button::South).frame();
+    assert_eq!(d.did(), [Did::Up]);
+    // Down and up between two frames.
+    d.hold(Button::South).free(Button::South).frame();
+    assert_eq!(d.did(), [Did::Down]);
+    d.frame();
+    assert_eq!(d.did(), [Did::Up]);
+}
+
+#[test]
+fn pressing_a_does_not_shake_the_cursor_off_its_target() {
+    let mut d = Desk::new(Place::Match);
+    let at = d.pointer;
+    d.axis(Axis::LeftX, 0.4).hold(Button::South);
+    // (The press takes effect after this frame's movement; the frames after it hold still.)
+    d.frame();
+    let pressed_at = d.pointer;
+    assert!((pressed_at - at).length() < 8.0);
+    d.frames(5);
+    assert_eq!(d.pointer, pressed_at);
+    d.axis(Axis::LeftX, 1.0).frames(3);
+    assert!(d.pointer.x > pressed_at.x, "a full push drags at once");
+}
+
+#[test]
+fn b_goes_back_but_never_quits_or_pauses() {
+    let escape = [Did::KeyDown(KeyCode::Escape), Did::KeyUp(KeyCode::Escape)];
+    for (place, game, back) in [
+        (Place::Home, MatchView::default(), false),
+        (Place::Title, MatchView::default(), false),
+        (Place::End, MatchView::default(), false),
+        (Place::Front, MatchView::default(), true),
+        (Place::Menu { pause: true }, MatchView::default(), true),
+        (Place::Menu { pause: false }, MatchView::default(), true),
+        (Place::Match, MatchView::default(), false),
+        (Place::Match, MatchView { can_cancel: true, ..Default::default() }, true),
+        (Place::Match, MatchView { modal: true, ..Default::default() }, true),
+    ] {
+        let mut d = Desk::new(place);
+        d.board.view = game.clone();
+        assert_eq!(d.tap(Button::East), if back { &escape[..] } else { &[] }, "{place:?} {game:?}");
+    }
+}
+
+#[test]
+fn the_menu_button_pauses_and_resumes() {
+    assert_eq!(Desk::new(Place::Match).tap(Button::Start), [Did::Pause]);
+    assert_eq!(Desk::new(Place::Menu { pause: true }).tap(Button::Start), [Did::KeyDown(KeyCode::Escape), Did::KeyUp(KeyCode::Escape)]);
+    assert_eq!(Desk::new(Place::Front).tap(Button::Start), [], "nothing to pause");
+    let mut d = Desk::new(Place::Match);
+    d.board.view.modal = true;
+    assert_eq!(d.tap(Button::Start), [], "a popup is answered first");
+}
+
+#[test]
+fn the_screens_main_rs_reports() {
+    use crate::{frontend::{MenuPage, Screen}, menus::Menu};
+    assert_eq!(Place::now(true, Some(Screen::Main), None), Place::Title);
+    assert_eq!(Place::now(false, Some(Screen::Main), None), Place::Home);
+    assert_eq!(Place::now(false, Some(Screen::Menu(MenuPage::Mods)), None), Place::Front);
+    assert_eq!(Place::now(false, None, Some(Menu::Pause)), Place::Menu { pause: true });
+    for end in [Menu::Victory, Menu::Defeat, Menu::CoopVictory, Menu::CoopDefeat] { assert_eq!(Place::now(false, None, Some(end)), Place::End); }
+    assert_eq!(Place::now(false, None, None), Place::Match);
+}
+
+#[test]
+fn unplugging_lets_go_without_placing_anything() {
+    let mut d = Desk::new(Place::Match);
+    d.hold(Button::South).axis(Axis::LeftX, 1.0).frames(3);
+    assert_eq!(d.did(), [Did::Down]);
+    d.send(Event::Disconnected { pad: 0 }).frame();
+    assert_eq!(d.did(), [Did::Dropped, Did::Pause], "not Up: a release places the tower in hand");
+    let at = d.pointer;
+    d.frames(30);
+    assert_eq!((d.did(), d.pointer), (vec![], at));
+    // Back again: nothing is still held.
+    d.send(Event::Connected { pad: 0 }).frames(5);
+    assert_eq!((d.did(), d.pointer), (vec![], at));
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+}
+
+#[test]
+fn unplugging_does_not_pause_co_op_or_the_menus() {
+    for (place, coop) in [(Place::Match, true), (Place::Front, false), (Place::End, false), (Place::Menu { pause: true }, false)] {
+        let mut d = Desk::new(place);
+        d.board.view.coop = coop;
+        d.send(Event::Disconnected { pad: 0 }).frame();
+        assert_eq!(d.did(), [], "{place:?}");
+    }
+}
+
+#[test]
+fn losing_the_window_lets_go_of_everything() {
+    let mut d = Desk::new(Place::Front);
+    d.hold(Button::South).hold(Button::East).frame();
+    assert_eq!(d.did(), [Did::Down, Did::KeyDown(KeyCode::Escape)]);
+    let mut out = List { pointer: &mut d.pointer, wheel: &mut d.wheel, did: &mut d.did, moves: &mut d.moves };
+    d.core.let_go(&mut out);
+    assert_eq!(d.did(), [Did::Dropped, Did::KeyUp(KeyCode::Escape)]);
+    d.frames(10);
+    assert_eq!(d.did(), [], "still held on the pad, but not pressed again by itself");
+}
+
+#[test]
+fn several_pads_are_one() {
+    let mut d = Desk::new(Place::Match);
+    d.send(Event::Connected { pad: 1 });
+    // Steam's virtual pad and the real one report the same press a frame apart.
+    d.hold(Button::South).frame().send(Event::Button { pad: 1, button: Button::South, down: true }).frame().free(Button::South).frame();
+    d.send(Event::Button { pad: 1, button: Button::South, down: false }).frames(3);
+    assert_eq!(d.did(), [Did::Down, Did::Up]);
+    // Either stick steers; the one pushed further wins.
+    d.axis(Axis::LeftX, 0.3).send(Event::Axis { pad: 1, axis: Axis::LeftX, value: -1.0 }).frames(30);
+    assert!(d.pointer.x < 800.0);
+    // One of two unplugged is no reason to stop.
+    d.send(Event::Disconnected { pad: 1 }).frames(3);
+    assert_eq!(d.did(), []);
+    assert!(d.core.pads.connected());
+}
+
+#[test]
+fn events_that_make_no_sense_are_harmless() {
+    let mut p = Pads::default();
+    p.apply(Event::Button { pad: 7, button: Button::South, down: true });
+    p.apply(Event::Axis { pad: 7, axis: Axis::L2, value: 1.0 });
+    p.apply(Event::Disconnected { pad: 7 });
+    assert!(!p.connected() && !p.lost && p.held == Default::default(), "a pad nobody announced");
+    p.apply(Event::Connected { pad: 0 });
+    for value in [f32::NAN, f32::INFINITY, -9.0, 9.0] {
+        p.apply(Event::Axis { pad: 0, axis: Axis::LeftX, value });
+        assert!(p.left().is_finite() && p.left().length() <= 1.0);
+    }
+}
+
+#[test]
+fn a_finger_resting_on_a_trigger_presses_once() {
+    let mut p = Pads::default();
+    p.apply(Event::Connected { pad: 0 });
+    let mut presses = 0;
+    for value in [0.3, 0.36, 0.33, 0.36, 0.3, 0.37, 0.1, 0.5] {
+        p.apply(Event::Axis { pad: 0, axis: Axis::R2, value });
+        presses += p.pressed.has(Button::R2) as u32;
+        p.end_frame();
+    }
+    assert_eq!(presses, 2);
+}
+
+#[test]
+fn the_dpad_steps_and_the_right_stick_scrolls() {
+    let mut d = Desk::new(Place::Front);
+    let at = d.pointer;
+    d.tap(Button::Right);
+    assert_eq!(d.pointer, at + vec2(SIZE.y / 90.0, 0.0), "no buttons known: one tap, one step");
+    d.tap(Button::Up);
+    assert!(d.pointer.y < at.y, "up is up");
+    d.axis(Axis::RightY, 1.0).frames(60);
+    assert!((d.wheel - 12.0).abs() < 0.5, "{}", d.wheel);
+    assert_eq!(d.did(), []);
+}
+
+#[test]
+fn damaged_settings_cost_only_themselves() {
+    let read = |v: serde_json::Value| Settings::load(&json!({ "controller": v }));
+    let d = Settings::default();
+    for junk in [json!(null), json!([]), json!("fast"), json!(3), json!({ "cursor_speed": "fast", "left_dead": null, "right_dead": {} })] { assert_eq!(read(junk), d); }
+    assert_eq!(Settings::load(&json!({})), d);
+    let odd = read(json!({ "cursor_speed": 1e30, "left_dead": -4, "right_dead": 0.3 }));
+    assert_eq!((odd.cursor_speed, odd.left_dead, odd.right_dead), (1.0, 0.0, 0.3));
+    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25 };
+    assert_eq!(read(mine.to_json()), mine);
+    assert_eq!((d.speed() * 100.0).round(), 100.0);
+}
+
+/// A page: a title bar with two buttons, a column of three, a large card with a small button in it.
+fn page() -> Vec<Target> {
+    [(100.0, 50.0, 120.0, 60.0), (1700.0, 50.0, 120.0, 60.0), (300.0, 300.0, 400.0, 80.0), (300.0, 400.0, 400.0, 80.0), (300.0, 500.0, 400.0, 80.0), (1000.0, 300.0, 600.0, 400.0), (1500.0, 320.0, 60.0, 60.0)]
+        .map(|(x, y, w, h)| Target { rect: Rect::new(x, y, w, h), close: false }).to_vec()
+}
+
+#[test]
+fn the_dpad_goes_from_button_to_button() {
+    let mut d = Desk::new(Place::Front);
+    d.core.targets = page();
+    let c = |i: usize| page()[i].rect.center();
+    d.pointer = c(0);
+    let mut go = |b: Button| { d.tap(b); d.pointer };
+    assert_eq!([Button::Down, Button::Down, Button::Down].map(&mut go), [c(2), c(3), c(4)]);
+    assert_eq!([Button::Right, Button::Left].map(&mut go), [c(5), c(4)], "across and back");
+    assert_eq!([Button::Up, Button::Up, Button::Up].map(&mut go), [c(3), c(2), c(0)]);
+    assert_eq!([Button::Right, Button::Right].map(&mut go), [c(1), c(1)], "the end of the row");
+    d.pointer = c(5);
+    d.tap(Button::Up);
+    assert!(d.pointer == c(6) || d.pointer == c(1), "a button inside a card can be reached: {}", d.pointer);
+    // Every button can be reached from every other.
+    for from in 0..page().len() {
+        let (mut seen, mut todo) = (vec![from], vec![from]);
+        while let Some(i) = todo.pop() {
+            for (_, way) in super::core::DIRECTIONS {
+                let Some(at) = targets::next(&page(), c(i), way) else { continue };
+                let j = (0..page().len()).find(|j| c(*j) == at).unwrap();
+                if !seen.contains(&j) { seen.push(j); todo.push(j); }
+            }
+        }
+        assert_eq!(seen.len(), page().len(), "from {from}: {seen:?}");
+    }
+    assert_eq!(d.did(), [], "and none of it presses anything");
+}
+
+#[test]
+fn the_dpad_scrolls_where_there_is_no_button_and_moves_a_held_slider() {
+    let mut d = Desk::new(Place::Front);
+    d.core.targets = page();
+    d.pointer = page()[4].rect.center();
+    let at = d.pointer;
+    d.core.targets.truncate(5);
+    d.tap(Button::Down);
+    assert_eq!((d.wheel, d.pointer), (-2.0, at));
+    d.hold(Button::South).frame().hold(Button::Right).frame().free(Button::Right).frame();
+    assert_eq!(d.pointer, at + vec2(12.0, 0.0));
+    d.free(Button::South).frame();
+    assert_eq!(d.did(), [Did::Down, Did::Up]);
+}
+
+#[test]
+fn b_closes_a_popup_over_the_main_menu_with_its_own_button() {
+    for (place, clicks) in [(Place::Home, true), (Place::Title, true), (Place::Front, false)] {
+        let mut d = Desk::new(place);
+        d.core.targets = page();
+        d.core.targets[3].close = true;
+        let did = d.tap(Button::East);
+        assert_eq!(did == [Did::Down, Did::Up], clicks, "{did:?}");
+        assert_eq!(d.pointer == page()[3].rect.center(), clicks);
+        assert!(!clicks || !did.contains(&Did::KeyDown(KeyCode::Escape)));
+    }
+}
+
+#[test]
+fn the_bumpers_turn_pages() {
+    let mut d = Desk::new(Place::Front);
+    assert_eq!(d.tap(Button::R1), [Did::KeyDown(KeyCode::Right), Did::KeyUp(KeyCode::Right)]);
+    assert_eq!(d.tap(Button::L1), [Did::KeyDown(KeyCode::Left), Did::KeyUp(KeyCode::Left)]);
+}
+
+#[test]
+fn the_screens_say_which_buttons_they_have() {
+    let mut out = Vec::new();
+    let r = Rect::new;
+    targets::turn(true, SIZE, &mut out);
+    assert!(targets::watching());
+    let whole = |x: Rect, name: &str| targets::seen(x, x, name);
+    whole(r(100.0, 100.0, 200.0, 50.0), "Page/PlayButton");
+    whole(r(102.0, 101.0, 196.0, 48.0), "PlayButton");
+    whole(r(0.0, 0.0, SIZE.x, SIZE.y), "Dim");
+    whole(r(500.0, 100.0, 90.0, 50.0), "Popup/Buttons/CancelButton");
+    targets::seen(r(100.0, 900.0, 200.0, 10.0), r(100.0, 900.0, 200.0, 80.0), "a row scrolled almost out");
+    whole(r(-300.0, 100.0, 200.0, 50.0), "off the screen");
+    targets::turn(true, SIZE, &mut out);
+    assert_eq!(out, [Target { rect: r(100.0, 100.0, 200.0, 50.0), close: false }, Target { rect: r(500.0, 100.0, 90.0, 50.0), close: true }]);
+    targets::turn(false, SIZE, &mut out);
+    assert!(out.is_empty() && !targets::watching(), "unplugged: nobody asks");
+}
+
+/// The controller can only press what a mouse and keyboard can: no part of it names the
+/// simulation or its commands, so there is no other way in.
+#[test]
+fn the_controller_has_no_way_to_the_simulation() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/controller");
+    for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| !f.file_name().to_string_lossy().starts_with("tests")) {
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        for name in ["crate::game", "crate::coop", "rrbtd6_coop", "coop_input", "engine::", "&mut Game)", "&mut Game,"] {
+            assert!(!text.contains(name), "{:?} mentions {name}", file.file_name());
+        }
+    }
+}

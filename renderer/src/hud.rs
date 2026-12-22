@@ -15,6 +15,8 @@ mod coop_hud;
 mod boss_hud;
 #[path = "placement_buttons.rs"]
 mod placement_buttons;
+#[path = "controller_hud.rs"]
+mod controller_hud;
 pub use placement_buttons::PlaceClick;
 
 /// ShopMenu16:9 width (canvas units).

@@ -1,0 +1,44 @@
+//! Where the HUD's own buttons are, for the controller (`crate::controller_field`): as last laid out.
+use super::*;
+
+impl Hud {
+    fn tiles(&self) -> String { format!("{}/UITowers/Mask", if Self::layout().bottom { SHOP_BOTTOM } else { SHOP }) }
+
+    /// The shop's tile under this point, unless a menu lies over it.
+    pub fn tile_at(&self, p: Vec2, count: usize) -> Option<usize> {
+        if self.powers.covers(p) || self.sandbox_blocks(p) { return None; }
+        let list = self.tiles();
+        (0..count).find(|i| self.shop.rect(&format!("{list}/Sorter/Tower{i}/Button")).is_some_and(|r| r.contains(p)))
+    }
+
+    /// Scrolls the shop until this tile is in view.
+    pub fn show_tile(&mut self, tile: Option<usize>) {
+        let (list, s) = (self.tiles(), Self::canvas_scale());
+        let Some((view, at)) = self.shop.rect(&list).zip(tile.and_then(|i| self.shop.find(&format!("{list}/Sorter/Tower{i}")).map(|n| n.unclipped_screen))) else { return };
+        let past = |low: f32, high: f32, from: f32, to: f32| if low < from { low - from } else { (high - to).max(0.0) };
+        let by = if Self::layout().bottom { past(at.x, at.right(), view.x, view.right()) } else { past(at.y, at.bottom(), view.y, view.bottom()) };
+        // (The shop keeps it inside the list's ends.)
+        if by != 0.0 && at.w > 0.0 { (self.scroll, self.scroll_vel) = (self.scroll + by / s, 0.0); }
+    }
+
+    /// The tower panel's Sell button.
+    pub fn sell_button(&self) -> Option<Vec2> {
+        self.tsm.rect("Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell").filter(|r| self.tsm.active && r.w > 0.0).map(|r| r.center())
+    }
+
+    /// The shop's Powers button, or the sandbox's bloon button in its place.
+    pub fn powers_button(&self) -> Option<Vec2> {
+        let shop = if Self::layout().bottom { SHOP_BOTTOM } else { SHOP };
+        ["PowersButton", "ToggleBloons"].iter().find_map(|b| self.shop.rect(&format!("{shop}/{b}")).filter(|r| r.w > 0.0)).map(|r| r.center())
+    }
+
+    /// Something that scrolls lies under this point: the shop, Powers, the bloon menu.
+    pub fn over_list(&self, p: Vec2) -> bool { Self::layout().shop.contains(p) || self.powers.covers(p) || self.sandbox_blocks(p) }
+
+    /// Powers, Geraldo's shop or the bloon menu is open.
+    pub fn menu_open(&self) -> bool { self.powers.open || self.geraldo.open || self.sandbox.open }
+
+    /// The ability bar's icons, in its order; none while the bar is folded away. (Its own arrow is
+    /// the first rect.)
+    pub fn ability_buttons(&self) -> impl Iterator<Item = Vec2> { self.ability_rects.iter().skip(1).map(|r| r.center()) }
+}

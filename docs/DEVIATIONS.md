@@ -994,3 +994,24 @@ claimed from the single final capture (concurrent asset work affects timings).
   base and event windmills alike) and the removed objects' event versions
   (daily chest, event monkeys, gift box), and Easter's nest that sits under the daily chest. The Christmas Boomerang (in the snowy pine left of the hut) stays out of sight until the tree is clicked (the game's scene shows its boomerang sticking out at rest; the owner's choice). Display only and per player: nothing goes over the
   network or into the simulation, so co-op players may each pick a different one.
+
+## Controllers (2026-12-22)
+
+- Our own controls, not BTD6's console layout; the button sheet and the reasons are in
+  [dev/CONTROLLER.md](dev/CONTROLLER.md). Nothing is added to the screen. Pads in SDL's mapping list on Windows, macOS and
+  Linux (gilrs), several at once, plugged in or out at any time. `RRBTD6_NO_GAMEPAD=1` turns it off.
+- The controller moves the same cursor as the mouse and presses the same button, keys and hotkeys, so matches, co-op and saves
+  can't tell the difference. Both can be used at once.
+- Everywhere: left stick cursor (LT slows it), A press, B back (never quits or pauses), right stick scroll, Menu pause. In
+  menus the D-pad goes from button to button and scrolls where there's none (with A held on a slider it moves that), LB / RB
+  turn pages, and on the main menu B presses an open popup's own close button, since Escape there quits. Text fields ask Steam for its on-screen
+  keyboard on a Steam Deck or in Big Picture; there's none of our own.
+- In a match: RB / LB take the next / previous tower that can be bought in hand (the first press the last one again); the right
+  stick jumps to the next tower that way and selects it; D-pad up / right / down buy the top / middle / bottom path and left
+  changes targeting; RT puts the cursor on the next ready ability and A uses it; X starts the round or changes speed; Y held for
+  half a second sells; View opens Powers (sandbox: the bloon menu).
+- With a controller, A on a shop tile takes the tower (a mouse drags it), A within 4 units of a spot that fits uses that spot,
+  and in Lock & Drop one A both locks and confirms.
+- Settings shows the game's own Cursor Speed slider while a controller is connected: a quarter to four times the normal
+  speed, saved in settings.json "controller". BTD6 on PC keeps that row hidden.
+- Unplugging the last controller during a single-player match pauses it. Nothing held at that moment is clicked.

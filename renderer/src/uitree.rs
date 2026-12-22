@@ -646,6 +646,11 @@ impl Node {
     /// Pressed this frame inside the node's rect; the node's click sound (ui_sound.rs) plays.
     pub fn clicked(&self, path: &str) -> bool {
         let (mx, my) = mouse_position();
+        if crate::controller::watching() && !input_blocked() && let Some(n) = self.active_node(path) {
+            // (A slider: where its handle is, so going there and pressing changes nothing.)
+            let n = n.active_node("Handle Slide Area/Handle").unwrap_or(n);
+            crate::controller::seen(n.screen, n.unclipped_screen, path);
+        }
         if INPUT_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) || !is_mouse_button_pressed(MouseButton::Left) {
             return false;
         }
@@ -1046,6 +1051,7 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     // Preserve layout and hit bounds outside masks, but do not decode textures or shape
     // text for off-screen catalog cards (hundreds of Trophy Store / Achievement entries).
     let graphic_visible = n.screen.w > 0.0 && n.screen.h > 0.0 && alpha > 0.001;
+    if n.button && alpha > 0.05 && crate::controller::watching() && !input_blocked() { crate::controller::seen(n.screen, n.unclipped_screen, &n.name); }
     if let Some(img) = n.img.as_ref().filter(|i| i.enabled && graphic_visible && i.color.a*i.tint.a>0.0) {
         draw_image(img, screen, alpha, [t.k.x < 0.0, t.k.y < 0.0], spin, ctx);
     }
