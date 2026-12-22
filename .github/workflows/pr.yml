@@ -209,6 +209,38 @@ jobs:
           done < <(sed 's/#.*//; s/[[:space:]]*$//' .github/game-data-tests.txt)
           cargo test --locked -p btd6-game -- "${skips[@]}"
 
+  # The same data-free game tests on Windows and macOS: save, settings, mod and path code has
+  # per-system branches (file replacement, case-insensitive names, backslashes, app folders) that the
+  # Linux run never takes. Needs no system packages. (pr-cache.yml warms this job's cache from main.)
+  game-tests-mac-windows:
+    needs: changes
+    if: needs.changes.outputs.game == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pr-game
+          env-vars: "CARGO_PROFILE_DEV_DEBUG"
+      - name: Build the game's tests
+        run: cargo test --locked -p btd6-game --no-run
+      - name: Every game test that needs no game data
+        shell: bash
+        run: |
+          skips=()
+          while read -r name; do
+            [ -n "$name" ] && skips+=(--skip "$name")
+          done < <(sed 's/#.*//; s/[[:space:]]*$//' .github/game-data-tests.txt)
+          cargo test --locked -p btd6-game -- "${skips[@]}"
+
   # The co-op crate's cargo-fuzz targets (fuzz/: network messages, frames, invites and codes, room
   # mods, Custom match rules), 30 seconds each from the committed seeds: a short smoke run that
   # catches a new panic, hang or runaway allocation. Longer runs: `cargo +nightly fuzz run <target>`.
