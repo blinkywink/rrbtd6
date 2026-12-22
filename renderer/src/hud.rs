@@ -229,7 +229,7 @@ pub struct Hud {
     /// Review Map mode (InGame.isReviewMapMode): the shop shows ReviewMapReturn, nothing can change.
     pub review: bool,
     /// Ability buttons drawn this frame (screen px).
-    ability_rects: Vec<Rect>,
+    pub(crate) ability_rects: Vec<Rect>,
     /// AbilitiesPanel (the AbilityMenu along the bottom left) and its buttonPrefab
     /// (StackedAbilityButton); None on installs from before ingame_ui step 10.
     ability_panel: Option<Node>,

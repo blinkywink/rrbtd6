@@ -5,17 +5,25 @@
 //! from a mouse and a keyboard: co-op and replays get the same commands.
 //!
 //! - `device`: reads the pads on a thread of its own; `pad`: all of them as one, with edges.
-//! - `shape`: dead zones, curves, repeat; `core`: what each button does, as events.
+//! - `shape`: dead zones, curves, repeat; `core`: what each button does, as events; `play`: the same
+//!   in a match, which it sees through `Field` (controller_field.rs: to look at, not to touch).
+//! - `draw`: the tower wheel, the sell ring, the ability buttons.
 //! - Here: the hooks main.rs and the menus call. Without a controller each is one check.
 mod core;
 mod device;
-mod pad;
+mod draw;
+pub(crate) mod pad;
+mod play;
 mod settings;
 mod shape;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+#[cfg(test)]
+mod tests_play;
 
 pub use self::core::{MatchView, Place};
+pub use self::draw::draw;
+pub use self::play::{Field, Item, Tower};
 use self::core::{Core, Now, Out};
 use macroquad::input::inject;
 use macroquad::prelude::*;
@@ -23,12 +31,27 @@ use settings::Settings;
 use std::cell::RefCell;
 
 #[derive(Default)]
-struct State { core: Core, settings: Option<Settings>, view: MatchView, pause: bool, drag: bool }
+struct State { core: Core, settings: Option<Settings>, asked: Asked, played: bool, drag: bool }
 
-thread_local! { static STATE: RefCell<State> = RefCell::default(); }
+/// What the controller wants that isn't a click or a key.
+#[derive(Default)]
+pub struct Asked {
+    /// The pause menu.
+    pub pause: bool,
+    /// This tower of the shop in hand.
+    pub tower: Option<String>,
+    /// Hotkeys pressed, by action.
+    actions: Vec<String>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::default();
+    /// Whether `asked` has anything: the one check the hotkeys make without a controller.
+    static ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// The game's own input, as `Out`.
-struct GameInput<'a> { pause: &'a mut bool }
+struct GameInput<'a> { asked: &'a mut Asked }
 
 impl Out for GameInput<'_> {
     fn pointer(&mut self, at: Vec2) { inject::pointer(at.x, at.y); }
@@ -37,7 +60,9 @@ impl Out for GameInput<'_> {
     // (The wheel as the platform reports it: hud::wheel_notches.)
     fn wheel(&mut self, notches: f32) { inject::wheel(0.0, if cfg!(windows) { notches * 120.0 } else { notches }); }
     fn key(&mut self, key: KeyCode, down: bool) { inject::key(key, down); }
-    fn pause(&mut self) { *self.pause = true; }
+    fn pause(&mut self) { self.asked.pause = true; }
+    fn ask(&mut self, action: &str) { self.asked.actions.push(action.to_string()); ANY.set(true); }
+    fn take(&mut self, tower: &str) { self.asked.tower = Some(tower.to_string()); }
 }
 
 /// Whether the game is what the player is using. Every program hears a controller, in front or not.
@@ -60,21 +85,36 @@ pub fn frame(root: &std::path::Path, place: Place) {
     let events = device::take();
     STATE.with_borrow_mut(|s| {
         if events.is_empty() && !s.core.pads.connected() { return; }
-        let State { core, settings, view, pause, .. } = s;
+        let State { core, settings, asked, played, .. } = s;
         let settings = settings.get_or_insert_with(|| Settings::load(&crate::read_settings(root)));
+        *asked = Asked::default();
+        ANY.set(false);
         for event in events { core.pads.apply(event); }
-        let mut out = GameInput { pause };
+        let mut out = GameInput { asked };
         if !in_front() { core.let_go(&mut out); return; }
-        let now = Now { dt: get_frame_time(), time: get_time(), size: vec2(screen_width(), screen_height()), pointer: mouse_position().into() };
-        core.step(place, *view, now, settings, &mut out);
+        // (A match has its turn in `play`, once this frame's game and camera are there. While it's
+        // still loading there's none, and the pointer moves here.)
+        if std::mem::take(played) && place == Place::Match { return; }
+        core.step(place, &MatchView::default(), now(), settings, &mut out);
     });
 }
 
-/// What the match is doing, for the next frame's buttons.
-pub fn in_match(view: MatchView) { STATE.with_borrow_mut(|s| s.view = view); }
+fn now() -> Now { Now { dt: get_frame_time(), time: get_time(), size: vec2(screen_width(), screen_height()), pointer: mouse_position().into() } }
 
-/// Whether the controller asked for the pause menu.
-pub fn take_pause() -> bool { STATE.with_borrow_mut(|s| std::mem::take(&mut s.pause)) }
+/// The controller's frame of a match, before the hotkeys and the mouse are read. What comes back
+/// is for main.rs to do as the hotkeys do it.
+pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
+    STATE.with_borrow_mut(|s| {
+        let State { core, settings: Some(settings), asked, played, .. } = s else { return Asked::default() };
+        if !core.pads.connected() && !core.pads.lost { return Asked::default(); }
+        *played = true;
+        if in_front() { core.play(&field(), now(), settings, &mut GameInput { asked }); }
+        Asked { pause: std::mem::take(&mut asked.pause), tower: asked.tower.take(), actions: Vec::new() }
+    })
+}
+
+/// Whether the controller pressed this action's hotkey this frame (keybinds.rs).
+pub fn asked(action: &str) -> bool { ANY.get() && STATE.with_borrow(|s| s.asked.actions.iter().any(|a| a == action)) }
 
 /// Settings' Cursor Speed row (the game's own, `path`), shown while a controller is connected.
 pub fn speed_slider(menu: &mut crate::uitree::Node, path: &str, root: &std::path::Path) {

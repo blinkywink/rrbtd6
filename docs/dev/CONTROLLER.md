@@ -257,7 +257,7 @@ which adds a second or so to each new tower in A and about the same in B.
 |---|---|---|---|
 | Left stick | cursor | cursor | cursor |
 | Right stick | hop to the nearest tower that way and select it | same | fine cursor, a quarter as fast |
-| A | press: select, buttons | same | place / use here |
+| A | press: select, buttons | same | place / use here; where a tower doesn't fit it moves to the nearest spot where it does, and a second A places it |
 | B | close what's open; otherwise nothing | deselect | put it back |
 | X | start the round / fast forward | same | same |
 | Y | Powers (sandbox: bloon menu) | tap: tower special (stance, bank). **Hold half a second: sell** | nothing |
@@ -328,15 +328,16 @@ abilities, co-op, mod panels), also with a tower selected. The left stick, B or 
 - RB swaps the right stick from hopping to aiming the wheel, and lets go of it only after the stick is centred again, so the
   pick doesn't also hop.
 - A follow-the-cursor tower follows hops too. With a mouse it would as well.
-- Lock & Drop players need a second A on the tick. The cursor hops onto it.
+- Lock & Drop needs a click on the map and one on the tick. One A does both, if the tower fits there.
 - A claimed key (`mod_input`) doesn't block the controller: it isn't that key.
 
 ## 7. Co-op, replays and rules
 
 The controller has no way to the simulation: it can't name `Game` or `Action`. It makes pointer events, key events and
-hotkey names, which then take the path that a mouse or key takes. Two tests hold that: one that a session on a made-up pad and
-the same session with a mouse and keyboard give the same events in the same frames and, played into the determinism tests'
-fixture match, the same state; and one that the module's source never mentions the simulation.
+hotkey names, which then take the path that a mouse or key takes. In a match it asks what's on the map through
+`renderer/src/controller_field.rs`, which holds the game to look at only. Tests hold that: a match played on a made-up pad in
+the determinism tests' fixture, and the same clicks and hotkeys with no controller there, give the same commands and the same
+state every frame; asking questions changes nothing; and the module's source never mentions the simulation.
 
 ## 8. Build plan
 
@@ -344,8 +345,8 @@ Input layer and cursor are one PR, not two: an input layer alone gives a player 
 
 | PR | What | Then you can |
 |---|---|---|
-| 1 | this document | - |
-| 2 | input layer (gilrs, dead zones, curves, repeat, several pads, unplugging), cursor, click, back, scroll, pause, Cursor Speed slider | play everything, slowly |
+| 1 (#131) | this document | - |
+| 2 (#132) | input layer (gilrs, dead zones, curves, repeat, several pads, unplugging), cursor, click, back, scroll, pause, Cursor Speed slider | play everything, slowly |
 | 3 | match controls: hop, wheel, ability layer, steps, pull, sell hold | play well |
 | 4 | menus: D-pad, scrolling past the edge, keyboard | use every menu without aiming |
 | 5 | switching between mouse and controller, hints | see what each button does |

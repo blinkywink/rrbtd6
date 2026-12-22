@@ -2,6 +2,23 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 2: in a match (Claude, 2026-12-22)
+
+Tested in the cloud with made-up pads against made-up matches and the determinism fixture; no real controller, no real game
+data, and the wheel, the sell ring and the ability letters have never been seen on screen:
+
+- [ ] Right stick from tower to tower: does it go where you mean, also in a crowded base? Is once per push right, and the
+      repeat while held?
+- [ ] Hold RB: the wheel shows icons, prices and the four groups, greys out what you can't buy, fits at 1280x800 and in a
+      narrow window. Let go: the tower is in hand over the map. Tap RB: the last one again. LB in the wheel: the hero.
+- [ ] Put a tower next to the track with the left stick and let go: it slides to the nearest free spot. Helpful, or in the way?
+- [ ] Lock & Drop (Settings): one A places the tower.
+- [ ] Hold Y on a tower: a ring fills and it's sold after half a second; let go early and it isn't.
+- [ ] Hold RT: letters show over the ability bar, and each button uses that ability. One that needs a target waits for A.
+- [ ] Upgrades, targeting and temple or Paragon prompts from the D-pad behave like their hotkeys.
+- [ ] A tower under the upgrade panel: hopping onto it closes the panel and selects it, and never presses a button in it.
+- [ ] Co-op with one player on a controller: the same as with a mouse, no desync.
+
 ## Controller 1: cursor and buttons (Claude, 2026-12-22)
 
 Tested in the cloud with made-up pads (unit tests on all three systems) and a real window on Linux; no real controller, no

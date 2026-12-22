@@ -191,7 +191,7 @@ impl Keybinds {
     }
 
     pub fn pressed(&self, action: &str) -> bool {
-        !self.muted && self.keys.get(action).is_some_and(|k| (action == "pause" || !self.claimed.contains(k)) && macroquad::prelude::is_key_pressed(*k))
+        !self.muted && self.keys.get(action).is_some_and(|k| (action == "pause" || !self.claimed.contains(k)) && macroquad::prelude::is_key_pressed(*k)) || !self.muted && crate::controller::asked(action)
     }
 
     /// Binds `action` to `key`; another action that had the key gets this action's old key

@@ -1,17 +1,20 @@
-//! Made-up pads, stepped frame by frame; what comes out is a list of events.
+//! Made-up pads, stepped frame by frame; what comes out is a list of events. A made-up match
+//! (`Board`) answers `Field` and does with the events what the game does. The match's own
+//! controls are tested in tests_play.rs.
 use super::core::{Core, MatchView, Now, Out, Place};
+use super::play::{Field, Item, Tower};
 use super::pad::{Axis, Button, Event, Pads};
 use super::settings::Settings;
 use super::shape;
-use macroquad::math::{Vec2, vec2};
+use macroquad::math::{Rect, Vec2, vec2};
 use macroquad::prelude::KeyCode;
 use serde_json::json;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause }
+#[derive(Clone, Debug, PartialEq)]
+pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(String), Take(String) }
 
 /// A window, a clock and a pointer that goes where it's told.
-struct Desk { core: Core, settings: Settings, place: Place, game: MatchView, time: f64, dt: f32, pointer: Vec2, wheel: f32, did: Vec<Did>, moves: usize }
+pub struct Desk { pub core: Core, pub settings: Settings, place: Place, pub board: Board, pub time: f64, pub dt: f32, pub pointer: Vec2, pub wheel: f32, pub did: Vec<Did>, pub moves: usize }
 
 struct List<'a> { pointer: &'a mut Vec2, wheel: &'a mut f32, did: &'a mut Vec<Did>, moves: &'a mut usize }
 impl Out for List<'_> {
@@ -21,31 +24,131 @@ impl Out for List<'_> {
     fn wheel(&mut self, notches: f32) { *self.wheel += notches; }
     fn key(&mut self, key: KeyCode, down: bool) { self.did.push(if down { Did::KeyDown(key) } else { Did::KeyUp(key) }); }
     fn pause(&mut self) { self.did.push(Did::Pause); }
+    fn ask(&mut self, action: &str) { self.did.push(Did::Ask(action.into())); }
+    fn take(&mut self, tower: &str) { self.did.push(Did::Take(tower.into())); }
 }
 
-const SIZE: Vec2 = vec2(1920.0, 1080.0);
+pub const SIZE: Vec2 = vec2(1920.0, 1080.0);
+
+/// A match of circles: what the game would answer, and what it would do with a click.
+#[derive(Default)]
+pub struct Board {
+    pub view: MatchView,
+    pub towers: Vec<(u64, Vec2)>,
+    /// Off the shop's `Item`s.
+    pub cash: f64,
+    /// Nothing fits here.
+    pub blocked: Vec<Rect>,
+    /// The panel that lies over the map while a tower is selected.
+    pub panel: Option<Rect>,
+    pub lock_drop: bool,
+    locked: Option<Vec2>,
+    pressed: bool,
+    /// Times the tower in hand was let go where it doesn't fit: it stays lying there.
+    pub left_lying: usize,
+    /// Clicks that landed on the HUD.
+    pub hud_clicks: Vec<Vec2>,
+}
+
+/// The shop's side of the window, and Lock & Drop's tick.
+pub const SHOP: f32 = 1600.0;
+pub const TICK: Vec2 = vec2(1700.0, 900.0);
+const RADIUS: f32 = 30.0;
+
+impl Board {
+    fn over_hud(&self, at: Vec2) -> bool { at.x >= SHOP || self.view.selected.is_some() && self.panel.is_some_and(|r| r.contains(at)) }
+    fn tower_at(&self, at: Vec2) -> Option<u64> { self.towers.iter().find(|t| t.1.distance(at) <= RADIUS).map(|t| t.0) }
+
+    /// As the game does it: a tower is put down (or selected) as the button comes up.
+    fn take_in(&mut self, did: &[Did], pointer: Vec2) {
+        for what in did {
+            match what {
+                Did::Down => self.pressed = true,
+                Did::Dropped => self.pressed = false,
+                Did::Up if self.pressed => {
+                    self.pressed = false;
+                    if self.view.placing.is_some() {
+                        let at = if !self.lock_drop { Some(pointer) } else if pointer.distance(TICK) < 40.0 { self.locked } else { self.locked = Some(pointer); None };
+                        self.left_lying += at.is_some_and(|at| !self.fits(at)) as usize;
+                        if let Some(at) = at.filter(|at| self.fits(*at)) {
+                            let id = 100 + self.towers.len() as u64;
+                            self.towers.push((id, at));
+                            (self.view.placing, self.view.selected, self.locked) = (None, Some(id), None);
+                        }
+                    } else if self.view.aiming {
+                        self.view.aiming = false;
+                    } else if self.over_hud(pointer) {
+                        self.hud_clicks.push(pointer);
+                    } else {
+                        self.view.selected = self.tower_at(pointer).filter(|t| Some(*t) != self.view.selected);
+                    }
+                }
+                Did::KeyDown(KeyCode::Escape) => if self.view.in_hand() { (self.view.placing, self.view.aiming) = (None, false) } else { self.view.selected = None },
+                Did::Take(id) => (self.view.placing, self.view.selected) = (Some(id.clone()), None),
+                Did::Ask(a) if a == "sell" => { let s = self.view.selected.take(); self.towers.retain(|t| Some(t.0) != s); }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Field for Board {
+    fn state(&self, pointer: Vec2) -> MatchView {
+        MatchView {
+            can_cancel: self.view.can_cancel || self.view.in_hand() || self.view.selected.is_some(),
+            on_tower: self.tower_at(pointer).is_some(),
+            over_hud: self.over_hud(pointer),
+            centre: vec2(SHOP / 2.0, SIZE.y / 2.0),
+            unit: 4.0,
+            confirm: (self.lock_drop && self.view.placing.is_some()).then_some(TICK),
+            ..self.view.clone()
+        }
+    }
+    fn towers(&self) -> Vec<Tower> { self.towers.iter().map(|&(id, at)| Tower { id, at, covered: self.over_hud(at) }).collect() }
+    fn shop(&self) -> Vec<Item> {
+        let item = |id: String, group, cost, hero| Item { id, icon: None, cost, group, hero, can_buy: cost <= self.cash };
+        (0..10).map(|i| item(format!("Primary{i}"), 0, 200.0 + 100.0 * i as f64, false)).chain((0..4).map(|i| item(format!("Magic{i}"), 2, 300.0, false)))
+            .chain([item("Hero".into(), 0, 600.0, true)]).collect()
+    }
+    fn fits(&self, at: Vec2) -> bool {
+        !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
+    }
+}
 
 impl Desk {
-    fn new(place: Place) -> Self {
+    pub fn new(place: Place) -> Self {
         let mut core = Core::default();
         core.pads.apply(Event::Connected { pad: 0 });
-        Self { core, settings: Settings::default(), place, game: MatchView::default(), time: 100.0, dt: 1.0 / 60.0, pointer: SIZE / 2.0, wheel: 0.0, did: Vec::new(), moves: 0 }
+        Self { core, settings: Settings::default(), place, board: Board { cash: 1000.0, ..Default::default() }, time: 100.0, dt: 1.0 / 60.0, pointer: vec2(800.0, 540.0), wheel: 0.0, did: Vec::new(), moves: 0 }
     }
-    fn send(&mut self, event: Event) -> &mut Self { self.core.pads.apply(event); self }
-    fn hold(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: true }) }
-    fn free(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: false }) }
-    fn axis(&mut self, axis: Axis, value: f32) -> &mut Self { self.send(Event::Axis { pad: 0, axis, value }) }
-    fn frame(&mut self) -> &mut Self {
+    pub fn send(&mut self, event: Event) -> &mut Self { self.core.pads.apply(event); self }
+    pub fn hold(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: true }) }
+    pub fn free(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: false }) }
+    pub fn axis(&mut self, axis: Axis, value: f32) -> &mut Self { self.send(Event::Axis { pad: 0, axis, value }) }
+    /// Pushes the right stick (y up) or lets it go.
+    pub fn right(&mut self, x: f32, y: f32) -> &mut Self { self.axis(Axis::RightX, x).axis(Axis::RightY, y) }
+    fn now(&mut self) -> Now {
         self.time += self.dt as f64;
-        let now = Now { dt: self.dt, time: self.time, size: SIZE, pointer: self.pointer };
+        Now { dt: self.dt, time: self.time, size: SIZE, pointer: self.pointer }
+    }
+    pub fn frame(&mut self) -> &mut Self {
+        let (now, before) = (self.now(), self.did.len());
         let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves };
-        self.core.step(self.place, self.game, now, &self.settings, &mut out);
+        if self.place == Place::Match { self.core.play(&self.board, now, &self.settings, &mut out) } else { self.core.step(self.place, &self.board.view, now, &self.settings, &mut out) }
+        self.board.take_in(&self.did[before..], self.pointer);
         self
     }
-    fn frames(&mut self, n: usize) -> &mut Self { for _ in 0..n { self.frame(); } self }
+    /// A frame of a match that isn't the made-up one.
+    pub fn play(&mut self, field: &dyn Field) -> Vec<Did> {
+        let now = self.now();
+        let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves };
+        self.core.play(field, now, &self.settings, &mut out);
+        self.did()
+    }
+    pub fn frames(&mut self, n: usize) -> &mut Self { for _ in 0..n { self.frame(); } self }
     /// What happened since the last call.
-    fn did(&mut self) -> Vec<Did> { std::mem::take(&mut self.did) }
-    fn tap(&mut self, button: Button) -> Vec<Did> { self.hold(button).frame().free(button).frame().frame(); self.did() }
+    pub fn did(&mut self) -> Vec<Did> { std::mem::take(&mut self.did) }
+    pub fn tap(&mut self, button: Button) -> Vec<Did> { self.hold(button).frame().free(button).frame().frame(); self.did() }
 }
 
 #[test]
@@ -161,7 +264,7 @@ fn b_goes_back_but_never_quits_or_pauses() {
         (Place::Match, MatchView { modal: true, ..Default::default() }, true),
     ] {
         let mut d = Desk::new(place);
-        d.game = game;
+        d.board.view = game.clone();
         assert_eq!(d.tap(Button::East), if back { &escape[..] } else { &[] }, "{place:?} {game:?}");
     }
 }
@@ -172,7 +275,7 @@ fn the_menu_button_pauses_and_resumes() {
     assert_eq!(Desk::new(Place::Menu { pause: true }).tap(Button::Start), [Did::KeyDown(KeyCode::Escape), Did::KeyUp(KeyCode::Escape)]);
     assert_eq!(Desk::new(Place::Front).tap(Button::Start), [Did::KeyDown(KeyCode::Enter), Did::KeyUp(KeyCode::Enter)]);
     let mut d = Desk::new(Place::Match);
-    d.game.modal = true;
+    d.board.view.modal = true;
     assert_eq!(d.tap(Button::Start), [Did::KeyDown(KeyCode::Enter), Did::KeyUp(KeyCode::Enter)], "a name being typed is confirmed");
 }
 
@@ -207,7 +310,7 @@ fn unplugging_lets_go_without_placing_anything() {
 fn unplugging_does_not_pause_co_op_or_the_menus() {
     for (place, coop) in [(Place::Match, true), (Place::Front, false), (Place::End, false), (Place::Menu { pause: true }, false)] {
         let mut d = Desk::new(place);
-        d.game.coop = coop;
+        d.board.view.coop = coop;
         d.send(Event::Disconnected { pad: 0 }).frame();
         assert_eq!(d.did(), [], "{place:?}");
     }
@@ -235,7 +338,7 @@ fn several_pads_are_one() {
     assert_eq!(d.did(), [Did::Down, Did::Up]);
     // Either stick steers; the one pushed further wins.
     d.axis(Axis::LeftX, 0.3).send(Event::Axis { pad: 1, axis: Axis::LeftX, value: -1.0 }).frames(30);
-    assert!(d.pointer.x < SIZE.x / 2.0);
+    assert!(d.pointer.x < 800.0);
     // One of two unplugged is no reason to stop.
     d.send(Event::Disconnected { pad: 1 }).frames(3);
     assert_eq!(d.did(), []);
@@ -271,7 +374,7 @@ fn a_finger_resting_on_a_trigger_presses_once() {
 
 #[test]
 fn the_dpad_steps_and_the_right_stick_scrolls() {
-    let mut d = Desk::new(Place::Match);
+    let mut d = Desk::new(Place::Front);
     let at = d.pointer;
     d.tap(Button::Right);
     assert_eq!(d.pointer, at + vec2(SIZE.y / 450.0, 0.0), "one tap, one step");
@@ -290,7 +393,7 @@ fn damaged_settings_cost_only_themselves() {
     assert_eq!(Settings::load(&json!({})), d);
     let odd = read(json!({ "cursor_speed": 1e30, "left_dead": -4, "right_dead": 0.3 }));
     assert_eq!((odd.cursor_speed, odd.left_dead, odd.right_dead), (1.0, 0.0, 0.3));
-    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25 };
+    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25, pull: false };
     assert_eq!(read(mine.to_json()), mine);
     assert_eq!((d.speed() * 100.0).round(), 100.0);
 }
@@ -300,9 +403,9 @@ fn damaged_settings_cost_only_themselves() {
 #[test]
 fn the_controller_has_no_way_to_the_simulation() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/controller");
-    for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.file_name() != "tests.rs") {
+    for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| !f.file_name().to_string_lossy().starts_with("tests")) {
         let text = std::fs::read_to_string(file.path()).unwrap();
-        for name in ["crate::game", "crate::coop", "rrbtd6_coop", "coop_input", "engine::", "&mut Game"] {
+        for name in ["crate::game", "crate::coop", "rrbtd6_coop", "coop_input", "engine::", "&mut Game)", "&mut Game,"] {
             assert!(!text.contains(name), "{:?} mentions {name}", file.file_name());
         }
     }

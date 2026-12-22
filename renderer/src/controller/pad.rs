@@ -11,6 +11,10 @@ pub enum Button { South, East, West, North, L1, R1, L2, R2, Select, Start, L3, R
 
 impl Button {
     fn bit(self) -> u16 { 1 << self as u16 }
+    /// Its name on screen, as on an Xbox pad.
+    pub fn label(self) -> &'static str {
+        ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "L3", "R3", "Up", "Right", "Down", "Left"][self as usize]
+    }
 }
 
 /// A set of buttons.

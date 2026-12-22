@@ -1002,8 +1002,15 @@ claimed from the single final capture (concurrent asset work affects timings).
   plugged in or out at any time. `RRBTD6_NO_GAMEPAD=1` turns it off.
 - The controller moves the same cursor as the mouse and presses the same button and keys, so matches, co-op and saves
   can't tell the difference. Both can be used at once.
-- Built so far: left stick cursor (left trigger slows it, D-pad steps it), A press, B back (never quits or pauses), right
-  stick scroll, Menu pause / resume / confirm.
+- Everywhere: left stick cursor (left trigger slows it, D-pad steps it in menus), A press, B back (never quits or pauses),
+  right stick scroll, Menu pause / resume / confirm.
+- In a match: the right stick hops to the next tower that way and selects it, LB the nearest one and then the next nearest.
+  D-pad up / right / down buy the top / middle / bottom path of the selected tower, left changes targeting (LT held:
+  backwards). X starts the round or changes speed. Y tapped is the tower's special; held half a second it sells. RB held is a
+  wheel of towers, tapped it's the last tower again. RT held makes the other buttons abilities 1 to 12.
+- With a tower in hand the right stick moves it finely and the D-pad in steps. Let go where it doesn't fit, it slides to the
+  nearest spot where it does (settings.json "controller" "pull": false turns that off). In Lock & Drop one A both locks and
+  confirms.
 - Settings shows the game's own Cursor Speed slider while a controller is connected: a quarter to four times the normal
   speed, saved in settings.json "controller". BTD6 on PC keeps that row hidden.
 - Unplugging the last controller during a single-player match pauses it. Nothing held at that moment is clicked.
