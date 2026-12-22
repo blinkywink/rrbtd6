@@ -3444,6 +3444,7 @@ and a mod's <a href="/docs/manifest/#settings">own settings</a>. Copy the folder
 <p>These are in the repository. They need the <a href="/docs/wasm/#needs">Rust setup</a>.</p>
 {table(["Example", "Shows", "API"], [
     [f"<a href='{GH}/tree/main/tools/mod_examples/wasm-shield'>wasm-shield</a>", "A first Rust script: absorb hits, pay each round", "1"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/round-panel'>round-panel</a>", "A HUD overlay: a panel of pop counts with a button each player can use to hide their own copy", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/ricochet'>ricochet</a>", "Projectiles turn to another bloon after a hit: queries, data, setting velocity", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/leak-insurance'>leak-insurance</a>", f"Pops bank points that leaks spend; leaks are capped and pay out; a presentation module shows the points (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/leak-insurance-rhai'>leak-insurance-rhai</a>: Rhai sim and presentation)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/stacking-poison'>stacking-poison</a>", "A bloon status with ticks, a slow, an icon and a bar", "2"],
