@@ -694,6 +694,15 @@ Windows shell <code>powershell -ExecutionPolicy Bypass -File tools\\mod_examples
 Rust panic its message and place. The SDK keeps the panic message for the game (feature <code>panic-message</code>, on by
 default, about 2 KiB in a module that can panic; <code>default-features = false</code> leaves it out).</p>
 
+<h2 id="template">Start from the template</h2>
+<p>To start a new Rust mod without copying an example, use the template in
+<a href="{GH}/tree/main/tools/modsdk-rs/template"><code>tools/modsdk-rs/template</code></a> with
+<a href="https://github.com/cargo-generate/cargo-generate">cargo-generate</a> (<code>cargo install cargo-generate</code>):</p>
+{code("""cargo generate --git https://github.com/blinkywink/rrbtd6 tools/modsdk-rs/template --name my-mod""", "shell")}
+<p>It asks for the mod's name and where the SDK is. Leave the SDK path empty to get it from GitHub, or give the path to
+<code>tools/modsdk-rs</code> in your checkout to build against your copy. You get a <code>Cargo.toml</code>, a
+<code>mod.py</code>, a <code>src/lib.rs</code> with two hooks and a README with the build commands above.</p>
+
 <h2 id="debugging">Debugging</h2>
 <p><code>log(text)</code> says a line for you, the mod's author. The game prints it as
 <code>Mod log &lt;mod id&gt;:&lt;script id&gt;: &lt;text&gt;</code> and never reads it back, so a line changes nothing in a

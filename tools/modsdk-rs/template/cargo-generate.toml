@@ -1,0 +1,18 @@
+# A cargo-generate template for a Rust (WebAssembly) mod. From anywhere:
+#   cargo generate --git https://github.com/blinkywink/rrbtd6 tools/modsdk-rs/template --name my-mod
+# or from a checkout of the repository:
+#   cargo generate --path tools/modsdk-rs/template --name my-mod
+# The manifest is Cargo.toml.liquid (cargo-generate drops the suffix), so cargo never reads a
+# half-filled Cargo.toml in this repository.
+[template]
+cargo_generate_version = ">=0.18.0"
+
+[placeholders.mod_name]
+type = "string"
+prompt = "The mod's name, as players see it"
+default = "My Mod"
+
+[placeholders.sdk_path]
+type = "string"
+prompt = "Path to tools/modsdk-rs in a RustTD6 checkout (empty: get the SDK from GitHub)"
+default = ""

@@ -88,6 +88,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: tools/modsdk-rs
+      # The cargo-generate template (tools/modsdk-rs/template) makes a mod that builds and bakes its manifest.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-generate
+      - name: The mod template generates a mod that builds
+        run: |
+          cargo generate --path tools/modsdk-rs/template --name template-check --destination "$RUNNER_TEMP" \
+            --define mod_name="Template Check" --define sdk_path="$GITHUB_WORKSPACE/tools/modsdk-rs" --silent
+          cd "$RUNNER_TEMP/template-check"
+          RUSTFLAGS="-D warnings" cargo build --release --target wasm32-unknown-unknown
+          python3 -I "$GITHUB_WORKSPACE/tools/modsdk.py" build mod.py --out out/mod.json
       - name: SDK builds with every item documented, and its tests pass
         run: cargo test --manifest-path tools/modsdk-rs/Cargo.toml
       - name: Docs' Rust samples compile against the SDK
