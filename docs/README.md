@@ -34,6 +34,7 @@ work next, so they're detailed and change often.
 | [history/](dev/history/) | Solved sim problems, old checkpoint log, old rules and regression baseline |
 | [TOWERS](dev/TOWERS.md) | Tower-by-tower accuracy checklist |
 | [BOSSES](dev/BOSSES.md) | How boss fights work, and the plan to build them |
+| [CONTROLLER](dev/CONTROLLER.md) | Controller support: research, the chosen layout and the build plan |
 | [NOT_BUILT](dev/NOT_BUILT.md) | What the game has that we don't yet |
 | [TO_TEST](dev/TO_TEST.md) | Changes still to be checked in-game |
 | [PROGRESS](dev/PROGRESS.md) | Project history |
