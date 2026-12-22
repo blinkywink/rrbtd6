@@ -73,6 +73,23 @@ fn is_btd6(p: &Path) -> bool {
     p.join("GameAssembly.dll").is_file()
 }
 
+/// The BTD6 folder a player meant when they picked `p` in "Find BTD6 myself": that folder, or one a
+/// step off that people pick by mistake: the folder above (they opened `BloonsTD6_Data`), a
+/// `BloonsTD6` inside it (they stopped at `steamapps/common`), or BTD6 in the Steam library they
+/// picked (the library itself, or its `steamapps`), including the Mac's `download_depot` folder.
+pub fn btd6_near(p: &Path) -> Option<PathBuf> {
+    let depot = format!("app_{BTD6_APP}/depot_{BTD6_WINDOWS_DEPOT}");
+    let mut candidates = vec![p.to_path_buf()];
+    candidates.extend(p.parent().map(Path::to_path_buf));
+    for under in ["BloonsTD6", "common/BloonsTD6", "steamapps/common/BloonsTD6"] {
+        candidates.push(p.join(under));
+    }
+    for under in [format!("content/{depot}"), format!("steamapps/content/{depot}"), depot.clone()] {
+        candidates.push(p.join(under));
+    }
+    candidates.into_iter().find(|c| is_btd6(c))
+}
+
 /// Steam library folders (`steamapps/libraryfolders.vdf`'s "path" entries), the Steam folder first.
 /// Steam before 2021 wrote each library as a numbered entry instead (`"1" "D:\\SteamLibrary"`);
 /// a file Steam hasn't rewritten since still reads.
@@ -350,6 +367,28 @@ pub fn ask(title: &str, text: &str, yes_no_cancel: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_folder_picked_one_step_off_still_finds_btd6() {
+        let root = std::env::temp_dir().join(format!("rrbtd6-near-{}", std::process::id()));
+        let game = root.join("Library/steamapps/common/BloonsTD6");
+        std::fs::create_dir_all(game.join("BloonsTD6_Data")).unwrap();
+        std::fs::write(game.join("GameAssembly.dll"), b"").unwrap();
+        for picked in [game.clone(), game.join("BloonsTD6_Data"), root.join("Library/steamapps/common"),
+                       root.join("Library/steamapps"), root.join("Library")] {
+            assert_eq!(btd6_near(&picked), Some(game.clone()), "picked {}", picked.display());
+        }
+        // Two steps off, or an unrelated folder: not guessed.
+        assert_eq!(btd6_near(&root), None);
+        assert_eq!(btd6_near(&root.join("nowhere")), None);
+        // A Mac's download_depot folder, picked at Steam's steamapps or content folder.
+        let mac = root.join("Steam/steamapps/content").join(format!("app_{BTD6_APP}/depot_{BTD6_WINDOWS_DEPOT}"));
+        std::fs::create_dir_all(&mac).unwrap();
+        std::fs::write(mac.join("GameAssembly.dll"), b"").unwrap();
+        assert_eq!(btd6_near(&root.join("Steam/steamapps")), Some(mac.clone()));
+        assert_eq!(btd6_near(&root.join("Steam/steamapps/content")), Some(mac.clone()));
+        assert_eq!(btd6_near(&root.join("Steam")), Some(mac));
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn steam_library_paths_parse_with_escaped_backslashes() {
         let dir = std::env::temp_dir().join(format!("rrbtd6-vdf-{}", std::process::id()));

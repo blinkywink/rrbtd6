@@ -302,12 +302,13 @@ rrbtd6 launcher failed: {error}");
             let body = if note.is_empty() { body } else { format!("{body}\n\n{note}") };
             let choice = buttons[ui::ask(problem.heading, &body, &buttons)];
             match choice {
-                "Find BTD6 myself" => match system::pick_folder("Choose your Bloons TD 6 folder (the one with BloonsTD6.exe)") {
-                    Some(p) if p.join("GameAssembly.dll").is_file() => {
+                "Find BTD6 myself" => match system::pick_folder("Choose your Bloons TD 6 folder (the one with BloonsTD6.exe)")
+                    .map(|p| system::btd6_near(&p).ok_or(p)) {
+                    Some(Ok(p)) => {
                         let _ = fs::write(dir.join("rrbtd6.json"), serde_json::json!({"game": p}).to_string());
                         break;
                     }
-                    Some(_) => { ui::ask("That isn't the BTD6 folder", "Choose the folder that has BloonsTD6.exe and GameAssembly.dll in it. In Steam: right-click Bloons TD 6 > Manage > Browse local files.", &["OK"]); }
+                    Some(Err(_)) => { ui::ask("That isn't the BTD6 folder", "Choose the folder that has BloonsTD6.exe and GameAssembly.dll in it. In Steam: right-click Bloons TD 6 > Manage > Browse local files.", &["OK"]); }
                     None => {}
                 },
                 // Both copy the command, so opening the console is enough to be ready to paste.
@@ -365,6 +366,12 @@ impl Problem {
 1. Press Open Steam console (Steam must be running). It copies the command below for you.
 2. Paste it there (Command+V) and press Enter:  download_depot 960090 960091
 3. Wait until Steam says the depot download is complete, then press Try again. RustTD6 finds the download by itself." };
+        }
+        // Linux has no BTD6 of its own: Steam installs the Windows version through Proton.
+        #[cfg(target_os = "linux")]
+        if has(&["couldn't find bloons td 6"]) {
+            return Problem { heading: "Couldn't find Bloons TD 6", retry: false, pick_folder: true,
+                body: "RustTD6 reads the game's art and sounds from your own copy of BTD6, the Windows version that Steam installs through Proton. Install Bloons TD 6 in Steam and press Try again, or show RustTD6 where it is (in Steam: right-click Bloons TD 6 > Manage > Browse local files). If Steam won't install it, right-click it > Properties > Compatibility and turn on a Steam Play compatibility tool." };
         }
         if has(&["couldn't find bloons td 6"]) {
             return Problem { heading: "Couldn't find Bloons TD 6", retry: false, pick_folder: true,
@@ -442,6 +449,19 @@ mod game_files_tests {
         assert_eq!(p.heading, "BTD6 isn't fully downloaded");
         assert!(p.retry && !p.pick_folder);
         assert_eq!(Problem::of("Not a BTD6 install: /games/BTD6").heading, "Setup couldn't finish");
+    }
+
+    #[test]
+    fn btd6_not_found_says_how_to_get_it_on_this_system() {
+        let p = Problem::of("Couldn't find Bloons TD 6");
+        assert!(!p.retry && p.pick_folder, "the player picks the folder or installs BTD6 first");
+        if cfg!(target_os = "macos") {
+            assert!(p.body.contains("download_depot 960090 960091"), "{}", p.body);
+        } else if cfg!(target_os = "linux") {
+            assert!(p.body.contains("Proton") && !p.body.contains("Epic"), "{}", p.body);
+        } else {
+            assert!(p.body.contains("Steam or Epic"), "{}", p.body);
+        }
     }
 }
 
