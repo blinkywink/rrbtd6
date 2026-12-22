@@ -3038,7 +3038,10 @@ const VINE_END_FRAMES: i32 = 23;
         let pad = controller::play(|| controller_field::Field { game: &game, hud: hud.as_ref(), coop: coop_runtime.as_ref(), cam: view3d.then_some(&cam), flat: &view, size: vec2(vw, vh), selected, placing,
             aiming: ability_pick.is_some() || picking.is_some() || pet_pick.is_some() || merge_pick.is_some() || item_pick.is_some() || power_pick.is_some(), popup: selected_removeable.is_some() || selected_gizmo.is_some() });
         if pad.pause { open_menu = Some(menus::Menu::Pause); }
-        if let Some(d) = pad.tower.and_then(|id| game.tower_defs.iter().position(|(n, _)| *n == id)) { placing = Some(d); selected = None; }
+        if let Some(d) = pad.tower.and_then(|id| game.tower_defs.iter().position(|(n, _)| *n == id)) {
+            (placing, selected) = (Some(d), None);
+            if let Some(h) = hud.as_mut() { h.show_tile(game.shop.iter().position(|s| s.id == game.tower_defs[d].0)); }
+        }
         if game.sandbox {
             let mut acts = Vec::new();
             for (a, _, _) in keybinds::SANDBOX.iter() {
@@ -3589,7 +3592,7 @@ const VINE_END_FRAMES: i32 = 23;
                 }
             }
             if binds.pressed("targeting") {
-                let back = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) || controller::asked("reverse_targeting");
+                let back = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
                 let mode=game.cycle_target(t, back);
                 if coop_runtime.is_some(){front.coop_input(rrbtd6_coop::Action::Target{tower:game.towers[t].id,mode:coop_game::target_code(mode)});}else{game.towers[t].target=mode;}
             }
@@ -7038,7 +7041,6 @@ const VINE_END_FRAMES: i32 = 23;
             perf.draw(h.perf_anchor(), Hud::canvas_scale());
         }
         if let Some(h) = hud.as_mut() { h.draw_shader_guard(&root); }
-        if let Some(h) = hud.as_mut().filter(|_| menu.is_none()) { controller::draw(h); }
         // (A mod's pointer lock hides the hand: the pointer is the map's centre.)
         if !mod_view.locked { draw_cursor(&cursor_up, &cursor_down); }
 

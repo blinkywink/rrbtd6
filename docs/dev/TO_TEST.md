@@ -5,18 +5,20 @@ Added without a hands-on check. Tick them off (or note what's wrong) when you pl
 ## Controller 2: in a match (Claude, 2026-12-22)
 
 Tested in the cloud with made-up pads against made-up matches and the determinism fixture; no real controller, no real game
-data, and the wheel, the sell ring and the ability letters have never been seen on screen:
+data:
 
-- [ ] Right stick from tower to tower: does it go where you mean, also in a crowded base? Is once per push right, and the
-      repeat while held?
-- [ ] Hold RB: the wheel shows icons, prices and the four groups, greys out what you can't buy, fits at 1280x800 and in a
-      narrow window. Let go: the tower is in hand over the map. Tap RB: the last one again. LB in the wheel: the hero.
-- [ ] Put a tower next to the track with the left stick and let go: it slides to the nearest free spot. Helpful, or in the way?
-- [ ] Lock & Drop (Settings): one A places the tower.
-- [ ] Hold Y on a tower: a ring fills and it's sold after half a second; let go early and it isn't.
-- [ ] Hold RT: letters show over the ability bar, and each button uses that ability. One that needs a target waits for A.
-- [ ] Upgrades, targeting and temple or Paragon prompts from the D-pad behave like their hotkeys.
-- [ ] A tower under the upgrade panel: hopping onto it closes the panel and selects it, and never presses a button in it.
+- [ ] Give someone the button sheet (docs/dev/CONTROLLER.md) and nothing else. Which lines do they forget or get wrong?
+- [ ] RB / LB: the tower comes into the hand, the shop marks its tile, shows its name and scrolls to it, also in the narrow
+      window's bottom shop. Greyed tiles are skipped. Held, it runs through at a speed you can stop on.
+- [ ] A on a shop tile takes that tower.
+- [ ] Right stick from tower to tower: does it go where you mean, also in a crowded base? Is the repeat while held right?
+- [ ] A tower under the upgrade panel: jumping onto it closes the panel and selects it, and never presses a button in it.
+- [ ] D-pad upgrades, targeting, and the temple and Paragon prompts behave like their hotkeys.
+- [ ] RT: the hand lands on the ability icons, A uses one and moves on, and it goes back where it was. One that needs a target
+      waits for A on the map.
+- [ ] Hold Y: the hand goes to the Sell button, and half a second later the tower is sold. Let go early and it isn't.
+- [ ] A in a tight gap places the tower; where it doesn't fit nothing happens and it stays in hand. Also with Lock & Drop.
+- [ ] View opens Powers, and the bloon menu in sandbox.
 - [ ] Co-op with one player on a controller: the same as with a mouse, no desync.
 
 ## Controller 1: cursor and buttons (Claude, 2026-12-22)

@@ -2,7 +2,7 @@
 //! (`Board`) answers `Field` and does with the events what the game does. The match's own
 //! controls are tested in tests_play.rs.
 use super::core::{Core, MatchView, Now, Out, Place};
-use super::play::{Field, Item, Tower};
+use super::play::{Ability, Field, Item, Tower};
 use super::pad::{Axis, Button, Event, Pads};
 use super::settings::Settings;
 use super::shape;
@@ -35,7 +35,6 @@ pub const SIZE: Vec2 = vec2(1920.0, 1080.0);
 pub struct Board {
     pub view: MatchView,
     pub towers: Vec<(u64, Vec2)>,
-    /// Off the shop's `Item`s.
     pub cash: f64,
     /// Nothing fits here.
     pub blocked: Vec<Rect>,
@@ -46,6 +45,8 @@ pub struct Board {
     pressed: bool,
     /// Times the tower in hand was let go where it doesn't fit: it stays lying there.
     pub left_lying: usize,
+    /// The ability bar: ready or not, and whether it wants a target.
+    pub bar: Vec<(bool, bool)>,
     /// Clicks that landed on the HUD.
     pub hud_clicks: Vec<Vec2>,
 }
@@ -53,6 +54,11 @@ pub struct Board {
 /// The shop's side of the window, and Lock & Drop's tick.
 pub const SHOP: f32 = 1600.0;
 pub const TICK: Vec2 = vec2(1700.0, 900.0);
+/// The tower panel's Sell button, the Powers button, the first tile and the first ability.
+pub const SELL: Vec2 = vec2(1550.0, 1000.0);
+pub const POWERS: Vec2 = vec2(1880.0, 1040.0);
+pub const TILE: Vec2 = vec2(1650.0, 100.0);
+pub const BAR: Vec2 = vec2(300.0, 1040.0);
 const RADIUS: f32 = 30.0;
 
 impl Board {
@@ -85,6 +91,10 @@ impl Board {
                 }
                 Did::KeyDown(KeyCode::Escape) => if self.view.in_hand() { (self.view.placing, self.view.aiming) = (None, false) } else { self.view.selected = None },
                 Did::Take(id) => (self.view.placing, self.view.selected) = (Some(id.clone()), None),
+                Did::Ask(a) if a.starts_with("ability") => {
+                    let (ready, aimed) = &mut self.bar[a["ability".len()..].parse::<usize>().unwrap() - 1];
+                    if std::mem::take(ready) && *aimed { self.view.aiming = true; }
+                }
                 Did::Ask(a) if a == "sell" => { let s = self.view.selected.take(); self.towers.retain(|t| Some(t.0) != s); }
                 _ => {}
             }
@@ -100,16 +110,21 @@ impl Field for Board {
             over_hud: self.over_hud(pointer),
             centre: vec2(SHOP / 2.0, SIZE.y / 2.0),
             unit: 4.0,
+            over_list: pointer.x >= SHOP,
+            sell: self.view.selected.map(|_| SELL),
+            powers: Some(POWERS),
             confirm: (self.lock_drop && self.view.placing.is_some()).then_some(TICK),
             ..self.view.clone()
         }
     }
     fn towers(&self) -> Vec<Tower> { self.towers.iter().map(|&(id, at)| Tower { id, at, covered: self.over_hud(at) }).collect() }
+    /// Hero, then ten more, each 100 dearer.
     fn shop(&self) -> Vec<Item> {
-        let item = |id: String, group, cost, hero| Item { id, icon: None, cost, group, hero, can_buy: cost <= self.cash };
-        (0..10).map(|i| item(format!("Primary{i}"), 0, 200.0 + 100.0 * i as f64, false)).chain((0..4).map(|i| item(format!("Magic{i}"), 2, 300.0, false)))
-            .chain([item("Hero".into(), 0, 600.0, true)]).collect()
+        let item = |id: String, cost, hero| Item { id, hero, can_buy: cost <= self.cash };
+        [item("Hero".into(), 600.0, true)].into_iter().chain((0..10).map(|i| item(format!("Tower{i}"), 200.0 + 100.0 * i as f64, false))).collect()
     }
+    fn tile_at(&self, at: Vec2) -> Option<usize> { (0..11).find(|i| at.distance(TILE + vec2(0.0, 80.0 * *i as f32)) < 35.0) }
+    fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
     fn fits(&self, at: Vec2) -> bool {
         !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
     }
@@ -393,7 +408,7 @@ fn damaged_settings_cost_only_themselves() {
     assert_eq!(Settings::load(&json!({})), d);
     let odd = read(json!({ "cursor_speed": 1e30, "left_dead": -4, "right_dead": 0.3 }));
     assert_eq!((odd.cursor_speed, odd.left_dead, odd.right_dead), (1.0, 0.0, 0.3));
-    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25, pull: false };
+    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25 };
     assert_eq!(read(mine.to_json()), mine);
     assert_eq!((d.speed() * 100.0).round(), 100.0);
 }

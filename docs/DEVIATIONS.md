@@ -997,20 +997,19 @@ claimed from the single final capture (concurrent asset work affects timings).
 
 ## Controllers (2026-12-22)
 
-- Our own controls, not BTD6's console layout; the research and the reasons are in
-  [dev/CONTROLLER.md](dev/CONTROLLER.md). Pads in SDL's mapping list on Windows, macOS and Linux (gilrs), several at once,
-  plugged in or out at any time. `RRBTD6_NO_GAMEPAD=1` turns it off.
-- The controller moves the same cursor as the mouse and presses the same button and keys, so matches, co-op and saves
+- Our own controls, not BTD6's console layout; the button sheet and the reasons are in
+  [dev/CONTROLLER.md](dev/CONTROLLER.md). Nothing is added to the screen. Pads in SDL's mapping list on Windows, macOS and
+  Linux (gilrs), several at once, plugged in or out at any time. `RRBTD6_NO_GAMEPAD=1` turns it off.
+- The controller moves the same cursor as the mouse and presses the same button, keys and hotkeys, so matches, co-op and saves
   can't tell the difference. Both can be used at once.
-- Everywhere: left stick cursor (left trigger slows it, D-pad steps it in menus), A press, B back (never quits or pauses),
-  right stick scroll, Menu pause / resume / confirm.
-- In a match: the right stick hops to the next tower that way and selects it, LB the nearest one and then the next nearest.
-  D-pad up / right / down buy the top / middle / bottom path of the selected tower, left changes targeting (LT held:
-  backwards). X starts the round or changes speed. Y tapped is the tower's special; held half a second it sells. RB held is a
-  wheel of towers, tapped it's the last tower again. RT held makes the other buttons abilities 1 to 12.
-- With a tower in hand the right stick moves it finely and the D-pad in steps. Let go where it doesn't fit, it slides to the
-  nearest spot where it does (settings.json "controller" "pull": false turns that off). In Lock & Drop one A both locks and
-  confirms.
+- Everywhere: left stick cursor (LT slows it), A press, B back (never quits or pauses), right stick scroll, Menu pause. In
+  menus the D-pad steps the cursor.
+- In a match: RB / LB take the next / previous tower that can be bought in hand (the first press the last one again); the right
+  stick jumps to the next tower that way and selects it; D-pad up / right / down buy the top / middle / bottom path and left
+  changes targeting; RT puts the cursor on the next ready ability and A uses it; X starts the round or changes speed; Y held for
+  half a second sells; View opens Powers (sandbox: the bloon menu).
+- With a controller, A on a shop tile takes the tower (a mouse drags it), A within 4 units of a spot that fits uses that spot,
+  and in Lock & Drop one A both locks and confirms.
 - Settings shows the game's own Cursor Speed slider while a controller is connected: a quarter to four times the normal
   speed, saved in settings.json "controller". BTD6 on PC keeps that row hidden.
 - Unplugging the last controller during a single-player match pauses it. Nothing held at that moment is clicked.

@@ -58,8 +58,13 @@ pub struct MatchView {
     /// The middle of the map, and one map unit, on the screen.
     pub centre: Vec2,
     pub unit: f32,
-    /// Lock & Drop's tick, while it shows.
+    /// The pointer is over a list of the HUD that scrolls.
+    pub over_list: bool,
+    /// Buttons of the HUD while they show: Lock & Drop's tick, the tower panel's Sell, Powers (in
+    /// sandbox the bloon menu).
     pub confirm: Option<Vec2>,
+    pub sell: Option<Vec2>,
+    pub powers: Option<Vec2>,
 }
 
 impl MatchView {
@@ -172,7 +177,7 @@ impl Core {
     pub fn step(&mut self, place: Place, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
         if self.unplugged(false, out) { return; }
         self.lift(now, out);
-        self.point(now, settings, Vec2::ZERO, true, 1.0, out);
+        self.point(now, settings, true, 1.0, out);
         if self.pads.pressed.has(Button::South) { self.press(now.time, out); }
         if self.pads.pressed.has(Button::East) && self.escape_is_safe(place, game) { self.tap(KeyCode::Escape, out); }
         if self.pads.pressed.has(Button::Start) && (place != Place::Match || game.modal) {
@@ -188,10 +193,10 @@ impl Core {
     }
 
     /// The left stick moves the pointer, the left trigger slows it. By time, not by frame, and a
-    /// frame that took long doesn't throw the pointer across the screen. `fine`: another stick's
-    /// push (y up) added to it; `steps`: the D-pad moves it in steps; `drag`: slower by this.
+    /// frame that took long doesn't throw the pointer across the screen. `steps`: the D-pad moves it
+    /// in steps; `drag`: slower by this.
     /// True when it was moved.
-    pub(super) fn point(&mut self, now: Now, settings: &Settings, fine: Vec2, steps: bool, drag: f32, out: &mut impl Out) -> bool {
+    pub(super) fn point(&mut self, now: Now, settings: &Settings, steps: bool, drag: f32, out: &mut impl Out) -> bool {
         let slow = 1.0 - (1.0 - SLOWEST) * self.pads.l2().clamp(0.0, 1.0);
         let mut to = self.here;
         if steps {
@@ -202,7 +207,7 @@ impl Core {
         }
         let mut stick = shape::dead_zone(self.pads.left(), settings.left_dead);
         if now.time < self.steady_until && stick.length() < STEADY_LIMIT { stick = Vec2::ZERO; }
-        let push = shape::curve(stick, CURVE) + fine;
+        let push = shape::curve(stick, CURVE);
         if push != Vec2::ZERO {
             let step = push * (SPEED * settings.speed() * slow * drag * now.size.x * now.dt.clamp(0.0, 0.05));
             to += vec2(step.x, -step.y);

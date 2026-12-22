@@ -7,11 +7,11 @@
 //! - `device`: reads the pads on a thread of its own; `pad`: all of them as one, with edges.
 //! - `shape`: dead zones, curves, repeat; `core`: what each button does, as events; `play`: the same
 //!   in a match, which it sees through `Field` (controller_field.rs: to look at, not to touch).
-//! - `draw`: the tower wheel, the sell ring, the ability buttons.
+//!
+//! Nothing here draws: what a player sees are the game's own screens and cursor.
 //! - Here: the hooks main.rs and the menus call. Without a controller each is one check.
 mod core;
 mod device;
-mod draw;
 pub(crate) mod pad;
 mod play;
 mod settings;
@@ -22,8 +22,7 @@ pub(crate) mod tests;
 mod tests_play;
 
 pub use self::core::{MatchView, Place};
-pub use self::draw::draw;
-pub use self::play::{Field, Item, Tower};
+pub use self::play::{Ability, Field, Item, Tower};
 use self::core::{Core, Now, Out};
 use macroquad::input::inject;
 use macroquad::prelude::*;

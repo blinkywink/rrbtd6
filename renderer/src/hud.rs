@@ -15,6 +15,8 @@ mod coop_hud;
 mod boss_hud;
 #[path = "placement_buttons.rs"]
 mod placement_buttons;
+#[path = "controller_hud.rs"]
+mod controller_hud;
 pub use placement_buttons::PlaceClick;
 
 /// ShopMenu16:9 width (canvas units).
@@ -229,7 +231,7 @@ pub struct Hud {
     /// Review Map mode (InGame.isReviewMapMode): the shop shows ReviewMapReturn, nothing can change.
     pub review: bool,
     /// Ability buttons drawn this frame (screen px).
-    pub(crate) ability_rects: Vec<Rect>,
+    ability_rects: Vec<Rect>,
     /// AbilitiesPanel (the AbilityMenu along the bottom left) and its buttonPrefab
     /// (StackedAbilityButton); None on installs from before ingame_ui step 10.
     ability_panel: Option<Node>,

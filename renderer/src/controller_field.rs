@@ -1,6 +1,6 @@
 //! What the controller may know about the match (`controller::Field`): the game and the HUD, to
 //! look at only. Built on the frames a controller is connected.
-use crate::controller::{Field as Ask, Item, MatchView, Tower};
+use crate::controller::{Ability, Field as Ask, Item, MatchView, Tower};
 use crate::game::Game;
 use crate::hud::Hud;
 use macroquad::prelude::*;
@@ -62,7 +62,10 @@ impl Ask for Field<'_> {
             over_hud: self.over_hud(pointer),
             centre: self.layout().map.center(),
             unit: (self.to_screen([5.0, 0.0]) - self.to_screen([-5.0, 0.0])).length() / 10.0,
+            over_list: hud.is_some_and(|h| h.over_list(pointer)),
             confirm: hud.and_then(|h| h.confirm_button()),
+            sell: hud.and_then(|h| h.sell_button()),
+            powers: hud.and_then(|h| h.powers_button()),
         }
     }
 
@@ -87,18 +90,22 @@ impl Ask for Field<'_> {
     }
 
     fn shop(&self) -> Vec<Item> {
+        // (Which can be bought: as hud.rs has it for the tiles.)
         let (game, hud) = (self.game, self.hud);
         let cash = game.cash - hud.map_or(0.0, |h| h.coop_pending_cash);
-        // (As the shop's own tiles: hud.rs.)
         let hero_out = hud.is_some_and(|h| h.coop_pending_hero) || game.towers.iter().any(|t| game.hero_def(t.def).is_some() && game.is_mine(t.id));
         game.shop.iter().map(|s| Item {
             id: s.id.clone(),
-            icon: s.icon.clone(),
-            cost: s.cost,
-            group: match s.set { 2 => 1, 4 => 2, 8 => 3, _ => 0 },
             hero: s.hero,
             can_buy: cash >= s.cost && !game.locked.contains(&s.id) && !(s.hero && hero_out) && game.tower_defs.iter().any(|(n, _)| *n == s.id),
         }).collect()
+    }
+
+    fn tile_at(&self, at: Vec2) -> Option<usize> { self.hud?.tile_at(at, self.game.shop.len()) }
+
+    fn abilities(&self) -> Vec<Ability> {
+        let Some(hud) = self.hud else { return Vec::new() };
+        hud.ability_buttons().zip(self.game.ability_groups()).map(|(at, g)| Ability { at, ready: g.ready > 0 }).collect()
     }
 
     fn fits(&self, at: Vec2) -> bool {
@@ -187,13 +194,10 @@ mod tests {
             }
         }
         fn tap(&mut self, b: Button) { self.desk.hold(b); self.frames(2); self.desk.free(b); self.frames(4); }
-        /// The wheel: the slot straight up is 0, then clockwise.
-        fn pick(&mut self, slot: usize) {
-            let way = Vec2::from_angle(slot as f32 * std::f32::consts::FRAC_PI_4);
-            self.desk.hold(Button::R1); self.frames(2);
-            self.desk.right(way.y, way.x); self.frames(2);
-            self.desk.free(Button::R1); self.frames(1);
-            self.desk.right(0.0, 0.0); self.frames(2);
+        /// The bumpers, until this tower is in hand.
+        fn pick(&mut self, def: usize) {
+            for _ in 0..12 { if self.game.placing != Some(def) { self.tap(Button::R1); } }
+            assert_eq!(self.game.placing, Some(def));
         }
         /// Steers with the left stick, as a hand does: slower when near.
         fn steer(&mut self, to: Vec2) {
@@ -213,15 +217,17 @@ mod tests {
     fn a_controller_match_is_a_mouse_and_keyboard_match() {
         let mut p = Player { desk: Desk::new(Place::Match), game: Match::new(), sent: vec![] };
         p.frames(3);
-        // Four towers beside the track, whatever the wheel's first four are.
+        // Four towers beside the track, from the shop.
         let len = p.game.game.track.length();
         for i in 0..4 {
             let c = p.game.game.track.pos(len * (0.2 + 0.2 * i as f32));
-            let to = p.game.field().to_screen([c[0] + 4.0, c[1] + 4.0]);
             p.pick(i);
+            let g = &p.game.game;
+            let spot = (0..200).map(|k| Vec2::from_angle(k as f32 * 0.7) * (8.0 + k as f32 * 0.2)).map(|v| [c[0] + v.x, c[1] + v.y]).find(|s| g.can_place(i, *s)).expect("room");
+            let to = p.game.field().to_screen(spot);
             p.steer(to);
             p.tap(Button::South);
-            assert_eq!(p.game.game.towers.len(), i + 1, "tower {i}: the pull found a place off the track");
+            assert_eq!(p.game.game.towers.len(), i + 1, "tower {i}");
         }
         p.tap(Button::West);
         p.tap(Button::Up);
@@ -231,7 +237,7 @@ mod tests {
         // Off to another tower, and sell it.
         p.tap(Button::East);
         let before = p.game.selected;
-        p.tap(Button::L1); p.tap(Button::L1);
+        for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { if p.game.selected.is_none() { p.desk.right(x, y); p.frames(4); p.desk.right(0.0, 0.0); p.frames(6); } }
         assert!(before.is_none() && p.game.selected.is_some());
         p.tap(Button::Right);
         p.tap(Button::West);
@@ -257,7 +263,7 @@ mod tests {
         for i in 0..300 {
             let f = seen.field();
             let at = vec2((i * 37 % 1600) as f32, (i * 53 % 1080) as f32);
-            (f.state(at), f.towers(), f.shop(), f.fits(at));
+            (f.state(at), f.towers(), f.shop(), f.abilities(), f.fits(at));
             for m in [&mut seen, &mut alone] { m.frame(&(at, vec![])); }
         }
         assert_eq!(seen.states, alone.states);
