@@ -1,6 +1,12 @@
 // Search and Copy buttons for the docs. Without JavaScript the search box stays hidden and code is
 // selected by hand; everything else works the same.
 (function () {
+  // Neither the search box nor the selectors send anything anywhere: Enter in them stays on the page.
+  // (A listener here, not onsubmit="...": the site's security policy blocks inline handlers.)
+  [].forEach.call(document.querySelectorAll("form.doc-search, form.doc-opts"), function (form) {
+    form.addEventListener("submit", function (ev) { ev.preventDefault(); });
+  });
+
   // ---- Copy buttons: one per code block, in the block's wrapper (so it stays put when the code scrolls).
   [].forEach.call(document.querySelectorAll(".code-wrap"), function (wrap) {
     var pre = wrap.querySelector("pre");

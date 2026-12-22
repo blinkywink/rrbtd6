@@ -3690,12 +3690,12 @@ PAGE_API = {"versus-examples": "2", "presentation-rhai": "2", "presentation-effe
 # Where to go when a page leaves the variant after the reader changes a selector (else the docs start page).
 ALT_LANG = {"wasm": "/docs/scripts/", "first-wasm": "/docs/first-script/"}
 
-SEARCH = """<form class="doc-search" role="search" onsubmit="return false">
+SEARCH = """<form class="doc-search" role="search">
 <input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
 <ul class="doc-search-results" hidden></ul>
 </form>"""
 
-OPTS = """<form class="doc-opts" aria-label="Show the docs for" onsubmit="return false">
+OPTS = """<form class="doc-opts" aria-label="Show the docs for">
 <label><span>Language</span><select data-opt="lang"><option value="rhai">Rhai</option><option value="wasm">Rust + Wasm</option></select></label>
 <label><span>API</span><select data-opt="api"><option value="1">API 1</option><option value="2">API 2</option></select></label>
 </form>"""
