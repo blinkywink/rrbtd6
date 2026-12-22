@@ -3841,9 +3841,9 @@ def main():
     with open(os.path.join(OUT, "search-index.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(search_index(), f, ensure_ascii=False, separators=(",", ":"))
         f.write("\n")
-    # The sitemap lists the home page, Progress, What's new and every docs page; the mod format reference download is mods/README.md.
+    # The sitemap lists the home page, Progress, What's new, Play with friends and every docs page; the mod format reference download is mods/README.md.
     pub = os.path.dirname(OUT)
-    urls = ["https://rusttd6.com/", "https://rusttd6.com/progress/", "https://rusttd6.com/whats-new/"] + [f"https://rusttd6.com/docs/{p['slug']}/" if p["slug"] else "https://rusttd6.com/docs/" for p in PAGES]
+    urls = ["https://rusttd6.com/", "https://rusttd6.com/progress/", "https://rusttd6.com/whats-new/", "https://rusttd6.com/coop/"] + [f"https://rusttd6.com/docs/{p['slug']}/" if p["slug"] else "https://rusttd6.com/docs/" for p in PAGES]
     with open(os.path.join(pub, "sitemap.xml"), "w", encoding="utf-8", newline="\n") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                 + "".join(f"  <url><loc>{u}</loc></url>\n" for u in urls) + "</urlset>\n")
