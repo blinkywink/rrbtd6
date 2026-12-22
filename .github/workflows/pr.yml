@@ -28,6 +28,7 @@ jobs:
       workflows: ${{ steps.files.outputs.workflows }}
       appimage: ${{ steps.files.outputs.appimage }}
       fuzz: ${{ steps.files.outputs.fuzz }}
+      rooms: ${{ steps.files.outputs.rooms }}
     steps:
       - id: files
         env:
@@ -44,6 +45,7 @@ jobs:
             echo "website=$(touched '^(website/|mods/|tools/modsdk-rs/|tools/mod_examples/|\.github/workflows/pr\.yml$)')"
             echo "workflows=$(touched '^\.github/workflows/')"
             echo "fuzz=$(touched '^(coop/|fuzz/|Cargo\.lock$|\.github/workflows/pr\.yml$)')"
+            echo "rooms=$(touched '^(web/rooms/|\.github/workflows/pr\.yml$)')"
             echo "appimage=$(touched '^(tools/package_appimage\.sh$|launcher/src/main\.rs$|renderer/src/main\.rs$|renderer/build\.rs$|\.github/workflows/(pr|release)\.yml$)')"
           } >> "$GITHUB_OUTPUT"
 
@@ -318,6 +320,21 @@ jobs:
       # Built again on every deploy, so the checked-in page may lag: this only has to run.
       - name: The Mods gallery builds
         run: python3 website/build_mods.py
+
+  # The room code service (web/rooms, a Cloudflare Worker): its rules against the local stand-in.
+  rooms:
+    needs: changes
+    if: needs.changes.outputs.rooms == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # node:sqlite (the stand-in's database) needs Node 22.5 or newer.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Room code service rules
+        run: node web/rooms/test/test_worker.mjs
 
   workflows:
     needs: changes
