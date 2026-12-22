@@ -3439,6 +3439,7 @@ and a mod's <a href="/docs/manifest/#settings">own settings</a>. Copy the folder
     [f"<a href='{GH}/tree/main/tools/mod_examples/leak-insurance'>leak-insurance</a>", f"Pops bank points that leaks spend; leaks are capped and pay out; a presentation module shows the points (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/leak-insurance-rhai'>leak-insurance-rhai</a>: Rhai sim and presentation)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/stacking-poison'>stacking-poison</a>", "A bloon status with ticks, a slow, an icon and a bar", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/war-drums'>war-drums</a>", "A tower aura made of a tower status", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/pop-bounty'>pop-bounty</a>", "Each player is paid for their own towers' pops at round end: a mod written to be co-op safe, with the rules in its comments", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/trap-bloons'>trap-bloons</a>", "New bloons that leave road spikes or explode when popped: projectile templates", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/sprite-tint'>sprite-tint</a>", "A shader-only mod: bloons and effects drawn warmer, darker towards the map's edges", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/world-look'>world-look</a>", "Shaders on the map, models, particles and the world view", "2"],
