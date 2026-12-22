@@ -17,6 +17,8 @@ pub const SCALE_MIN: f32 = 0.2;
 /// Rows left out at the top of the menu on this system (macOS: Show FPS, because a Mac window
 /// shows no title for it to go in), so the menu's row numbers still map to the right settings.
 const ROW_OFFSET: usize = if cfg!(target_os = "macos") { 1 } else { 0 };
+/// The controller's rows come after ours, from this one (controller/rows.rs has them and saves them).
+const CONTROLLER: usize = 27;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -360,6 +362,7 @@ impl Advanced {
         ];
         // A Mac window shows no title, so there's nowhere for Show FPS to show it.
         rows.drain(..ROW_OFFSET);
+        rows.extend(crate::controller::rows::rows());
         rows
     }
 
@@ -385,7 +388,7 @@ impl Advanced {
             23 => self.pause_unfocused = !self.pause_unfocused,
             24 => self.other_pictures = !self.other_pictures,
             25 => self.custom_match_button = !self.custom_match_button,
-            _ => {}
+            i => if let Some(i) = i.checked_sub(CONTROLLER) { crate::controller::rows::toggle(i) },
         }
         self.disable_hidden_features();
     }
@@ -400,7 +403,7 @@ impl Advanced {
             18 => self.bloon_scale = size_of(t),
             19 => self.boss_scale = size_of(t),
             20 => self.tower_scale = size_of(t),
-            _ => {}
+            i => if let Some(i) = i.checked_sub(CONTROLLER) { crate::controller::rows::slide(i, t) },
         }
     }
 
@@ -430,6 +433,7 @@ impl Advanced {
 
     /// Dropdown row `i`: option `k` picked.
     pub fn pick(&mut self, i: usize, k: usize) {
+        if let Some(i) = (i + ROW_OFFSET).checked_sub(CONTROLLER) { crate::controller::rows::pick(i, k); }
         if i + ROW_OFFSET == 13
             && let Some(c) = window_choices(monitor_size()).get(k) {
                 self.window_size = *c;
@@ -510,6 +514,18 @@ fn window_label(size: Option<[u32; 2]>, monitor: Option<[u32; 2]>) -> String {
 #[cfg(test)]
 mod hidden_features_tests{
     use super::*;
+    #[test]
+    fn the_controllers_rows_come_last(){
+        let first=|a:&Advanced|a.rows()[CONTROLLER-ROW_OFFSET..].iter().map(|r|match r{Row::Slider(_,t,..)=>(t*100.0).round() as i32,Row::Toggle(_,on,_)=> -(*on as i32),Row::Dropdown(..)=>7}).take(5).collect::<Vec<_>>();
+        let mut a=Advanced::default();
+        assert_eq!(a.rows().len(),CONTROLLER-ROW_OFFSET+crate::controller::rows::TITLES.len());
+        assert_eq!(first(&a),[50,0,30,40,7]);
+        a.slide(CONTROLLER-ROW_OFFSET,1.0);a.toggle(CONTROLLER+1-ROW_OFFSET);a.pick(CONTROLLER+4-ROW_OFFSET,0);
+        assert_eq!(first(&a),[100,-1,30,40,7]);
+        // (Kept with the controller's own settings, not these.)
+        assert_eq!(a,Advanced::default());
+    }
+
     #[test]
     fn mailbox_button_shows_by_default_and_hiding_roundtrips(){
         let mut settings=Advanced::default();assert!(!settings.hide_mailbox);

@@ -515,3 +515,27 @@ fn the_controller_has_no_way_to_the_simulation() {
         }
     }
 }
+
+#[test]
+fn a_button_that_is_waited_for_does_nothing_else() {
+    let mut d = Desk::new(Place::Front);
+    let listen = |d: &mut Desk| {
+        d.time += d.dt as f64;
+        let now = Now { dt: d.dt, time: d.time, size: SIZE, pointer: d.pointer };
+        d.core.listen(now, &mut List { pointer: &mut d.pointer, wheel: &mut d.wheel, did: &mut d.did, moves: &mut d.moves })
+    };
+    // A opened the wait and is still held: it comes up as ever, once.
+    d.frame().hold(Button::South).frame();
+    d.did.clear();
+    assert_eq!(listen(&mut d), None);
+    d.free(Button::South);
+    assert_eq!((listen(&mut d), listen(&mut d), d.did.clone()), (None, None, vec![Did::Up]));
+    let at = (d.pointer, d.wheel);
+    d.hold(Button::Down);
+    assert_eq!((listen(&mut d), listen(&mut d)), (Some(Button::Down), None));
+    // Held a moment longer, back in the menu: no step from that press.
+    d.frame();
+    assert_eq!((d.pointer, d.wheel, d.did.len()), (at.0, at.1, 1));
+    d.free(Button::Down).frame().hold(Button::East);
+    assert_eq!((listen(&mut d), d.did.len()), (Some(Button::East), 1));
+}

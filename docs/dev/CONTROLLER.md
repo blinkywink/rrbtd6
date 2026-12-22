@@ -202,7 +202,7 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 
 ## 5. How each part works
 
-- **The hand** is the game's own cursor. Its speed goes by time, not by frames, and Settings' existing Cursor Speed row sets it. It's a
+- **The hand** is the game's own cursor. Its speed goes by time, not by frames, and Cursor Speed in Settings > Advanced > Controller sets it. It's a
   little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then.
 - **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped. Held, it runs on. The
   shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
@@ -221,10 +221,10 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   buttons) is a button on the screen already: hand and A.
 - **Unplugged** in the middle of something: what was held is let go without a click, the tower stays in hand, nothing is placed or
   sold. A single-player match pauses.
-- **Changing buttons**: in the game's own Settings > Hotkeys. A row that waits for a key takes a controller button too, and shows it
-  beside the key. A button that's taken swaps, the same button again takes it off, Restore brings the sheet back. A and B stay press
-  and back, and menus stay as they are, so nobody can lock themselves out. For another hand or a worn pad, settings.json
-  "controller" has "swap_sticks", "left_dead" and "right_dead": there's no control for those on an existing screen.
+- **Changing buttons**: in Settings > Advanced > Controller (the owner's choice, not in Hotkeys), made of that screen's own rows: Cursor
+  Speed, Swap Sticks, a dead zone for each stick, Button Layout (Default puts the sheet back) and a row for each line of the sheet. Click a
+  row, then press the button. A button that's taken swaps, the same button again takes it off. Hero has a row too and starts without a
+  button. A and B stay press and back, and menus stay as they are, so nobody can lock themselves out.
 - **Mouse and controller** both work at any moment, with nothing to switch, because there's nothing on the screen to change.
 
 **Checks:** every action is reached (section 1's table, by a button or the hand). Nothing urgent is more than two presses away except a
@@ -259,7 +259,7 @@ the module's source never names the simulation. With no controller connected, ea
 | 1 (#132) | Hand, A, B, LT, scrolling, Menu, Cursor Speed, plugging in and out | play everything, slowly |
 | 2 (#133) | In a match: RB / LB, right stick, D-pad, RT, X, Y, View | play the sheet |
 | 3 (#135) | Menus: D-pad from button to button, pages, popups, Steam's keyboard when a text field opens | use every menu without aiming, type on a Deck |
-| 4 | Changing buttons in the Hotkeys screen, saved; damaged settings | make it yours |
+| 4 (#136) | Settings > Advanced > Controller: buttons, speed, sticks, dead zones; damaged settings | make it yours |
 
 ## 9. Open questions, for a real controller
 

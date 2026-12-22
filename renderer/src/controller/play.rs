@@ -6,7 +6,7 @@
 use super::core::{Core, MatchView, Now, Out};
 use super::pad::Button;
 use super::settings::Settings;
-use super::shape::{self, Repeat};
+use super::shape::Repeat;
 use macroquad::math::Vec2;
 use macroquad::prelude::KeyCode;
 
@@ -288,7 +288,7 @@ impl Core {
 
     /// The right stick jumps from tower to tower; over a list it scrolls.
     fn hop(&mut self, field: &dyn Field, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
-        let stick = shape::dead_zone(self.other_stick(settings), settings.right_dead);
+        let stick = self.sticks(settings).1;
         if stick.length() < HOP_REST { self.match_play.right_free = true; }
         if !game.in_hand() && self.match_play.right_free && self.match_play.sale.is_none() {
             if game.over_list && self.match_play.hop.is_none() && self.match_play.visit.is_none() {

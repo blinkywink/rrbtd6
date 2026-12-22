@@ -1,5 +1,5 @@
 //! Which button does what in a match: the button sheet (docs/dev/CONTROLLER.md) unless changed in
-//! the game's own Hotkeys screen, where a row that waits for a key takes a controller button too.
+//! Settings > Advanced > Controller (rows.rs).
 //! A presses and B goes back whatever else changes, so nobody can lock themselves out, and menus
 //! always work the same.
 use super::pad::{Button, Buttons, Pads};

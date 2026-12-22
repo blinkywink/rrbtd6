@@ -7,7 +7,7 @@
 //! - `device`: reads the pads on a thread of its own; `pad`: all of them as one, with edges.
 //! - `shape`: dead zones, curves, repeat; `core`: what each button does, as events; `play`: the same
 //!   in a match, which it sees through `Field` (controller_field.rs: to look at, not to touch).
-//! - `binds`: which button does what in a match.
+//! - `binds`: which button does what in a match; `rows`: the options, in Settings > Advanced > Controller.
 //! - `targets`: the buttons on the screen, for the D-pad; `keyboard`: Steam's, for text fields.
 //!
 //! Nothing here draws: what a player sees are the game's own screens and cursor.
@@ -18,6 +18,7 @@ mod device;
 mod keyboard;
 pub(crate) mod pad;
 mod play;
+pub mod rows;
 mod settings;
 mod shape;
 mod targets;
@@ -36,7 +37,16 @@ use settings::Settings;
 use std::cell::RefCell;
 
 #[derive(Default)]
-struct State { core: Core, settings: Option<Settings>, asked: Asked, played: bool, drag: bool, keyboard: keyboard::Keyboard, pad_last: bool, pressed: Option<pad::Button> }
+struct State {
+    core: Core,
+    settings: Option<Settings>,
+    asked: Asked,
+    played: bool,
+    keyboard: keyboard::Keyboard,
+    pad_last: bool,
+    /// The action whose row in the settings waits for a button.
+    waiting: Option<&'static str>,
+}
 
 /// What the controller wants that isn't a click or a key.
 #[derive(Default)]
@@ -82,27 +92,33 @@ fn in_front() -> bool {
 }
 
 /// Once as every frame starts, before anything reads the input.
-pub fn frame(root: &std::path::Path, place: Place) {
+pub fn frame(place: Place) {
     // (Automatic runs have no player: a pad on the desk must not steer a benchmark.)
     static PLAYED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !*PLAYED.get_or_init(|| std::env::var_os("RRBTD6_AUTOTEST").is_none()) { return; }
     device::start();
     let events = device::take();
     STATE.with_borrow_mut(|s| {
-        if events.is_empty() && !s.core.pads.connected() { return; }
-        let State { core, settings, asked, played, keyboard, pad_last, pressed, .. } = s;
+        // (Lost: the last one went, and what it held is still to be let go.)
+        if events.is_empty() && !s.core.pads.connected() && !s.core.pads.lost && s.waiting.is_none() { return; }
+        s.settings();
+        let State { core, settings: Some(settings), asked, played, keyboard, pad_last, waiting } = s else { return };
         // (Nothing of ours is in this frame yet: these are the mouse's and the keyboard's own.)
+        if is_mouse_button_pressed(MouseButton::Left) { *waiting = None; }
         if is_mouse_button_pressed(MouseButton::Left) || get_last_key_pressed().is_some() { *pad_last = false; }
-        let settings = settings.get_or_insert_with(|| Settings::load(&crate::read_settings(root)));
         *asked = Asked::default();
         ANY.set(false);
         for event in events { core.pads.apply(event); }
-        *pressed = core.pads.pressed.first().filter(|b| !matches!(b, pad::Button::South | pad::Button::East));
         *pad_last |= core.pads.pressed != Default::default();
         keyboard.frame(inject::listening(), *pad_last, get_time());
         targets::turn(core.pads.connected(), vec2(screen_width(), screen_height()), &mut core.targets);
         let mut out = GameInput { asked };
         if !in_front() { core.let_go(&mut out); return; }
+        // A settings row waits for a button: that button does nothing else.
+        if waiting.is_some() {
+            if let Some(button) = core.listen(now(), &mut out) { s.got(button); }
+            return;
+        }
         // (A match has its turn in `play`, once this frame's game and camera are there. While it's
         // still loading there's none, and the pointer moves here.)
         if std::mem::take(played) && place == Place::Match { return; }
@@ -116,8 +132,8 @@ fn now() -> Now { Now { dt: get_frame_time(), time: get_time(), size: vec2(scree
 /// is for main.rs to do as the hotkeys do it.
 pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
     STATE.with_borrow_mut(|s| {
-        let State { core, settings: Some(settings), asked, played, .. } = s else { return Asked::default() };
-        if !core.pads.connected() && !core.pads.lost { return Asked::default(); }
+        let State { core, settings: Some(settings), asked, played, waiting, .. } = s else { return Asked::default() };
+        if waiting.is_some() || !core.pads.connected() && !core.pads.lost { return Asked::default(); }
         *played = true;
         if in_front() { core.play(&field(), now(), settings, &mut GameInput { asked }); }
         Asked { pause: std::mem::take(&mut asked.pause), tower: asked.tower.take(), actions: Vec::new() }
@@ -126,54 +142,3 @@ pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
 
 /// Whether the controller pressed this action's hotkey this frame (keybinds.rs).
 pub fn asked(action: &str) -> bool { ANY.get() && STATE.with_borrow(|s| s.asked.actions.iter().any(|a| a == action)) }
-
-/// The Hotkeys screen: a row's text with the controller's button for it beside the key, while a
-/// controller is connected.
-pub fn hotkey_text(action: &str, key: &str) -> String {
-    STATE.with_borrow(|s| match s.settings.as_ref().filter(|_| s.core.pads.connected()).and_then(|x| x.buttons.button(action)) {
-        Some(b) if key.is_empty() => binds::name(b).to_string(),
-        Some(b) => format!("{key} / {}", binds::name(b)),
-        None => key.to_string(),
-    })
-}
-
-/// While a row there waits for a key: a controller button pressed instead is bound and saved.
-pub fn rebind(root: &std::path::Path, action: &str) -> bool {
-    STATE.with_borrow_mut(|s| {
-        // (Pressed this frame: `step` has been and gone, so its copy.)
-        let Some(button) = s.pressed.take() else { return false };
-        let Some(settings) = s.settings.as_mut() else { return false };
-        settings.buttons.set(action, button);
-        crate::save_setting(root, "controller", settings.to_json());
-        true
-    })
-}
-
-/// The Hotkeys screen's Restore button: the sheet's buttons too.
-pub fn restore_buttons(root: &std::path::Path) {
-    STATE.with_borrow_mut(|s| if let Some(settings) = s.settings.as_mut() {
-        settings.buttons = Default::default();
-        crate::save_setting(root, "controller", settings.to_json());
-    });
-}
-
-/// Settings' Cursor Speed row (the game's own, `path`), shown while a controller is connected.
-pub fn speed_slider(menu: &mut crate::uitree::Node, path: &str, root: &std::path::Path) {
-    STATE.with_borrow_mut(|s| {
-        let connected = s.core.pads.connected();
-        menu.set_active(path, connected);
-        if !connected { return; }
-        menu.set_active(&format!("{path}/JewelBar"), false);
-        let settings = s.settings.get_or_insert_with(|| Settings::load(&crate::read_settings(root)));
-        let slider = format!("{path}/Slider");
-        let was = s.drag;
-        s.drag = (was && is_mouse_button_down(MouseButton::Left)) || menu.clicked(&slider);
-        if s.drag && let Some(r) = menu.rect(&format!("{slider}/Handle Slide Area")) {
-            settings.cursor_speed = ((mouse_position().0 - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
-        }
-        // (Saved once, as it is let go: the file isn't written for every pixel.)
-        if was && !s.drag { crate::save_setting(root, "controller", settings.to_json()); }
-        crate::menus::set_slider(menu, &slider, settings.cursor_speed);
-        menu.set_text(&format!("{path}/PercentText"), &format!("{}%", (settings.speed() * 100.0).round()));
-    });
-}

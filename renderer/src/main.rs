@@ -2119,7 +2119,7 @@ const VINE_END_FRAMES: i32 = 23;
     loop {
         // (Normally joined before the HUD; a frame that ended early still gets its real game back.)
         join_sim!();
-        controller::frame(&root, controller::Place::now(startup.is_some(), in_front.then_some(front.screen), menu.as_ref().map(|m| m.0)));
+        controller::frame(controller::Place::now(startup.is_some(), in_front.then_some(front.screen), menu.as_ref().map(|m| m.0)));
         MOD_MOUSE_CLAIMS.with(|c| c.set(0));
         mod_capture.tick();
         // A mod's pointer lock goes whenever the match isn't in front (menus, home) or the window

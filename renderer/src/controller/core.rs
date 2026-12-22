@@ -211,6 +211,17 @@ impl Core {
         self.pads.end_frame();
     }
 
+    /// A frame of waiting for any button: the one that went down, which does nothing else.
+    pub fn listen(&mut self, now: Now, out: &mut impl Out) -> Option<Button> {
+        if self.unplugged(false, out) { return None; }
+        self.lift(now, out);
+        // (Still held when the wait is over, the D-pad doesn't start walking.)
+        for (i, (button, _)) in DIRECTIONS.into_iter().enumerate() { self.repeat[i].tick(self.pads.held.has(button), now.time); }
+        let pressed = self.pads.pressed.first();
+        self.pads.end_frame();
+        pressed
+    }
+
     /// The D-pad: to the next button that way. With none there it scrolls. While A holds something
     /// (a slider) it moves that in steps.
     pub(super) fn walk(&mut self, now: Now, out: &mut impl Out) {
@@ -228,11 +239,14 @@ impl Core {
         }
     }
 
-    /// The stick that doesn't move the hand.
-    pub(super) fn other_stick(&self, settings: &Settings) -> Vec2 { if settings.swap_sticks { self.pads.left() } else { self.pads.right() } }
+    /// The stick that moves the hand and the other one, each past its own dead zone.
+    pub(super) fn sticks(&self, settings: &Settings) -> (Vec2, Vec2) {
+        let (left, right) = (shape::dead_zone(self.pads.left(), settings.left_dead), shape::dead_zone(self.pads.right(), settings.right_dead));
+        if settings.swap_sticks { (right, left) } else { (left, right) }
+    }
 
     pub(super) fn scroll(&mut self, now: Now, settings: &Settings, out: &mut impl Out) {
-        let y = shape::curve(shape::dead_zone(self.other_stick(settings), settings.right_dead), CURVE).y;
+        let y = shape::curve(self.sticks(settings).1, CURVE).y;
         if y != 0.0 { out.wheel(y * SCROLL * now.dt); }
     }
 
@@ -242,7 +256,7 @@ impl Core {
     pub(super) fn point(&mut self, now: Now, settings: &Settings, slow: f32, drag: f32, out: &mut impl Out) -> bool {
         let slow = 1.0 - (1.0 - SLOWEST) * slow.clamp(0.0, 1.0);
         let mut to = self.here;
-        let mut stick = shape::dead_zone(if settings.swap_sticks { self.pads.right() } else { self.pads.left() }, settings.left_dead);
+        let mut stick = self.sticks(settings).0;
         if now.time < self.steady_until && stick.length() < STEADY_LIMIT { stick = Vec2::ZERO; }
         let push = shape::curve(stick, CURVE);
         if push != Vec2::ZERO {
