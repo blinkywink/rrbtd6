@@ -1,0 +1,165 @@
+//! Reading controllers (gilrs) on a thread of its own: looking for pads, waiting for them and the
+//! time gilrs takes to start cost the game nothing. The game's frame only empties `INBOX`.
+use super::pad::Event;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static INBOX: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+static WAITING: AtomicBool = AtomicBool::new(false);
+
+fn push(event: Event) {
+    let mut inbox = INBOX.lock().unwrap_or_else(|e| e.into_inner());
+    add(&mut inbox, event);
+    WAITING.store(true, Ordering::Release);
+}
+
+/// Adds an event. A stick that moves while the game is busy (a map loading) keeps only its latest
+/// place, so the list stays short.
+fn add(inbox: &mut Vec<Event>, event: Event) {
+    if let Event::Axis { pad, axis, .. } = event
+        && let Some(old) = inbox.iter_mut().rev().take_while(|e| matches!(e, Event::Axis { .. }))
+            .find(|e| matches!(e, Event::Axis { pad: p, axis: a, .. } if *p == pad && *a == axis)) {
+        *old = event;
+        return;
+    }
+    inbox.push(event);
+}
+
+/// The events since the last call; without any, one look at a flag.
+pub fn take() -> Vec<Event> {
+    if !WAITING.swap(false, Ordering::Acquire) { return Vec::new(); }
+    std::mem::take(&mut *INBOX.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Starts the thread, once. RRBTD6_NO_GAMEPAD=1: never.
+pub fn start() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        if std::env::var_os("RRBTD6_NO_GAMEPAD").is_some() { return; }
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        if let Err(error) = std::thread::Builder::new().name("controllers".into()).spawn(backend::run) {
+            eprintln!("controllers: {error}");
+        }
+    });
+}
+
+/// The pads SDL is told to leave alone, as "0xVVVV/0xPPPP,..." or "@file" holding that. Steam sets
+/// it for the real pads it already passes on as a virtual one.
+fn parse_ids(value: &str) -> Vec<(u16, u16)> {
+    let text = match value.strip_prefix('@') { Some(path) => std::fs::read_to_string(path).unwrap_or_default(), None => value.to_owned() };
+    let hex = |s: &str| { let s = s.trim(); u16::from_str_radix(s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s), 16).ok() };
+    text.split([',', '\n']).filter_map(|pair| { let (v, p) = pair.split_once('/')?; Some((hex(v)?, hex(p)?)) }).collect()
+}
+
+/// Whether SDL_GAMECONTROLLER_IGNORE_DEVICES / _EXCEPT leave out the pad with these USB ids.
+#[cfg_attr(not(any(windows, target_os = "macos", target_os = "linux")), allow(dead_code))]
+fn ignored(ids: Option<(u16, u16)>, ignore: Option<&str>, except: Option<&str>) -> bool {
+    let Some(ids) = ids else { return false };
+    ignore.is_some_and(|v| parse_ids(v).contains(&ids))
+        || except.map(parse_ids).is_some_and(|keep| !keep.is_empty() && !keep.contains(&ids))
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod backend {
+    use super::super::pad::{Axis, Button, Event};
+    use gilrs::ev::filter::{Filter, axis_dpad_to_button};
+    use gilrs::{EventType, GamepadId, Gilrs, GilrsBuilder};
+
+    fn button(b: gilrs::Button) -> Option<Button> {
+        use gilrs::Button as G;
+        Some(match b {
+            G::South => Button::South, G::East => Button::East, G::West => Button::West, G::North => Button::North,
+            G::LeftTrigger => Button::L1, G::RightTrigger => Button::R1, G::LeftTrigger2 => Button::L2, G::RightTrigger2 => Button::R2,
+            G::Select => Button::Select, G::Start => Button::Start, G::LeftThumb => Button::L3, G::RightThumb => Button::R3,
+            G::DPadUp => Button::Up, G::DPadRight => Button::Right, G::DPadDown => Button::Down, G::DPadLeft => Button::Left,
+            _ => return None,
+        })
+    }
+
+    fn axis(a: gilrs::Axis) -> Option<Axis> {
+        use gilrs::Axis as G;
+        Some(match a {
+            G::LeftStickX => Axis::LeftX, G::LeftStickY => Axis::LeftY, G::RightStickX => Axis::RightX, G::RightStickY => Axis::RightY,
+            _ => return None,
+        })
+    }
+
+    fn skip(gilrs: &Gilrs, id: GamepadId) -> bool {
+        let env = |name: &str| std::env::var(name).ok();
+        let pad = gilrs.gamepad(id);
+        super::ignored(pad.vendor_id().zip(pad.product_id()),
+            env("SDL_GAMECONTROLLER_IGNORE_DEVICES").as_deref(), env("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT").as_deref())
+    }
+
+    fn connected(gilrs: &Gilrs, id: GamepadId) {
+        if skip(gilrs, id) { return; }
+        eprintln!("controllers: {} connected", gilrs.gamepad(id).name());
+        super::push(Event::Connected { pad: id.into() });
+    }
+
+    /// However this thread ends (a bug in a driver's numbers must not take the game with it), its
+    /// pads are gone, so nothing stays held.
+    struct Unplug;
+    impl Drop for Unplug {
+        fn drop(&mut self) { for pad in 0..64 { super::push(Event::Disconnected { pad }); } }
+    }
+
+    pub fn run() {
+        let _unplug = Unplug;
+        // (Our own dead zone, per stick and adjustable, in place of gilrs's filters; only the one
+        // that turns a D-pad reported as axes into buttons is kept.)
+        let mut gilrs = match GilrsBuilder::new().with_default_filters(false).set_update_state(false).with_force_feedback(false).build() {
+            Ok(g) => g,
+            Err(error) => { eprintln!("controllers: not available: {error}"); return; }
+        };
+        for id in gilrs.gamepads().map(|(id, _)| id).collect::<Vec<_>>() { connected(&gilrs, id); }
+        loop {
+            let event = gilrs.next_event_blocking(Some(std::time::Duration::from_millis(500)));
+            let Some(event) = event.filter_ev(&axis_dpad_to_button, &mut gilrs) else { continue };
+            gilrs.update(&event);
+            let pad = usize::from(event.id);
+            // (Events of a pad that was left out go nowhere: `Pads` doesn't know it.)
+            match event.event {
+                EventType::Connected => connected(&gilrs, event.id),
+                EventType::Disconnected => super::push(Event::Disconnected { pad }),
+                EventType::ButtonPressed(b, _) => if let Some(button) = button(b) { super::push(Event::Button { pad, button, down: true }); },
+                EventType::ButtonReleased(b, _) => if let Some(button) = button(b) { super::push(Event::Button { pad, button, down: false }); },
+                EventType::ButtonChanged(gilrs::Button::LeftTrigger2, value, _) => super::push(Event::Axis { pad, axis: Axis::L2, value }),
+                EventType::ButtonChanged(gilrs::Button::RightTrigger2, value, _) => super::push(Event::Axis { pad, axis: Axis::R2, value }),
+                EventType::AxisChanged(a, value, _) => if let Some(axis) = axis(a) { super::push(Event::Axis { pad, axis, value }); },
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pad::Axis;
+    use super::*;
+
+    #[test]
+    fn pads_that_steam_passes_on_are_left_out() {
+        let list = Some("0x28de/0x1205,0x054C/0x0ce6, 0x2dc8/0x3106,");
+        assert!(ignored(Some((0x28de, 0x1205)), list, None));
+        assert!(ignored(Some((0x054c, 0x0ce6)), list, None));
+        assert!(!ignored(Some((0x28de, 0x11ff)), list, None), "Steam's own pad stays");
+        assert!(!ignored(None, list, None), "a pad without ids stays");
+        assert!(ignored(Some((1, 2)), None, Some("0x28de/0x11ff")));
+        assert!(!ignored(Some((0x28de, 0x11ff)), None, Some("0x28de/0x11ff")));
+        for junk in ["", "nonsense", "0x12", "/", "0xZZZZ/0x1", "@/no/such/file", "99999/1"] {
+            assert!(!ignored(Some((1, 1)), Some(junk), Some(junk)), "{junk}");
+        }
+    }
+
+    #[test]
+    fn a_stick_moving_while_the_game_is_busy_keeps_only_its_last_place() {
+        let mut inbox = Vec::new();
+        let press = Event::Button { pad: 0, button: super::super::pad::Button::South, down: true };
+        for i in 0..1000 { add(&mut inbox, Event::Axis { pad: 0, axis: Axis::LeftX, value: i as f32 / 1000.0 }); add(&mut inbox, Event::Axis { pad: 1, axis: Axis::LeftX, value: 0.5 }); }
+        add(&mut inbox, press);
+        add(&mut inbox, Event::Axis { pad: 0, axis: Axis::LeftX, value: 0.0 });
+        assert_eq!(inbox, vec![Event::Axis { pad: 0, axis: Axis::LeftX, value: 0.999 }, Event::Axis { pad: 1, axis: Axis::LeftX, value: 0.5 },
+            press, Event::Axis { pad: 0, axis: Axis::LeftX, value: 0.0 }], "and the order around a press is kept");
+    }
+}

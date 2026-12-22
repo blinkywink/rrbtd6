@@ -232,6 +232,68 @@ pub fn get_dropped_files() -> Vec<DroppedFile> {
     get_context().dropped_files()
 }
 
+/// RustTD6: input from another device (a controller), given to the handler that the window system's
+/// own events go to, so everything after it (polling, mods' event capture) sees no difference.
+pub mod inject {
+    use crate::{get_context, KeyCode, MouseButton};
+    use miniquad::{EventHandler, KeyMods};
+
+    fn handler() -> crate::Stage {
+        crate::Stage {
+            main_future: Box::pin(async {}),
+        }
+    }
+
+    /// The pointer moves to (x, y), logical pixels. While the cursor is grabbed the pointer is
+    /// raw movement added up, so the way there is given as that.
+    pub fn pointer(x: f32, y: f32) {
+        let dpi = miniquad::window::dpi_scale();
+        let (x, y) = (x * dpi, y * dpi);
+        let context = get_context();
+        let at = context.mouse_position;
+        if context.cursor_grabbed {
+            handler().raw_mouse_motion(x - at.x, y - at.y);
+        } else {
+            handler().mouse_motion_event(x, y);
+        }
+    }
+
+    /// A mouse button goes down or up where the pointer is.
+    pub fn button(btn: MouseButton, down: bool) {
+        let at = get_context().mouse_position;
+        if down {
+            handler().mouse_button_down_event(btn, at.x, at.y);
+        } else {
+            handler().mouse_button_up_event(btn, at.x, at.y);
+        }
+    }
+
+    /// A held button is let go without counting as released: nothing that acts on a release does.
+    pub fn drop_button(btn: MouseButton) {
+        button(btn, false);
+        get_context().mouse_released.remove(&btn);
+    }
+
+    /// Wheel movement this frame, in the platform's units, added to the wheel's own.
+    pub fn wheel(x: f32, y: f32) {
+        let before = get_context().mouse_wheel;
+        handler().mouse_wheel_event(x, y);
+        get_context().mouse_wheel += before;
+    }
+
+    pub fn key(key: KeyCode, down: bool) {
+        if down {
+            handler().key_down_event(key, KeyMods::default(), false);
+        } else {
+            handler().key_up_event(key, KeyMods::default());
+        }
+    }
+
+    pub fn character(c: char) {
+        handler().char_event(c, KeyMods::default(), false);
+    }
+}
+
 /// Functions for advanced input processing.
 ///
 /// Functions in this module should be used by external tools that uses miniquad system, like different UI libraries. User shouldn't use this function.

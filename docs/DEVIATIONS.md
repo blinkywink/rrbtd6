@@ -994,3 +994,16 @@ claimed from the single final capture (concurrent asset work affects timings).
   base and event windmills alike) and the removed objects' event versions
   (daily chest, event monkeys, gift box), and Easter's nest that sits under the daily chest. The Christmas Boomerang (in the snowy pine left of the hut) stays out of sight until the tree is clicked (the game's scene shows its boomerang sticking out at rest; the owner's choice). Display only and per player: nothing goes over the
   network or into the simulation, so co-op players may each pick a different one.
+
+## Controllers (2026-12-22)
+
+- Our own controls, not BTD6's console layout; the research and the reasons are in
+  [dev/CONTROLLER.md](dev/CONTROLLER.md). Pads in SDL's mapping list on Windows, macOS and Linux (gilrs), several at once,
+  plugged in or out at any time. `RRBTD6_NO_GAMEPAD=1` turns it off.
+- The controller moves the same cursor as the mouse and presses the same button and keys, so matches, co-op and saves
+  can't tell the difference. Both can be used at once.
+- Built so far: left stick cursor (left trigger slows it, D-pad steps it), A press, B back (never quits or pauses), right
+  stick scroll, Menu pause / resume / confirm.
+- Settings shows the game's own Cursor Speed slider while a controller is connected: a quarter to four times the normal
+  speed, saved in settings.json "controller". BTD6 on PC keeps that row hidden.
+- Unplugging the last controller during a single-player match pauses it. Nothing held at that moment is clicked.

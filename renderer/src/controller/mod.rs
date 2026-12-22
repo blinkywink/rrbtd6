@@ -1,0 +1,98 @@
+//! Playing with a controller (docs/dev/CONTROLLER.md: the research, the layout and the reasons).
+//!
+//! The controller never reaches the simulation. It moves the pointer and presses the mouse button
+//! and keys the game already listens to (`macroquad::input::inject`), so a match can't tell it
+//! from a mouse and a keyboard: co-op and replays get the same commands.
+//!
+//! - `device`: reads the pads on a thread of its own; `pad`: all of them as one, with edges.
+//! - `shape`: dead zones, curves, repeat; `core`: what each button does, as events.
+//! - Here: the hooks main.rs and the menus call. Without a controller each is one check.
+mod core;
+mod device;
+mod pad;
+mod settings;
+mod shape;
+#[cfg(test)]
+mod tests;
+
+pub use self::core::{MatchView, Place};
+use self::core::{Core, Now, Out};
+use macroquad::input::inject;
+use macroquad::prelude::*;
+use settings::Settings;
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct State { core: Core, settings: Option<Settings>, view: MatchView, pause: bool, drag: bool }
+
+thread_local! { static STATE: RefCell<State> = RefCell::default(); }
+
+/// The game's own input, as `Out`.
+struct GameInput<'a> { pause: &'a mut bool }
+
+impl Out for GameInput<'_> {
+    fn pointer(&mut self, at: Vec2) { inject::pointer(at.x, at.y); }
+    fn button(&mut self, down: bool) { inject::button(MouseButton::Left, down); }
+    fn drop_button(&mut self) { inject::drop_button(MouseButton::Left); }
+    // (The wheel as the platform reports it: hud::wheel_notches.)
+    fn wheel(&mut self, notches: f32) { inject::wheel(0.0, if cfg!(windows) { notches * 120.0 } else { notches }); }
+    fn key(&mut self, key: KeyCode, down: bool) { inject::key(key, down); }
+    fn pause(&mut self) { *self.pause = true; }
+}
+
+/// Whether the game is what the player is using. Every program hears a controller, in front or not.
+fn in_front() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{class, msg_send, runtime::{BOOL, NO, Object}, sel, sel_impl};
+        let active: BOOL = unsafe { let app: *mut Object = msg_send![class!(NSApplication), sharedApplication]; msg_send![app, isActive] };
+        if active == NO { return false; }
+    }
+    !miniquad::window::other_window_active() && !miniquad::window::is_minimized()
+}
+
+/// Once as every frame starts, before anything reads the input.
+pub fn frame(root: &std::path::Path, place: Place) {
+    // (Automatic runs have no player: a pad on the desk must not steer a benchmark.)
+    static PLAYED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*PLAYED.get_or_init(|| std::env::var_os("RRBTD6_AUTOTEST").is_none()) { return; }
+    device::start();
+    let events = device::take();
+    STATE.with_borrow_mut(|s| {
+        if events.is_empty() && !s.core.pads.connected() { return; }
+        let State { core, settings, view, pause, .. } = s;
+        let settings = settings.get_or_insert_with(|| Settings::load(&crate::read_settings(root)));
+        for event in events { core.pads.apply(event); }
+        let mut out = GameInput { pause };
+        if !in_front() { core.let_go(&mut out); return; }
+        let now = Now { dt: get_frame_time(), time: get_time(), size: vec2(screen_width(), screen_height()), pointer: mouse_position().into() };
+        core.step(place, *view, now, settings, &mut out);
+    });
+}
+
+/// What the match is doing, for the next frame's buttons.
+pub fn in_match(view: MatchView) { STATE.with_borrow_mut(|s| s.view = view); }
+
+/// Whether the controller asked for the pause menu.
+pub fn take_pause() -> bool { STATE.with_borrow_mut(|s| std::mem::take(&mut s.pause)) }
+
+/// Settings' Cursor Speed row (the game's own, `path`), shown while a controller is connected.
+pub fn speed_slider(menu: &mut crate::uitree::Node, path: &str, root: &std::path::Path) {
+    STATE.with_borrow_mut(|s| {
+        let connected = s.core.pads.connected();
+        menu.set_active(path, connected);
+        if !connected { return; }
+        menu.set_active(&format!("{path}/JewelBar"), false);
+        let settings = s.settings.get_or_insert_with(|| Settings::load(&crate::read_settings(root)));
+        let slider = format!("{path}/Slider");
+        let was = s.drag;
+        s.drag = (was && is_mouse_button_down(MouseButton::Left)) || menu.clicked(&slider);
+        if s.drag && let Some(r) = menu.rect(&format!("{slider}/Handle Slide Area")) {
+            settings.cursor_speed = ((mouse_position().0 - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+        }
+        // (Saved once, as it is let go: the file isn't written for every pixel.)
+        if was && !s.drag { crate::save_setting(root, "controller", settings.to_json()); }
+        crate::menus::set_slider(menu, &slider, settings.cursor_speed);
+        menu.set_text(&format!("{path}/PercentText"), &format!("{}%", (settings.speed() * 100.0).round()));
+    });
+}

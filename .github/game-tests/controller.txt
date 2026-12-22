@@ -1,0 +1,2 @@
+# Controller: dead zones, repeat, several pads, unplugging, what each button sends, damaged settings (renderer/src/controller/tests.rs).
+controller::

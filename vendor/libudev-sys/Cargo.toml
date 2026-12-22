@@ -1,0 +1,10 @@
+[package]
+name = "libudev-sys"
+version = "0.1.4"
+edition = "2021"
+description = "RustTD6's stand-in for libudev-sys: the same functions, found while running instead of linked"
+license = "MIT"
+repository = "https://github.com/dcuddeback/libudev-sys"
+
+[dependencies]
+libc = "0.2"

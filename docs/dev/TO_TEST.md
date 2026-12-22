@@ -2,6 +2,22 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 1: cursor and buttons (Claude, 2026-12-22)
+
+Tested in the cloud with made-up pads (unit tests on all three systems) and a real window on Linux; no real controller, no
+real game data:
+
+- [ ] Any pad, on each system you have: left stick moves the hand cursor, A clicks, B goes back, right stick scrolls lists.
+- [ ] Is the default speed right? Settings > Cursor Speed (only there while a pad is connected): does the row fit the
+      panel, does dragging it with the pad work, is it kept after a restart?
+- [ ] Left trigger slows the cursor. A tower can be put exactly where you want it with it and the D-pad.
+- [ ] Main menu: B does nothing. In a match with nothing selected: B does nothing, Menu pauses, Menu again resumes.
+- [ ] Hold a tower, pull the cable or switch the pad off: the game pauses, the tower isn't placed. Plug in again: works.
+- [ ] Start the game with no pad, then connect one. Same frame rate with and without.
+- [ ] Alt-tab away and press buttons: nothing happens in the game (Wayland: not covered).
+- [ ] Steam Deck, added as a non-Steam game: one press is one press, not two.
+- [ ] A Nintendo pad: A is the button at the bottom (marked B there).
+
 ## Log redaction (Claude, 2026-12-18)
 
 Tested in the cloud with unit tests on Linux (made-up paths, addresses, codes and ids); no real setup.log, crash log

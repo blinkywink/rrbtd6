@@ -14,6 +14,7 @@
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod map_clicks;
+mod controller;
 mod saved_games;
 mod presets;
 mod packed;
@@ -2117,6 +2118,7 @@ const VINE_END_FRAMES: i32 = 23;
     loop {
         // (Normally joined before the HUD; a frame that ended early still gets its real game back.)
         join_sim!();
+        controller::frame(&root, controller::Place::now(startup.is_some(), in_front.then_some(front.screen), menu.as_ref().map(|m| m.0)));
         MOD_MOUSE_CLAIMS.with(|c| c.set(0));
         mod_capture.tick();
         // A mod's pointer lock goes whenever the match isn't in front (menus, home) or the window
@@ -3155,6 +3157,9 @@ const VINE_END_FRAMES: i32 = 23;
         let active_pick = placing.is_some() || ability_pick.is_some() || picking.is_some()
             || pet_pick.is_some() || merge_pick.is_some() || item_pick.is_some()
             || power_pick.is_some() || game.mod_runtime.pick_for(game.mod_view_slot()).is_some();
+        controller::in_match(controller::MatchView { modal: modal_ui, coop: coop_runtime.is_some(),
+            can_cancel: active_pick || selected.is_some() || selected_removeable.is_some() || selected_gizmo.is_some() || hud.as_ref().is_some_and(|h| h.geraldo.open || h.powers.open) });
+        if controller::take_pause() { open_menu = Some(menus::Menu::Pause); }
         if !modal_ui && is_key_pressed(KeyCode::Escape) && !active_pick {
             if hud.as_ref().is_some_and(|h| h.geraldo.open) {
                 if let Some(h) = hud.as_mut() { h.geraldo.set_open(false); }
