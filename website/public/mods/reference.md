@@ -1,6 +1,6 @@
 # RustTD6 mod API 1
 
-[Website guide](https://rusttd6.com/docs/) · [Schema](mod.schema.json) · [SDK](modsdk.py) · [Check a hand-written mod.json](https://github.com/blinkywink/rrbtd6/blob/main/tools/mod_check.py)
+[Website guide](https://rusttd6.com/docs/) · [Schema](mod.schema.json) · [SDK](https://github.com/blinkywink/rrbtd6/blob/main/tools/modsdk.py) · [Check a hand-written mod.json](https://github.com/blinkywink/rrbtd6/blob/main/tools/mod_check.py)
 
 Mods are authored in files, not an in-game editor. Author scripts run only on an explicit build
 command. The native client loads generated data and optional embedded Rhai event scripts, never Python or injected DLLs.
