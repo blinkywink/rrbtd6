@@ -1,0 +1,25 @@
+[package]
+name = "{{crate_name}}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+{% if sdk_path == "" -%}
+rtd6-mod = { git = "https://github.com/blinkywink/rrbtd6" }
+{%- else -%}
+rtd6-mod = { path = "{{sdk_path}}" }
+{%- endif %}
+
+# Small modules: the game loads the .wasm into every match.
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+
+# Its own workspace, so it builds the same inside or outside a RustTD6 checkout.
+[workspace]
