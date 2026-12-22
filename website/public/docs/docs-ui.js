@@ -23,9 +23,13 @@
   if (!forms.length) return;
   var index = null, loading = null;
   function load() {
-    if (!loading) loading = fetch("/docs/search-index.json").then(function (r) { return r.json(); }).then(function (rows) {
+    // A failed fetch (offline for a moment, an error page) isn't kept: the next keystroke tries again.
+    if (!loading) loading = fetch("/docs/search-index.json").then(function (r) {
+      if (!r.ok) throw new Error("search index: " + r.status);
+      return r.json();
+    }).then(function (rows) {
       index = rows.map(function (r) { return { url: r[0], page: r[1], head: r[2], text: r[3], lp: r[1].toLowerCase(), lh: r[2].toLowerCase(), lt: r[3].toLowerCase() }; });
-    });
+    }, function (e) { loading = null; throw e; });
     return loading;
   }
   function esc(s) { return s.replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
