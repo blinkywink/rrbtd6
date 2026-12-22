@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f80f5">
+<meta name="description" content="How to play RustTD6 with friends in private co-op: hosting, joining, mods and what to do if you can&#x27;t join.">
+<title>Play with friends | RustTD6</title>
+<link rel="canonical" href="https://rusttd6.com/coop/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RustTD6">
+<meta property="og:title" content="Play with friends | RustTD6">
+<meta property="og:description" content="How to play RustTD6 with friends in private co-op: hosting, joining, mods and what to do if you can&#x27;t join.">
+<meta property="og:url" content="https://rusttd6.com/coop/">
+<meta property="og:image" content="https://rusttd6.com/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="RustTD6: Built to Go Further.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/logo.png" type="image/png">
+<link rel="apple-touch-icon" href="/logo.png">
+<link rel="preload" href="/fonts/LuckiestGuy-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <a class="brand" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="26" alt="RustTD6"></a>
+  <nav class="nav-desktop" aria-label="Sections">
+    <a href="/docs/">Mod API</a>
+    <a class="nav-icon" href="https://youtube.com/@rusttd6" aria-label="YouTube" title="YouTube" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a>
+    <a class="nav-icon" href="https://github.com/blinkywink/rrbtd6" aria-label="GitHub" title="GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="nav-icon" href="https://discord.gg/GBah4crmpC" aria-label="Discord" title="Discord" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a>
+  </nav>
+  <details class="menu">
+    <summary aria-label="Open menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></summary>
+    <nav aria-label="Sections">
+      <a href="/docs/">Mod API</a>
+      <div class="menu-icons">
+        <a class="menu-icon" href="https://youtube.com/@rusttd6" aria-label="YouTube" title="YouTube" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg></a>
+        <a class="menu-icon" href="https://github.com/blinkywink/rrbtd6" aria-label="GitHub" title="GitHub" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+        <a class="menu-icon" href="https://discord.gg/GBah4crmpC" aria-label="Discord" title="Discord" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.5 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18.1a19.7 19.7 0 0 0 6 3l1.3-2.1c-.7-.3-1.4-.6-2-1l.5-.4a14 14 0 0 0 12 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.6 19.6 0 0 0 6-3c.5-5.2-.9-9.7-3.5-13.7zM8.1 15.3c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4zm7.8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4z"/></svg></a>
+      </div>
+    </nav>
+  </details>
+</header>
+
+<main id="main">
+
+  <section id="coop" class="block">
+    <h1>Play with friends</h1>
+    <p class="intro">Up to four players can play one match together in private co-op. Each of you plays on your own computer, with your own towers and your own cash.</p>
+    <h2 class="sub">Before you start</h2>
+    <ul class="news">
+      <li><strong>Everyone needs RustTD6 and BTD6</strong><p>Each player needs <a href="/#download">RustTD6</a> and their own copy of BTD6, set up as on the home page.</p></li>
+      <li><strong>The same versions, the same kind of system</strong><p>Everyone needs the same RustTD6 version, the same BTD6 version and the same kind of system: all on Windows, all on a Mac or all on Linux. RustTD6 updates itself when you open it, and Steam keeps BTD6 up to date.</p></li>
+      <li><strong>Nothing to set up on your network</strong><p>No port forwarding or router settings. RustTD6 connects you to each other directly, or through a relay when it can't, and the connection is encrypted.</p></li>
+    </ul>
+    <h2 class="sub">Host a game</h2>
+    <ul class="news">
+      <li><strong>1. Create a room</strong><p>Open Co-op from the main menu and create a match.</p></li>
+      <li><strong>2. Choose the game</strong><p>Pick the map and the settings. You can change them until the match starts; a change asks everyone to get ready again.</p></li>
+      <li><strong>3. Invite your friends</strong><p>Copy the room's link and send it to them. They can also type its code, which looks like K7QP-M3XD.</p></li>
+      <li><strong>4. Start</strong><p>When everyone is ready, press Start.</p></li>
+    </ul>
+    <h2 class="sub">Join a game</h2>
+    <ul class="news">
+      <li><strong>1. Open the link</strong><p>Open the link your friend sent. It opens RustTD6 straight into the room. If it doesn't, open Co-op, choose to join a match and type the code.</p></li>
+      <li><strong>2. Get ready</strong><p>If the room has mods, RustTD6 asks you to download them first. Then press Ready.</p></li>
+      <li><p>A code works until the match starts or the room closes, and for 6 hours at most. If it has stopped working, ask the host for a new one.</p></li>
+    </ul>
+    <h2 class="sub">Mods in co-op</h2>
+    <ul class="news">
+      <li><p>The host can bring mods into the room. Everyone else downloads them when they join, and they stay switched off in your own games. Making a mod that works in co-op is covered in the <a href="/docs/coop/">Mod API docs</a>.</p></li>
+    </ul>
+    <h2 class="sub">During a match</h2>
+    <ul class="news">
+      <li><strong>If your connection drops</strong><p>RustTD6 reconnects by itself. The match goes on meanwhile, and your towers and cash stay yours.</p></li>
+      <li><strong>If your game closes</strong><p>Open RustTD6 again. It offers to take you back into the match.</p></li>
+      <li><strong>If the host leaves</strong><p>Another player becomes the host and the match goes on.</p></li>
+      <li><strong>If you leave on purpose</strong><p>Your towers and cash go to the players who stay.</p></li>
+    </ul>
+    <h2 class="sub">If you can&#x27;t join</h2>
+    <ul class="news">
+      <li><p>The Co-op screen says what is different: the RustTD6 version, the BTD6 version, the kind of system, the game data, or a code that is wrong or has expired. The <a href="/#faq">FAQ</a> says what to do for each, and <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a> can help if you're still stuck.</p></li>
+    </ul>
+  </section>
+
+</main>
+
+
+<footer>
+  <div class="foot">
+    <div class="foot-brand">
+      <a class="brand" href="/"><img src="/logo-white.png" width="32" height="32" alt=""><img class="wordmark" src="/wordmark.png" width="127" height="26" alt="RustTD6"></a>
+      <p>Bloons TD 6, built to go further. Free, open source and fan-made.</p>
+    </div>
+    <nav aria-label="Links">
+      <a href="https://github.com/blinkywink/rrbtd6" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://discord.gg/GBah4crmpC" target="_blank" rel="noopener">Discord</a>
+      <a href="/docs/">Mod API docs</a>
+      <a href="/mod-gallery/">Mods</a>
+      <a href="/coop/">Co-op</a>
+      <a href="/progress/">Progress</a>
+      <a href="/whats-new/">What's new</a>
+    </nav>
+  </div>
+  <p class="legal">Unofficial fan project. Not affiliated with Ninja Kiwi. Bloons TD 6 is a trademark of Ninja Kiwi.</p>
+</footer>
+<script src="/site.js" defer></script>
+</body>
+</html>
