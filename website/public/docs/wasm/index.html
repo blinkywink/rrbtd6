@@ -71,7 +71,8 @@ Rust or your script does a lot of work every step.</p>
 <h2 id="needs">You need</h2>
 <ul>
   <li><code>api_version=2</code> in the mod (<code>Mod(..., api_version=2)</code>): Wasm scripts start at <a href="/docs/api2/">API 2</a>.</li>
-  <li>Rust 1.85 or newer, with the Wasm target: <code>rustup target add wasm32-unknown-unknown</code></li>
+  <li>Rust 1.85 or newer, with the Wasm target: <code>rustup target add wasm32-unknown-unknown</code>. On Windows,
+  macOS and Linux alike, <a href="https://rustup.rs">rustup.rs</a> installs Rust; run the target command after it in a new terminal.</li>
   <li>Python 3.10 or newer, to build the manifest</li>
   <li>The <a href="https://github.com/blinkywink/rrbtd6">RustTD6 repository</a>: the Rust SDK is <a href="https://github.com/blinkywink/rrbtd6/tree/main/tools/modsdk-rs"><code>tools/modsdk-rs</code></a></li>
 </ul>
