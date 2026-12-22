@@ -90,6 +90,11 @@ jobs:
         run: cargo test --manifest-path tools/modsdk-rs/Cargo.toml
       - name: Docs' Rust samples compile against the SDK
         run: python3 tools/check_doc_snippets.py "$RUNNER_TEMP/doc-snippets"
+      # Every example under tools/mod_examples built against the SDK as it is in this pull request, and
+      # its manifest baked: a change to the SDK that breaks an example (or an example that no longer
+      # builds) is seen here, not on the owner's machine. (About 15 seconds: the examples are small.)
+      - name: Every example mod builds with the current SDK
+        run: sh tools/mod_examples/build_all.sh
 
   # The setup program and the co-op crate: small, and neither needs the game built.
   launcher-and-coop:
