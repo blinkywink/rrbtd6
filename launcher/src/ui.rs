@@ -6,7 +6,7 @@
 //! It's opened only when there is something to wait for (installing, updating, extracting), so an
 //! up-to-date install starts the game without any window. Without a window (it couldn't be
 //! created) `ask` falls back to a message box.
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 const TIPS: &[&str] = &[
     "Copying Dart Monkeys...", "Inflating bloons...", "Sharpening tacks...", "Teaching the MOAB to sit still...",
@@ -42,6 +42,13 @@ struct State {
     done: bool,
 }
 
+/// The window's state, also after a panic while it was held (on the window's thread, say): it's plain
+/// data that stays usable, so setup carries on instead of the launcher's own thread panicking too.
+/// The first panic still goes to the crash report.
+fn guard(lock: &Mutex<State>) -> MutexGuard<'_, State> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn state() -> &'static (Mutex<State>, Condvar) {
     static S: OnceLock<(Mutex<State>, Condvar)> = OnceLock::new();
     S.get_or_init(|| (Mutex::new(State { stage: "Getting ready".into(), ..Default::default() }), Condvar::new()))
@@ -52,7 +59,7 @@ pub fn open() {
     #[cfg_attr(not(windows), allow(unused_variables))]
     let (lock, cv) = state();
     {
-        let mut s = lock.lock().unwrap();
+        let mut s = guard(lock);
         // Started by the old BTD6 setup mod, which shows its own progress window.
         if s.open || std::env::args().any(|a| a == "--from-installer") || crate::unattended() {
             return;
@@ -66,8 +73,8 @@ pub fn open() {
     #[cfg(not(windows))]
     cv.notify_all();
     // Wait (briefly) until the window exists, so the first stage shows.
-    let s = lock.lock().unwrap();
-    let _ = cv.wait_timeout_while(s, std::time::Duration::from_secs(5), |s| s.hwnd == 0 && s.open).unwrap();
+    let s = guard(lock);
+    let _ = cv.wait_timeout_while(s, std::time::Duration::from_secs(5), |s| s.hwnd == 0 && s.open).unwrap_or_else(PoisonError::into_inner);
 }
 
 /// macOS / Linux: the launcher's work runs on another thread and this one, the main thread (where
@@ -76,7 +83,7 @@ pub fn open() {
 pub fn run_main_thread() {
     let (lock, cv) = state();
     {
-        let s = cv.wait_while(lock.lock().unwrap(), |s| !s.open && !s.done).unwrap();
+        let s = cv.wait_while(guard(lock), |s| !s.open && !s.done).unwrap_or_else(PoisonError::into_inner);
         if s.done && !s.open {
             return;
         }
@@ -86,29 +93,29 @@ pub fn run_main_thread() {
     if desktop {
         mq::run();
     }
-    let mut s = lock.lock().unwrap();
+    let mut s = guard(lock);
     s.hwnd = 0;
     s.open = false;
     cv.notify_all();
-    drop(cv.wait_while(s, |s| !s.done).unwrap());
+    drop(cv.wait_while(s, |s| !s.done).unwrap_or_else(PoisonError::into_inner));
 }
 
 /// macOS / Linux: the launcher's work is over; the window (if any) closes.
 #[cfg(not(windows))]
 pub fn finish() {
     let (lock, cv) = state();
-    lock.lock().unwrap().done = true;
+    guard(lock).done = true;
     cv.notify_all();
 }
 
 pub fn is_open() -> bool {
-    state().0.lock().unwrap().hwnd != 0
+    guard(&state().0).hwnd != 0
 }
 
 /// The current stage, in plain words ("Downloading RustTD6").
 pub fn stage(text: &str) {
     crate::log(text);
-    let mut s = state().0.lock().unwrap();
+    let mut s = guard(&state().0);
     s.stage = text.trim().trim_end_matches('.').to_string();
     s.percent = None;
     s.eta.clear();
@@ -119,7 +126,7 @@ pub fn stage(text: &str) {
 /// A download's progress: the bar fills to `done` of `total` bytes, with both in words beside it.
 pub fn download(done: u64, total: u64) {
     let Some((percent, text)) = download_text(done, total) else { return };
-    let mut s = state().0.lock().unwrap();
+    let mut s = guard(&state().0);
     s.percent = Some(percent);
     s.eta = text;
     repaint(&s);
@@ -153,7 +160,7 @@ pub fn line(text: &str) {
     } else {
         String::new()
     };
-    let mut s = state().0.lock().unwrap();
+    let mut s = guard(&state().0);
     s.stage = parts[1].to_string();
     s.percent = Some(p.clamp(0.0, 100.0));
     s.eta = eta;
@@ -177,7 +184,7 @@ pub fn ask_checks(heading: &str, body: &str, checks: &[(&str, bool)], buttons: &
         open();
     }
     let (lock, cv) = state();
-    let mut s = lock.lock().unwrap();
+    let mut s = guard(lock);
     if s.hwnd == 0 {
         drop(s);
         return (fallback_ask(heading, body, buttons), defaults);
@@ -190,14 +197,14 @@ pub fn ask_checks(heading: &str, body: &str, checks: &[(&str, bool)], buttons: &
     repaint(&s);
     #[cfg(windows)]
     win::bring_to_front(s.hwnd);
-    let mut s = cv.wait_while(s, |s| s.choice.is_none() && s.hwnd != 0).unwrap();
+    let mut s = cv.wait_while(s, |s| s.choice.is_none() && s.hwnd != 0).unwrap_or_else(PoisonError::into_inner);
     let ticked = if s.checks.is_empty() { defaults } else { s.checks.iter().map(|c| c.1).collect() };
     s.checks.clear();
     (s.choice.unwrap_or(buttons.len().saturating_sub(1)), ticked)
 }
 
 pub fn close() {
-    let mut s = state().0.lock().unwrap();
+    let mut s = guard(&state().0);
     #[cfg(not(windows))]
     {
         s.done = true;
@@ -320,7 +327,7 @@ fn fallback_ask(heading: &str, body: &str, buttons: &[&str]) -> usize {
 
 #[cfg(windows)]
 mod win {
-    use super::{body_fits, button_rows, key, max_client_height, state, Key, KeyResult, TIPS};
+    use super::{body_fits, button_rows, guard, key, max_client_height, state, Key, KeyResult, TIPS};
     use std::ffi::c_void;
 
     type Hwnd = isize;
@@ -459,11 +466,11 @@ mod win {
                 (GetSystemMetrics(0) - w) / 2, (GetSystemMetrics(1) - h) / 2, w, h, 0, 0, inst, std::ptr::null_mut());
             let (lock, cv) = state();
             if hwnd == 0 {
-                lock.lock().unwrap().open = false;
+                guard(lock).open = false;
                 cv.notify_all();
                 return;
             }
-            lock.lock().unwrap().hwnd = hwnd;
+            guard(lock).hwnd = hwnd;
             resize(hwnd, 250);
             ShowWindow(hwnd, 5);
             SetTimer(hwnd, 1, 40, 0);
@@ -473,7 +480,7 @@ mod win {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            let mut s = lock.lock().unwrap();
+            let mut s = guard(lock);
             s.hwnd = 0;
             cv.notify_all();
         }
@@ -526,7 +533,7 @@ mod win {
                 0x0014 => return 1, // WM_ERASEBKGND: painted with the rest
                 0x0113 => {
                     // WM_TIMER: the moving bar, and a new tip every ~4 s.
-                    let mut s = state().0.lock().unwrap();
+                    let mut s = guard(&state().0);
                     s.sweep = (s.sweep + 0.012) % 1.3;
                     s.ticks += 1;
                     if s.ticks.is_multiple_of(100) {
@@ -540,7 +547,7 @@ mod win {
                 0x0200 => {
                     // WM_MOUSEMOVE: highlight the button under the pointer.
                     let (x, y) = ((l & 0xFFFF) as i16 as i32, ((l >> 16) & 0xFFFF) as i16 as i32);
-                    let mut s = state().0.lock().unwrap();
+                    let mut s = guard(&state().0);
                     let hover = s.hits.iter().position(|&(a, b, c, d)| x >= a && x < c && y >= b && y < d);
                     if hover.is_some() {
                         SetCursor(LoadCursorW(0, 32649)); // hand
@@ -555,7 +562,7 @@ mod win {
                 }
                 0x02A3 => {
                     // WM_MOUSELEAVE
-                    let mut s = state().0.lock().unwrap();
+                    let mut s = guard(&state().0);
                     if s.hover.take().is_some() {
                         InvalidateRect(h, std::ptr::null(), 0);
                     }
@@ -565,7 +572,7 @@ mod win {
                     // WM_LBUTTONUP: a button.
                     let (x, y) = ((l & 0xFFFF) as i16 as i32, ((l >> 16) & 0xFFFF) as i16 as i32);
                     let (lock, cv) = state();
-                    let mut s = lock.lock().unwrap();
+                    let mut s = guard(lock);
                     if s.message.is_some() {
                         if let Some(i) = s.check_hits.iter().position(|&(a, b, c, d)| x >= a && x < c && y >= b && y < d) {
                             if let Some(c) = s.checks.get_mut(i) {
@@ -592,7 +599,7 @@ mod win {
                         _ => return DefWindowProcW(h, m, w, l),
                     };
                     let (lock, cv) = state();
-                    let mut s = lock.lock().unwrap();
+                    let mut s = guard(lock);
                     let Some((_, _, buttons)) = &s.message else { return 0 };
                     let (checks, buttons) = (s.checks.len(), buttons.len());
                     let mut focus = s.focus;
@@ -617,7 +624,7 @@ mod win {
                     // WM_CLOSE by the player: during a message it's the last button; while working,
                     // confirm, because setup stops (finished stages are kept).
                     let (lock, cv) = state();
-                    let mut s = lock.lock().unwrap();
+                    let mut s = guard(lock);
                     if let Some((_, _, buttons)) = &s.message {
                         s.choice = Some(buttons.len().saturating_sub(1));
                         cv.notify_all();
@@ -715,7 +722,7 @@ mod win {
             let pad = px(28);
             draw_title(mem, pad, px(15), px(34));
 
-            let mut s = state().0.lock().unwrap();
+            let mut s = guard(&state().0);
             let mut want_height = 250;
             s.hits.clear();
             s.check_hits.clear();
@@ -854,7 +861,7 @@ mod win {
 /// The macOS / Linux window, drawn with macroquad like the game: the same screens as the Windows one.
 #[cfg(not(windows))]
 mod mq {
-    use super::{body_fits, button_rows, key, state, Key, KeyResult, TIPS};
+    use super::{body_fits, button_rows, guard, key, state, Key, KeyResult, TIPS};
     use macroquad::prelude::*;
 
     const BLUE: Color = Color::new(0.184, 0.502, 0.961, 1.0);
@@ -939,7 +946,7 @@ mod mq {
         title_tex.set_filter(FilterMode::Linear);
         let (lock, cv) = state();
         {
-            lock.lock().unwrap().hwnd = 1;
+            guard(lock).hwnd = 1;
             cv.notify_all();
         }
         let mut confirm_stop = false;
@@ -962,13 +969,13 @@ mod mq {
             // The state lock is held only while drawing this frame, never across next_frame().await, so
             // the download thread can update it between frames.
             let want = {
-                let mut s = lock.lock().unwrap();
+                let mut s = guard(lock);
                 if s.done && s.message.is_none() {
                     break;
                 }
                 s.ticks += 1;
                 s.sweep = (s.sweep + 0.012) % 1.3;
-                if s.ticks % 240 == 0 {
+                if s.ticks.is_multiple_of(240) {
                     s.tip = (s.tip + 7) % TIPS.len();
                 }
                 clear_background(WHITE);
@@ -1147,6 +1154,21 @@ mod mq {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_state_stays_usable_after_a_panic_while_it_was_held() {
+        let lock = Mutex::new(State { stage: "Extracting".into(), ..Default::default() });
+        let _ = std::thread::scope(|scope| scope.spawn(|| {
+            let _held = lock.lock().unwrap();
+            panic!("a panic while drawing");
+        }).join());
+        assert!(lock.is_poisoned());
+        let mut s = guard(&lock);
+        assert_eq!(s.stage, "Extracting");
+        s.stage = "Still going".into();
+        drop(s);
+        assert_eq!(guard(&lock).stage, "Still going");
+    }
 
     #[test]
     fn a_download_shows_its_share_and_its_megabytes() {
