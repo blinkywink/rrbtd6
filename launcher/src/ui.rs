@@ -1148,6 +1148,15 @@ mod mq {
 mod tests {
     use super::*;
 
+    // Linux with no display: setup's error screen ends on Close, not on "Try again" or the log.
+    #[cfg(not(windows))]
+    #[test]
+    fn with_no_window_and_nobody_to_ask_setup_closes_instead_of_retrying() {
+        assert_eq!(fallback_ask("Couldn't find BTD6", "", &["Find BTD6 myself", "Try again", "Open setup log", "Close"]), 3);
+        assert_eq!(fallback_ask("Setup stopped", "", &["Try again", "Open setup log", "Close"]), 2);
+        assert_eq!(fallback_ask("RustTD6 closed unexpectedly", "", &["Open folder", "Report on GitHub", "Continue"]), 2);
+    }
+
     #[test]
     fn a_download_shows_its_share_and_its_megabytes() {
         assert_eq!(download_text(0, 0), None);
