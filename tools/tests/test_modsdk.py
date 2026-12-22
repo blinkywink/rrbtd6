@@ -1,6 +1,7 @@
 """The Python author SDK emits data and optional embedded event source; Python never runs in the client."""
 import importlib.util
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,6 +16,18 @@ spec.loader.exec_module(sdk)
 
 
 class ModSdkTests(unittest.TestCase):
+    def test_api_version_is_one_the_game_loads(self):
+        for good in sdk.API_VERSIONS:
+            self.assertEqual(sdk.Mod("ok", "Ok", api_version=good).manifest["api_version"], good)
+        # The game refuses these when it loads the manifest; the SDK says so at build time instead.
+        for bad in (0, 3, 99, "2", 2.0, True, None):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                sdk.Mod("ok", "Ok", api_version=bad)
+        # The newest version is the game's own (renderer/src/modding.rs).
+        game = (ROOT / "renderer/src/modding.rs").read_text(encoding="utf-8")
+        newest = int(re.search(r"pub const API_VERSION\s*:\s*u32\s*=\s*(\d+)", game).group(1))
+        self.assertEqual(sdk.API_VERSIONS, tuple(range(1, newest + 1)))
+
     def test_require_mod_records_a_valid_framework_id(self):
         mod = sdk.Mod("my-addon", "My Addon").require_mod("shared-framework")
         self.assertEqual(mod.manifest["requires"], ["shared-framework"])
