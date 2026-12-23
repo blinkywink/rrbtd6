@@ -245,8 +245,8 @@ impl Core {
         let glides = self.has_buttons(place) && !self.clicking;
         if glides {
             if !busy { self.menu(place, now, settings, out); }
-        } else {
-            if !busy && self.point(now, settings, self.pads.l2(), self.friction(now), out) { self.forget(); }
+        } else if !self.tapping(place, now) {
+            if !busy && self.point(now, settings, self.pads.l2(), self.friction(now), out) { self.dragged(); }
             self.walk(now, out);
         }
         let pressed = self.pads.pressed;

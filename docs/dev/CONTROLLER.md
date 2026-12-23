@@ -222,7 +222,7 @@ This is reasoning, not a test. The first thing to do with a real controller is t
     row comes what's under the list. (Before, the hand left the list at the last row in sight.)
   - A new screen with nothing under the hand: it goes to the nearest button by itself, a third of a second after A at the soonest, so that a
     second tap can't press what has just opened. Not at victory and defeat, where nothing is chosen for the player.
-  - With A held on something (a slider, a drag) the stick moves it freely, and with LT held it moves the hand freely, slower the
+  - With A held for a fifth of a second or more on something (a slider, a drag) the stick moves it freely, and with LT held it moves the hand freely, slower the
     further it's pulled. That's for the few places that aren't buttons.
   - Why: the free hand in a menu is what [players complain about most](https://uxdesign.cc/game-ux-the-cursor-that-wasnt-supposed-to-be-there-f9369dafc451)
     (slow, and near the button in place of on it), while a cursor that is drawn to buttons, as Destiny's, is the one they praise.

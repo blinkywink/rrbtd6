@@ -128,11 +128,24 @@ fn a_new_screen_has_the_hand_on_a_button_but_not_from_a_second_press() {
 #[test]
 fn held_on_something_a_moves_it_freely() {
     let mut d = desk();
-    d.hold(Button::South).frames(10).axis(Axis::LeftX, 0.6).frames(10);
+    d.hold(Button::South).frames(10).axis(Axis::LeftX, 0.6).frames(12);
     let there = d.pointer;
     assert!(there.x > at(0).x + 5.0 && on(&d) == Some(0), "a slider under the hand follows the stick: {there}");
-    d.axis(Axis::LeftX, 0.0).free(Button::South).frame();
+    // Let go with the stick still out: the hand stays, until it's pushed again.
+    d.free(Button::South).frame();
     assert_eq!(d.did(), [Did::Down, Did::Up]);
+    d.frames(60);
+    assert_eq!(on(&d), Some(0));
+    d.axis(Axis::LeftX, 0.0).frame();
+    flick(&mut d, 1.0, 0.0);
+    d.frames(30);
+    assert_eq!(on(&d), Some(1));
+    // A tap with the next flick already under way: both count, and the click doesn't slip.
+    let mut d = desk();
+    d.hold(Button::South).frames(3).axis(Axis::LeftX, 1.0).frames(3);
+    assert_eq!(d.pointer, at(0));
+    d.free(Button::South).frames(5).axis(Axis::LeftX, 0.0).frames(30);
+    assert_eq!((d.did(), on(&d)), (vec![Did::Down, Did::Up], Some(1)));
 }
 
 /// A list of rows in a frame with a button above and one below it, as the game scrolls one: so many

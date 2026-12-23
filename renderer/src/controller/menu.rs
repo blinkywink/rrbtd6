@@ -23,6 +23,8 @@ const ASIDE: f32 = 0.35;
 /// A, so a second press of A can't land on what has just opened.
 const LOST: f64 = 0.2;
 const AFTER_A: f64 = 0.35;
+/// A held this long on a button starts to drag it.
+const TAP: f64 = 0.2;
 /// What a wheel notch usually scrolls, of the window's height, until the list has shown it.
 const NOTCH: f32 = 0.14;
 /// A list that hasn't moved for this long won't.
@@ -46,6 +48,8 @@ pub struct Menu {
     /// The direction the stick is held in, and its repeat.
     stick: Option<usize>,
     repeat: Repeat,
+    /// It has to come back to its middle first.
+    centre: bool,
     scroll: Option<Scroll>,
     /// A list that doesn't scroll.
     stuck: Option<Rect>,
@@ -78,7 +82,7 @@ impl Core {
         // (Freely: LT. The slower the further it's pulled, as in a match.)
         if self.pads.l2() > 0.2 {
             self.menu.stick = None;
-            if self.point(now, settings, self.pads.l2(), self.friction(now), out) { self.forget(); self.menu.free = true; }
+            if self.point(now, settings, self.pads.l2(), self.friction(now), out) { self.dragged(); self.menu.free = true; }
         } else if let Some(way) = self.pushed(Vec2::new(stick.x, -stick.y), now) {
             self.head(way, now, out);
         }
@@ -96,6 +100,12 @@ impl Core {
     pub(super) fn forget(&mut self) {
         (self.menu.goal, self.menu.scroll, self.menu.pending, self.menu.speed, self.menu.lost) = (None, None, false, Vec2::ZERO, None);
     }
+
+    /// A has only just gone down on a button: maybe a tap, with the next push of the stick already on its way.
+    pub(super) fn tapping(&self, place: Place, now: Now) -> bool { self.clicking() && self.has_buttons(place) && now.time - self.menu.pressed < TAP }
+
+    /// The stick has moved what A holds: let go of A, it isn't a push as well.
+    pub(super) fn dragged(&mut self) { self.forget(); self.menu.centre = true; }
 
     /// Another screen.
     pub(super) fn forget_menu(&mut self) { self.menu = Menu { pressed: self.menu.pressed, put: self.menu.put, ..Menu::default() }; }
@@ -139,9 +149,11 @@ impl Core {
         let far = stick.length();
         if far < if menu.stick.is_some() { LET_GO } else { PUSH } {
             menu.stick = None;
+            menu.centre &= far >= LET_GO;
             menu.repeat = Repeat::default();
             return None;
         }
+        if menu.centre { return None; }
         let along = |i: usize| stick.dot(DIRECTIONS[i].1);
         let best = (0..4).max_by(|a, b| along(*a).total_cmp(&along(*b))).unwrap_or(0);
         let way = match menu.stick { Some(old) if along(old) > 0.0 && along(best) < TURN * along(old) => old, _ => best };
