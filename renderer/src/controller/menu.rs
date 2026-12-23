@@ -41,8 +41,8 @@ struct Scroll { from: Target, moved: f64, first: f32, last: f32, sent: [f32; 3],
 pub struct Menu {
     goal: Option<Goal>,
     speed: Vec2,
-    /// Where the hand was put; anywhere else, the mouse has moved it.
-    put: Vec2,
+    /// Where the hand was last seen or put.
+    put: Option<Vec2>,
     /// The direction the stick is held in, and its repeat.
     stick: Option<usize>,
     repeat: Repeat,
@@ -55,6 +55,16 @@ pub struct Menu {
     free: bool,
     lost: Option<f64>,
     pressed: f64,
+}
+
+impl Menu {
+    pub(super) fn put(&mut self, at: Vec2) { self.put = Some(at); }
+    /// Where the hand is as a frame starts. Not where it was left: a mouse has moved it, and it's the
+    /// mouse's until the stick or the D-pad sends it off again.
+    pub(super) fn moved_by_mouse(&mut self, at: Vec2) {
+        if self.put.is_some_and(|put| at.distance(put) > 2.0) { *self = Self { free: true, pressed: self.pressed, ..Self::default() }; }
+        self.put = Some(at);
+    }
 }
 
 impl Core {
@@ -80,7 +90,6 @@ impl Core {
         self.settle(place, now);
         self.follow(now, out);
         self.glide(now, out);
-        self.menu.put = self.here;
     }
 
     /// The hand is wherever it is, on its way to nothing.
@@ -89,7 +98,7 @@ impl Core {
     }
 
     /// Another screen.
-    pub(super) fn forget_menu(&mut self) { self.menu = Menu { pressed: self.menu.pressed, ..Menu::default() }; }
+    pub(super) fn forget_menu(&mut self) { self.menu = Menu { pressed: self.menu.pressed, put: self.menu.put, ..Menu::default() }; }
 
     /// A: on the button the hand is on or on its way to, wherever it is by now. False: there's none.
     pub(super) fn press_goal(&mut self, now: Now, out: &mut impl Out) -> bool {
@@ -104,15 +113,13 @@ impl Core {
     fn arrive(&mut self, target: Target, now: Now, out: &mut impl Out) {
         let at = targets::rest(&self.targets, &target, now.size);
         if at != self.here { self.go(at, out); }
-        self.menu.put = at;
         self.menu.speed = Vec2::ZERO;
         self.menu.goal = Some(Goal { target, moving: false });
     }
 
-    /// The goal as the screen has it now. Gone, or moved by the mouse: there's none.
+    /// The goal as the screen has it now, or none if it's gone.
     fn track(&mut self, now: Now) {
         let Some(goal) = self.menu.goal else { return };
-        if self.here.distance(self.menu.put) > 2.0 { self.forget(); return; }
         let old = goal.target;
         let scrolling = self.menu.scroll.is_some();
         let known = self.targets.iter().chain(self.away.iter().filter(|_| scrolling)).find(|t| old.id != 0 && t.id == old.id)

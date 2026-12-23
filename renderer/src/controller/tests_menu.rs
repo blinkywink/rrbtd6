@@ -96,6 +96,15 @@ fn a_new_screen_has_the_hand_on_a_button_but_not_from_a_second_press() {
     assert_eq!(d.pointer, before, "a second A at once is a click where the hand was");
     d.frames(60);
     assert_eq!(d.pointer, targets::rest(&popup, &popup[0], SIZE));
+    // A mouse that's moved after the controller was used keeps the hand, also on its way somewhere.
+    let mut d = desk();
+    d.axis(Axis::LeftX, 1.0).frames(3).axis(Axis::LeftX, 0.0).frame();
+    for i in 0..60 { d.pointer = vec2(100.0 + 5.0 * i as f32, 1000.0); d.frame(); }
+    d.frames(60);
+    assert_eq!(d.pointer, vec2(395.0, 1000.0));
+    flick(&mut d, 0.0, 1.0);
+    d.frames(30);
+    assert!(on(&d).is_some(), "until the stick is used again");
     // Not with the mouse, not where the player put it with LT, and not at the end of a match.
     let away = vec2(100.0, 1000.0);
     let mut mouse = desk();
