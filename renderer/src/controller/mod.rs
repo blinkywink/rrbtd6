@@ -155,6 +155,12 @@ pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
     })
 }
 
+/// Tests: an event on its way from a pad, as the thread that reads them keeps it for the next frame.
+#[cfg(test)]
+pub(crate) fn arrive(inbox: &mut Vec<pad::Event>, event: pad::Event) { device::add(inbox, event); }
+#[cfg(test)]
+pub(crate) use targets::{ahead, turn};
+
 /// Where to draw the hand for this pointer: where it is, or a moment behind after a controller's jump.
 pub fn hand(pointer: Vec2) -> Vec2 {
     if !watching() { return pointer; }

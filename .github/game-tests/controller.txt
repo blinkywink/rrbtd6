@@ -2,3 +2,5 @@
 controller::
 # The controller in a real match on the determinism fixture: the same commands and states as mouse and keyboard (renderer/src/controller_field.rs).
 controller_field::
+# A pretend player on made-up menus and on the fixture: every job of the table in docs/dev/CONTROLLER.md, a few times each (renderer/src/controller_player/).
+controller_player::

@@ -240,12 +240,15 @@ impl Default for Camera3D {
 
 impl Camera for Camera3D {
     fn matrix(&self) -> Mat4 {
-        let (width, height) = if let Some(rt) = &self.render_target {
-            (rt.texture.width(), rt.texture.height())
-        } else {
-            (screen_width(), screen_height())
-        };
-        let aspect = self.aspect.unwrap_or(width / height);
+        // (Given an aspect it needs no window: tests look through a camera without one.)
+        let aspect = self.aspect.unwrap_or_else(|| {
+            let (width, height) = if let Some(rt) = &self.render_target {
+                (rt.texture.width(), rt.texture.height())
+            } else {
+                (screen_width(), screen_height())
+            };
+            width / height
+        });
 
         match self.projection {
             Projection::Perspective => {

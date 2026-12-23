@@ -1169,7 +1169,8 @@ pub fn camera(target: [f32; 2], viewport_w: f32, viewport_h: f32) -> Camera3D {
         // the bottom left, map_frame logical from the top left (high_dpi).
         viewport: {
             let f = map_frame(viewport_w, viewport_h);
-            let k = screen_dpi_scale();
+            // (Tests have no window to ask.)
+            let k = if cfg!(test) { 1.0 } else { screen_dpi_scale() };
             Some(((f.x * k).round() as i32, ((viewport_h - f.bottom()) * k).round() as i32, (f.w * k).round() as i32, (f.h * k).round() as i32))
         },
         ..Default::default()
