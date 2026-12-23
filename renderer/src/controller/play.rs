@@ -3,7 +3,7 @@
 //! pointer, clicks and the hotkeys' names go out, and nothing is drawn: what a player sees is the
 //! game's own hand, shop, tower panel and ability bar. What's on the map comes from `Field`, which
 //! can look but not touch.
-use super::core::{Core, MatchView, Now, Out, STICKY};
+use super::core::{Core, DIRECTIONS, MatchView, Now, Out, STICKY};
 use super::pad::Button;
 use super::settings::Settings;
 use super::shape::Repeat;
@@ -324,12 +324,26 @@ impl Core {
                 self.press(now.time, out);
             }
         }
-        if game.in_menu && !game.in_hand() {
+        if game.in_hand() {
+            if free && self.match_play.visit.is_none() { self.nudge(game, now, out); }
+        } else if game.in_menu {
             // (As in any menu.)
             if self.match_play.visit.is_none() { self.walk(now, out); }
-        } else if game.selected.is_some() && !game.in_hand() && self.match_play.sale.is_none() {
+        } else if game.selected.is_some() && self.match_play.sale.is_none() {
             for (button, action) in [(Button::Up, "upgrade1"), (Button::Right, "upgrade2"), (Button::Down, "upgrade3"), (Button::Left, "targeting")] {
                 if pressed.has(button) { out.ask(action); }
+            }
+        }
+    }
+
+    /// With something in hand the D-pad moves it by one unit of the map, held on and on.
+    fn nudge(&mut self, game: &MatchView, now: Now, out: &mut impl Out) {
+        for (i, (button, way)) in DIRECTIONS.into_iter().enumerate() {
+            // (Not a direction that has been given another job.)
+            let held = self.pads.held.has(button) && self.hands.held.has(button);
+            if self.repeat[i].tick(held, now.time) {
+                let to = (self.here + way * game.unit.max(1.0)).clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
+                self.go(to, out);
             }
         }
     }

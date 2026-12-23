@@ -497,6 +497,30 @@ fn a_jump_starts_at_the_hand_when_it_has_left_the_selected_tower() {
 /// A cat on the controller: whatever is pressed, in any order and at any moment, nothing gets stuck
 /// and nothing is sold or bought that wasn't asked for.
 #[test]
+fn the_dpad_moves_what_is_in_hand_a_little() {
+    let mut d = row();
+    d.board.view.placing = Some("Tower0".into());
+    d.board.view.selected = Some(1);
+    d.pointer = vec2(300.0, 200.0);
+    let tap = |d: &mut Desk, b| { d.hold(b).frame().free(b).frames(2); d.pointer };
+    let unit = 4.0;
+    assert_eq!(tap(&mut d, Button::Right), vec2(300.0 + unit, 200.0));
+    assert_eq!(tap(&mut d, Button::Up), vec2(300.0 + unit, 200.0 - unit));
+    assert_eq!(tap(&mut d, Button::Left), vec2(300.0, 200.0 - unit));
+    assert_eq!(tap(&mut d, Button::Down), vec2(300.0, 200.0));
+    // Held it goes on, and nothing is bought meanwhile.
+    d.hold(Button::Right).frames(60).free(Button::Right).frame();
+    assert!(d.pointer.x > 300.0 + 4.0 * unit && d.pointer.x < 300.0 + 12.0 * unit, "{}", d.pointer);
+    assert!(d.did().iter().all(|x| !matches!(x, Did::Ask(_))));
+    // Still held as the tower is put down, it doesn't buy an upgrade either.
+    d.hold(Button::Up).frames(3).hold(Button::South).frame().free(Button::South).frames(4);
+    d.board.view.placing = None;
+    d.board.view.selected = Some(1);
+    d.frames(30);
+    assert!(d.did().iter().all(|x| !matches!(x, Did::Ask(_))));
+}
+
+#[test]
 fn a_cat_on_the_controller_breaks_nothing() {
     use Button::*;
     const ALL: [Button; 14] = [South, East, West, North, L1, R1, Select, Start, L3, R3, Up, Right, Down, Left];

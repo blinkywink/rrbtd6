@@ -10,7 +10,7 @@
 | **A** | Presses what the hand is on. With a tower in hand: places it |
 | **B** | Back. Puts the tower down again, lets go of the selected tower, closes the menu |
 | **RB / LB** | Next / previous tower from the shop, straight into your hand. The first press gives the last one you bought |
-| **D-pad up / right / down** | Buys the top / middle / bottom upgrade of the selected tower |
+| **D-pad up / right / down** | Buys the top / middle / bottom upgrade of the selected tower. With a tower in hand the D-pad moves it a tiny step |
 | **X** | Starts the round, then fast forward on and off |
 | **Menu** | Pause |
 
@@ -219,6 +219,9 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
 - **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off the tower
   stays in hand and the game says that it can't go there, as it does to a mouse. In Lock & Drop one A does both clicks.
+- **Tight spots**: with something in hand the D-pad moves it one map unit a press, so a gap between two towers doesn't depend on a
+  steady thumb. The upgrades it buys otherwise have no use then. (BTD6 on a controller moves in steps too coarse or too fast for some:
+  the last complaint under Steam layouts in section 2.)
 - **The hand comes back.** A tower taken from the shop, a Power, a Geraldo item or a target button leaves the hand at the side of the
   screen; it goes back to where it was on the map, where the next A is wanted.
 - **Right stick**: near before far, ahead before to the side, once per push, five a second while held, and again when it's turned
