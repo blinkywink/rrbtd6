@@ -1,6 +1,6 @@
 //! What the controller may know about the match (`controller::Field`): the game and the HUD, to
 //! look at only. Built on the frames a controller is connected.
-use crate::controller::{Ability, Field as Ask, Item, MatchView, Tower};
+use crate::controller::{Ability, Field as Ask, Item, MatchView, Tile, Tower};
 use crate::game::Game;
 use crate::hud::Hud;
 use macroquad::prelude::*;
@@ -99,11 +99,16 @@ impl Ask for Field<'_> {
         game.shop.iter().map(|s| Item {
             id: s.id.clone(),
             hero: s.hero,
+            dear: cash < s.cost && !game.locked.contains(&s.id) && !(s.hero && hero_out),
             can_buy: cash >= s.cost && !game.locked.contains(&s.id) && !(s.hero && hero_out) && game.tower_defs.iter().any(|(n, _)| *n == s.id),
         }).collect()
     }
 
     fn tile_at(&self, at: Vec2) -> Option<usize> { self.hud?.tile_at(at, self.game.shop.len()) }
+
+    fn tiles(&self) -> Vec<Tile> { self.hud.map_or_else(Vec::new, |h| h.shop_tiles(self.game.shop.len())) }
+
+    fn marked(&self) -> usize { self.hud.map_or(0, |h| h.marked_tile()) }
 
     fn abilities(&self) -> Vec<Ability> {
         let Some(hud) = self.hud else { return Vec::new() };

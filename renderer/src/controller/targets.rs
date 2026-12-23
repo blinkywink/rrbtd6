@@ -118,7 +118,7 @@ pub fn next(targets: &[Target], from: Vec2, way: Vec2) -> Option<Vec2> {
 }
 
 /// The next of these in a direction from `on`: straight ahead and near before off to the side.
-pub fn ahead<'a>(all: impl Iterator<Item = (Rect, &'a Target)>, on: Rect, way: Vec2) -> Option<&'a Target> {
+pub fn ahead<T>(all: impl Iterator<Item = (Rect, T)>, on: Rect, way: Vec2) -> Option<T> {
     // Both as (along, across), along growing the way it goes.
     let span = |r: Rect| {
         let (x, y) = ((r.x, r.right()), (r.y, r.bottom()));

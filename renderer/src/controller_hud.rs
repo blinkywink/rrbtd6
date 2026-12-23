@@ -11,6 +11,20 @@ impl Hud {
         (0..count).find(|i| self.shop.rect(&format!("{list}/Sorter/Tower{i}/Button")).is_some_and(|r| r.contains(p)))
     }
 
+    /// All of the shop's tiles, also those scrolled out of sight; none while the shop isn't there.
+    pub fn shop_tiles(&self, count: usize) -> Vec<crate::controller::Tile> {
+        let list = self.tiles();
+        if self.shop.rect(&list).is_none_or(|r| r.w <= 0.0) { return Vec::new(); }
+        (0..count).map(|i| {
+            let (rect, seen) = self.shop.find(&format!("{list}/Sorter/Tower{i}/Button")).map_or_else(Default::default, |n| (n.unclipped_screen, n.screen));
+            crate::controller::Tile { rect, shows: seen.w * seen.h > 0.7 * rect.w * rect.h }
+        }).collect()
+    }
+
+    /// The tile that's marked and whose name shows.
+    pub fn marked_tile(&self) -> usize { self.shop_sel }
+    pub fn mark_tile(&mut self, tile: usize) { self.shop_sel = tile; self.show_tile(Some(tile)); }
+
     /// Scrolls the shop until this tile is in view.
     pub fn show_tile(&mut self, tile: Option<usize>) {
         let (list, s) = (self.tiles(), Self::canvas_scale());

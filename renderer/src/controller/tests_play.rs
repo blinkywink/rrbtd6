@@ -77,11 +77,10 @@ fn hopping_needs_a_real_push_and_the_directions_make_sense() {
 }
 
 #[test]
-fn the_dpad_buys_for_the_selected_tower_and_does_nothing_else() {
+fn the_dpad_buys_for_the_selected_tower() {
     let mut d = row();
-    let at = d.pointer;
     for b in [Button::Up, Button::Right, Button::Down, Button::Left] { assert_eq!(d.tap(b), []); }
-    assert_eq!((d.pointer, d.board.view.selected), (at, None), "nothing selected: nothing moves, nothing is bought");
+    assert_eq!(d.board.view.selected, None, "nothing selected: nothing is bought");
     d.board.view.selected = Some(2);
     assert_eq!([Button::Up, Button::Right, Button::Down, Button::Left].map(|b| d.tap(b)), [[ask("upgrade1")], [ask("upgrade2")], [ask("upgrade3")], [ask("targeting")]]);
     d.hold(Button::Up).frames(120);
@@ -633,4 +632,184 @@ fn a_cat_on_the_controller_breaks_nothing() {
         assert_eq!((d.did(), d.pointer), (vec![], at), "seed {seed}");
         assert_eq!(d.board.left_lying, 0, "seed {seed}: a tower left lying where it doesn't fit");
     }
+}
+
+/// The shop of the real game: two in a row, five rows of which three and a bit show.
+fn shop() -> Desk {
+    let mut d = row();
+    (d.board.columns, d.board.view_h) = (2, 260.0);
+    d.frame();
+    d
+}
+/// Which tile the hand is on.
+fn tile(d: &Desk) -> Option<usize> { super::play::Field::tile_at(&d.board, d.pointer) }
+
+#[test]
+fn the_dpad_picks_from_the_shop() {
+    let mut d = shop();
+    let at = d.pointer;
+    assert_eq!((d.tap(Button::Down), tile(&d)), (vec![], Some(0)), "first to the tile that's marked");
+    assert_eq!([Button::Down, Button::Right, Button::Down, Button::Up, Button::Left].map(|b| { d.tap(b); tile(&d) }), [2, 3, 5, 3, 2].map(Some), "down is a row");
+    assert_eq!(d.board.marked, 2, "and the shop shows its name");
+    assert_eq!((d.tap(Button::Left), tile(&d)), (vec![], Some(2)), "nothing that way: it stays");
+    d.tap(Button::Down);
+    assert_eq!((d.tap(Button::South), d.pointer), (vec![take("Tower3")], at), "in hand, and back on the map");
+    // Placed, and the D-pad is that tower's. B lets go of it, and the shop is where it was.
+    d.pointer = vec2(300.0, 200.0);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    assert_eq!(d.tap(Button::Down), [ask("upgrade3")]);
+    d.tap(Button::East);
+    d.tap(Button::Down);
+    assert_eq!(tile(&d), Some(4));
+    assert_eq!(d.tap(Button::South), [take("Tower3")]);
+}
+
+#[test]
+fn the_shop_scrolls_along_with_the_dpad() {
+    let mut d = shop();
+    let mut seen = Vec::new();
+    for _ in 0..7 { d.tap(Button::Down); seen.push(tile(&d)); }
+    assert_eq!(seen, [0, 2, 4, 6, 8, 10, 10].map(Some), "to the last one, half a row");
+    assert!(d.board.scrolled > 0.0);
+    d.tap(Button::Up);
+    assert_eq!(tile(&d), Some(8));
+    // From the other column the last row's only tile is down, too. Held, it runs to the end and stays.
+    let mut d = shop();
+    d.board.marked = 1;
+    d.hold(Button::Down).frames(90);
+    assert_eq!(tile(&d), Some(10));
+    d.free(Button::Down).frame().hold(Button::Up).frames(90).free(Button::Up).frame();
+    assert!(tile(&d) == Some(0) && d.board.scrolled < 6.0 && d.did().is_empty());
+    // A in the frame the shop is still scrolling: the tile that was meant.
+    let mut d = shop();
+    d.board.cash = 5000.0;
+    for _ in 0..5 { d.hold(Button::Down).frame().free(Button::Down).frame(); }
+    d.hold(Button::Down).hold(Button::South).frame();
+    assert_eq!(d.did(), [take("Tower9")]);
+}
+
+#[test]
+fn a_grey_tile_can_be_looked_at_but_not_taken() {
+    let mut d = shop();
+    d.board.cash = 250.0;
+    d.tap(Button::Down);
+    d.tap(Button::Down);
+    assert_eq!(tile(&d), Some(2));
+    assert_eq!((d.tap(Button::South), tile(&d)), (vec![Did::Refuse(Refused::Cash)], Some(2)), "the game says why, and the hand stays");
+    d.board.cash = 300.0;
+    assert_eq!(d.tap(Button::South), [take("Tower1")], "until there's enough");
+}
+
+#[test]
+fn out_of_the_shop_again() {
+    // B, the stick and the bumpers.
+    let mut d = shop();
+    let at = d.pointer;
+    d.tap(Button::Down);
+    assert_eq!((d.tap(Button::East), d.pointer), (vec![], at));
+    d.tap(Button::Down);
+    d.axis(Axis::LeftX, -0.2).frames(10);
+    assert_eq!(tile(&d), Some(0), "a thumb that rests on the stick");
+    d.axis(Axis::LeftX, -1.0).frames(2).axis(Axis::LeftX, 0.0).frame();
+    assert!(d.pointer.distance(at) < 100.0 && d.pointer.x < at.x);
+    let at = d.pointer;
+    d.tap(Button::Down);
+    d.tap(Button::Down);
+    assert_eq!((d.tap(Button::R1), d.pointer), (vec![take("Tower2")], at), "RB: the one after the tile");
+    // RT and back.
+    let mut d = shop();
+    d.board.bar = vec![(true, false); 3];
+    let at = d.pointer;
+    d.tap(Button::Down);
+    rt(&mut d);
+    assert_eq!(d.pointer, icon(0));
+    assert_eq!((d.tap(Button::Right), d.pointer), (vec![], icon(1)));
+    assert_eq!((d.tap(Button::East), d.pointer), (vec![], at));
+    // The right stick scrolls, and the D-pad goes on from there.
+    d.tap(Button::Down);
+    d.right(0.0, -1.0).frames(20).right(0.0, 0.0).frame();
+    assert!(d.wheel < -1.0 && d.board.view.selected.is_none());
+    d.tap(Button::Down);
+    assert_eq!(tile(&d), Some(2));
+    // A mouse moves the hand away: A is a click where it is.
+    d.pointer = vec2(200.0, 200.0);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    assert_eq!(d.pointer, vec2(200.0, 200.0));
+}
+
+#[test]
+fn a_dpad_that_is_still_held_does_not_take_up_a_new_job() {
+    // Picked with down still held: the tower doesn't slide down the map.
+    let mut d = shop();
+    let at = d.pointer;
+    d.tap(Button::Down);
+    d.hold(Button::Down).frames(5).hold(Button::South).frames(2).free(Button::South).frames(60);
+    assert_eq!((d.did(), d.pointer), (vec![take("Tower1")], at));
+    d.free(Button::Down).frame().hold(Button::Down).frame();
+    assert_eq!(d.pointer, at + vec2(0.0, 4.0), "pressed again it nudges");
+    // Put back with it held: the hand doesn't run off to the shop.
+    let there = d.pointer;
+    d.hold(Button::East).frames(2).free(Button::East).frames(60);
+    assert_eq!((d.board.view.placing.clone(), d.pointer), (None, there));
+    // An upgrade pressed while a jump is on its way to its tower isn't for the shop.
+    let mut d = shop();
+    d.right(1.0, 0.0).frame().hold(Button::Up).frames(2);
+    assert_eq!(tile(&d), None);
+    // Shorter than a frame it still counts.
+    let mut d = shop();
+    d.hold(Button::Down).free(Button::Down).frame();
+    assert_eq!(tile(&d), Some(0));
+}
+
+#[test]
+fn random_presses_in_the_shop_take_only_what_is_marked() {
+    use Button::*;
+    const ALL: [Button; 9] = [Up, Right, Down, Left, Up, Down, South, East, L1];
+    let (mut taken, mut refused) = (0, 0);
+    for seed in 1..=60u32 {
+        let mut n = seed * 911;
+        let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
+        let mut d = shop();
+        d.board.bar = vec![(true, false); 4];
+        // (Half of them with the bumpers, the bar and the sticks as well.)
+        let all = seed % 2 == 0;
+        for _ in 0..3000 {
+            match roll(8) {
+                0..=2 => { d.hold(ALL[roll(if all { 9 } else { 8 })]); }
+                3..=5 => { d.free(ALL[roll(9)]); }
+                6 if all => { d.axis([Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY, Axis::R2][roll(5)], if roll(3) == 0 { roll(201) as f32 / 100.0 - 1.0 } else { 0.0 }); }
+                7 if roll(30) == 0 => d.board.cash = roll(1500) as f64,
+                _ => {}
+            }
+            d.dt = [1.0 / 144.0, 1.0 / 60.0, 1.0 / 30.0, 0.3][if roll(40) == 0 { 3 } else { roll(3) }];
+            let before = d.board.view.clone();
+            d.frame();
+            assert!(Rect::new(0.0, 0.0, 1920.0, 1080.0).contains(d.pointer), "seed {seed}: {}", d.pointer);
+            for what in d.did() {
+                match what {
+                    Did::Take(id) => {
+                        taken += 1;
+                        assert!(before.selected.is_none() || all, "seed {seed}: the D-pad was the tower's");
+                        let shop = super::play::Field::shop(&d.board);
+                        let item = shop.iter().position(|i| i.id == id).unwrap();
+                        assert!(shop[item].can_buy, "seed {seed}");
+                        if !all { assert_eq!(item, d.board.marked, "seed {seed}"); }
+                    }
+                    Did::Refuse(_) => refused += 1,
+                    Did::Ask(a) if a.starts_with("upgrade") || a == "targeting" => assert!(before.selected.is_some(), "seed {seed}: {a}"),
+                    _ => {}
+                }
+            }
+            assert!(all || d.board.hud_clicks.is_empty(), "seed {seed}: a click on the HUD");
+            // (Towers don't fill the map up.)
+            if d.board.towers.len() > 12 { d.board.towers.truncate(4); d.board.view.selected = None; }
+        }
+        for b in ALL { d.free(b); }
+        for a in [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY, Axis::R2] { d.axis(a, 0.0); }
+        d.frames(60).did();
+        let at = d.pointer;
+        d.frames(60);
+        assert_eq!((d.did(), d.pointer), (vec![], at), "seed {seed}: at rest");
+    }
+    assert!(taken > 1000 && refused > 50, "{taken} {refused}");
 }

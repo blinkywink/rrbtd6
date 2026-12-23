@@ -2,6 +2,20 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 8: the D-pad in the shop (Claude, 2026-12-23)
+
+Tested in the cloud with a made-up shop of two tiles in a row; the real one wasn't there to try:
+
+- [ ] No tower selected: D-pad down, down, right, up. Each press goes to the tile you mean, the tile is marked and its name shows.
+- [ ] Down to the last tower and back up: the shop scrolls along, no row is cut off, and the hand doesn't jump about.
+- [ ] The same in a narrow window (the shop at the bottom), and with towers locked by the mode.
+- [ ] Does the hand cover the price or the picture?
+- [ ] A puts the tower in hand and the hand is back on the map. B and the left stick go back with nothing taken.
+- [ ] A on a tower you can't afford: "Not enough cash", and the hand stays.
+- [ ] Place a tower, then D-pad: it buys upgrades. B, then D-pad: the shop. Do you ever land in the shop when you wanted an upgrade?
+- [ ] Is holding the D-pad quick enough, and can you stop where you want?
+- [ ] Sandbox and Powers: with their menu open the D-pad stays in the menu.
+
 ## Controller 7: gliding through the menus (Claude, 2026-12-23)
 
 - [ ] Main menu to a match with only the left stick and A: does each flick go to the button you mean? Note any that goes elsewhere.

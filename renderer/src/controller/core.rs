@@ -105,6 +105,8 @@ pub trait Out {
     fn refuse(&mut self, why: Refused);
     /// Takes a tower of the shop in hand, as its hotkey does.
     fn take(&mut self, tower: &str);
+    /// The shop marks this tile, shows its name and scrolls to it.
+    fn mark(&mut self, tile: usize);
 }
 
 /// Window widths a second at full tilt, at the default speed.

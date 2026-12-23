@@ -2,7 +2,7 @@
 
 ## The button sheet
 
-**These seven play the game:**
+**These play the game:**
 
 | Button | What it does |
 |---|---|
@@ -10,7 +10,8 @@
 | **A** | Presses what the hand is on. With a tower in hand: places it |
 | **B** | Back. Puts the tower down again, lets go of the selected tower, closes the menu |
 | **RB / LB** | Next / previous tower from the shop, straight into your hand. The first press gives the last one you bought |
-| **D-pad up / right / down** | Buys the top / middle / bottom upgrade of the selected tower. With a tower in hand the D-pad moves it a tiny step |
+| **D-pad** | Goes through the shop, up, down, left and right. A takes the tower it's on |
+| **D-pad, tower selected** | Up / right / down buy its top / middle / bottom upgrade. B lets go of the tower, and the D-pad is back in the shop |
 | **X** | Starts the round, then fast forward on and off |
 | **Menu** | Pause |
 
@@ -22,7 +23,7 @@
 | **RT** | Puts the hand on your abilities. RT again or D-pad right for the next one, D-pad left for the one before, A uses it |
 | **Y, held** | Sells the selected tower |
 | **D-pad left** | Changes the selected tower's targeting |
-| **LT, held** | Slows the hand, for tight spots |
+| **LT, held** | Slows the hand, for tight spots. With a tower in hand each press of the D-pad is a tiny step |
 | **View** | Powers (in sandbox: the bloon menu) |
 
 **In any menu:** push the left stick or the D-pad and the hand glides to the next button that way. A presses, B goes back, LB and RB
@@ -34,8 +35,8 @@ pad A B X Y are Cross, Circle, Square, Triangle, LB RB LT RT are L1 R1 L2 R2, Vi
 pad A is the bottom button and B the right one.
 
 A first game, with only the sheet: RB (a Dart Monkey is in the hand), left stick to the track, A. The tower is placed and
-selected, so D-pad up buys its top path. X starts the round. RB, stick, A for the next tower. Right stick back to the first one,
-D-pad to upgrade it. RT, A when an ability is ready.
+selected, so D-pad up buys its top path. X starts the round. B, D-pad down to another tower in the shop, A, stick, A. Right stick
+back to the first one, D-pad to upgrade it. RT, A when an ability is ready.
 
 Status (2026-12-23): built, in the PRs of section 8. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
 and a settings screen of its own. The test for this one: **a player reads the sheet once and can then play the whole game on the
@@ -138,12 +139,12 @@ can reach everything and can't make a command that a mouse and keyboard couldn't
 | | A. One job each (chosen) | B. Only the hand | C. Combinations | D. Areas |
 |---|---|---|---|---|
 | Idea | each frequent action has a button of its own | a mouse on a stick: everything through what's on the screen | what players build in Steam: a direct button for everything | bumpers move between map, shop, panel and abilities, the D-pad moves inside |
-| Towers | bumpers step through | hand to the shop | right stick, 10 directions, 10 more with RT | go to the shop, D-pad, A |
+| Towers | bumpers step through, D-pad and A for one further off | hand to the shop | right stick, 10 directions, 10 more with RT | go to the shop, D-pad, A |
 | Upgrades | D-pad | hand to the panel | LT + X / A / B | go to the panel, D-pad, A |
 | Abilities | RT goes there, A uses | hand to the icon | D-pad, RT + D-pad | go there, D-pad, A |
 | Lines on the sheet | 13, and one for menus | 6 | 13, plus a table of 20 towers | 8 |
 | To learn by heart: not a habit, not visible, not given by its place | 6 (RB/LB, RT, X, Y, View, D-pad left) | 0 | 30 or more | 2 |
-| Most meanings of one button in a match | 1, right stick and D-pad 2 | 1 | 3 | 4 |
+| Most meanings of one button in a match | 1, right stick 2, D-pad 3 | 1 | 3 | 4 |
 | Two buttons at once | never | never | for upgrades and half the abilities and towers | never |
 
 Presses and stick moves counted together, and time, once a player knows the layout. The time is a
@@ -155,7 +156,7 @@ held down, 0.3 s to push a stick one way, and log2(distance / size + 1) / 2 s to
 |---|---|---|---|---|
 | First tower: buy a Dart Monkey, place it, upgrade to 2-0-3 | 9, 2.7 s | 11, 6.5 s | 9, 2.8 s | 12, 3.4 s |
 | Four more of the same tower | 12, 4.8 s | 16, 13.7 s | 12, 5.2 s | 16, 5.6 s |
-| A tower far down the shop, place it | 13, 2.6 s | 5, 5.4 s | 4, 1.8 s | 16, 3.1 s |
+| A tower far down the shop, place it | 10, 2.5 s | 5, 5.4 s | 4, 1.8 s | 16, 3.1 s |
 | Place in a tight gap | 4, 2.3 s | 5, 4.1 s | 4, 2.4 s | 4, 2.4 s |
 | Select the neighbour in a crowd | 1, 0.3 s | 3, 1.0 s | 3, 1.0 s | 2, 0.4 s |
 | Between rounds: 5 towers, 2 upgrades each | 15, 3.5 s | 25, 15.0 s | 25, 9.5 s | 40, 7.5 s |
@@ -167,14 +168,14 @@ held down, 0.3 s to push a stick one way, and log2(distance / size + 1) / 2 s to
 | Sell the selected tower | 1, 0.6 s | 2, 1.5 s | 1, 0.2 s | 5, 0.7 s |
 | Powers: use the third one | 7, 2.2 s | 6, 4.9 s | 6, 4.9 s | 10, 2.8 s |
 | Main menu to a map on page 3, Hard, Standard | 13, 2.3 s | 18, 2.9 s | 11, 6.1 s | 13, 2.3 s |
-| **All** | **91, 25.7 s** | **110, 67.7 s** | **88, 37.5 s** | **151, 35.0 s** |
+| **All** | **88, 25.6 s** | **110, 67.7 s** | **88, 37.5 s** | **151, 35.0 s** |
 
 - **B** is the easiest to learn and too slow for a late round: 15 s to upgrade five towers. But it always works, so it stays
   underneath A: everything can also be done with the hand, and a player who forgets a line of the sheet is never stuck.
 - **C** is fast at abilities, and fails the test. Nobody remembers from a sheet which direction with which trigger is the Alchemist, and
   a slip buys or sells. Its upgrades are no quicker than A's.
 - **D** is tidy but needs the most presses, and the player has to know which area they're in, which only a new highlight could show.
-- **A** is the fastest overall and stays close to B in what there is to learn. Where it loses: a tower eleven tiles away (0.8 s
+- **A** is the fastest overall and stays close to B in what there is to learn. Where it loses: a tower eleven tiles away (0.7 s
   behind C).
 
 **The first design against the same test.** Kept, because each is one line on a sheet: hand on the left stick, jumping with the
@@ -187,7 +188,7 @@ itself when let go.
 | Line | Why it sticks |
 |---|---|
 | Left stick, A, B, Menu, everything in menus | the same in nearly every game |
-| D-pad up / right / down | the panel shows the three paths from top to bottom |
+| D-pad | in the shop it goes where it points. With a tower selected the panel shows the three paths from top to bottom |
 | RB / LB | next and previous, as with weapons and tabs. The shop marks the tower in hand and shows its name, so one press explains it |
 | Right stick | the other stick moves too, in bigger steps; one push explains it |
 | LT | nothing happens when it's pressed alone, so trying it is free |
@@ -199,7 +200,7 @@ What a wrong guess does:
 |---|---|---|
 | RT | "fire", to place the tower | the hand jumps to the abilities, the tower stays in hand; B or the stick goes back |
 | Y | something other than selling | nothing: it has to be held for half a second, and the hand goes to the panel's Sell button as it starts |
-| D-pad with no tower selected | moving the hand | nothing. It never selects and never buys |
+| D-pad with no tower selected | an upgrade | the hand goes to the shop. It takes nothing without A; B or the stick goes back |
 | X | "reload", "use" | the round starts. As with Space on a keyboard; can't be undone |
 | B, again and again | getting out | nothing once everything is closed. It never pauses, leaves or quits |
 | LB, for the tower before | the one before | that one |
@@ -230,6 +231,14 @@ This is reasoning, not a test. The first thing to do with a real controller is t
     (slow, and near the button in place of on it), while a cursor that is drawn to buttons, as Destiny's, is the one they praise.
 - **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped, and with none
   left the game says there isn't enough cash. Held, it runs on, about eight a second. The shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
+- **D-pad in the shop** (the owner's idea): with no tower selected and none in hand, the first press puts the hand on the tile that's
+  marked, the last one bought or looked at. From there down is a row, not a step, so a tower twelve further on is about six presses, or
+  a second of holding. The shop marks the tile, shows its name and scrolls along. Every tile counts, also the grey ones, so the rows
+  stay where they are; A on one that's too dear says so and the hand stays, for when there's enough.
+  - A puts the tower in hand and the hand back on the map. B, or a push of the left stick, goes back with nothing taken.
+  - A selected tower comes first: the D-pad is its upgrades until B lets go of it. The shop is often behind its panel then anyway.
+  - D-pad still held as its job changes does nothing until it's let go: a tower picked with down held doesn't slide down the map.
+  - RB and LB stay for the tower after or before, and for the same one again.
 - **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off the tower
   stays in hand and the game says that it can't go there, as it does to a mouse. In Lock & Drop one A does both clicks.
 - **Tight spots**: with something in hand the D-pad moves it one map unit a press, so a gap between two towers doesn't depend on a
@@ -282,8 +291,7 @@ changed (build plan, 4).
 - **Reminders.** No button hints on the screen, so it's the sheet or trying. [Guidelines](https://gameaccessibilityguidelines.com/?p=3355)
   advise showing them, and [Valve's Steam Deck checks](https://partner.steamgames.com/doc/steamhardware/compat) want controller names
   wherever a game shows a button: ours shows keyboard ones (the hotkeys on the shop's tiles, when that option is on).
-- **Picking a tower or an ability by name.** They're stepped through. The far end of the shop is up to eleven steps, a second or so with
-  the button held.
+- **Picking a tower or an ability by name.** They're stepped through. The far end of the shop is a second or two with the D-pad held.
 - **A filling ring** for selling. The hand on the Sell button is the only sign.
 - **Mods** that read keyboard keys directly, or the right mouse button, get no controller button.
 
@@ -307,6 +315,7 @@ the module's source never names the simulation. With no controller connected, ea
 | 7 (#139) | Tiny steps on the D-pad, nothing chosen by accident as a match ends, flight sticks left alone | fill the tightest gap |
 | 8 (#141) | In menus the left stick glides from button to button, and long lists scroll along | use the menus without aiming |
 | 9 (#141) | In a match: jumps the eye can follow, D-pad left and right along the ability bar | see where the hand went, reach the last ability |
+| 10 | The D-pad goes through the shop, row by row | pick a far tower without stepping past all the others |
 
 ## 9. Open questions, for a real controller
 
