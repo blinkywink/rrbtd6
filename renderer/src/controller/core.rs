@@ -79,6 +79,15 @@ impl MatchView {
 #[derive(Clone, Copy, Debug)]
 pub struct Now { pub dt: f32, pub time: f64, pub size: Vec2, pub pointer: Vec2 }
 
+/// What the game has words for when a click gets nowhere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refused {
+    /// The tower in hand doesn't fit there.
+    Place,
+    /// There's no tower in the shop that can be bought.
+    Cash,
+}
+
 /// Where the events go: the game's own input (`super::GameInput`), or a list in tests.
 pub trait Out {
     fn pointer(&mut self, at: Vec2);
@@ -92,8 +101,8 @@ pub trait Out {
     fn pause(&mut self);
     /// The hotkey of this action (keybinds.rs) counts as pressed this frame.
     fn ask(&mut self, action: &str);
-    /// The tower in hand doesn't fit there.
-    fn refuse(&mut self);
+    /// The game says why nothing happened.
+    fn refuse(&mut self, why: Refused);
     /// Takes a tower of the shop in hand, as its hotkey does.
     fn take(&mut self, tower: &str);
 }

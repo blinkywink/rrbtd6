@@ -1,7 +1,7 @@
 //! Made-up pads, stepped frame by frame; what comes out is a list of events. A made-up match
 //! (`Board`) answers `Field` and does with the events what the game does. The match's own
 //! controls are tested in tests_play.rs.
-use super::core::{Core, MatchView, Now, Out, Place};
+use super::core::{Core, MatchView, Now, Out, Place, Refused};
 use super::play::{Ability, Field, Item, Tower};
 use super::pad::{Axis, Button, Event, Pads};
 use super::settings::Settings;
@@ -12,7 +12,7 @@ use macroquad::prelude::KeyCode;
 use serde_json::json;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(String), Take(String), Refuse }
+pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(String), Take(String), Refuse(Refused) }
 
 /// A window, a clock and a pointer that goes where it's told.
 pub struct Desk { pub core: Core, pub settings: Settings, place: Place, pub board: Board, pub time: f64, pub dt: f32, pub pointer: Vec2, pub wheel: f32, pub did: Vec<Did>, pub moves: usize }
@@ -26,7 +26,7 @@ impl Out for List<'_> {
     fn key(&mut self, key: KeyCode, down: bool) { self.did.push(if down { Did::KeyDown(key) } else { Did::KeyUp(key) }); }
     fn pause(&mut self) { self.did.push(Did::Pause); }
     fn ask(&mut self, action: &str) { self.did.push(Did::Ask(action.into())); }
-    fn refuse(&mut self) { self.did.push(Did::Refuse); }
+    fn refuse(&mut self, why: Refused) { self.did.push(Did::Refuse(why)); }
     fn take(&mut self, tower: &str) { self.did.push(Did::Take(tower.into())); }
 }
 

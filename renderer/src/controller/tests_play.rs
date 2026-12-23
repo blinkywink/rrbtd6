@@ -1,5 +1,5 @@
 //! The match's controls against a made-up match (tests.rs `Board`).
-use super::core::Place;
+use super::core::{Place, Refused};
 use super::pad::{Axis, Button, Event};
 use super::play::{SELL_HOLD, Tower, towards};
 use super::tests::{BAR, Desk, Did, POWERS, SELL, SHOP, TICK, TILE};
@@ -164,7 +164,8 @@ fn the_bumpers_skip_what_cannot_be_bought() {
     assert_eq!(d.tap(Button::R1), [], "the only one, and already in hand");
     d.board.view.placing = None;
     d.board.cash = 0.0;
-    assert_eq!(d.tap(Button::R1), []);
+    assert_eq!(d.tap(Button::R1), [Did::Refuse(Refused::Cash)], "the game says there isn't enough cash");
+    assert_eq!(d.hold(Button::L1).frames(90).free(Button::L1).did(), [Did::Refuse(Refused::Cash)], "once");
 }
 
 #[test]
@@ -201,7 +202,7 @@ fn a_places_only_where_it_fits() {
     assert_eq!(at(vec2(300.0, 200.0)).0, Some(vec2(300.0, 200.0)), "just there");
     let near = at(vec2(700.0, 428.0)).0.expect("a little into the wall: just outside it");
     assert!(near.y < 420.0 && near.distance(vec2(700.0, 428.0)) <= 16.1, "{near}");
-    assert_eq!(at(vec2(700.0, 480.0)), (None, vec![Did::Refuse]), "far inside: no click, the tower stays in hand");
+    assert_eq!(at(vec2(700.0, 480.0)), (None, vec![Did::Refuse(Refused::Place)]), "far inside: no click, the tower stays in hand");
 }
 
 #[test]

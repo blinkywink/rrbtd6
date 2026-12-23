@@ -178,8 +178,8 @@ held down, 0.3 s to push a stick one way, and log2(distance / size + 1) / 2 s to
   behind C) and one ability far down the bar.
 
 **The first design against the same test.** Kept, because each is one line on a sheet: hand on the left stick, jumping with the
-right one, paths on the D-pad, slow on LT, held sell. Dropped: the wheel, the ability layer on RT (twelve buttons to remember, and
-letters on the screen to help), special on a tap of Y, LB walking outward, D-pad steps with a tower in hand, a tower that slides by
+right one, paths on the D-pad and tiny steps with a tower in hand, slow on LT, held sell. Dropped: the wheel, the ability layer on RT (twelve buttons to remember, and
+letters on the screen to help), special on a tap of Y, LB walking outward, a tower that slides by
 itself when let go.
 
 ## 4. Does a new player remember it?
@@ -215,8 +215,8 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   handles. If the hand is nowhere, as when a screen has just opened, any way on the D-pad leads to the nearest button. The hand is a
   little slower over a small button ([Destiny does that too](https://gamedeveloper.com/design/what-to-steal-from-destiny-s-ui)), and A
   pressed just beside one is on it.
-- **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped. Held, it runs on. The
-  shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
+- **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped, and with none
+  left the game says there isn't enough cash. Held, it runs on, about eight a second. The shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
 - **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off the tower
   stays in hand and the game says that it can't go there, as it does to a mouse. In Lock & Drop one A does both clicks.
 - **Tight spots**: with something in hand the D-pad moves it one map unit a press, so a gap between two towers doesn't depend on a

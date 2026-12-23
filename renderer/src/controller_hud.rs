@@ -21,9 +21,13 @@ impl Hud {
         if by != 0.0 && at.w > 0.0 { (self.scroll, self.scroll_vel) = (self.scroll + by / s, 0.0); }
     }
 
-    /// "Can't place tower there", as a mouse click gets it.
-    pub fn refuse_place(&mut self) {
-        let text = self.menus.loc.get("InvalidLocation").cloned().unwrap_or_else(|| "Can't place tower there".into());
+    /// Why nothing happened, in the words a mouse click gets.
+    pub fn refuse(&mut self, why: crate::controller::Refused) {
+        let (key, text) = match why {
+            crate::controller::Refused::Place => ("InvalidLocation", "Can't place tower there"),
+            crate::controller::Refused::Cash => ("NotEnoughCash", "Not enough cash"),
+        };
+        let text = self.menus.loc.get(key).cloned().unwrap_or_else(|| text.into());
         self.helper.set(&text, 1.5);
     }
 

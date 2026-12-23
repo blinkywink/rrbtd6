@@ -3038,7 +3038,7 @@ const VINE_END_FRAMES: i32 = 23;
         let pad = controller::play(|| controller_field::Field { game: &game, hud: hud.as_ref(), coop: coop_runtime.as_ref(), cam: view3d.then_some(&cam), flat: &view, size: vec2(vw, vh), selected, placing,
             aiming: ability_pick.is_some() || picking.is_some() || pet_pick.is_some() || merge_pick.is_some() || item_pick.is_some() || power_pick.is_some(), popup: selected_removeable.is_some() || selected_gizmo.is_some() });
         if pad.pause { open_menu = Some(menus::Menu::Pause); }
-        if pad.refused && let Some(h) = hud.as_mut() { h.refuse_place(); }
+        if let (Some(why), Some(h)) = (pad.refused, hud.as_mut()) { h.refuse(why); }
         if let Some(d) = pad.tower.and_then(|id| game.tower_defs.iter().position(|(n, _)| *n == id)) {
             (placing, selected) = (Some(d), None);
             if let Some(h) = hud.as_mut() { h.show_tile(game.shop.iter().position(|s| s.id == game.tower_defs[d].0)); }

@@ -29,7 +29,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 mod tests_play;
 
-pub use self::core::{MatchView, Place};
+pub use self::core::{MatchView, Place, Refused};
 pub use self::play::{Ability, Field, Item, Tower};
 pub use self::targets::{seen, watching};
 use self::core::{Core, Now, Out};
@@ -58,8 +58,8 @@ pub struct Asked {
     pub pause: bool,
     /// This tower of the shop in hand.
     pub tower: Option<String>,
-    /// The game's own words for a place where the tower in hand doesn't fit.
-    pub refused: bool,
+    /// The game's own words for why nothing happened.
+    pub refused: Option<Refused>,
     /// Hotkeys pressed, by action.
     actions: Vec<String>,
 }
@@ -82,7 +82,7 @@ impl Out for GameInput<'_> {
     fn key(&mut self, key: KeyCode, down: bool) { inject::key(key, down); }
     fn pause(&mut self) { self.asked.pause = true; }
     fn ask(&mut self, action: &str) { self.asked.actions.push(action.to_string()); ANY.set(true); }
-    fn refuse(&mut self) { self.asked.refused = true; }
+    fn refuse(&mut self, why: Refused) { self.asked.refused = Some(why); }
     fn take(&mut self, tower: &str) { self.asked.tower = Some(tower.to_string()); }
 }
 
@@ -144,7 +144,7 @@ pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
         if waiting.is_some() || !core.pads.connected() && !core.pads.lost { return Asked::default(); }
         *played = true;
         if in_front() { core.play(&field(), now(), settings, &mut GameInput { asked }); }
-        Asked { pause: std::mem::take(&mut asked.pause), tower: asked.tower.take(), refused: std::mem::take(&mut asked.refused), actions: Vec::new() }
+        Asked { pause: std::mem::take(&mut asked.pause), tower: asked.tower.take(), refused: asked.refused.take(), actions: Vec::new() }
     })
 }
 

@@ -3,7 +3,7 @@
 //! pointer, clicks and the hotkeys' names go out, and nothing is drawn: what a player sees is the
 //! game's own hand, shop, tower panel and ability bar. What's on the map comes from `Field`, which
 //! can look but not touch.
-use super::core::{Core, DIRECTIONS, MatchView, Now, Out, STICKY};
+use super::core::{Core, DIRECTIONS, MatchView, Now, Out, Refused, STICKY};
 use super::pad::Button;
 use super::settings::Settings;
 use super::shape::Repeat;
@@ -48,6 +48,9 @@ const HOP_PACE: f64 = 0.2;
 const HOP_TURN: f32 = 0.7;
 const HOP_PUSH: f32 = 0.6;
 const HOP_REST: f32 = 0.35;
+/// Seconds between towers while a bumper is held: once round the shop in about three seconds, and
+/// slow enough to stop within a tower or two of the right one.
+const STEP_PACE: f64 = 0.13;
 /// The hand is by the selected tower within this many map units of it.
 const BY_TOWER: f32 = 12.0;
 /// The left stick this far out leaves the abilities.
@@ -265,7 +268,7 @@ impl Core {
     fn shop(&mut self, field: &dyn Field, game: &MatchView, now: Now, out: &mut impl Out) {
         let mut by = 0;
         for (i, (button, way)) in [(Button::L1, -1), (Button::R1, 1)].into_iter().enumerate() {
-            if self.match_play.step[i].tick(self.hands.held.has(button) || self.hands.pressed.has(button), now.time) { by = way; }
+            if self.match_play.step[i].every(STEP_PACE, self.hands.held.has(button) || self.hands.pressed.has(button), now.time) { by = way; }
         }
         if by == 0 || !self.match_play.acts.is_empty() || self.match_play.sale.is_some() { return; }
         let shop = field.shop();
@@ -277,7 +280,10 @@ impl Core {
             (None, Some(last)) => last as isize,
             (None, None) => shop.iter().position(|i| !i.hero && i.can_buy).unwrap_or(0) as isize,
         };
-        let Some(i) = (0..n).map(|k| (start + k * by).rem_euclid(n) as usize).find(|&i| shop[i].can_buy) else { return };
+        let Some(i) = (0..n).map(|k| (start + k * by).rem_euclid(n) as usize).find(|&i| shop[i].can_buy) else {
+            if game.placing.is_none() && [Button::L1, Button::R1].iter().any(|b| self.hands.pressed.has(*b)) { out.refuse(Refused::Cash); }
+            return;
+        };
         if game.placing.as_ref() == Some(&shop[i].id) { return; }
         self.leave(out);
         self.take(&shop[i], out);
@@ -320,7 +326,7 @@ impl Core {
                     let tick = game.confirm.into_iter().flat_map(|tick| [Act::To(tick), Act::Down, Act::Up, Act::To(to)]);
                     self.click([Act::Down, Act::Up].into_iter().chain(tick), out);
                 } else {
-                    out.refuse();
+                    out.refuse(Refused::Place);
                 }
             } else {
                 self.press(now.time, out);
