@@ -7,6 +7,7 @@
 //! - `device`: reads the pads on a thread of its own; `pad`: all of them as one, with edges.
 //! - `shape`: dead zones, curves, repeat; `core`: what each button does, as events; `play`: the same
 //!   in a match, which it sees through `Field` (controller_field.rs: to look at, not to touch).
+//! - `menu`: outside a match, the hand going from button to button.
 //! - `binds`: which button does what in a match; `rows`: the options, in Settings > Advanced > Controller.
 //! - `awake`: keeps the screen on while somebody plays with a controller.
 //! - `targets`: the buttons on the screen, for the D-pad; `keyboard`: Steam's, for text fields.
@@ -18,6 +19,7 @@ mod binds;
 mod core;
 mod device;
 mod keyboard;
+mod menu;
 pub(crate) mod pad;
 mod play;
 pub mod rows;
@@ -27,11 +29,13 @@ mod targets;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
+mod tests_menu;
+#[cfg(test)]
 mod tests_play;
 
 pub use self::core::{MatchView, Place, Refused};
 pub use self::play::{Ability, Field, Item, Tower};
-pub use self::targets::{seen, watching};
+pub use self::targets::{drawn, seen, watching};
 use self::core::{Core, Now, Out};
 use macroquad::input::inject;
 use macroquad::prelude::*;
@@ -118,7 +122,7 @@ pub fn frame(place: Place) {
         *pad_last |= core.pads.used;
         core.mouse_last = !*pad_last;
         keyboard.frame(inject::listening(), *pad_last, get_time());
-        targets::turn(core.pads.connected(), vec2(screen_width(), screen_height()), &mut core.targets);
+        targets::turn(core.pads.connected(), vec2(screen_width(), screen_height()), &mut core.targets, &mut core.away);
         let mut out = GameInput { asked };
         if !in_front() { core.let_go(&mut out); return; }
         if awake.due(core.pads.used, get_time()) { awake::tell(); }
@@ -146,6 +150,12 @@ pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
         if in_front() { core.play(&field(), now(), settings, &mut GameInput { asked }); }
         Asked { pause: std::mem::take(&mut asked.pause), tower: asked.tower.take(), refused: asked.refused.take(), actions: Vec::new() }
     })
+}
+
+/// Where to draw the hand for this pointer: where it is, or a moment behind after a controller's jump.
+pub fn hand(pointer: Vec2) -> Vec2 {
+    if !watching() { return pointer; }
+    STATE.with_borrow(|s| pointer + s.core.behind(get_time()))
 }
 
 /// Whether the controller pressed this action's hotkey this frame (keybinds.rs).

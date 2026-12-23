@@ -55,6 +55,8 @@ const STEP_PACE: f64 = 0.13;
 const BY_TOWER: f32 = 12.0;
 /// The left stick this far out leaves the abilities.
 const LEAVE_PUSH: f32 = 0.35;
+/// Seconds from ability to ability while the D-pad is held.
+const BAR_PACE: f64 = 0.16;
 /// Y held this long sells.
 pub const SELL_HOLD: f64 = 0.5;
 /// A place that fits this near (map units) will do, looked for in rings this far apart.
@@ -179,7 +181,7 @@ impl Core {
 
         self.match_play.took = false;
         self.sell(&game, now, out);
-        self.abilities(field, &game, out);
+        self.abilities(field, &game, now, out);
         self.shop(field, &game, now, out);
         self.buttons(field, &game, now, out);
         self.hop(field, &game, now, settings, out);
@@ -193,6 +195,8 @@ impl Core {
 
     /// Clicks that take more than one frame.
     pub(super) fn acts(&mut self, out: &mut impl Out) {
+        // (Lock & Drop's trip to its tick and back is over before the drawn hand would leave.)
+        if self.match_play.busy() { self.hold_trail(); }
         while let Some(act) = self.match_play.acts.pop_front() {
             match act {
                 Act::To(at) => self.go(at, out),
@@ -233,19 +237,20 @@ impl Core {
     }
 
     /// RT: the hand goes to the next ability that's ready. A uses it and goes on to the next; with
-    /// none left, or one to aim, the hand goes back where it was.
-    fn abilities(&mut self, field: &dyn Field, game: &MatchView, out: &mut impl Out) {
+    /// none left, or one to aim, the hand goes back where it was. On the bar the D-pad's left and right
+    /// go along it, as along a menu's buttons, and round its ends.
+    fn abilities(&mut self, field: &dyn Field, game: &MatchView, now: Now, out: &mut impl Out) {
         let pressed = self.hands.pressed;
-        let next = |after: Option<usize>, again: bool| {
+        let next = |after: Option<usize>, again: bool, back: bool| {
             let all = field.abilities();
             let n = all.len().min(ABILITIES);
-            let first = after.map_or(0, |a| a + 1);
-            (0..n).map(|i| (first + i) % n).find(|&i| all[i].ready && (again || Some(i) != after)).map(|i| (i, all[i].at))
+            let step = |i: usize| match after { None => i, Some(a) if back => a + 2 * n - 1 - i, Some(a) => a + 1 + i };
+            (0..n).map(|i| step(i) % n).find(|&i| all[i].ready && (again || Some(i) != after)).map(|i| (i, all[i].at))
         };
         if let Some(v) = self.match_play.visit {
             if game.aiming && v.used { self.leave(out); return; }
             if v.used {
-                match next(Some(v.on), false) {
+                match next(Some(v.on), false, false) {
                     Some((on, at)) => { self.match_play.visit = Some(Visit { on, used: false, back: v.back }); self.go(at, out); }
                     None => { self.leave(out); return; }
                 }
@@ -253,9 +258,16 @@ impl Core {
         }
         if pressed.has(Button::R2) && self.match_play.acts.is_empty() && self.match_play.sale.is_none() {
             let was = self.match_play.visit;
-            if let Some((on, at)) = next(was.map(|v| v.on), true) {
+            if let Some((on, at)) = next(was.map(|v| v.on), true, false) {
                 self.match_play.hop = None;
                 self.match_play.visit = Some(Visit { on, used: false, back: was.map_or(self.here, |v| v.back) });
+                self.go(at, out);
+            }
+        }
+        for (i, button, back) in [(1, Button::Right, false), (3, Button::Left, true)] {
+            let Some(v) = self.match_play.visit else { break };
+            if self.repeat[i].every(BAR_PACE, self.hands.held.has(button), now.time) && let Some((on, at)) = next(Some(v.on), true, back) {
+                self.match_play.visit = Some(Visit { on, ..v });
                 self.go(at, out);
             }
         }
@@ -343,7 +355,8 @@ impl Core {
             if self.match_play.visit.is_none() { self.walk(now, out); }
         } else if game.selected.is_some() && self.match_play.sale.is_none() {
             for (button, action) in [(Button::Up, "upgrade1"), (Button::Right, "upgrade2"), (Button::Down, "upgrade3"), (Button::Left, "targeting")] {
-                if pressed.has(button) { out.ask(action); }
+                // (On the ability bar left and right go along it.)
+                if pressed.has(button) && !(self.match_play.visit.is_some() && matches!(button, Button::Left | Button::Right)) { out.ask(action); }
             }
         }
     }
@@ -355,7 +368,7 @@ impl Core {
             let held = self.pads.held.has(button) && self.hands.held.has(button);
             if self.repeat[i].tick(held, now.time) {
                 let to = (self.here + way * game.unit.max(1.0)).clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
-                self.go(to, out);
+                self.slide(to, out);
             }
         }
     }

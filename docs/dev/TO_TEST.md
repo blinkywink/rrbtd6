@@ -2,8 +2,22 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 7: gliding through the menus (Claude, 2026-12-23)
+
+- [ ] Main menu to a match with only the left stick and A: does each flick go to the button you mean? Note any that goes elsewhere.
+- [ ] Is the glide too slow, too quick? Does the hand cover what you want to read?
+- [ ] Held stick: can you stop where you want?
+- [ ] Settings > Advanced and Hotkeys, the mod browser, trophies: down, down, down. The list scrolls along smoothly and no row is
+      skipped or cut off.
+- [ ] An open dropdown: the stick stays in its list.
+- [ ] A slider: go to its handle, hold A, push the stick.
+- [ ] Anything that can be clicked and the stick doesn't go to: hold LT, move there, press A, and note what it was.
+- [ ] A new screen: the hand goes to a button by itself. A tapped twice doesn't press anything on the second screen.
+
 ## Controller 6: how a match feels (Claude, 2026-12-23)
 
+- [ ] Right stick, RT, B: can you follow the hand with your eyes? Does it feel late anywhere?
+- [ ] RT with many abilities: D-pad left and right go along the bar. Do you ever buy an upgrade there by mistake, with up or down?
 - [ ] Right stick in a crowded base: does it go to the tower you mean? Held, and rolled from one way to another: can you stop on
       the right one?
 - [ ] An ability that wants a tower (Overclock): right stick from tower to tower, A.

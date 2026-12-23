@@ -121,7 +121,7 @@ const SMALL: f32 = 0.12;
 /// A pressed this near a button's edge, of the window's height, presses the button.
 const BESIDE: f32 = 0.012;
 /// Wheel notches for a D-pad press with no button that way.
-const SCROLL_STEP: f32 = 2.0;
+pub(super) const SCROLL_STEP: f32 = 2.0;
 /// Wheel notches a second at full tilt.
 const SCROLL: f32 = 12.0;
 /// Pressing A pushes the thumb and the stick with it: the pointer holds still this long unless the
@@ -131,6 +131,9 @@ const STEADY_LIMIT: f32 = 0.8;
 
 /// Victory or defeat comes when it comes: A pressed for the match this soon after mustn't choose there.
 const END_WAIT: f64 = 0.5;
+
+/// The drawn hand catches up with a jump this quickly (a third of the way is left after 1 / this).
+const TRAIL: f32 = 28.0;
 
 /// The D-pad, with y down as the screen has it.
 pub const DIRECTIONS: [(Button, Vec2); 4] = [(Button::Up, vec2(0.0, -1.0)), (Button::Right, vec2(1.0, 0.0)), (Button::Down, vec2(0.0, 1.0)), (Button::Left, vec2(-1.0, 0.0))];
@@ -152,11 +155,18 @@ pub struct Core {
     pub(super) screen: Option<(Place, f64)>,
     /// The D-pad's repeat, in the order of `DIRECTIONS`.
     pub(super) repeat: [shape::Repeat; 4],
+    /// How far the last jumps have left the drawn hand behind, and when.
+    trail: (Vec2, f64),
+    time: f64,
     /// The pointer, this frame's moves included.
     pub(super) here: Vec2,
     pub match_play: Play,
     /// The buttons on the screen.
     pub targets: Vec<Target>,
+    /// More of them, out of sight in a list.
+    pub away: Vec<Target>,
+    /// The hand in a menu.
+    pub(super) menu: super::menu::Menu,
     /// Shift is down because of us.
     shift: bool,
     /// Keys that go up as the next frame starts.
@@ -193,6 +203,8 @@ impl Core {
     /// quick the tap was.
     pub(super) fn lift(&mut self, now: Now, out: &mut impl Out) {
         self.here = now.pointer;
+        self.time = now.time;
+        self.menu.moved_by_mouse(now.pointer);
         self.came_up = false;
         for key in self.tapped.drain(..) { out.key(key, false); }
         if self.clicking && !self.pads.held.has(Button::South) {
@@ -202,9 +214,23 @@ impl Core {
         }
     }
 
+    /// The pointer moves to `to` at once. What's drawn follows in a moment (`behind`), so the eye does.
     pub(super) fn go(&mut self, to: Vec2, out: &mut impl Out) {
+        self.trail = (self.behind(self.time) + self.here - to, self.time);
+        self.slide(to, out);
+    }
+    /// The pointer moves a little on its way.
+    pub(super) fn slide(&mut self, to: Vec2, out: &mut impl Out) {
         self.here = to;
+        self.menu.put(to);
         out.pointer(to);
+    }
+    /// The drawn hand stays where it is for this frame.
+    pub(super) fn hold_trail(&mut self) { self.trail.1 = self.time; }
+    /// How far the hand that's drawn is still behind the pointer.
+    pub fn behind(&self, time: f64) -> Vec2 {
+        let left = self.trail.0 * (-(time - self.trail.1).max(0.0) as f32 * TRAIL).exp();
+        if left.length() < 1.0 || self.mouse_last { Vec2::ZERO } else { left }
     }
 
     /// The left mouse button, down for as long as A is.
@@ -225,6 +251,7 @@ impl Core {
         if self.unplugged(false, out) { return; }
         if self.screen.is_none_or(|(p, _)| p != place) {
             self.screen = Some((place, now.time));
+            self.forget_menu();
             // (What was held in the match isn't a click here.)
             if place == Place::End { self.unpress(out); self.match_play.stop(out); }
         }
@@ -234,12 +261,18 @@ impl Core {
         let busy = self.match_play.busy();
         self.acts(out);
         if self.came_up { return; }
-        if !busy { self.point(now, settings, self.pads.l2(), self.friction(now), out); }
-        self.walk(now, out);
+        // From button to button, unless there are none or A holds something (a slider, a drag).
+        let glides = self.has_buttons(place) && !self.clicking;
+        if glides {
+            if !busy { self.menu(place, now, settings, out); }
+        } else if !self.tapping(place, now) {
+            if !busy && self.point(now, settings, self.pads.l2(), self.friction(now), out) { self.dragged(); }
+            self.walk(now, out);
+        }
         let pressed = self.pads.pressed;
         // (One click at a time.)
         let busy = self.match_play.busy();
-        if pressed.has(Button::South) && !busy && !too_soon {
+        if pressed.has(Button::South) && !busy && !too_soon && !(glides && self.press_goal(now, out)) {
             // (Just beside a button is meant for it.)
             if targets::on(&self.targets, self.here).is_none() && let Some((off, at)) = targets::nearest(&self.targets, self.here) && off <= BESIDE * now.size.y { self.go(at, out); }
             self.press(now.time, out);
@@ -281,7 +314,7 @@ impl Core {
             if !self.repeat[i].tick(held, now.time) { continue; }
             if self.clicking || self.targets.is_empty() {
                 let to = (self.here + way * (STEP * now.size.y)).clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
-                self.go(to, out);
+                self.slide(to, out);
             } else if let Some(at) = targets::next(&self.targets, self.here, way) {
                 self.go(at, out);
             } else if targets::on(&self.targets, self.here).is_none() && let Some((_, at)) = targets::nearest(&self.targets, self.here) {
@@ -319,7 +352,7 @@ impl Core {
         }
         let to = to.clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
         let moved = to != self.here;
-        if moved { self.go(to, out); }
+        if moved { self.slide(to, out); }
         moved
     }
 
