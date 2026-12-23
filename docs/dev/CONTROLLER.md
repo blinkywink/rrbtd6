@@ -143,7 +143,7 @@ can reach everything and can't make a command that a mouse and keyboard couldn't
 | Abilities | RT goes there, A uses | hand to the icon | D-pad, RT + D-pad | go there, D-pad, A |
 | Lines on the sheet | 13, and one for menus | 6 | 13, plus a table of 20 towers | 8 |
 | To learn by heart: not a habit, not visible, not given by its place | 6 (RB/LB, RT, X, Y, View, D-pad left) | 0 | 30 or more | 2 |
-| Most meanings of one button in a match | 1, right stick 2 | 1 | 3 | 4 |
+| Most meanings of one button in a match | 1, right stick and D-pad 2 | 1 | 3 | 4 |
 | Two buttons at once | never | never | for upgrades and half the abilities and towers | never |
 
 Presses and stick moves counted together, and time, once a player knows the layout. The time is a
@@ -234,7 +234,7 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   ready, so RT A A A uses three. When there's none left, or on B, the hand goes back where it was. One that needs a target goes
   back at once, and the next A aims it. Pushing the left stick goes on from where the hand was, too, not from the bottom of the screen.
 - **Y** goes to the panel's own Sell button, which shows the price, and sells after half a second. Let go before that, nothing is sold
-  and the hand goes back.
+  and the hand goes back, also when the game stutters just then.
 - **An open menu or popup in a match** (Powers, Geraldo's shop, temple, names, sandbox numbers): the menu line of the sheet holds
   until it closes.
 - **Everything else** (tower specials, collecting a bank, target points, camo priority, co-op cash, emotes, obstacles, map machines, mod

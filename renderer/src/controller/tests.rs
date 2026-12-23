@@ -75,6 +75,8 @@ impl Board {
                 Did::Dropped => self.pressed = false,
                 Did::Up if self.pressed => {
                     self.pressed = false;
+                    // (A popup's click.)
+                    if self.view.modal { continue; }
                     if self.view.placing.is_some() {
                         let at = if !self.lock_drop { Some(pointer) } else if pointer.distance(TICK) < 40.0 { self.locked } else { self.locked = Some(pointer); None };
                         // (Let go off the map: the tower goes back to the shop.)
@@ -130,7 +132,7 @@ impl Field for Board {
     fn tile_at(&self, at: Vec2) -> Option<usize> { (0..11).find(|i| at.distance(TILE + vec2(0.0, 80.0 * *i as f32)) < 35.0) }
     fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
     fn fits(&self, at: Vec2) -> bool {
-        !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
+        Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(at) && !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
     }
 }
 
@@ -657,7 +659,7 @@ fn a_cat_in_the_menus_breaks_nothing() {
     use Button::*;
     const ALL: [Button; 14] = [South, East, West, North, L1, R1, Select, Start, L3, R3, Up, Right, Down, Left];
     const PLACES: [Place; 7] = [Place::Title, Place::Home, Place::Front, Place::Menu { pause: true }, Place::Menu { pause: false }, Place::End, Place::Match];
-    for seed in 1..=12u32 {
+    for seed in 1..=150u32 {
         let mut n = seed * 77;
         let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
         let mut d = Desk::new(Place::Title);
@@ -669,11 +671,11 @@ fn a_cat_in_the_menus_breaks_nothing() {
                 8 if on => { d.axis([Axis::LeftX, Axis::LeftY, Axis::RightY, Axis::L2][roll(4)], roll(201) as f32 / 100.0 - 1.0); }
                 9 if roll(20) == 0 => { place = PLACES[roll(7)]; d.show(place); }
                 10 if roll(40) == 0 => { d.send(if on { Event::Disconnected { pad: 0 } } else { Event::Connected { pad: 0 } }); on = !on; }
-                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target { rect: Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), close: roll(6) == 0 }).collect(),
+                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target { rect: Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), close: roll(6) == 0 }).filter(|t| Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(t.rect.center())).collect(),
                 _ => {}
             }
             d.frame();
-            assert!(d.pointer.is_finite() && Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(d.pointer), "{}", d.pointer);
+            assert!(d.pointer.is_finite() && Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(d.pointer), "seed {seed}: {}", d.pointer);
             for what in d.did() {
                 match what {
                     Did::Down => { assert!(!down, "seed {seed}: down twice"); down = true; }

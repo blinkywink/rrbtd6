@@ -223,8 +223,10 @@ impl Core {
         }
         let Some(sale) = self.match_play.sale else { return };
         let mine = game.selected == Some(sale.tower);
-        let done = mine && now.time - sale.since >= SELL_HOLD;
-        if mine && !done && self.hands.held.has(Button::North) { return; }
+        // (Still held: a tap just before a frame that took long isn't a hold.)
+        let held = self.hands.held.has(Button::North);
+        let done = mine && held && now.time - sale.since >= SELL_HOLD;
+        if mine && !done && held { return; }
         self.match_play.sale = None;
         if done { out.ask("sell"); }
         self.go(sale.back, out);
@@ -297,19 +299,21 @@ impl Core {
         self.match_play.last_tower = Some(item.id.clone());
     }
 
+    /// Nothing is under way: no click, not even one that began in this frame, and no sale.
+    fn free(&self) -> bool { self.match_play.acts.is_empty() && self.match_play.sale.is_none() && !self.clicking() }
+
     fn buttons(&mut self, field: &dyn Field, game: &MatchView, now: Now, out: &mut impl Out) {
         let pressed = self.hands.pressed;
-        let free = self.match_play.acts.is_empty() && self.match_play.sale.is_none() && !self.clicking();
         if pressed.has(Button::Start) { out.pause(); }
         if pressed.has(Button::West) { out.ask("play"); }
-        if pressed.has(Button::East) && free {
+        if pressed.has(Button::East) && self.free() {
             if self.match_play.visit.is_some() { self.leave(out); } else if game.can_cancel { self.tap(KeyCode::Escape, out); }
         }
-        if pressed.has(Button::Select) && free && let Some(at) = game.powers {
+        if pressed.has(Button::Select) && self.free() && let Some(at) = game.powers {
             self.match_play.visit = None;
             self.click([Act::To(at), Act::Down, Act::Up], out);
         }
-        if pressed.has(Button::South) && free && self.match_play.visit.is_none() && !self.match_play.took {
+        if pressed.has(Button::South) && self.free() && self.match_play.visit.is_none() && !self.match_play.took {
             let at = self.here;
             let over_hud = field.state(at).over_hud;
             if over_hud && let Some(item) = field.tile_at(at).and_then(|i| field.shop().into_iter().nth(i)).filter(|i| i.can_buy) {
@@ -333,7 +337,7 @@ impl Core {
             }
         }
         if game.in_hand() {
-            if free && self.match_play.visit.is_none() { self.nudge(game, now, out); }
+            if self.free() && self.match_play.visit.is_none() { self.nudge(game, now, out); }
         } else if game.in_menu {
             // (As in any menu.)
             if self.match_play.visit.is_none() { self.walk(now, out); }

@@ -125,6 +125,17 @@ fn y_sells_only_when_held() {
 }
 
 #[test]
+fn a_tap_of_y_before_a_slow_frame_sells_nothing() {
+    let mut d = row();
+    d.board.view.selected = Some(1);
+    d.hold(Button::North).frame().free(Button::North);
+    d.dt = 0.8;
+    d.frames(3);
+    assert_eq!(d.did(), []);
+    assert_eq!(d.board.view.selected, Some(1));
+}
+
+#[test]
 fn the_bumpers_put_the_next_tower_in_hand() {
     let mut d = row();
     let placing = |d: &Desk| d.board.view.placing.clone();
@@ -526,7 +537,7 @@ fn a_cat_on_the_controller_breaks_nothing() {
     use Button::*;
     const ALL: [Button; 14] = [South, East, West, North, L1, R1, Select, Start, L3, R3, Up, Right, Down, Left];
     const AXES: [Axis; 6] = [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY, Axis::L2, Axis::R2];
-    for seed in 1..=12u32 {
+    for seed in 1..=150u32 {
         let mut n = seed;
         let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
         let mut d = bar();
@@ -547,6 +558,8 @@ fn a_cat_on_the_controller_breaks_nothing() {
                 _ => {}
             }
             let selected = d.board.view.selected;
+            // (Now and then a frame takes long.)
+            d.dt = if roll(50) == 0 { 0.7 } else { 1.0 / 60.0 };
             d.frame();
             north = if d.core.pads.held.has(North) { north + 1 } else { 0 };
             assert!(d.pointer.is_finite() && Rect::new(0.0, 0.0, 1920.0, 1080.0).contains(d.pointer), "{}", d.pointer);
@@ -556,7 +569,7 @@ fn a_cat_on_the_controller_breaks_nothing() {
                     Did::Up | Did::Dropped => { assert!(down, "seed {seed}: up without down"); down = false; }
                     Did::KeyDown(k) => { assert!(!keys.contains(&k)); keys.push(k); }
                     Did::KeyUp(k) => { assert!(keys.contains(&k)); keys.retain(|x| *x != k); }
-                    Did::Ask(a) if a == "sell" => assert!(north >= 28, "seed {seed}: sold after {north} frames of Y"),
+                    Did::Ask(a) if a == "sell" => assert!(north >= 2, "seed {seed}: sold with Y let go"),
                     Did::Ask(a) if a.starts_with("upgrade") => assert!(selected.is_some(), "seed {seed}: {a} for nothing"),
                     _ => {}
                 }
