@@ -104,7 +104,9 @@ mod backend {
     fn connected(gilrs: &Gilrs, id: GamepadId) {
         if skip(gilrs, id) { return; }
         let pad = gilrs.gamepad(id);
-        let parts = pad.button_code(gilrs::Button::South).is_some() && pad.button_code(gilrs::Button::East).is_some() && pad.axis_code(gilrs::Axis::LeftStickX).is_some();
+        // (On Windows gilrs gives any joystick's second button the name South. What Windows itself
+        // calls a gamepad has no id of its own there.)
+        let parts = if cfg!(windows) { pad.uuid() == [0; 16] } else { pad.button_code(gilrs::Button::South).is_some() && pad.button_code(gilrs::Button::East).is_some() && pad.axis_code(gilrs::Axis::LeftStickX).is_some() };
         if !super::playable(pad.mapping_source() == gilrs::MappingSource::SdlMappings, parts) {
             eprintln!("controllers: {} isn't a gamepad we know, left alone (SDL_GAMECONTROLLERCONFIG can hold a mapping for it)", pad.name());
             return;
