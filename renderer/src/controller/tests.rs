@@ -2,7 +2,7 @@
 //! (`Board`) answers `Field` and does with the events what the game does. The match's own
 //! controls are tested in tests_play.rs.
 use super::core::{Core, MatchView, Now, Out, Place, Refused};
-use super::play::{Ability, Field, Item, Tower};
+use super::play::{Ability, Field, Item, Tile, Tower};
 use super::pad::{Axis, Button, Event, Pads};
 use super::settings::Settings;
 use super::shape;
@@ -17,7 +17,7 @@ pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(S
 /// A window, a clock and a pointer that goes where it's told.
 pub struct Desk { pub core: Core, pub settings: Settings, place: Place, pub board: Board, pub time: f64, pub dt: f32, pub pointer: Vec2, pub wheel: f32, pub did: Vec<Did>, pub moves: usize }
 
-struct List<'a> { pointer: &'a mut Vec2, wheel: &'a mut f32, did: &'a mut Vec<Did>, moves: &'a mut usize }
+struct List<'a> { pointer: &'a mut Vec2, wheel: &'a mut f32, did: &'a mut Vec<Did>, moves: &'a mut usize, mark: &'a mut Option<usize> }
 impl Out for List<'_> {
     fn pointer(&mut self, at: Vec2) { *self.pointer = at; *self.moves += 1; }
     fn button(&mut self, down: bool) { self.did.push(if down { Did::Down } else { Did::Up }); }
@@ -28,6 +28,7 @@ impl Out for List<'_> {
     fn ask(&mut self, action: &str) { self.did.push(Did::Ask(action.into())); }
     fn refuse(&mut self, why: Refused) { self.did.push(Did::Refuse(why)); }
     fn take(&mut self, tower: &str) { self.did.push(Did::Take(tower.into())); }
+    fn mark(&mut self, tile: usize) { *self.mark = Some(tile); }
 }
 
 pub const SIZE: Vec2 = vec2(1920.0, 1080.0);
@@ -49,6 +50,12 @@ pub struct Board {
     pub left_lying: usize,
     /// The ability bar: ready or not, and whether it wants a target.
     pub bar: Vec<(bool, bool)>,
+    /// The shop has this many tiles in a row (0: one), shows this much of itself (0: all), is scrolled by this
+    /// much and marks this tile.
+    pub columns: usize,
+    pub view_h: f32,
+    pub scrolled: f32,
+    pub marked: usize,
     /// Clicks that landed on the HUD.
     pub hud_clicks: Vec<Vec2>,
 }
@@ -66,6 +73,18 @@ const RADIUS: f32 = 30.0;
 impl Board {
     fn over_hud(&self, at: Vec2) -> bool { at.x >= SHOP || self.view.selected.is_some() && self.panel.is_some_and(|r| r.contains(at)) }
     fn tower_at(&self, at: Vec2) -> Option<u64> { self.towers.iter().find(|t| t.1.distance(at) <= RADIUS).map(|t| t.0) }
+
+    fn tile(&self, i: usize) -> Rect {
+        let at = TILE + vec2(80.0 * (i % self.columns.max(1)) as f32, 80.0 * (i / self.columns.max(1)) as f32 - self.scrolled);
+        Rect::new(at.x - 35.0, at.y - 35.0, 70.0, 70.0)
+    }
+    /// The top and the bottom of what shows of the shop.
+    fn window(&self) -> (f32, f32) { (TILE.y - 40.0, TILE.y - 40.0 + if self.view_h > 0.0 { self.view_h } else { 10_000.0 }) }
+    fn mark(&mut self, i: usize) {
+        let (r, (top, bottom)) = (self.tile(i), self.window());
+        self.marked = i;
+        if r.y < top { self.scrolled -= top - r.y; } else if r.bottom() > bottom { self.scrolled += r.bottom() - bottom; }
+    }
 
     /// As the game does it: a tower is put down (or selected) as the button comes up.
     fn take_in(&mut self, did: &[Did], pointer: Vec2) {
@@ -126,10 +145,12 @@ impl Field for Board {
     fn towers(&self) -> Vec<Tower> { self.towers.iter().map(|&(id, at)| Tower { id, at, covered: self.over_hud(at) }).collect() }
     /// Hero, then ten more, each 100 dearer.
     fn shop(&self) -> Vec<Item> {
-        let item = |id: String, cost, hero| Item { id, hero, can_buy: cost <= self.cash };
+        let item = |id: String, cost, hero| Item { id, hero, can_buy: cost <= self.cash, dear: cost > self.cash };
         [item("Hero".into(), 600.0, true)].into_iter().chain((0..10).map(|i| item(format!("Tower{i}"), 200.0 + 100.0 * i as f64, false))).collect()
     }
-    fn tile_at(&self, at: Vec2) -> Option<usize> { (0..11).find(|i| at.distance(TILE + vec2(0.0, 80.0 * *i as f32)) < 35.0) }
+    fn tile_at(&self, at: Vec2) -> Option<usize> { let (top, bottom) = self.window(); (0..11).find(|i| at.y > top && at.y < bottom && self.tile(*i).contains(at)) }
+    fn tiles(&self) -> Vec<Tile> { let (top, bottom) = self.window(); (0..11).map(|i| self.tile(i)).map(|rect| Tile { rect, shows: rect.y >= top && rect.bottom() <= bottom }).collect() }
+    fn marked(&self) -> usize { self.marked }
     fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
     fn fits(&self, at: Vec2) -> bool {
         Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(at) && !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
@@ -154,15 +175,18 @@ impl Desk {
     }
     pub fn frame(&mut self) -> &mut Self {
         let (now, before) = (self.now(), self.did.len());
-        let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves };
+        let mut mark = None;
+        let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves, mark: &mut mark };
         if self.place == Place::Match { self.core.play(&self.board, now, &self.settings, &mut out) } else { self.core.step(self.place, &self.board.view, now, &self.settings, &mut out) }
         self.board.take_in(&self.did[before..], self.pointer);
+        if let Some(i) = mark { self.board.mark(i); }
         self
     }
     /// A frame of a match that isn't the made-up one.
     pub fn play(&mut self, field: &dyn Field) -> Vec<Did> {
         let now = self.now();
-        let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves };
+        let mut mark = None;
+        let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves, mark: &mut mark };
         self.core.play(field, now, &self.settings, &mut out);
         self.did()
     }
@@ -348,7 +372,7 @@ fn losing_the_window_lets_go_of_everything() {
     let mut d = Desk::new(Place::Front);
     d.hold(Button::South).hold(Button::East).frame();
     assert_eq!(d.did(), [Did::Down, Did::KeyDown(KeyCode::Escape)]);
-    let mut out = List { pointer: &mut d.pointer, wheel: &mut d.wheel, did: &mut d.did, moves: &mut d.moves };
+    let mut out = List { pointer: &mut d.pointer, wheel: &mut d.wheel, did: &mut d.did, moves: &mut d.moves, mark: &mut None };
     d.core.let_go(&mut out);
     assert_eq!(d.did(), [Did::Dropped, Did::KeyUp(KeyCode::Escape)]);
     d.frames(10);
@@ -550,7 +574,7 @@ fn a_button_that_is_waited_for_does_nothing_else() {
     let listen = |d: &mut Desk| {
         d.time += d.dt as f64;
         let now = Now { dt: d.dt, time: d.time, size: SIZE, pointer: d.pointer };
-        d.core.listen(now, &mut List { pointer: &mut d.pointer, wheel: &mut d.wheel, did: &mut d.did, moves: &mut d.moves })
+        d.core.listen(now, &mut List { pointer: &mut d.pointer, wheel: &mut d.wheel, did: &mut d.did, moves: &mut d.moves, mark: &mut None })
     };
     // A opened the wait and is still held: it comes up as ever, once.
     d.frame().hold(Button::South).frame();
