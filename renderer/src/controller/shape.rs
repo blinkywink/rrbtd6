@@ -27,13 +27,15 @@ pub struct Repeat { next: Option<f64> }
 
 impl Repeat {
     /// True on the frames the button counts.
-    pub fn tick(&mut self, held: bool, now: f64) -> bool {
+    pub fn tick(&mut self, held: bool, now: f64) -> bool { self.every(REPEAT_EVERY, held, now) }
+    /// The same with a pace of its own.
+    pub fn every(&mut self, pace: f64, held: bool, now: f64) -> bool {
         if !held { self.next = None; return false; }
         match self.next {
             None => { self.next = Some(now + REPEAT_DELAY); true }
             Some(at) if now >= at => {
                 // (From now, not from `at`: a frame that took a second is one repeat, not eleven.)
-                self.next = Some(now + REPEAT_EVERY);
+                self.next = Some(now + pace);
                 true
             }
             Some(_) => false,

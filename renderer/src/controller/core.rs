@@ -79,6 +79,15 @@ impl MatchView {
 #[derive(Clone, Copy, Debug)]
 pub struct Now { pub dt: f32, pub time: f64, pub size: Vec2, pub pointer: Vec2 }
 
+/// What the game has words for when a click gets nowhere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refused {
+    /// The tower in hand doesn't fit there.
+    Place,
+    /// There's no tower in the shop that can be bought.
+    Cash,
+}
+
 /// Where the events go: the game's own input (`super::GameInput`), or a list in tests.
 pub trait Out {
     fn pointer(&mut self, at: Vec2);
@@ -92,6 +101,8 @@ pub trait Out {
     fn pause(&mut self);
     /// The hotkey of this action (keybinds.rs) counts as pressed this frame.
     fn ask(&mut self, action: &str);
+    /// The game says why nothing happened.
+    fn refuse(&mut self, why: Refused);
     /// Takes a tower of the shop in hand, as its hotkey does.
     fn take(&mut self, tower: &str);
 }
@@ -104,6 +115,11 @@ const SLOWEST: f32 = 0.2;
 const CURVE: f32 = 2.0;
 /// One D-pad step while something is held: this part of the window's height.
 const STEP: f32 = 1.0 / 90.0;
+/// The pointer's speed over a tower or a small button: what counts as small, of the window's height.
+pub(super) const STICKY: f32 = 0.6;
+const SMALL: f32 = 0.12;
+/// A pressed this near a button's edge, of the window's height, presses the button.
+const BESIDE: f32 = 0.012;
 /// Wheel notches for a D-pad press with no button that way.
 const SCROLL_STEP: f32 = 2.0;
 /// Wheel notches a second at full tilt.
@@ -113,17 +129,27 @@ const SCROLL: f32 = 12.0;
 const STEADY: f64 = 0.12;
 const STEADY_LIMIT: f32 = 0.8;
 
+/// Victory or defeat comes when it comes: A pressed for the match this soon after mustn't choose there.
+const END_WAIT: f64 = 0.5;
+
 /// The D-pad, with y down as the screen has it.
 pub const DIRECTIONS: [(Button, Vec2); 4] = [(Button::Up, vec2(0.0, -1.0)), (Button::Right, vec2(1.0, 0.0)), (Button::Down, vec2(0.0, 1.0)), (Button::Left, vec2(-1.0, 0.0))];
 
 #[derive(Default)]
 pub struct Core {
     pub pads: Pads,
+    /// The mouse or the keyboard was used since the controller was.
+    pub mouse_last: bool,
+    /// The mouse button came up this frame: the pointer stays where it is until the next one, or the
+    /// game would see it let go somewhere else. What was pressed meanwhile waits that frame.
+    pub(super) came_up: bool,
     /// This frame's buttons in a match, as bound.
     pub(super) hands: Hands,
     /// The left mouse button is down because of us.
     clicking: bool,
     steady_until: f64,
+    /// The screen in front, and since when.
+    pub(super) screen: Option<(Place, f64)>,
     /// The D-pad's repeat, in the order of `DIRECTIONS`.
     pub(super) repeat: [shape::Repeat; 4],
     /// The pointer, this frame's moves included.
@@ -131,6 +157,8 @@ pub struct Core {
     pub match_play: Play,
     /// The buttons on the screen.
     pub targets: Vec<Target>,
+    /// Shift is down because of us.
+    shift: bool,
     /// Keys that go up as the next frame starts.
     tapped: Vec<KeyCode>,
 }
@@ -143,13 +171,20 @@ impl Core {
         self.unpress(out);
         self.match_play.stop(out);
         for key in self.tapped.drain(..) { out.key(key, false); }
+        self.shift(false, out);
+    }
+
+    /// Shift, for what a mouse needs it for: a tower's path limits in the challenge editor.
+    pub(super) fn shift(&mut self, down: bool, out: &mut impl Out) {
+        if std::mem::replace(&mut self.shift, down) != down { out.key(KeyCode::LeftShift, down); }
     }
 
     /// The last pad went away: true, and everything is let go.
     pub(super) fn unplugged(&mut self, pause: bool, out: &mut impl Out) -> bool {
         if !self.pads.lost { return false; }
         self.let_go(out);
-        if pause { out.pause(); }
+        // (A pad that lies there and switches itself off doesn't stop a game played with the mouse.)
+        if pause && !self.mouse_last { out.pause(); }
         self.pads.end_frame();
         true
     }
@@ -158,9 +193,11 @@ impl Core {
     /// quick the tap was.
     pub(super) fn lift(&mut self, now: Now, out: &mut impl Out) {
         self.here = now.pointer;
+        self.came_up = false;
         for key in self.tapped.drain(..) { out.key(key, false); }
         if self.clicking && !self.pads.held.has(Button::South) {
             self.clicking = false;
+            self.came_up = true;
             out.button(false);
         }
     }
@@ -186,17 +223,31 @@ impl Core {
     /// One frame of a menu, or of a popup in a match.
     pub fn step(&mut self, place: Place, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
         if self.unplugged(false, out) { return; }
+        if self.screen.is_none_or(|(p, _)| p != place) {
+            self.screen = Some((place, now.time));
+            // (What was held in the match isn't a click here.)
+            if place == Place::End { self.unpress(out); self.match_play.stop(out); }
+        }
+        let too_soon = place == Place::End && self.screen.is_some_and(|(_, since)| now.time - since < END_WAIT);
         self.lift(now, out);
+        self.shift(place == Place::Front && self.pads.held.has(Button::North), out);
         let busy = self.match_play.busy();
         self.acts(out);
-        if !busy { self.point(now, settings, self.pads.l2(), 1.0, out); }
+        if self.came_up { return; }
+        if !busy { self.point(now, settings, self.pads.l2(), self.friction(now), out); }
         self.walk(now, out);
         let pressed = self.pads.pressed;
-        if pressed.has(Button::South) { self.press(now.time, out); }
+        // (One click at a time.)
+        let busy = self.match_play.busy();
+        if pressed.has(Button::South) && !busy && !too_soon {
+            // (Just beside a button is meant for it.)
+            if targets::on(&self.targets, self.here).is_none() && let Some((off, at)) = targets::nearest(&self.targets, self.here) && off <= BESIDE * now.size.y { self.go(at, out); }
+            self.press(now.time, out);
+        }
         if pressed.has(Button::East) {
             if self.escape_is_safe(place, game) { self.tap(KeyCode::Escape, out); }
             // (A popup over the main menu has a button of its own to close it.)
-            else if place != Place::Match && let Some(close) = self.targets.iter().find(|t| t.close).copied() {
+            else if place != Place::Match && !busy && !self.clicking && let Some(close) = self.targets.iter().find(|t| t.close).copied() {
                 self.go(close.rect.center(), out);
                 self.match_play.click_here(out);
             }
@@ -233,6 +284,9 @@ impl Core {
                 self.go(to, out);
             } else if let Some(at) = targets::next(&self.targets, self.here, way) {
                 self.go(at, out);
+            } else if targets::on(&self.targets, self.here).is_none() && let Some((_, at)) = targets::nearest(&self.targets, self.here) {
+                // (The hand is nowhere, as when a screen has just opened: any way leads to a button.)
+                self.go(at, out);
             } else if way.y != 0.0 {
                 out.wheel(-way.y * SCROLL_STEP);
             }
@@ -267,6 +321,11 @@ impl Core {
         let moved = to != self.here;
         if moved { self.go(to, out); }
         moved
+    }
+
+    /// Slower over a small button, so it's easier to stop on one.
+    pub(super) fn friction(&self, now: Now) -> f32 {
+        if targets::on(&self.targets, self.here).is_some_and(|r| r.w.min(r.h) < SMALL * now.size.y) { STICKY } else { 1.0 }
     }
 
     /// Whether Escape means "back" here. On the main menu it quits, and in a match with nothing

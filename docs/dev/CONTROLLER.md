@@ -2,21 +2,28 @@
 
 ## The button sheet
 
+**These seven play the game:**
+
 | Button | What it does |
 |---|---|
 | **Left stick** | Moves the hand |
 | **A** | Presses what the hand is on. With a tower in hand: places it |
 | **B** | Back. Puts the tower down again, lets go of the selected tower, closes the menu |
 | **RB / LB** | Next / previous tower from the shop, straight into your hand. The first press gives the last one you bought |
-| **Right stick** | Jumps to the next tower that way and selects it. Over a list: scrolls it |
-| **D-pad up / right / down** | Buys the top / middle / bottom upgrade of the selected tower |
-| **D-pad left** | Changes the selected tower's targeting |
-| **RT** | Puts the hand on your abilities, again for the next one. A uses it |
+| **D-pad up / right / down** | Buys the top / middle / bottom upgrade of the selected tower. With a tower in hand the D-pad moves it a tiny step |
 | **X** | Starts the round, then fast forward on and off |
+| **Menu** | Pause |
+
+**These six are quicker ways** to what the hand and A can do too. Pick them up when you like:
+
+| Button | What it does |
+|---|---|
+| **Right stick** | Jumps to the next tower that way and selects it. Over a list: scrolls it |
+| **RT** | Puts the hand on your abilities, again for the next one. A uses it |
 | **Y, held** | Sells the selected tower |
+| **D-pad left** | Changes the selected tower's targeting |
 | **LT, held** | Slows the hand, for tight spots |
 | **View** | Powers (in sandbox: the bloon menu) |
-| **Menu** | Pause |
 
 **In any menu:** the D-pad moves the hand from button to button, A presses, B goes back, LB and RB turn the page, the right stick
 scrolls.
@@ -30,7 +37,7 @@ A first game, with only the sheet: RB (a Dart Monkey is in the hand), left stick
 selected, so D-pad up buys its top path. X starts the round. RB, stick, A for the next tower. Right stick back to the first one,
 D-pad to upgrade it. RT, A when an ability is ready.
 
-Status (2026-12-22): built, in the PRs of section 8. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
+Status (2026-12-23): built, in the PRs of section 8. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
 and a settings screen of its own. The test for this one: **a player reads the sheet once and can then play the whole game on the
 screens it already has.** Nobody has held a real controller to it yet. Times below are worked out on paper.
 
@@ -136,7 +143,7 @@ can reach everything and can't make a command that a mouse and keyboard couldn't
 | Abilities | RT goes there, A uses | hand to the icon | D-pad, RT + D-pad | go there, D-pad, A |
 | Lines on the sheet | 13, and one for menus | 6 | 13, plus a table of 20 towers | 8 |
 | To learn by heart: not a habit, not visible, not given by its place | 6 (RB/LB, RT, X, Y, View, D-pad left) | 0 | 30 or more | 2 |
-| Most meanings of one button in a match | 1, right stick 2 | 1 | 3 | 4 |
+| Most meanings of one button in a match | 1, right stick and D-pad 2 | 1 | 3 | 4 |
 | Two buttons at once | never | never | for upgrades and half the abilities and towers | never |
 
 Presses and stick moves counted together, and time, once a player knows the layout. The time is a
@@ -171,8 +178,8 @@ held down, 0.3 s to push a stick one way, and log2(distance / size + 1) / 2 s to
   behind C) and one ability far down the bar.
 
 **The first design against the same test.** Kept, because each is one line on a sheet: hand on the left stick, jumping with the
-right one, paths on the D-pad, slow on LT, held sell. Dropped: the wheel, the ability layer on RT (twelve buttons to remember, and
-letters on the screen to help), special on a tap of Y, LB walking outward, D-pad steps with a tower in hand, a tower that slides by
+right one, paths on the D-pad and tiny steps with a tower in hand, slow on LT, held sell. Dropped: the wheel, the ability layer on RT (twelve buttons to remember, and
+letters on the screen to help), special on a tap of Y, LB walking outward, a tower that slides by
 itself when let go.
 
 ## 4. Does a new player remember it?
@@ -204,27 +211,46 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 
 - **The hand** is the game's own cursor. Its speed goes by time, not by frames, and Cursor Speed in Settings > Advanced > Controller sets it. It's a
   little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then.
-- **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped. Held, it runs on. The
-  shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
-- **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off nothing
-  happens, and the tower stays in hand. In Lock & Drop one A does both clicks.
-- **Right stick**: near ahead before far to the side, once per push, repeating while held. With something in hand it does nothing. If the
-  panel of the selected tower lies over the next one, that panel closes first, so the jump can't press Sell.
+- **In a menu** the D-pad goes to everything that takes a click: buttons, switches, dropdowns and their lists, text fields, slider
+  handles. If the hand is nowhere, as when a screen has just opened, any way on the D-pad leads to the nearest button. The hand is a
+  little slower over a small button ([Destiny does that too](https://gamedeveloper.com/design/what-to-steal-from-destiny-s-ui)), and A
+  pressed just beside one is on it.
+- **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped, and with none
+  left the game says there isn't enough cash. Held, it runs on, about eight a second. The shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
+- **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off the tower
+  stays in hand and the game says that it can't go there, as it does to a mouse. In Lock & Drop one A does both clicks.
+- **Tight spots**: with something in hand the D-pad moves it one map unit a press, so a gap between two towers doesn't depend on a
+  steady thumb. The upgrades it buys otherwise have no use then. (BTD6 on a controller moves in steps too coarse or too fast for some:
+  the last complaint under Steam layouts in section 2.)
+- **The hand comes back.** A tower taken from the shop, a Power, a Geraldo item or a target button leaves the hand at the side of the
+  screen; it goes back to where it was on the map, where the next A is wanted.
+- **Right stick**: near before far, ahead before to the side, once per push, five a second while held, and again when it's turned
+  another way. It starts at the selected tower, or at the hand once that has left it. The weights come from 60 made-up bases of 8 to 40
+  towers and a thumb that's 15 degrees off: one of the three nearest towers is hit in 82 of 100 pushes, the next three in 43 (the first
+  weights: 80 and 29), and it takes 2.4 pushes from any tower to any other (2.7). While an ability or a Power is aimed only the hand jumps,
+  and A aims. With a tower in hand it does nothing. In co-op it stays with your own towers. If the panel of the selected tower lies over the
+  next one, that panel closes first, so the jump can't press Sell.
 - **RT**: the hand goes to the first ability that's ready, then to the next ready one. A uses it, and the hand goes to the next that's
   ready, so RT A A A uses three. When there's none left, or on B, the hand goes back where it was. One that needs a target goes
-  back at once, and the next A aims it.
+  back at once, and the next A aims it. Pushing the left stick goes on from where the hand was, too, not from the bottom of the screen.
 - **Y** goes to the panel's own Sell button, which shows the price, and sells after half a second. Let go before that, nothing is sold
-  and the hand goes back.
+  and the hand goes back, also when the game stutters just then.
 - **An open menu or popup in a match** (Powers, Geraldo's shop, temple, names, sandbox numbers): the menu line of the sheet holds
   until it closes.
 - **Everything else** (tower specials, collecting a bank, target points, camo priority, co-op cash, emotes, obstacles, map machines, mod
   buttons) is a button on the screen already: hand and A.
+- **One mouse action needs Shift**: a click on a tower in the challenge editor that sets its path limits. Y held counts as Shift in the
+  menus, so Y and A do it. It isn't on the sheet: nothing else needs it.
+- **The screen stays on** while a controller is used. Systems only count the mouse and the keyboard, and would turn it off in a long match.
 - **Unplugged** in the middle of something: what was held is let go without a click, the tower stays in hand, nothing is placed or
-  sold. A single-player match pauses.
+  sold. A single-player match pauses, unless the mouse or keyboard was used last.
 - **Changing buttons**: in Settings > Advanced > Controller (the owner's choice, not in Hotkeys), made of that screen's own rows: Cursor
   Speed, Swap Sticks, a dead zone for each stick, Button Layout (Default puts the sheet back) and a row for each line of the sheet. Click a
   row, then press the button. A button that's taken swaps, the same button again takes it off. Hero has a row too and starts without a
   button. A and B stay press and back, and menus stay as they are, so nobody can lock themselves out.
+- **Victory and defeat** come while a thumb may be on A. What was held is let go, and A chooses nothing there for half a second.
+- **Flight sticks, throttles, pedals and wheels** are left alone: they count as controllers to the system, and one that rests off its
+  centre would drag the hand along. Gamepads are those in SDL's list, and those the system itself says are one.
 - **Mouse and controller** both work at any moment, with nothing to switch, because there's nothing on the screen to change.
 
 **Checks:** every action is reached (section 1's table, by a button or the hand). Nothing urgent is more than two presses away except a
@@ -260,6 +286,9 @@ the module's source never names the simulation. With no controller connected, ea
 | 2 (#133) | In a match: RB / LB, right stick, D-pad, RT, X, Y, View | play the sheet |
 | 3 (#135) | Menus: D-pad from button to button, pages, popups, Steam's keyboard when a text field opens | use every menu without aiming, type on a Deck |
 | 4 (#136) | Settings > Advanced > Controller: buttons, speed, sticks, dead zones; damaged settings | make it yours |
+| 5 (#137) | The D-pad reaches switches, dropdowns and text fields too; the screen stays on | never need the stick in a menu |
+| 6 (#138) | The right stick picks better and aims too, the hand comes back to the map, one click at a time | trust the jumps |
+| 7 (#139) | Tiny steps on the D-pad, nothing chosen by accident as a match ends, flight sticks left alone | fill the tightest gap |
 
 ## 9. Open questions, for a real controller
 

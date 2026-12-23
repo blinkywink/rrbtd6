@@ -1000,21 +1000,26 @@ claimed from the single final capture (concurrent asset work affects timings).
 
 - Our own controls, not BTD6's console layout; the button sheet and the reasons are in
   [dev/CONTROLLER.md](dev/CONTROLLER.md). Nothing is added to the screen. Pads in SDL's mapping list on Windows, macOS and
-  Linux (gilrs), several at once, plugged in or out at any time. `RRBTD6_NO_GAMEPAD=1` turns it off.
+  Linux (gilrs), several at once, plugged in or out at any time; flight sticks and wheels are left alone. `RRBTD6_NO_GAMEPAD=1` turns it off.
 - The controller moves the same cursor as the mouse and presses the same button, keys and hotkeys, so matches, co-op and saves
   can't tell the difference. Both can be used at once.
 - Everywhere: left stick cursor (LT slows it), A press, B back (never quits or pauses), right stick scroll, Menu pause. In
   menus the D-pad goes from button to button and scrolls where there's none (with A held on a slider it moves that), LB / RB
-  turn pages, and on the main menu B presses an open popup's own close button, since Escape there quits. Text fields ask Steam for its on-screen
+  turn pages, Y held is Shift (path limits in the challenge editor), and on the main menu B presses an open popup's own close button, since Escape there quits. Text fields ask Steam for its on-screen
   keyboard on a Steam Deck or in Big Picture; there's none of our own.
 - In a match: RB / LB take the next / previous tower that can be bought in hand (the first press the last one again); the right
   stick jumps to the next tower that way and selects it; D-pad up / right / down buy the top / middle / bottom path and left
   changes targeting; RT puts the cursor on the next ready ability and A uses it; X starts the round or changes speed; Y held for
   half a second sells; View opens Powers (sandbox: the bloon menu).
 - With a controller, A on a shop tile takes the tower (a mouse drags it), A within 4 units of a spot that fits uses that spot,
-  and in Lock & Drop one A both locks and confirms.
+  and in Lock & Drop one A both locks and confirms. What's taken or picked on the HUD (a tower, a Power, something to aim) brings the
+  cursor back to where it was on the map. With something in hand the D-pad moves it one map unit a press. A chooses nothing for half a second when
+  victory or defeat comes up. While something is aimed the right stick moves only the cursor from tower to tower.
 - Settings > Advanced has a **Controller** section, made of that screen's own rows: Cursor Speed (a quarter to four times the
   normal speed), Swap Sticks, a dead zone for each stick (0 to 50%), Button Layout (Default brings the sheet back) and a row for
   each button's job, Hero included, which starts without one. Click a row, then press the button: a taken button swaps, the
   same button again takes it off. A and B stay press and back, and menus don't change. Saved in settings.json "controller".
-- Unplugging the last controller during a single-player match pauses it. Nothing held at that moment is clicked.
+- Unplugging the last controller during a single-player match pauses it, unless the mouse or keyboard was used last. Nothing held
+  at that moment is clicked.
+- The cursor is a little slower over small buttons, and A within about a hundredth of the window's height of one presses it. While a
+  controller is used the display doesn't go to sleep.

@@ -21,6 +21,16 @@ impl Hud {
         if by != 0.0 && at.w > 0.0 { (self.scroll, self.scroll_vel) = (self.scroll + by / s, 0.0); }
     }
 
+    /// Why nothing happened, in the words a mouse click gets.
+    pub fn refuse(&mut self, why: crate::controller::Refused) {
+        let (key, text) = match why {
+            crate::controller::Refused::Place => ("InvalidLocation", "Can't place tower there"),
+            crate::controller::Refused::Cash => ("NotEnoughCash", "Not enough cash"),
+        };
+        let text = self.menus.loc.get(key).cloned().unwrap_or_else(|| text.into());
+        self.helper.set(&text, 1.5);
+    }
+
     /// The tower panel's Sell button.
     pub fn sell_button(&self) -> Option<Vec2> {
         self.tsm.rect("Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell").filter(|r| self.tsm.active && r.w > 0.0).map(|r| r.center())

@@ -2,6 +2,28 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 6: how a match feels (Claude, 2026-12-23)
+
+- [ ] Right stick in a crowded base: does it go to the tower you mean? Held, and rolled from one way to another: can you stop on
+      the right one?
+- [ ] An ability that wants a tower (Overclock): right stick from tower to tower, A.
+- [ ] A Power, a Geraldo item, a target button in the tower panel: the hand is back on the map at once, and the first A there aims.
+- [ ] RT, then push the left stick: the hand carries on where it was. Is that what you expect, or confusing?
+- [ ] A where the tower in hand doesn't fit: the game's own message shows.
+- [ ] Co-op: the right stick skips a teammate's towers.
+- [ ] A tower in hand, D-pad: one press is a small, clear step? Can you fill a gap that just fits?
+- [ ] Lose while pressing A again and again: the defeat screen stays until you mean it.
+- [ ] Challenge editor, towers: Y held and A on an included tower opens its path limits.
+
+## Controller 5: every control, and the screen stays on (Claude, 2026-12-23)
+
+- [ ] With the D-pad only: Settings > Advanced (sections, switches, sliders, an open dropdown's list), text fields, the co-op lobby's
+      dropdowns, the custom rules. Note anything it skips, or a place it stops at that isn't a button.
+- [ ] A screen has just opened: the first press of the D-pad, any way, puts the hand on a button.
+- [ ] Play longer than the display's sleep time with only a controller: the screen stays on (each system; on Linux it needs
+      xdg-screensaver). Put the controller down: it goes to sleep as ever.
+- [ ] Play with the mouse while a wireless controller switches itself off: the match goes on.
+
 ## Controller 4: Settings > Advanced > Controller (Claude, 2026-12-22)
 
 - [ ] The section is last in the list on the left, fits the list's box, and all of its rows can be scrolled to.

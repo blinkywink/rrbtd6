@@ -1,7 +1,7 @@
 //! Made-up pads, stepped frame by frame; what comes out is a list of events. A made-up match
 //! (`Board`) answers `Field` and does with the events what the game does. The match's own
 //! controls are tested in tests_play.rs.
-use super::core::{Core, MatchView, Now, Out, Place};
+use super::core::{Core, MatchView, Now, Out, Place, Refused};
 use super::play::{Ability, Field, Item, Tower};
 use super::pad::{Axis, Button, Event, Pads};
 use super::settings::Settings;
@@ -12,7 +12,7 @@ use macroquad::prelude::KeyCode;
 use serde_json::json;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(String), Take(String) }
+pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(String), Take(String), Refuse(Refused) }
 
 /// A window, a clock and a pointer that goes where it's told.
 pub struct Desk { pub core: Core, pub settings: Settings, place: Place, pub board: Board, pub time: f64, pub dt: f32, pub pointer: Vec2, pub wheel: f32, pub did: Vec<Did>, pub moves: usize }
@@ -26,6 +26,7 @@ impl Out for List<'_> {
     fn key(&mut self, key: KeyCode, down: bool) { self.did.push(if down { Did::KeyDown(key) } else { Did::KeyUp(key) }); }
     fn pause(&mut self) { self.did.push(Did::Pause); }
     fn ask(&mut self, action: &str) { self.did.push(Did::Ask(action.into())); }
+    fn refuse(&mut self, why: Refused) { self.did.push(Did::Refuse(why)); }
     fn take(&mut self, tower: &str) { self.did.push(Did::Take(tower.into())); }
 }
 
@@ -74,8 +75,12 @@ impl Board {
                 Did::Dropped => self.pressed = false,
                 Did::Up if self.pressed => {
                     self.pressed = false;
+                    // (A popup's click.)
+                    if self.view.modal { continue; }
                     if self.view.placing.is_some() {
                         let at = if !self.lock_drop { Some(pointer) } else if pointer.distance(TICK) < 40.0 { self.locked } else { self.locked = Some(pointer); None };
+                        // (Let go off the map: the tower goes back to the shop.)
+                        if at.is_some_and(|at| self.over_hud(at)) { self.view.placing = None; continue; }
                         self.left_lying += at.is_some_and(|at| !self.fits(at)) as usize;
                         if let Some(at) = at.filter(|at| self.fits(*at)) {
                             let id = 100 + self.towers.len() as u64;
@@ -127,7 +132,7 @@ impl Field for Board {
     fn tile_at(&self, at: Vec2) -> Option<usize> { (0..11).find(|i| at.distance(TILE + vec2(0.0, 80.0 * *i as f32)) < 35.0) }
     fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
     fn fits(&self, at: Vec2) -> bool {
-        !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
+        Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(at) && !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
     }
 }
 
@@ -161,6 +166,7 @@ impl Desk {
         self.core.play(field, now, &self.settings, &mut out);
         self.did()
     }
+    pub fn show(&mut self, place: Place) -> &mut Self { self.place = place; self }
     pub fn frames(&mut self, n: usize) -> &mut Self { for _ in 0..n { self.frame(); } self }
     /// What happened since the last call.
     pub fn did(&mut self) -> Vec<Did> { std::mem::take(&mut self.did) }
@@ -330,6 +336,11 @@ fn unplugging_does_not_pause_co_op_or_the_menus() {
         d.send(Event::Disconnected { pad: 0 }).frame();
         assert_eq!(d.did(), [], "{place:?}");
     }
+    // Nor a match played with the mouse, when the pad beside it switches itself off.
+    let mut d = Desk::new(Place::Match);
+    d.core.mouse_last = true;
+    d.send(Event::Disconnected { pad: 0 }).frame();
+    assert_eq!(d.did(), []);
 }
 
 #[test]
@@ -538,4 +549,150 @@ fn a_button_that_is_waited_for_does_nothing_else() {
     assert_eq!((d.pointer, d.wheel, d.did.len()), (at.0, at.1, 1));
     d.free(Button::Down).frame().hold(Button::East);
     assert_eq!((listen(&mut d), d.did.len()), (Some(Button::East), 1));
+}
+
+#[test]
+fn from_nowhere_any_way_on_the_dpad_leads_to_a_button() {
+    for (from, way) in [(vec2(900.0, 1000.0), Button::Down), (vec2(20.0, 20.0), Button::Up), (vec2(1900.0, 900.0), Button::Right), (vec2(900.0, 540.0), Button::Left)] {
+        let mut d = Desk::new(Place::Front);
+        d.core.targets = page();
+        d.pointer = from;
+        d.tap(way);
+        assert!(targets::on(&page(), d.pointer).is_some(), "{from} {way:?}: {}", d.pointer);
+        assert_eq!((d.wheel, d.did()), (0.0, vec![]));
+    }
+}
+
+#[test]
+fn every_button_of_any_page_is_reached_with_the_dpad_alone() {
+    let mut n = 11u32;
+    let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
+    let (mut all, mut found) = (0, 0);
+    for _ in 0..150 {
+        let mut page: Vec<Target> = Vec::new();
+        let count = 4 + roll(12);
+        while page.len() < count {
+            let (w, h) = ([60.0, 120.0, 250.0, 500.0][roll(4)], [60.0, 100.0, 160.0][roll(3)]);
+            let rect = Rect::new(roll(1920 - w as usize) as f32, roll(1080 - h as usize) as f32, w, h);
+            let wide = Rect::new(rect.x - 5.0, rect.y - 5.0, w + 10.0, h + 10.0);
+            if page.iter().all(|t| !t.rect.overlaps(&wide)) { page.push(Target { rect, close: false }); }
+        }
+        for from in 0..count {
+            let (mut seen, mut todo) = (vec![from], vec![from]);
+            while let Some(i) = todo.pop() {
+                for (_, way) in super::core::DIRECTIONS {
+                    let Some(at) = targets::next(&page, page[i].rect.center(), way) else { continue };
+                    let j = page.iter().position(|t| t.rect.center() == at).unwrap();
+                    if !seen.contains(&j) { seen.push(j); todo.push(j); }
+                }
+            }
+            all += count;
+            found += seen.len();
+        }
+    }
+    assert!(found as f32 >= 0.995 * all as f32, "{found} of {all}");
+}
+
+#[test]
+fn a_press_just_beside_a_button_is_on_it() {
+    let mut d = Desk::new(Place::Front);
+    d.core.targets = page();
+    let edge = page()[2].rect;
+    d.pointer = vec2(edge.x - 8.0, edge.y + 10.0);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    assert_eq!(d.pointer, edge.center());
+    // Further off it's a click where the hand is, for whatever is there.
+    d.pointer = vec2(edge.x - 40.0, edge.y + 10.0);
+    let at = d.pointer;
+    assert_eq!((d.tap(Button::South), d.pointer), (vec![Did::Down, Did::Up], at));
+}
+
+#[test]
+fn the_hand_is_slower_over_a_small_button() {
+    let run = |from: Vec2| {
+        let mut d = Desk::new(Place::Front);
+        d.core.targets = page();
+        d.pointer = from;
+        d.axis(Axis::LeftX, 1.0).frame();
+        d.pointer.x - from.x
+    };
+    let (open, small, card) = (run(vec2(800.0, 900.0)), run(page()[0].rect.center()), run(vec2(1100.0, 600.0)));
+    assert!((small / open - 0.6).abs() < 0.01 && (card / open - 1.0).abs() < 0.01, "{open} {small} {card}");
+}
+
+#[test]
+fn a_press_meant_for_the_match_chooses_nothing_as_it_ends() {
+    let mut d = Desk::new(Place::Match);
+    d.frame().hold(Button::South).frame();
+    assert_eq!(d.did(), [Did::Down]);
+    // Defeat comes while A is down, then A again at once: neither is a click there.
+    d.show(Place::End).frame().free(Button::South).frames(2);
+    assert_eq!(d.did(), [Did::Dropped]);
+    assert_eq!(d.tap(Button::South), []);
+    // A moment later it is, and any other screen takes it at once.
+    d.frames(30);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    d.show(Place::Front).frame();
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+}
+
+#[test]
+fn y_held_in_the_menus_is_shift() {
+    let shift = |down| if down { Did::KeyDown(KeyCode::LeftShift) } else { Did::KeyUp(KeyCode::LeftShift) };
+    let mut d = Desk::new(Place::Front);
+    d.hold(Button::North).frame();
+    assert_eq!(d.tap(Button::South), [shift(true), Did::Down, Did::Up]);
+    d.free(Button::North).frame();
+    assert_eq!(d.did(), [shift(false)]);
+    // Never left down: another screen, a match that starts, a pad that goes.
+    for next in [Place::Home, Place::Match] {
+        d.show(Place::Front).hold(Button::North).frame().show(next).frame();
+        assert_eq!(d.did(), [shift(true), shift(false)], "{next:?}");
+        d.free(Button::North).frames(2).did();
+    }
+    d.show(Place::Front).hold(Button::North).frame().send(Event::Disconnected { pad: 0 }).frame();
+    assert_eq!(d.did(), [shift(true), shift(false)]);
+}
+
+#[test]
+fn a_cat_in_the_menus_breaks_nothing() {
+    use Button::*;
+    const ALL: [Button; 14] = [South, East, West, North, L1, R1, Select, Start, L3, R3, Up, Right, Down, Left];
+    const PLACES: [Place; 7] = [Place::Title, Place::Home, Place::Front, Place::Menu { pause: true }, Place::Menu { pause: false }, Place::End, Place::Match];
+    for seed in 1..=150u32 {
+        let mut n = seed * 77;
+        let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
+        let mut d = Desk::new(Place::Title);
+        let (mut down, mut shift, mut place, mut on) = (false, false, Place::Title, true);
+        for _ in 0..4000 {
+            match roll(12) {
+                0..=3 if on => { d.hold(ALL[roll(14)]); }
+                4..=7 if on => { d.free(ALL[roll(14)]); }
+                8 if on => { d.axis([Axis::LeftX, Axis::LeftY, Axis::RightY, Axis::L2][roll(4)], roll(201) as f32 / 100.0 - 1.0); }
+                9 if roll(20) == 0 => { place = PLACES[roll(7)]; d.show(place); }
+                10 if roll(40) == 0 => { d.send(if on { Event::Disconnected { pad: 0 } } else { Event::Connected { pad: 0 } }); on = !on; }
+                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target { rect: Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), close: roll(6) == 0 }).filter(|t| Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(t.rect.center())).collect(),
+                _ => {}
+            }
+            d.frame();
+            assert!(d.pointer.is_finite() && Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(d.pointer), "seed {seed}: {}", d.pointer);
+            for what in d.did() {
+                match what {
+                    Did::Down => { assert!(!down, "seed {seed}: down twice"); down = true; }
+                    Did::Up | Did::Dropped => { assert!(down, "seed {seed}: up without down"); down = false; }
+                    Did::KeyDown(KeyCode::Escape) => assert!(!matches!(place, Place::Title | Place::Home | Place::End), "seed {seed}: Escape at {place:?}"),
+                    Did::KeyDown(KeyCode::LeftShift) => { assert!(!shift && place == Place::Front); shift = true; }
+                    Did::KeyUp(KeyCode::LeftShift) => { assert!(shift); shift = false; }
+                    _ => {}
+                }
+            }
+            assert!(!shift || place == Place::Front, "seed {seed}");
+        }
+        for b in ALL { d.free(b); }
+        for a in [Axis::LeftX, Axis::LeftY, Axis::RightY, Axis::L2] { d.axis(a, 0.0); }
+        d.frames(60).did();
+        let at = d.pointer;
+        d.frames(60);
+        assert_eq!((d.did(), d.pointer), (vec![], at), "seed {seed}");
+    }
 }
