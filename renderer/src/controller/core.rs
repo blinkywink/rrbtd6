@@ -92,6 +92,8 @@ pub trait Out {
     fn pause(&mut self);
     /// The hotkey of this action (keybinds.rs) counts as pressed this frame.
     fn ask(&mut self, action: &str);
+    /// The tower in hand doesn't fit there.
+    fn refuse(&mut self);
     /// Takes a tower of the shop in hand, as its hotkey does.
     fn take(&mut self, tower: &str);
 }
@@ -126,6 +128,9 @@ pub struct Core {
     pub pads: Pads,
     /// The mouse or the keyboard was used since the controller was.
     pub mouse_last: bool,
+    /// The mouse button came up this frame: the pointer stays where it is until the next one, or the
+    /// game would see it let go somewhere else. What was pressed meanwhile waits that frame.
+    pub(super) came_up: bool,
     /// This frame's buttons in a match, as bound.
     pub(super) hands: Hands,
     /// The left mouse button is down because of us.
@@ -166,9 +171,11 @@ impl Core {
     /// quick the tap was.
     pub(super) fn lift(&mut self, now: Now, out: &mut impl Out) {
         self.here = now.pointer;
+        self.came_up = false;
         for key in self.tapped.drain(..) { out.key(key, false); }
         if self.clicking && !self.pads.held.has(Button::South) {
             self.clicking = false;
+            self.came_up = true;
             out.button(false);
         }
     }
@@ -197,10 +204,13 @@ impl Core {
         self.lift(now, out);
         let busy = self.match_play.busy();
         self.acts(out);
+        if self.came_up { return; }
         if !busy { self.point(now, settings, self.pads.l2(), self.friction(now), out); }
         self.walk(now, out);
         let pressed = self.pads.pressed;
-        if pressed.has(Button::South) {
+        // (One click at a time.)
+        let busy = self.match_play.busy();
+        if pressed.has(Button::South) && !busy {
             // (Just beside a button is meant for it.)
             if targets::on(&self.targets, self.here).is_none() && let Some((off, at)) = targets::nearest(&self.targets, self.here) && off <= BESIDE * now.size.y { self.go(at, out); }
             self.press(now.time, out);
@@ -208,7 +218,7 @@ impl Core {
         if pressed.has(Button::East) {
             if self.escape_is_safe(place, game) { self.tap(KeyCode::Escape, out); }
             // (A popup over the main menu has a button of its own to close it.)
-            else if place != Place::Match && let Some(close) = self.targets.iter().find(|t| t.close).copied() {
+            else if place != Place::Match && !busy && !self.clicking && let Some(close) = self.targets.iter().find(|t| t.close).copied() {
                 self.go(close.rect.center(), out);
                 self.match_play.click_here(out);
             }

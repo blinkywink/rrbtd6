@@ -1,7 +1,7 @@
 //! The match's controls against a made-up match (tests.rs `Board`).
 use super::core::Place;
 use super::pad::{Axis, Button, Event};
-use super::play::{SELL_HOLD, towards};
+use super::play::{SELL_HOLD, Tower, towards};
 use super::tests::{BAR, Desk, Did, POWERS, SELL, SHOP, TICK, TILE};
 use macroquad::math::{Rect, Vec2, vec2};
 use macroquad::prelude::KeyCode;
@@ -55,6 +55,7 @@ fn a_hop_never_clicks_the_panel_that_lies_over_a_tower() {
     let mut d = row();
     d.board.towers[2].1 = vec2(SHOP + 50.0, 600.0);
     d.board.view.selected = Some(1);
+    d.pointer = vec2(700.0, 600.0);
     d.frame();
     d.did();
     assert_eq!(flick(&mut d, 1.0, 0.0), None);
@@ -200,7 +201,7 @@ fn a_places_only_where_it_fits() {
     assert_eq!(at(vec2(300.0, 200.0)).0, Some(vec2(300.0, 200.0)), "just there");
     let near = at(vec2(700.0, 428.0)).0.expect("a little into the wall: just outside it");
     assert!(near.y < 420.0 && near.distance(vec2(700.0, 428.0)) <= 16.1, "{near}");
-    assert_eq!(at(vec2(700.0, 480.0)), (None, vec![]), "far inside: no click, the tower stays in hand");
+    assert_eq!(at(vec2(700.0, 480.0)), (None, vec![Did::Refuse]), "far inside: no click, the tower stays in hand");
 }
 
 #[test]
@@ -380,4 +381,172 @@ fn the_sticks_can_be_swapped() {
     let at = d.pointer;
     d.right(1.0, 0.0).frames(10);
     assert!(d.pointer.x > at.x + 50.0, "the right one moves the hand");
+}
+
+#[test]
+fn off_the_abilities_the_stick_carries_on_where_the_hand_was() {
+    let mut d = bar();
+    let at = d.pointer;
+    // A thumb that only rests on the stick: the hand stays, and A still means the ability.
+    rt(&mut d);
+    d.axis(Axis::LeftX, 0.3).frames(20);
+    assert_eq!((d.pointer, d.tap(Button::South)), (icon(0), vec![ask("ability1")]));
+    d.axis(Axis::LeftX, 1.0).frames(5).axis(Axis::LeftX, 0.0).frame();
+    assert!(d.pointer.x > at.x + 20.0 && d.pointer.x < at.x + 300.0 && d.pointer.y == at.y, "{} from {at}", d.pointer);
+}
+
+#[test]
+fn what_is_picked_on_the_hud_is_aimed_on_the_map() {
+    for (mouse, back) in [(false, true), (true, false)] {
+        let mut d = row();
+        d.frame();
+        let at = d.pointer;
+        // A Power's button, say: pressed there, then to be aimed.
+        d.pointer = vec2(SHOP + 100.0, 700.0);
+        d.frames(3);
+        let hud = d.pointer;
+        d.core.mouse_last = mouse;
+        d.board.view.aiming = true;
+        d.frame();
+        assert_eq!(d.pointer, if back { at } else { hud }, "picked with the mouse: {mouse}");
+        // Once: from there it goes where it's sent.
+        d.pointer = hud;
+        d.frames(3);
+        assert_eq!(d.pointer, hud);
+    }
+    // Not while A is down, or in the frame it comes up: that release would be the aim.
+    let mut d = row();
+    d.frame();
+    d.pointer = vec2(SHOP + 100.0, 700.0);
+    let hud = d.pointer;
+    d.hold(Button::South).frame();
+    d.board.view.aiming = true;
+    d.frames(5);
+    assert_eq!(d.pointer, hud);
+    d.did.clear();
+    d.free(Button::South).frame();
+    assert_eq!((d.did(), d.pointer), (vec![Did::Up], hud));
+    // (This made-up match takes any release as the aim; the real one waits for a press on the map.)
+    d.board.view.aiming = true;
+    d.frame();
+    assert_ne!(d.pointer, hud);
+    // A tile's tower too.
+    let mut d = row();
+    d.frame();
+    let at = d.pointer;
+    d.pointer = TILE + vec2(5.0, 240.0);
+    d.tap(Button::South);
+    assert_eq!(d.pointer, at);
+}
+
+#[test]
+fn a_held_or_turned_right_stick_jumps_on() {
+    let mut d = Desk::new(Place::Match);
+    d.board.towers = (0..8).map(|i| (i, vec2(200.0 + 150.0 * i as f32, 600.0))).chain([(20, vec2(350.0, 400.0))]).collect();
+    d.board.view.selected = Some(0);
+    d.pointer = vec2(200.0, 600.0);
+    // Held a second: a few towers on, not at the end of the row.
+    d.frame().right(1.0, 0.0).frames(60);
+    let on = d.board.view.selected.unwrap();
+    assert!((3..=5).contains(&on), "{on}");
+    d.right(0.0, 0.0).frames(6);
+    // Out to the right and rolled up without letting go: right, then up.
+    d.board.view.selected = Some(0);
+    d.pointer = vec2(200.0, 600.0);
+    d.right(1.0, 0.0).frames(6).right(0.0, 1.0).frames(6).right(0.0, 0.0).frames(6);
+    assert_eq!(d.board.view.selected, Some(20));
+}
+
+#[test]
+fn in_a_crowd_the_tower_ahead_beats_the_nearer_one_to_the_side() {
+    let at = |id, x: f32, y: f32| Tower { id, at: vec2(x, y), covered: false };
+    let from = vec2(500.0, 500.0);
+    let towers = [at(1, 560.0, 560.0), at(2, 600.0, 505.0), at(3, 560.0, 440.0), at(4, 900.0, 500.0)];
+    let to = |degrees: f32| towards(&towers, from, Vec2::from_angle(degrees.to_radians())).map(|t| t.id);
+    assert_eq!([-60.0, -45.0, -35.0, -15.0, 0.0, 15.0, 35.0, 45.0, 60.0].map(to), [3, 3, 3, 2, 2, 2, 1, 1, 1].map(Some));
+}
+
+#[test]
+fn the_right_stick_aims_from_tower_to_tower() {
+    let mut d = bar();
+    d.board.view.aiming = true;
+    d.frame();
+    d.right(1.0, 0.0).frames(3).right(0.0, 0.0).frames(6);
+    assert_eq!((d.did(), d.pointer, d.board.view.aiming), (vec![], vec2(700.0, 600.0), true), "only the hand goes");
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    // With a tower in hand it does nothing.
+    let mut d = row();
+    d.board.view.placing = Some("Tower0".into());
+    let at = d.pointer;
+    d.right(1.0, 0.0).frames(30);
+    assert_eq!(d.pointer, at);
+}
+
+#[test]
+fn a_jump_starts_at_the_hand_when_it_has_left_the_selected_tower() {
+    let mut d = row();
+    d.board.view.selected = Some(0);
+    d.pointer = vec2(850.0, 600.0);
+    d.frame();
+    assert_eq!(flick(&mut d, 1.0, 0.0), Some(2), "from the hand, not from the tower far on the left");
+    d.pointer = vec2(560.0, 600.0);
+    d.board.view.selected = Some(0);
+    assert_eq!((flick(&mut d, -1.0, 0.0), d.pointer), (Some(0), vec2(400.0, 600.0)), "back to the selected one, which stays selected");
+}
+
+/// A cat on the controller: whatever is pressed, in any order and at any moment, nothing gets stuck
+/// and nothing is sold or bought that wasn't asked for.
+#[test]
+fn a_cat_on_the_controller_breaks_nothing() {
+    use Button::*;
+    const ALL: [Button; 14] = [South, East, West, North, L1, R1, Select, Start, L3, R3, Up, Right, Down, Left];
+    const AXES: [Axis; 6] = [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY, Axis::L2, Axis::R2];
+    for seed in 1..=12u32 {
+        let mut n = seed;
+        let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
+        let mut d = bar();
+        d.board.cash = 1e6;
+        d.board.panel = Some(Rect::new(1200.0, 200.0, 400.0, 850.0));
+        d.board.lock_drop = seed % 3 == 0;
+        d.settings.swap_sticks = seed % 4 == 0;
+        let (mut down, mut keys, mut north) = (false, Vec::new(), 0);
+        let mut on = true;
+        for _ in 0..4000 {
+            match roll(12) {
+                0..=3 if on => { d.hold(ALL[roll(14)]); }
+                4..=7 if on => { d.free(ALL[roll(14)]); }
+                8..=9 if on => { d.axis(AXES[roll(6)], roll(201) as f32 / 100.0 - 1.0); }
+                10 if roll(40) == 0 => { d.send(if on { Event::Disconnected { pad: 0 } } else { Event::Connected { pad: 0 } }); on = !on; }
+                11 if roll(10) == 0 => for b in &mut d.board.bar { b.0 = true; },
+                11 if roll(30) == 0 => d.board.view.modal = !d.board.view.modal,
+                _ => {}
+            }
+            let selected = d.board.view.selected;
+            d.frame();
+            north = if d.core.pads.held.has(North) { north + 1 } else { 0 };
+            assert!(d.pointer.is_finite() && Rect::new(0.0, 0.0, 1920.0, 1080.0).contains(d.pointer), "{}", d.pointer);
+            for what in d.did() {
+                match what {
+                    Did::Down => { assert!(!down, "seed {seed}: down twice"); down = true; }
+                    Did::Up | Did::Dropped => { assert!(down, "seed {seed}: up without down"); down = false; }
+                    Did::KeyDown(k) => { assert!(!keys.contains(&k)); keys.push(k); }
+                    Did::KeyUp(k) => { assert!(keys.contains(&k)); keys.retain(|x| *x != k); }
+                    Did::Ask(a) if a == "sell" => assert!(north >= 28, "seed {seed}: sold after {north} frames of Y"),
+                    Did::Ask(a) if a.starts_with("upgrade") => assert!(selected.is_some(), "seed {seed}: {a} for nothing"),
+                    _ => {}
+                }
+            }
+        }
+        // All let go: a moment later nothing is held and nothing goes on.
+        if !on { d.send(Event::Connected { pad: 0 }); }
+        for b in ALL { d.free(b); }
+        for a in AXES { d.axis(a, 0.0); }
+        d.frames(60);
+        for what in d.did() { match what { Did::Up | Did::Dropped => down = false, Did::Down => down = true, Did::KeyDown(k) => keys.push(k), Did::KeyUp(k) => keys.retain(|x| *x != k), _ => {} } }
+        assert!(!down && keys.is_empty(), "seed {seed}: {keys:?}");
+        let at = d.pointer;
+        d.frames(60);
+        assert_eq!((d.did(), d.pointer), (vec![], at), "seed {seed}");
+        assert_eq!(d.board.left_lying, 0, "seed {seed}: a tower left lying where it doesn't fit");
+    }
 }

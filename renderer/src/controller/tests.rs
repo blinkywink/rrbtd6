@@ -12,7 +12,7 @@ use macroquad::prelude::KeyCode;
 use serde_json::json;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(String), Take(String) }
+pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(String), Take(String), Refuse }
 
 /// A window, a clock and a pointer that goes where it's told.
 pub struct Desk { pub core: Core, pub settings: Settings, place: Place, pub board: Board, pub time: f64, pub dt: f32, pub pointer: Vec2, pub wheel: f32, pub did: Vec<Did>, pub moves: usize }
@@ -26,6 +26,7 @@ impl Out for List<'_> {
     fn key(&mut self, key: KeyCode, down: bool) { self.did.push(if down { Did::KeyDown(key) } else { Did::KeyUp(key) }); }
     fn pause(&mut self) { self.did.push(Did::Pause); }
     fn ask(&mut self, action: &str) { self.did.push(Did::Ask(action.into())); }
+    fn refuse(&mut self) { self.did.push(Did::Refuse); }
     fn take(&mut self, tower: &str) { self.did.push(Did::Take(tower.into())); }
 }
 
@@ -76,6 +77,8 @@ impl Board {
                     self.pressed = false;
                     if self.view.placing.is_some() {
                         let at = if !self.lock_drop { Some(pointer) } else if pointer.distance(TICK) < 40.0 { self.locked } else { self.locked = Some(pointer); None };
+                        // (Let go off the map: the tower goes back to the shop.)
+                        if at.is_some_and(|at| self.over_hud(at)) { self.view.placing = None; continue; }
                         self.left_lying += at.is_some_and(|at| !self.fits(at)) as usize;
                         if let Some(at) = at.filter(|at| self.fits(*at)) {
                             let id = 100 + self.towers.len() as u64;

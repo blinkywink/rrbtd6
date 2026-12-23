@@ -21,6 +21,12 @@ impl Hud {
         if by != 0.0 && at.w > 0.0 { (self.scroll, self.scroll_vel) = (self.scroll + by / s, 0.0); }
     }
 
+    /// "Can't place tower there", as a mouse click gets it.
+    pub fn refuse_place(&mut self) {
+        let text = self.menus.loc.get("InvalidLocation").cloned().unwrap_or_else(|| "Can't place tower there".into());
+        self.helper.set(&text, 1.5);
+    }
+
     /// The tower panel's Sell button.
     pub fn sell_button(&self) -> Option<Vec2> {
         self.tsm.rect("Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell").filter(|r| self.tsm.active && r.w > 0.0).map(|r| r.center())

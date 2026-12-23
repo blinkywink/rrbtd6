@@ -2,21 +2,28 @@
 
 ## The button sheet
 
+**These seven play the game:**
+
 | Button | What it does |
 |---|---|
 | **Left stick** | Moves the hand |
 | **A** | Presses what the hand is on. With a tower in hand: places it |
 | **B** | Back. Puts the tower down again, lets go of the selected tower, closes the menu |
 | **RB / LB** | Next / previous tower from the shop, straight into your hand. The first press gives the last one you bought |
-| **Right stick** | Jumps to the next tower that way and selects it. Over a list: scrolls it |
 | **D-pad up / right / down** | Buys the top / middle / bottom upgrade of the selected tower |
-| **D-pad left** | Changes the selected tower's targeting |
-| **RT** | Puts the hand on your abilities, again for the next one. A uses it |
 | **X** | Starts the round, then fast forward on and off |
+| **Menu** | Pause |
+
+**These six are quicker ways** to what the hand and A can do too. Pick them up when you like:
+
+| Button | What it does |
+|---|---|
+| **Right stick** | Jumps to the next tower that way and selects it. Over a list: scrolls it |
+| **RT** | Puts the hand on your abilities, again for the next one. A uses it |
 | **Y, held** | Sells the selected tower |
+| **D-pad left** | Changes the selected tower's targeting |
 | **LT, held** | Slows the hand, for tight spots |
 | **View** | Powers (in sandbox: the bloon menu) |
-| **Menu** | Pause |
 
 **In any menu:** the D-pad moves the hand from button to button, A presses, B goes back, LB and RB turn the page, the right stick
 scrolls.
@@ -210,13 +217,19 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   pressed just beside one is on it.
 - **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped. Held, it runs on. The
   shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
-- **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off nothing
-  happens, and the tower stays in hand. In Lock & Drop one A does both clicks.
-- **Right stick**: near ahead before far to the side, once per push, repeating while held. With something in hand it does nothing. If the
-  panel of the selected tower lies over the next one, that panel closes first, so the jump can't press Sell.
+- **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off the tower
+  stays in hand and the game says that it can't go there, as it does to a mouse. In Lock & Drop one A does both clicks.
+- **The hand comes back.** A tower taken from the shop, a Power, a Geraldo item or a target button leaves the hand at the side of the
+  screen; it goes back to where it was on the map, where the next A is wanted.
+- **Right stick**: near before far, ahead before to the side, once per push, five a second while held, and again when it's turned
+  another way. It starts at the selected tower, or at the hand once that has left it. The weights come from 60 made-up bases of 8 to 40
+  towers and a thumb that's 15 degrees off: one of the three nearest towers is hit in 82 of 100 pushes, the next three in 43 (the first
+  weights: 80 and 29), and it takes 2.4 pushes from any tower to any other (2.7). While an ability or a Power is aimed only the hand jumps,
+  and A aims. With a tower in hand it does nothing. In co-op it stays with your own towers. If the panel of the selected tower lies over the
+  next one, that panel closes first, so the jump can't press Sell.
 - **RT**: the hand goes to the first ability that's ready, then to the next ready one. A uses it, and the hand goes to the next that's
   ready, so RT A A A uses three. When there's none left, or on B, the hand goes back where it was. One that needs a target goes
-  back at once, and the next A aims it.
+  back at once, and the next A aims it. Pushing the left stick goes on from where the hand was, too, not from the bottom of the screen.
 - **Y** goes to the panel's own Sell button, which shows the price, and sells after half a second. Let go before that, nothing is sold
   and the hand goes back.
 - **An open menu or popup in a match** (Powers, Geraldo's shop, temple, names, sandbox numbers): the menu line of the sheet holds

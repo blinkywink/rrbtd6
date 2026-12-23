@@ -73,7 +73,8 @@ impl Ask for Field<'_> {
     fn towers(&self) -> Vec<Tower> {
         let game = self.game;
         let frame = self.layout().map;
-        game.towers.iter().enumerate().filter_map(|(i, t)| {
+        // (In co-op one's own: a teammate's can be looked at with the hand.)
+        game.towers.iter().enumerate().filter(|(_, t)| game.is_mine(t.id)).filter_map(|(i, t)| {
             // Where a click means this tower and not one it overlaps (`tower_at` takes the first),
             // clear of the HUD if it can be.
             let r = game.tower_defs[t.def].1.radius * 0.7;

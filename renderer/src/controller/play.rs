@@ -37,10 +37,21 @@ pub trait Field {
     fn fits(&self, at: Vec2) -> bool;
 }
 
-/// Radians the right stick may be off a tower's direction and still mean it.
+/// Radians the right stick may be off a tower's direction and still mean it, and how much being off
+/// counts against being near. (Tried on made-up bases of 8 to 40 towers with a thumb that's 8 to
+/// 22 degrees off: the tower that's meant is hit most often around here.)
 const HOP_CONE: f32 = 1.05;
+const HOP_AIM: f32 = 5.0;
+/// Seconds between jumps while the stick is held, slow enough to stop at the right one. Turned
+/// this far (radians) it's a new push.
+const HOP_PACE: f64 = 0.2;
+const HOP_TURN: f32 = 0.7;
 const HOP_PUSH: f32 = 0.6;
 const HOP_REST: f32 = 0.35;
+/// The hand is by the selected tower within this many map units of it.
+const BY_TOWER: f32 = 12.0;
+/// The left stick this far out leaves the abilities.
+const LEAVE_PUSH: f32 = 0.35;
 /// Y held this long sells.
 pub const SELL_HOLD: f64 = 0.5;
 /// A place that fits this near (map units) will do, looked for in rings this far apart.
@@ -70,11 +81,18 @@ pub struct Play {
     /// The right stick has been back at its centre since the match began.
     right_free: bool,
     hop_repeat: Repeat,
+    /// Which way the last jump went.
+    hop_way: Vec2,
     /// On the way to selecting this tower: since when, and whether what's over it was closed.
     hop: Option<(u64, f64, bool)>,
     visit: Option<Visit>,
     sale: Option<Sale>,
     acts: std::collections::VecDeque<Act>,
+    /// Where on the map the hand was last, and whether something was being aimed.
+    map_at: Option<Vec2>,
+    aimed: bool,
+    /// A tower was taken in this frame, which `MatchView` doesn't know yet: no click on the map.
+    took: bool,
 }
 
 impl Play {
@@ -93,13 +111,13 @@ impl Play {
     }
 }
 
-/// The best tower in a direction: near ahead before far to the side. `way` has y down.
+/// The best tower in a direction: near before far, ahead before to the side. `way` has y down.
 pub fn towards(towers: &[Tower], from: Vec2, way: Vec2) -> Option<&Tower> {
     let way = way.normalize_or_zero();
     let cost = |t: &Tower| {
         let d = t.at - from;
-        let (ahead, aside) = (d.dot(way), d.perp_dot(way).abs());
-        (d.length() > 1.0 && ahead > 0.0 && aside <= ahead * HOP_CONE.tan()).then_some(ahead + aside * 2.0)
+        let off = d.perp_dot(way).abs().atan2(d.dot(way));
+        (d.length() > 1.0 && off <= HOP_CONE).then_some(d.length() * (1.0 + HOP_AIM * off * off))
     };
     towers.iter().filter_map(|t| Some((t, cost(t)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(t, _)| t)
 }
@@ -124,17 +142,37 @@ impl Core {
             self.step(super::core::Place::Match, &game, now, settings, out);
             return;
         }
+        // (The game hears the button come up this frame or later: until the next one it's still that click.)
+        let pressing = self.clicking();
+        // (A held on the HUD and taken onto the map with a tower in hand would put it down where it
+        // happens to be. Only `buttons` places.)
+        if pressing && game.placing.is_some() && !game.over_hud { self.unpress(out); }
         self.lift(now, out);
-        self.hands = settings.buttons.read(&self.pads);
-        for action in std::mem::take(&mut self.hands.others) { out.ask(&action); }
-        if let Some(id) = &game.placing && self.match_play.last_tower.as_ref() != Some(id) { self.match_play.last_tower = Some(id.clone()); }
         // (A click that's under way, or the Sell button, keeps the hand: the stick waits.)
         let busy = !self.match_play.acts.is_empty() || self.match_play.sale.is_some();
         self.acts(out);
+        if self.came_up { return; }
+        self.hands = settings.buttons.read(&self.pads);
+        for action in std::mem::take(&mut self.hands.others) { out.ask(&action); }
+        if let Some(id) = &game.placing && self.match_play.last_tower.as_ref() != Some(id) { self.match_play.last_tower = Some(id.clone()); }
         // (Slower over a tower, so it's easier to stop on one. Not while looking for a place.)
         let drag = if game.on_tower && !game.in_hand() && !game.over_hud { STICKY } else if game.over_hud { self.friction(now) } else { 1.0 };
-        if !busy && self.point(now, settings, self.hands.l2, drag, out) { (self.match_play.visit, self.match_play.hop) = (None, None); }
+        // (Off the abilities the stick goes on where the hand was, not from the bottom of the screen.
+        // It takes a real push: a thumb that only rests there mustn't send A to the map.)
+        if !busy && self.sticks(settings).0.length() > LEAVE_PUSH { self.leave(out); }
+        if !busy && self.match_play.visit.is_none() && self.point(now, settings, self.hands.l2, drag, out) { self.match_play.hop = None; }
+        // What's picked on the HUD to be aimed (an ability, a Power, a target point) is aimed on the
+        // map: the hand goes back there, once the click that picked it is over. (Not the mouse's.)
+        if !game.over_hud && !busy && self.match_play.visit.is_none() { self.match_play.map_at = Some(self.here); }
+        if !busy && !pressing {
+            if game.aiming && !self.match_play.aimed && game.over_hud && !self.mouse_last && self.match_play.visit.is_none() {
+                let at = self.map_spot(field, &game);
+                self.go(at, out);
+            }
+            self.match_play.aimed = game.aiming;
+        }
 
+        self.match_play.took = false;
         self.sell(&game, now, out);
         self.abilities(field, &game, out);
         self.shop(field, &game, now, out);
@@ -143,13 +181,18 @@ impl Core {
         self.pads.end_frame();
     }
 
+    /// Where the hand goes from the HUD: where it was on the map, or its middle.
+    fn map_spot(&self, field: &dyn Field, game: &MatchView) -> Vec2 {
+        self.match_play.map_at.filter(|at| !field.state(*at).over_hud).unwrap_or(game.centre)
+    }
+
     /// Clicks that take more than one frame.
     pub(super) fn acts(&mut self, out: &mut impl Out) {
         while let Some(act) = self.match_play.acts.pop_front() {
             match act {
                 Act::To(at) => self.go(at, out),
                 Act::Down => { out.button(true); return; }
-                Act::Up => { out.button(false); return; }
+                Act::Up => { out.button(false); self.came_up = true; return; }
             }
         }
     }
@@ -236,18 +279,19 @@ impl Core {
         if game.placing.as_ref() == Some(&shop[i].id) { return; }
         self.leave(out);
         self.take(&shop[i], out);
-        if field.state(self.here).over_hud { self.go(game.centre, out); }
+        if field.state(self.here).over_hud { let at = self.map_spot(field, game); self.go(at, out); }
     }
 
     fn take(&mut self, item: &Item, out: &mut impl Out) {
         out.take(&item.id);
         self.match_play.hop = None;
+        self.match_play.took = true;
         self.match_play.last_tower = Some(item.id.clone());
     }
 
     fn buttons(&mut self, field: &dyn Field, game: &MatchView, now: Now, out: &mut impl Out) {
         let pressed = self.hands.pressed;
-        let free = self.match_play.acts.is_empty() && self.match_play.sale.is_none();
+        let free = self.match_play.acts.is_empty() && self.match_play.sale.is_none() && !self.clicking();
         if pressed.has(Button::Start) { out.pause(); }
         if pressed.has(Button::West) { out.ask("play"); }
         if pressed.has(Button::East) && free {
@@ -257,20 +301,24 @@ impl Core {
             self.match_play.visit = None;
             self.click([Act::To(at), Act::Down, Act::Up], out);
         }
-        if pressed.has(Button::South) && free && self.match_play.visit.is_none() {
+        if pressed.has(Button::South) && free && self.match_play.visit.is_none() && !self.match_play.took {
             let at = self.here;
             let over_hud = field.state(at).over_hud;
             if over_hud && let Some(item) = field.tile_at(at).and_then(|i| field.shop().into_iter().nth(i)).filter(|i| i.can_buy) {
                 // (A mouse drags a tile onto the map.)
                 self.take(&item, out);
-                self.go(game.centre, out);
+                let at = self.map_spot(field, game);
+                self.go(at, out);
             } else if game.placing.is_some() && !over_hud {
-                // Where it doesn't fit, a click would only leave the tower lying there: none, then.
+                // Where it doesn't fit, a click would only leave the tower lying there: none, then, but
+                // the game says so as it does to a mouse.
                 if let Some(to) = near_fit(field, at, game.unit) {
                     self.go(to, out);
                     // Lock & Drop: a click puts it down, one on the tick keeps it. Both at once here.
                     let tick = game.confirm.into_iter().flat_map(|tick| [Act::To(tick), Act::Down, Act::Up, Act::To(to)]);
                     self.click([Act::Down, Act::Up].into_iter().chain(tick), out);
+                } else {
+                    out.refuse();
                 }
             } else {
                 self.press(now.time, out);
@@ -286,20 +334,35 @@ impl Core {
         }
     }
 
+    /// Whether the right stick is pushed for a jump now: as it goes out, turned another way, or held.
+    fn jumps(&mut self, stick: Vec2, now: f64) -> bool {
+        let play = &mut self.match_play;
+        let held = stick.length() >= HOP_PUSH;
+        let turned = held && play.hop.is_none() && play.hop_way.length_squared() > 0.0 && stick.angle_between(play.hop_way).abs() > HOP_TURN;
+        if turned { play.hop_repeat = Repeat::default(); }
+        if !held { play.hop_way = Vec2::ZERO; }
+        play.hop_repeat.every(HOP_PACE, held, now)
+    }
+
     /// The right stick jumps from tower to tower; over a list it scrolls.
     fn hop(&mut self, field: &dyn Field, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
         let stick = self.sticks(settings).1;
         if stick.length() < HOP_REST { self.match_play.right_free = true; }
-        if !game.in_hand() && self.match_play.right_free && self.match_play.sale.is_none() {
-            if game.over_list && self.match_play.hop.is_none() && self.match_play.visit.is_none() {
+        // (While something is aimed only the hand goes, and A aims. Not with a tower in hand: there it
+        // would always be in the way.)
+        if game.placing.is_none() && !self.match_play.took && self.match_play.right_free && self.match_play.sale.is_none() {
+            if game.over_list && !game.aiming && self.match_play.hop.is_none() && self.match_play.visit.is_none() {
                 self.scroll(now, settings, out);
-            } else if self.match_play.hop_repeat.tick(stick.length() >= HOP_PUSH, now.time) {
+            } else if self.jumps(stick, now.time) {
+                self.match_play.hop_way = stick;
                 let towers = field.towers();
                 let here = self.match_play.visit.map_or(self.here, |v| v.back);
-                let from = towers.iter().find(|t| Some(t.id) == game.selected).map_or(here, |t| t.at);
-                if let Some(t) = towards(&towers, from, Vec2::new(stick.x, -stick.y)).filter(|t| Some(t.id) != game.selected) {
-                    self.match_play.hop = Some((t.id, now.time, false));
+                // (From the selected tower while the hand is still by it or at its panel, else from the hand.)
+                let from = towers.iter().find(|t| Some(t.id) == game.selected).map(|t| t.at)
+                    .filter(|at| !game.aiming && (game.over_hud || here.distance(*at) < BY_TOWER * game.unit)).unwrap_or(here);
+                if let Some(t) = towards(&towers, from, Vec2::new(stick.x, -stick.y)) {
                     self.match_play.visit = None;
+                    if game.aiming { self.go(t.at, out); } else { self.match_play.hop = Some((t.id, now.time, false)); }
                 }
             }
         }

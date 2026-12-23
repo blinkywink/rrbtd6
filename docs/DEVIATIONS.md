@@ -1012,7 +1012,8 @@ claimed from the single final capture (concurrent asset work affects timings).
   changes targeting; RT puts the cursor on the next ready ability and A uses it; X starts the round or changes speed; Y held for
   half a second sells; View opens Powers (sandbox: the bloon menu).
 - With a controller, A on a shop tile takes the tower (a mouse drags it), A within 4 units of a spot that fits uses that spot,
-  and in Lock & Drop one A both locks and confirms.
+  and in Lock & Drop one A both locks and confirms. What's taken or picked on the HUD (a tower, a Power, something to aim) brings the
+  cursor back to where it was on the map. While something is aimed the right stick moves only the cursor from tower to tower.
 - Settings > Advanced has a **Controller** section, made of that screen's own rows: Cursor Speed (a quarter to four times the
   normal speed), Swap Sticks, a dead zone for each stick (0 to 50%), Button Layout (Default brings the sheet back) and a row for
   each button's job, Hero included, which starts without one. Click a row, then press the button: a taken button swaps, the
