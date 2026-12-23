@@ -428,22 +428,23 @@ fn damaged_settings_cost_only_themselves() {
 /// A page: a title bar with two buttons, a column of three, a large card with a small button in it.
 fn page() -> Vec<Target> {
     [(100.0, 50.0, 120.0, 60.0), (1700.0, 50.0, 120.0, 60.0), (300.0, 300.0, 400.0, 80.0), (300.0, 400.0, 400.0, 80.0), (300.0, 500.0, 400.0, 80.0), (1000.0, 300.0, 600.0, 400.0), (1500.0, 320.0, 60.0, 60.0)]
-        .map(|(x, y, w, h)| Target { rect: Rect::new(x, y, w, h), close: false }).to_vec()
+        .map(|(x, y, w, h)| Target::new(Rect::new(x, y, w, h), false)).to_vec()
 }
 
 #[test]
 fn the_dpad_goes_from_button_to_button() {
     let mut d = Desk::new(Place::Front);
     d.core.targets = page();
-    let c = |i: usize| page()[i].rect.center();
+    let c = |i: usize| targets::rest(&page(), &page()[i], SIZE);
     d.pointer = c(0);
-    let mut go = |b: Button| { d.tap(b); d.pointer };
+    let mut go = |b: Button| { d.tap(b); d.frames(30); d.pointer };
     assert_eq!([Button::Down, Button::Down, Button::Down].map(&mut go), [c(2), c(3), c(4)]);
     assert_eq!([Button::Right, Button::Left].map(&mut go), [c(5), c(4)], "across and back");
     assert_eq!([Button::Up, Button::Up, Button::Up].map(&mut go), [c(3), c(2), c(0)]);
     assert_eq!([Button::Right, Button::Right].map(&mut go), [c(1), c(1)], "the end of the row");
     d.pointer = c(5);
     d.tap(Button::Up);
+    d.frames(30);
     assert!(d.pointer == c(6) || d.pointer == c(1), "a button inside a card can be reached: {}", d.pointer);
     // Every button can be reached from every other.
     for from in 0..page().len() {
@@ -451,7 +452,7 @@ fn the_dpad_goes_from_button_to_button() {
         while let Some(i) = todo.pop() {
             for (_, way) in super::core::DIRECTIONS {
                 let Some(at) = targets::next(&page(), c(i), way) else { continue };
-                let j = (0..page().len()).find(|j| c(*j) == at).unwrap();
+                let j = page().iter().position(|t| t.rect.center() == at).unwrap();
                 if !seen.contains(&j) { seen.push(j); todo.push(j); }
             }
         }
@@ -464,9 +465,9 @@ fn the_dpad_goes_from_button_to_button() {
 fn the_dpad_scrolls_where_there_is_no_button_and_moves_a_held_slider() {
     let mut d = Desk::new(Place::Front);
     d.core.targets = page();
-    d.pointer = page()[4].rect.center();
-    let at = d.pointer;
     d.core.targets.truncate(5);
+    d.pointer = targets::rest(&d.core.targets, &page()[4], SIZE);
+    let at = d.pointer;
     d.tap(Button::Down);
     assert_eq!((d.wheel, d.pointer), (-2.0, at));
     d.hold(Button::South).frame().hold(Button::Right).frame().free(Button::Right).frame();
@@ -497,21 +498,37 @@ fn the_bumpers_turn_pages() {
 
 #[test]
 fn the_screens_say_which_buttons_they_have() {
-    let mut out = Vec::new();
+    let (mut out, mut away) = (Vec::new(), Vec::new());
     let r = Rect::new;
-    targets::turn(true, SIZE, &mut out);
+    targets::turn(true, SIZE, &mut out, &mut away);
     assert!(targets::watching());
     let whole = |x: Rect, name: &str| targets::seen(x, x, name);
-    whole(r(100.0, 100.0, 200.0, 50.0), "Page/PlayButton");
-    whole(r(102.0, 101.0, 196.0, 48.0), "PlayButton");
-    whole(r(0.0, 0.0, SIZE.x, SIZE.y), "Dim");
-    whole(r(500.0, 100.0, 90.0, 50.0), "Popup/Buttons/CancelButton");
-    targets::seen(r(100.0, 900.0, 200.0, 10.0), r(100.0, 900.0, 200.0, 80.0), "a row scrolled almost out");
-    whole(r(-300.0, 100.0, 200.0, 50.0), "off the screen");
-    targets::turn(true, SIZE, &mut out);
-    assert_eq!(out, [Target { rect: r(100.0, 100.0, 200.0, 50.0), close: false }, Target { rect: r(500.0, 100.0, 90.0, 50.0), close: true }]);
-    targets::turn(false, SIZE, &mut out);
-    assert!(out.is_empty() && !targets::watching(), "unplugged: nobody asks");
+    let list = Some(r(100.0, 300.0, 300.0, 600.0));
+    let page = || {
+        whole(r(100.0, 100.0, 200.0, 50.0), "Page/PlayButton");
+        whole(r(102.0, 101.0, 196.0, 48.0), "PlayButton");
+        whole(r(0.0, 0.0, SIZE.x, SIZE.y), "Dim");
+        whole(r(500.0, 100.0, 90.0, 50.0), "Popup/Buttons/CancelButton");
+        targets::seen(r(100.0, 900.0, 200.0, 10.0), r(100.0, 900.0, 200.0, 80.0), "a row scrolled almost out");
+        whole(r(-300.0, 100.0, 200.0, 50.0), "off the screen");
+        targets::drawn(r(100.0, 800.0, 200.0, 80.0), r(100.0, 800.0, 200.0, 80.0), list, "Row");
+        targets::drawn(r(100.0, 890.0, 200.0, 10.0), r(100.0, 890.0, 200.0, 80.0), list, "Row");
+        targets::drawn(r(100.0, 900.0, 200.0, 0.0), r(700.0, 990.0, 200.0, 80.0), list, "Row");
+    };
+    page();
+    targets::turn(true, SIZE, &mut out, &mut away);
+    assert_eq!(out[..2], [Target::new(r(100.0, 100.0, 200.0, 50.0), false), Target::new(r(500.0, 100.0, 90.0, 50.0), true)]);
+    assert_eq!((out.len(), away.len()), (3, 1), "the row below the edge of its list is known, the one beside the list isn't in reach");
+    assert_eq!((out[2].list, away[0].list, away[0].whole.y), (list, list, 890.0));
+    // The same numbers in the next frame, one each.
+    let ids = [out[2].id, away[0].id];
+    page();
+    targets::turn(true, SIZE, &mut out, &mut away);
+    assert_eq!([out[2].id, away[0].id], ids);
+    assert!(ids[0] != ids[1] && !ids.contains(&0));
+    page();
+    targets::turn(false, SIZE, &mut out, &mut away);
+    assert!(out.is_empty() && away.is_empty() && !targets::watching(), "unplugged: nobody asks");
 }
 
 /// The controller can only press what a mouse and keyboard can: no part of it names the
@@ -558,6 +575,7 @@ fn from_nowhere_any_way_on_the_dpad_leads_to_a_button() {
         d.core.targets = page();
         d.pointer = from;
         d.tap(way);
+        d.frames(30);
         assert!(targets::on(&page(), d.pointer).is_some(), "{from} {way:?}: {}", d.pointer);
         assert_eq!((d.wheel, d.did()), (0.0, vec![]));
     }
@@ -575,7 +593,7 @@ fn every_button_of_any_page_is_reached_with_the_dpad_alone() {
             let (w, h) = ([60.0, 120.0, 250.0, 500.0][roll(4)], [60.0, 100.0, 160.0][roll(3)]);
             let rect = Rect::new(roll(1920 - w as usize) as f32, roll(1080 - h as usize) as f32, w, h);
             let wide = Rect::new(rect.x - 5.0, rect.y - 5.0, w + 10.0, h + 10.0);
-            if page.iter().all(|t| !t.rect.overlaps(&wide)) { page.push(Target { rect, close: false }); }
+            if page.iter().all(|t| !t.rect.overlaps(&wide)) { page.push(Target::new(rect, false)); }
         }
         for from in 0..count {
             let (mut seen, mut todo) = (vec![from], vec![from]);
@@ -601,6 +619,7 @@ fn a_press_just_beside_a_button_is_on_it() {
     d.pointer = vec2(edge.x - 8.0, edge.y + 10.0);
     assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
     assert_eq!(d.pointer, edge.center());
+    d.core.mouse_last = true;
     // Further off it's a click where the hand is, for whatever is there.
     d.pointer = vec2(edge.x - 40.0, edge.y + 10.0);
     let at = d.pointer;
@@ -613,7 +632,8 @@ fn the_hand_is_slower_over_a_small_button() {
         let mut d = Desk::new(Place::Front);
         d.core.targets = page();
         d.pointer = from;
-        d.axis(Axis::LeftX, 1.0).frame();
+        // (LT: freely.)
+        d.axis(Axis::L2, 1.0).axis(Axis::LeftX, 1.0).frame();
         d.pointer.x - from.x
     };
     let (open, small, card) = (run(vec2(800.0, 900.0)), run(page()[0].rect.center()), run(vec2(1100.0, 600.0)));
@@ -671,7 +691,7 @@ fn a_cat_in_the_menus_breaks_nothing() {
                 8 if on => { d.axis([Axis::LeftX, Axis::LeftY, Axis::RightY, Axis::L2][roll(4)], roll(201) as f32 / 100.0 - 1.0); }
                 9 if roll(20) == 0 => { place = PLACES[roll(7)]; d.show(place); }
                 10 if roll(40) == 0 => { d.send(if on { Event::Disconnected { pad: 0 } } else { Event::Connected { pad: 0 } }); on = !on; }
-                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target { rect: Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), close: roll(6) == 0 }).filter(|t| Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(t.rect.center())).collect(),
+                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target::new(Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), roll(6) == 0)).filter(|t| Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(t.rect.center())).collect(),
                 _ => {}
             }
             d.frame();

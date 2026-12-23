@@ -1,0 +1,268 @@
+//! The hand in the menus, outside a match: the left stick or the D-pad sends it to the next button
+//! that way, and it glides there and rests just under the middle. In a list that goes on out of
+//! sight the list scrolls along. LT held, or A held on something, moves it freely as in a match.
+use super::core::{Core, DIRECTIONS, Now, Out, Place};
+use super::settings::Settings;
+use super::shape::Repeat;
+use super::targets::{self, Target};
+use macroquad::math::{Rect, Vec2};
+
+/// How quick the glide is (a spring without a bounce): most of the way in a tenth of a second.
+const GLIDE: f32 = 30.0;
+/// The stick this far out goes to the next button, and is let go under the lower one, so a stick
+/// that springs back past its middle doesn't count.
+const PUSH: f32 = 0.5;
+const LET_GO: f32 = 0.3;
+/// Held it goes on, this many seconds from one button to the next.
+const PACE: f64 = 0.16;
+/// Held in one direction, the other has to be this much stronger to count.
+const TURN: f32 = 1.4;
+/// With nothing that way, the stick's other direction is meant if it's at least this strong.
+const ASIDE: f32 = 0.35;
+/// Seconds with no button under the hand before it goes to the nearest, and at least this long after
+/// A, so a second press of A can't land on what has just opened.
+const LOST: f64 = 0.2;
+const AFTER_A: f64 = 0.35;
+/// What a wheel notch usually scrolls, of the window's height, until the list has shown it.
+const NOTCH: f32 = 0.14;
+/// A list that hasn't moved for this long won't.
+const STUCK: f64 = 0.2;
+
+/// The button the hand is on, or on its way to.
+#[derive(Clone, Copy, Debug)]
+struct Goal { target: Target, moving: bool }
+
+/// A list scrolling until the goal shows: since it last moved, where the goal was at first and in
+/// the last frame, the notches sent up to this frame, the last one and the one before.
+#[derive(Clone, Copy, Debug)]
+struct Scroll { from: Target, moved: f64, first: f32, last: f32, sent: [f32; 3], notch: f32, still: u8 }
+
+#[derive(Default)]
+pub struct Menu {
+    goal: Option<Goal>,
+    speed: Vec2,
+    /// Where the hand was put; anywhere else, the mouse has moved it.
+    put: Vec2,
+    /// The direction the stick is held in, and its repeat.
+    stick: Option<usize>,
+    repeat: Repeat,
+    scroll: Option<Scroll>,
+    /// A list that doesn't scroll.
+    stuck: Option<Rect>,
+    /// A was pressed for a goal that isn't there yet.
+    pending: bool,
+    /// The player has put the hand where it is without a button in mind.
+    free: bool,
+    lost: Option<f64>,
+    pressed: f64,
+}
+
+impl Core {
+    /// Whether this screen has buttons to go to.
+    pub(super) fn has_buttons(&self, place: Place) -> bool { place != Place::Match && !self.targets.is_empty() }
+
+    /// One frame of the hand in a menu.
+    pub(super) fn menu(&mut self, place: Place, now: Now, settings: &Settings, out: &mut impl Out) {
+        self.track(now);
+        let (stick, wheel) = self.sticks(settings);
+        // (Freely: LT. The slower the further it's pulled, as in a match.)
+        if self.pads.l2() > 0.2 {
+            self.menu.stick = None;
+            if self.point(now, settings, self.pads.l2(), self.friction(now), out) { self.forget(); self.menu.free = true; }
+        } else if let Some(way) = self.pushed(Vec2::new(stick.x, -stick.y), now) {
+            self.head(way, now, out);
+        }
+        for (i, (button, way)) in DIRECTIONS.into_iter().enumerate() {
+            let held = self.pads.held.has(button) || self.pads.pressed.has(button);
+            if self.repeat[i].tick(held, now.time) { self.head([Some(way), None], now, out); }
+        }
+        if wheel.y != 0.0 { self.forget(); self.menu.free = false; }
+        self.settle(place, now);
+        self.follow(now, out);
+        self.glide(now, out);
+        self.menu.put = self.here;
+    }
+
+    /// The hand is wherever it is, on its way to nothing.
+    pub(super) fn forget(&mut self) {
+        (self.menu.goal, self.menu.scroll, self.menu.pending, self.menu.speed, self.menu.lost) = (None, None, false, Vec2::ZERO, None);
+    }
+
+    /// Another screen.
+    pub(super) fn forget_menu(&mut self) { self.menu = Menu { pressed: self.menu.pressed, ..Menu::default() }; }
+
+    /// A: on the button the hand is on or on its way to, wherever it is by now. False: there's none.
+    pub(super) fn press_goal(&mut self, now: Now, out: &mut impl Out) -> bool {
+        self.menu.pressed = now.time;
+        let Some(goal) = self.menu.goal else { return false };
+        if self.menu.scroll.is_some() { self.menu.pending = true; return true; }
+        self.arrive(goal.target, now, out);
+        self.press(now.time, out);
+        true
+    }
+
+    fn arrive(&mut self, target: Target, now: Now, out: &mut impl Out) {
+        let at = targets::rest(&self.targets, &target, now.size);
+        if at != self.here { self.go(at, out); }
+        self.menu.put = at;
+        self.menu.speed = Vec2::ZERO;
+        self.menu.goal = Some(Goal { target, moving: false });
+    }
+
+    /// The goal as the screen has it now. Gone, or moved by the mouse: there's none.
+    fn track(&mut self, now: Now) {
+        let Some(goal) = self.menu.goal else { return };
+        if self.here.distance(self.menu.put) > 2.0 { self.forget(); return; }
+        let old = goal.target;
+        let scrolling = self.menu.scroll.is_some();
+        let known = self.targets.iter().chain(self.away.iter().filter(|_| scrolling)).find(|t| old.id != 0 && t.id == old.id)
+            .filter(|t| scrolling || t.rect.center().distance(old.rect.center()) < 0.1 * now.size.y);
+        // (A button with no number, or a new one in its place.)
+        let there = || self.targets.iter().find(|t| t.rect.center().distance(old.rect.center()) < 0.25 * old.rect.w.min(old.rect.h));
+        match known.or_else(there).copied() {
+            Some(target) => self.menu.goal = Some(Goal { target, ..goal }),
+            None => self.forget(),
+        }
+    }
+
+    /// The direction the stick is pushed in, when that counts: as it goes out, turned, or held. The
+    /// stronger one first, then the other if it's strong enough to be meant.
+    fn pushed(&mut self, stick: Vec2, now: Now) -> Option<[Option<Vec2>; 2]> {
+        let menu = &mut self.menu;
+        let far = stick.length();
+        if far < if menu.stick.is_some() { LET_GO } else { PUSH } {
+            menu.stick = None;
+            menu.repeat = Repeat::default();
+            return None;
+        }
+        let along = |i: usize| stick.dot(DIRECTIONS[i].1);
+        let best = (0..4).max_by(|a, b| along(*a).total_cmp(&along(*b))).unwrap_or(0);
+        let way = match menu.stick { Some(old) if along(old) > 0.0 && along(best) < TURN * along(old) => old, _ => best };
+        if menu.stick != Some(way) { menu.repeat = Repeat::default(); }
+        menu.stick = Some(way);
+        if !menu.repeat.every(PACE, true, now.time) { return None; }
+        let other = (0..4).filter(|i| i % 2 != way % 2).find(|i| along(*i) > ASIDE * far);
+        Some([Some(DIRECTIONS[way].1), other.map(|i| DIRECTIONS[i].1)])
+    }
+
+    /// Off to the next button that way.
+    fn head(&mut self, ways: [Option<Vec2>; 2], now: Now, out: &mut impl Out) {
+        self.menu.free = false;
+        self.menu.pending = false;
+        let from = self.menu.goal.map(|g| g.target).or_else(|| {
+            let on = targets::on(&self.targets, self.here)?;
+            self.targets.iter().find(|t| t.rect == on).copied()
+        });
+        let Some(from) = from else {
+            // (The hand is nowhere, as when a screen has just opened: any way leads to a button.)
+            if let Some(t) = self.nearest() { self.set_out(t, None, now); }
+            return;
+        };
+        for way in ways.into_iter().flatten() {
+            if let Some(t) = self.following(&from, way) { self.set_out(t, Some(from), now); return; }
+        }
+        // The end of the page: maybe there's more to scroll to.
+        if let Some(way) = ways[0].filter(|w| w.y != 0.0) { out.wheel(-way.y * super::core::SCROLL_STEP); }
+    }
+
+    fn nearest(&self) -> Option<Target> {
+        let (_, at) = targets::nearest(&self.targets, self.here)?;
+        self.targets.iter().find(|t| t.rect.center() == at).copied()
+    }
+
+    /// The next button that way: up and down in a list first what's in the list, also what's out of
+    /// sight, then the rest of the screen.
+    fn following(&self, from: &Target, way: Vec2) -> Option<Target> {
+        let list = from.list.filter(|l| way.y != 0.0 && !targets::same_list(Some(*l), self.menu.stuck));
+        if list.is_some() {
+            let in_list = self.targets.iter().chain(&self.away).filter(|t| targets::same_list(t.list, list));
+            if let Some(t) = targets::ahead(in_list.map(|t| (t.whole, t)), from.whole, way) { return Some(*t); }
+        }
+        targets::ahead(self.targets.iter().map(|t| (t.rect, t)), from.rect, way).copied()
+    }
+
+    fn set_out(&mut self, target: Target, from: Option<Target>, now: Now) {
+        self.menu.goal = Some(Goal { target, moving: true });
+        self.menu.lost = None;
+        self.menu.scroll = from.filter(|_| lacking(&target) != 0.0 && !targets::same_list(target.list, self.menu.stuck)).map(|from| {
+            let notch = self.menu.scroll.map_or(NOTCH * now.size.y, |s| s.notch);
+            Scroll { from, moved: now.time, first: target.whole.y, last: target.whole.y, sent: [0.0; 3], notch, still: 0 }
+        });
+    }
+
+    /// No button under the hand: it goes to the nearest, unless the player has put it there or a
+    /// match has just ended (nothing is chosen for the player).
+    fn settle(&mut self, place: Place, now: Now) {
+        if self.menu.goal.is_some() || self.menu.free || self.mouse_last || place == Place::End || self.clicking() || self.match_play.busy() { self.menu.lost = None; return; }
+        let since = *self.menu.lost.get_or_insert(now.time);
+        if now.time - since < LOST || now.time - self.menu.pressed < AFTER_A { return; }
+        let on = targets::on(&self.targets, self.here);
+        if let Some(t) = self.targets.iter().find(|t| Some(t.rect) == on).copied().or_else(|| self.nearest()) { self.set_out(t, None, now); }
+    }
+
+    /// Scrolls the goal's list until all of it shows.
+    fn follow(&mut self, now: Now, out: &mut impl Out) {
+        let (Some(goal), Some(mut s)) = (self.menu.goal, self.menu.scroll) else { return };
+        let y = goal.target.whole.y;
+        if (y - s.last).abs() > 0.5 { (s.moved, s.still) = (now.time, 0); } else { s.still = s.still.saturating_add(1); }
+        s.last = y;
+        // (What a notch does here, from what the notches of two frames ago have done.)
+        let ratio = (s.first - y) / s.sent[2];
+        if s.sent[2].abs() > 0.2 && (5.0..2000.0).contains(&ratio) { s.notch = ratio; }
+        let lack = lacking(&goal.target);
+        let shows = self.targets.iter().any(|t| t.id == goal.target.id && t.id != 0);
+        let stuck = now.time - s.moved > STUCK;
+        let mut notches = 0.0;
+        if lack.abs() >= 1.0 && !stuck {
+            notches = lack / s.notch * (1.0 - (-18.0 * now.dt.clamp(0.0, 0.05)).exp());
+            out.wheel(-notches);
+        }
+        s.sent = [s.sent[0] + notches, s.sent[0], s.sent[1]];
+        self.menu.scroll = Some(s);
+        // (All of it shows and it holds still: near the list's end there may be no room beyond it.)
+        let whole = goal.target.list.is_none_or(|l| goal.target.whole.y >= l.y - 1.0 && goal.target.whole.bottom() <= l.bottom() + 1.0);
+        if shows && s.still >= 2 && (lack.abs() < 1.0 || stuck || whole && self.menu.pending) {
+            self.menu.scroll = None;
+            if std::mem::take(&mut self.menu.pending) {
+                self.arrive(goal.target, now, out);
+                self.match_play.click_here(out);
+            }
+        } else if stuck && !shows {
+            // This list doesn't scroll after all. On to what's in sight.
+            self.menu.stuck = goal.target.list;
+            self.menu.pending = false;
+            self.menu.scroll = None;
+            let next = targets::ahead(self.targets.iter().map(|t| (t.rect, t)), s.from.rect, if s.from.whole.y < s.first { Vec2::Y } else { Vec2::NEG_Y }).copied();
+            self.set_out(next.unwrap_or(s.from), None, now);
+        }
+    }
+
+    /// One frame nearer.
+    fn glide(&mut self, now: Now, out: &mut impl Out) {
+        let Some(goal) = self.menu.goal else { return };
+        if self.match_play.busy() { return; }
+        let mut at = targets::rest(&self.targets, &goal.target, now.size);
+        // (Still out of sight: to the list's edge, where it will come up.)
+        if let Some(l) = goal.target.list.filter(|_| self.menu.scroll.is_some()) { at.y = at.y.clamp(l.y + 4.0, (l.bottom() - 4.0).max(l.y + 4.0)); }
+        let at = at.clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
+        if !goal.moving && at == self.here { return; }
+        let (dt, off) = (now.dt.clamp(0.0, 0.05), self.here - at);
+        let (fade, push) = ((-GLIDE * dt).exp(), self.menu.speed + off * GLIDE);
+        let to = (at + (off + push * dt) * fade).clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
+        self.menu.speed = (self.menu.speed - push * GLIDE * dt) * fade;
+        let there = to.distance(at) < 0.75 && self.menu.speed.length() < 60.0;
+        self.go(if there { at } else { to }, out);
+        if there { self.menu.speed = Vec2::ZERO; }
+        self.menu.goal = Some(Goal { moving: !there, ..goal });
+    }
+}
+
+/// How far its list has to scroll (down the list is more than 0) until all of it shows, with a
+/// little of what comes next.
+fn lacking(t: &Target) -> f32 {
+    let Some(l) = t.list else { return 0.0 };
+    let w = t.whole;
+    let room = (w.h * 0.3).min(40.0).min((l.h - w.h) / 2.0).max(0.0);
+    if w.bottom() + room > l.bottom() { w.bottom() + room - l.bottom() } else if w.y - room < l.y { w.y - room - l.y } else { 0.0 }
+}
+

@@ -121,7 +121,7 @@ const SMALL: f32 = 0.12;
 /// A pressed this near a button's edge, of the window's height, presses the button.
 const BESIDE: f32 = 0.012;
 /// Wheel notches for a D-pad press with no button that way.
-const SCROLL_STEP: f32 = 2.0;
+pub(super) const SCROLL_STEP: f32 = 2.0;
 /// Wheel notches a second at full tilt.
 const SCROLL: f32 = 12.0;
 /// Pressing A pushes the thumb and the stick with it: the pointer holds still this long unless the
@@ -157,6 +157,10 @@ pub struct Core {
     pub match_play: Play,
     /// The buttons on the screen.
     pub targets: Vec<Target>,
+    /// More of them, out of sight in a list.
+    pub away: Vec<Target>,
+    /// The hand in a menu.
+    pub(super) menu: super::menu::Menu,
     /// Shift is down because of us.
     shift: bool,
     /// Keys that go up as the next frame starts.
@@ -225,6 +229,7 @@ impl Core {
         if self.unplugged(false, out) { return; }
         if self.screen.is_none_or(|(p, _)| p != place) {
             self.screen = Some((place, now.time));
+            self.forget_menu();
             // (What was held in the match isn't a click here.)
             if place == Place::End { self.unpress(out); self.match_play.stop(out); }
         }
@@ -234,12 +239,18 @@ impl Core {
         let busy = self.match_play.busy();
         self.acts(out);
         if self.came_up { return; }
-        if !busy { self.point(now, settings, self.pads.l2(), self.friction(now), out); }
-        self.walk(now, out);
+        // From button to button, unless there are none or A holds something (a slider, a drag).
+        let glides = self.has_buttons(place) && !self.clicking;
+        if glides {
+            if !busy { self.menu(place, now, settings, out); }
+        } else {
+            if !busy && self.point(now, settings, self.pads.l2(), self.friction(now), out) { self.forget(); }
+            self.walk(now, out);
+        }
         let pressed = self.pads.pressed;
         // (One click at a time.)
         let busy = self.match_play.busy();
-        if pressed.has(Button::South) && !busy && !too_soon {
+        if pressed.has(Button::South) && !busy && !too_soon && !(glides && self.press_goal(now, out)) {
             // (Just beside a button is meant for it.)
             if targets::on(&self.targets, self.here).is_none() && let Some((off, at)) = targets::nearest(&self.targets, self.here) && off <= BESIDE * now.size.y { self.go(at, out); }
             self.press(now.time, out);

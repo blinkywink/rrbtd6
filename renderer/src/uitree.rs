@@ -1054,7 +1054,7 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     // (A dropdown and its options, a switch, a text field or a slider is no Button, but it takes clicks too.)
     if (n.button || n.selectable.as_ref().is_some_and(|s| s.interactable)) && alpha > 0.05 && crate::controller::watching() && !input_blocked() {
         let at = n.active_node("Handle Slide Area/Handle").unwrap_or(n);
-        crate::controller::seen(at.screen, at.unclipped_screen, &n.name);
+        crate::controller::drawn(at.screen, at.unclipped_screen, ctx.clip, &n.name);
     }
     if let Some(img) = n.img.as_ref().filter(|i| i.enabled && graphic_visible && i.color.a*i.tint.a>0.0) {
         draw_image(img, screen, alpha, [t.k.x < 0.0, t.k.y < 0.0], spin, ctx);

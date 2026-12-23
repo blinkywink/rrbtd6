@@ -25,8 +25,8 @@
 | **LT, held** | Slows the hand, for tight spots |
 | **View** | Powers (in sandbox: the bloon menu) |
 
-**In any menu:** the D-pad moves the hand from button to button, A presses, B goes back, LB and RB turn the page, the right stick
-scrolls.
+**In any menu:** push the left stick or the D-pad and the hand glides to the next button that way. A presses, B goes back, LB and RB
+turn the page, the right stick scrolls. LT held lets the hand go anywhere.
 
 That's all of it. No holding two buttons together, no button that does something else when tapped, and nothing new on the
 screen: what a player sees is the hand, the shop, the tower panel and the ability bar the game already has. On a PlayStation
@@ -211,10 +211,21 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 
 - **The hand** is the game's own cursor. Its speed goes by time, not by frames, and Cursor Speed in Settings > Advanced > Controller sets it. It's a
   little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then.
-- **In a menu** the D-pad goes to everything that takes a click: buttons, switches, dropdowns and their lists, text fields, slider
-  handles. If the hand is nowhere, as when a screen has just opened, any way on the D-pad leads to the nearest button. The hand is a
-  little slower over a small button ([Destiny does that too](https://gamedeveloper.com/design/what-to-steal-from-destiny-s-ui)), and A
-  pressed just beside one is on it.
+- **In a menu** outside a match the left stick and the D-pad go to everything that takes a click: buttons, switches, dropdowns and their
+  lists, text fields, slider handles (the owner's idea).
+  - A flick is one button. Held, it goes on about six a second. Up, down, left or right counts, whichever is strongest; with nothing that
+    way, the stick's other direction. A stick that springs back past its middle doesn't count.
+  - The hand glides, most of the way in a tenth of a second, starting and stopping softly, and several flicks run into one movement.
+    It rests a little under the middle, so the finger points at the button and covers neither picture nor text.
+  - A presses the button the hand is on or on its way to, at any moment. A frame sooner or later never makes a difference.
+  - In a list that goes on out of sight, down goes to the next row and the list scrolls along until all of it shows. After the last
+    row comes what's under the list. (Before, the hand left the list at the last row in sight.)
+  - A new screen with nothing under the hand: it goes to the nearest button by itself, a third of a second after A at the soonest, so that a
+    second tap can't press what has just opened. Not at victory and defeat, where nothing is chosen for the player.
+  - With A held on something (a slider, a drag) the stick moves it freely, and with LT held it moves the hand freely, slower the
+    further it's pulled. That's for the few places that aren't buttons.
+  - Why: the free hand in a menu is what [players complain about most](https://uxdesign.cc/game-ux-the-cursor-that-wasnt-supposed-to-be-there-f9369dafc451)
+    (slow, and near the button in place of on it), while a cursor that is drawn to buttons, as Destiny's, is the one they praise.
 - **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped, and with none
   left the game says there isn't enough cash. Held, it runs on, about eight a second. The shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
 - **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off the tower
@@ -289,6 +300,7 @@ the module's source never names the simulation. With no controller connected, ea
 | 5 (#137) | The D-pad reaches switches, dropdowns and text fields too; the screen stays on | never need the stick in a menu |
 | 6 (#138) | The right stick picks better and aims too, the hand comes back to the map, one click at a time | trust the jumps |
 | 7 (#139) | Tiny steps on the D-pad, nothing chosen by accident as a match ends, flight sticks left alone | fill the tightest gap |
+| 8 (#140) | In menus the left stick glides from button to button, and long lists scroll along | use the menus without aiming |
 
 ## 9. Open questions, for a real controller
 
