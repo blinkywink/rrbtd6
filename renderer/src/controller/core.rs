@@ -204,6 +204,7 @@ impl Core {
     pub(super) fn lift(&mut self, now: Now, out: &mut impl Out) {
         self.here = now.pointer;
         self.time = now.time;
+        self.menu.moved_by_mouse(now.pointer);
         self.came_up = false;
         for key in self.tapped.drain(..) { out.key(key, false); }
         if self.clicking && !self.pads.held.has(Button::South) {
@@ -221,6 +222,7 @@ impl Core {
     /// The pointer moves a little on its way.
     pub(super) fn slide(&mut self, to: Vec2, out: &mut impl Out) {
         self.here = to;
+        self.menu.put(to);
         out.pointer(to);
     }
     /// The drawn hand stays where it is for this frame.
