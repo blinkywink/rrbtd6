@@ -470,7 +470,7 @@ fn the_dpad_scrolls_where_there_is_no_button_and_moves_a_held_slider() {
     let at = d.pointer;
     d.tap(Button::Down);
     assert_eq!((d.wheel, d.pointer), (-2.0, at));
-    d.hold(Button::South).frame().hold(Button::Right).frame().free(Button::Right).frame();
+    d.hold(Button::South).frames(14).hold(Button::Right).frame().free(Button::Right).frame();
     assert_eq!(d.pointer, at + vec2(12.0, 0.0));
     d.free(Button::South).frame();
     assert_eq!(d.did(), [Did::Down, Did::Up]);
