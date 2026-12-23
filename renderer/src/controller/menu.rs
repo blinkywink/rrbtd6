@@ -251,7 +251,7 @@ impl Core {
         let to = (at + (off + push * dt) * fade).clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
         self.menu.speed = (self.menu.speed - push * GLIDE * dt) * fade;
         let there = to.distance(at) < 0.75 && self.menu.speed.length() < 60.0;
-        self.go(if there { at } else { to }, out);
+        self.slide(if there { at } else { to }, out);
         if there { self.menu.speed = Vec2::ZERO; }
         self.menu.goal = Some(Goal { moving: !there, ..goal });
     }

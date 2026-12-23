@@ -296,6 +296,30 @@ fn rt_again_is_the_next_ability_and_b_goes_back() {
 }
 
 #[test]
+fn the_drawn_hand_follows_a_jump_and_is_never_ahead_of_a_stick() {
+    let mut d = bar();
+    let from = d.pointer;
+    let drawn = |d: &Desk| d.pointer + d.core.behind(d.time);
+    d.axis(Axis::R2, 1.0).frame().axis(Axis::R2, 0.0);
+    assert_eq!((d.pointer, drawn(&d)), (icon(0), from), "the pointer is there at once, the eye sees it leave");
+    let mut last = f32::MAX;
+    for _ in 0..12 { d.frame(); let off = drawn(&d).distance(icon(0)); assert!(off < last || off == 0.0); last = off; }
+    assert!(last < 10.0, "{last}");
+    d.frames(20);
+    assert_eq!(drawn(&d), d.pointer);
+    // The stick moves both, and Lock & Drop's trip to the tick and back isn't seen.
+    let mut d = row();
+    d.axis(Axis::LeftX, 1.0).frames(5);
+    assert_eq!(drawn(&d), d.pointer);
+    let mut d = row();
+    (d.board.lock_drop, d.board.view.placing) = (true, Some("Tower0".into()));
+    d.pointer = vec2(300.0, 200.0);
+    d.frame().hold(Button::South);
+    for _ in 0..8 { d.frame(); assert!(drawn(&d).distance(vec2(300.0, 200.0)) < 2.0, "{}", drawn(&d)); }
+    assert_eq!(d.board.towers.len(), 5);
+}
+
+#[test]
 fn on_the_ability_bar_the_dpad_goes_along_it() {
     let mut d = bar();
     d.board.view.selected = Some(1);

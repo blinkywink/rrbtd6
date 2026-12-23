@@ -16,6 +16,7 @@ Added without a hands-on check. Tick them off (or note what's wrong) when you pl
 
 ## Controller 6: how a match feels (Claude, 2026-12-23)
 
+- [ ] Right stick, RT, B: can you follow the hand with your eyes? Does it feel late anywhere?
 - [ ] RT with many abilities: D-pad left and right go along the bar. Do you ever buy an upgrade there by mistake, with up or down?
 - [ ] Right stick in a crowded base: does it go to the tower you mean? Held, and rolled from one way to another: can you stop on
       the right one?

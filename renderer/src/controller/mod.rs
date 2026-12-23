@@ -152,5 +152,11 @@ pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
     })
 }
 
+/// Where to draw the hand for this pointer: where it is, or a moment behind after a controller's jump.
+pub fn hand(pointer: Vec2) -> Vec2 {
+    if !watching() { return pointer; }
+    STATE.with_borrow(|s| pointer + s.core.behind(get_time()))
+}
+
 /// Whether the controller pressed this action's hotkey this frame (keybinds.rs).
 pub fn asked(action: &str) -> bool { ANY.get() && STATE.with_borrow(|s| s.asked.actions.iter().any(|a| a == action)) }

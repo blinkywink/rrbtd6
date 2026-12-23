@@ -787,7 +787,7 @@ pub(crate) fn menu_background_mode() -> bool {
 
 fn draw_cursor(up: &Option<Texture2D>, down: &Option<Texture2D>) {
     if menu_background_mode() { return; }
-    let (mx, my) = mouse_position();
+    let (mx, my) = controller::hand(mouse_position().into()).into();
     let held = is_mouse_button_down(MouseButton::Left) || is_mouse_button_down(MouseButton::Right);
     if let (Some(up), Some(down)) = (up, down) {
         let t = if held { down } else { up };

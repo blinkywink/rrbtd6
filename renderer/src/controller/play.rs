@@ -195,6 +195,8 @@ impl Core {
 
     /// Clicks that take more than one frame.
     pub(super) fn acts(&mut self, out: &mut impl Out) {
+        // (Lock & Drop's trip to its tick and back is over before the drawn hand would leave.)
+        if self.match_play.busy() { self.hold_trail(); }
         while let Some(act) = self.match_play.acts.pop_front() {
             match act {
                 Act::To(at) => self.go(at, out),
@@ -366,7 +368,7 @@ impl Core {
             let held = self.pads.held.has(button) && self.hands.held.has(button);
             if self.repeat[i].tick(held, now.time) {
                 let to = (self.here + way * game.unit.max(1.0)).clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
-                self.go(to, out);
+                self.slide(to, out);
             }
         }
     }

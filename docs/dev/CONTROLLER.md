@@ -235,6 +235,8 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 - **Tight spots**: with something in hand the D-pad moves it one map unit a press, so a gap between two towers doesn't depend on a
   steady thumb. The upgrades it buys otherwise have no use then. (BTD6 on a controller moves in steps too coarse or too fast for some:
   the last complaint under Steam layouts in section 2.)
+- **A jump can be followed.** The right stick, RT and the hand coming back move the pointer at once, so the next A is right at any moment.
+  The hand that's drawn follows in about a tenth of a second, so the eye doesn't lose it (Stardew's players, section 2).
 - **The hand comes back.** A tower taken from the shop, a Power, a Geraldo item or a target button leaves the hand at the side of the
   screen; it goes back to where it was on the map, where the next A is wanted.
 - **Right stick**: near before far, ahead before to the side, once per push, five a second while held, and again when it's turned
@@ -304,7 +306,7 @@ the module's source never names the simulation. With no controller connected, ea
 | 6 (#138) | The right stick picks better and aims too, the hand comes back to the map, one click at a time | trust the jumps |
 | 7 (#139) | Tiny steps on the D-pad, nothing chosen by accident as a match ends, flight sticks left alone | fill the tightest gap |
 | 8 (#140) | In menus the left stick glides from button to button, and long lists scroll along | use the menus without aiming |
-| 9 (#141) | D-pad left and right along the ability bar | reach the last ability |
+| 9 (#141) | In a match: jumps the eye can follow, D-pad left and right along the ability bar | see where the hand went, reach the last ability |
 
 ## 9. Open questions, for a real controller
 
