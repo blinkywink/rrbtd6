@@ -37,7 +37,7 @@ A first game, with only the sheet: RB (a Dart Monkey is in the hand), left stick
 selected, so D-pad up buys its top path. X starts the round. RB, stick, A for the next tower. Right stick back to the first one,
 D-pad to upgrade it. RT, A when an ability is ready.
 
-Status (2026-12-22): built, in the PRs of section 8. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
+Status (2026-12-23): built, in the PRs of section 8. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
 and a settings screen of its own. The test for this one: **a player reads the sheet once and can then play the whole game on the
 screens it already has.** Nobody has held a real controller to it yet. Times below are worked out on paper.
 
@@ -246,6 +246,7 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   Speed, Swap Sticks, a dead zone for each stick, Button Layout (Default puts the sheet back) and a row for each line of the sheet. Click a
   row, then press the button. A button that's taken swaps, the same button again takes it off. Hero has a row too and starts without a
   button. A and B stay press and back, and menus stay as they are, so nobody can lock themselves out.
+- **Victory and defeat** come while a thumb may be on A. What was held is let go, and A chooses nothing there for half a second.
 - **Flight sticks, throttles, pedals and wheels** are left alone: they count as controllers to the system, and one that rests off its
   centre would drag the hand along. Gamepads are those in SDL's list, and those the system itself says are one.
 - **Mouse and controller** both work at any moment, with nothing to switch, because there's nothing on the screen to change.
@@ -283,6 +284,9 @@ the module's source never names the simulation. With no controller connected, ea
 | 2 (#133) | In a match: RB / LB, right stick, D-pad, RT, X, Y, View | play the sheet |
 | 3 (#135) | Menus: D-pad from button to button, pages, popups, Steam's keyboard when a text field opens | use every menu without aiming, type on a Deck |
 | 4 (#136) | Settings > Advanced > Controller: buttons, speed, sticks, dead zones; damaged settings | make it yours |
+| 5 (#137) | The D-pad reaches switches, dropdowns and text fields too; the screen stays on | never need the stick in a menu |
+| 6 (#138) | The right stick picks better and aims too, the hand comes back to the map, one click at a time | trust the jumps |
+| 7 (#139) | Tiny steps on the D-pad, nothing chosen by accident as a match ends, flight sticks left alone | fill the tightest gap |
 
 ## 9. Open questions, for a real controller
 

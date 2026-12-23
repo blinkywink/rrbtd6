@@ -164,6 +164,7 @@ impl Desk {
         self.core.play(field, now, &self.settings, &mut out);
         self.did()
     }
+    pub fn show(&mut self, place: Place) -> &mut Self { self.place = place; self }
     pub fn frames(&mut self, n: usize) -> &mut Self { for _ in 0..n { self.frame(); } self }
     /// What happened since the last call.
     pub fn did(&mut self) -> Vec<Did> { std::mem::take(&mut self.did) }
@@ -615,4 +616,60 @@ fn the_hand_is_slower_over_a_small_button() {
     };
     let (open, small, card) = (run(vec2(800.0, 900.0)), run(page()[0].rect.center()), run(vec2(1100.0, 600.0)));
     assert!((small / open - 0.6).abs() < 0.01 && (card / open - 1.0).abs() < 0.01, "{open} {small} {card}");
+}
+
+#[test]
+fn a_press_meant_for_the_match_chooses_nothing_as_it_ends() {
+    let mut d = Desk::new(Place::Match);
+    d.frame().hold(Button::South).frame();
+    assert_eq!(d.did(), [Did::Down]);
+    // Defeat comes while A is down, then A again at once: neither is a click there.
+    d.show(Place::End).frame().free(Button::South).frames(2);
+    assert_eq!(d.did(), [Did::Dropped]);
+    assert_eq!(d.tap(Button::South), []);
+    // A moment later it is, and any other screen takes it at once.
+    d.frames(30);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    d.show(Place::Front).frame();
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+}
+
+#[test]
+fn a_cat_in_the_menus_breaks_nothing() {
+    use Button::*;
+    const ALL: [Button; 14] = [South, East, West, North, L1, R1, Select, Start, L3, R3, Up, Right, Down, Left];
+    const PLACES: [Place; 7] = [Place::Title, Place::Home, Place::Front, Place::Menu { pause: true }, Place::Menu { pause: false }, Place::End, Place::Match];
+    for seed in 1..=12u32 {
+        let mut n = seed * 77;
+        let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
+        let mut d = Desk::new(Place::Title);
+        let (mut down, mut place, mut on) = (false, Place::Title, true);
+        for _ in 0..4000 {
+            match roll(12) {
+                0..=3 if on => { d.hold(ALL[roll(14)]); }
+                4..=7 if on => { d.free(ALL[roll(14)]); }
+                8 if on => { d.axis([Axis::LeftX, Axis::LeftY, Axis::RightY, Axis::L2][roll(4)], roll(201) as f32 / 100.0 - 1.0); }
+                9 if roll(20) == 0 => { place = PLACES[roll(7)]; d.show(place); }
+                10 if roll(40) == 0 => { d.send(if on { Event::Disconnected { pad: 0 } } else { Event::Connected { pad: 0 } }); on = !on; }
+                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target { rect: Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), close: roll(6) == 0 }).collect(),
+                _ => {}
+            }
+            d.frame();
+            assert!(d.pointer.is_finite() && Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(d.pointer), "{}", d.pointer);
+            for what in d.did() {
+                match what {
+                    Did::Down => { assert!(!down, "seed {seed}: down twice"); down = true; }
+                    Did::Up | Did::Dropped => { assert!(down, "seed {seed}: up without down"); down = false; }
+                    Did::KeyDown(KeyCode::Escape) => assert!(!matches!(place, Place::Title | Place::Home | Place::End), "seed {seed}: Escape at {place:?}"),
+                    _ => {}
+                }
+            }
+        }
+        for b in ALL { d.free(b); }
+        for a in [Axis::LeftX, Axis::LeftY, Axis::RightY, Axis::L2] { d.axis(a, 0.0); }
+        d.frames(60).did();
+        let at = d.pointer;
+        d.frames(60);
+        assert_eq!((d.did(), d.pointer), (vec![], at), "seed {seed}");
+    }
 }

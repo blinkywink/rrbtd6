@@ -120,6 +120,9 @@ const SCROLL: f32 = 12.0;
 const STEADY: f64 = 0.12;
 const STEADY_LIMIT: f32 = 0.8;
 
+/// Victory or defeat comes when it comes: A pressed for the match this soon after mustn't choose there.
+const END_WAIT: f64 = 0.5;
+
 /// The D-pad, with y down as the screen has it.
 pub const DIRECTIONS: [(Button, Vec2); 4] = [(Button::Up, vec2(0.0, -1.0)), (Button::Right, vec2(1.0, 0.0)), (Button::Down, vec2(0.0, 1.0)), (Button::Left, vec2(-1.0, 0.0))];
 
@@ -136,6 +139,8 @@ pub struct Core {
     /// The left mouse button is down because of us.
     clicking: bool,
     steady_until: f64,
+    /// The screen in front, and since when.
+    pub(super) screen: Option<(Place, f64)>,
     /// The D-pad's repeat, in the order of `DIRECTIONS`.
     pub(super) repeat: [shape::Repeat; 4],
     /// The pointer, this frame's moves included.
@@ -201,6 +206,12 @@ impl Core {
     /// One frame of a menu, or of a popup in a match.
     pub fn step(&mut self, place: Place, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
         if self.unplugged(false, out) { return; }
+        if self.screen.is_none_or(|(p, _)| p != place) {
+            self.screen = Some((place, now.time));
+            // (What was held in the match isn't a click here.)
+            if place == Place::End { self.unpress(out); self.match_play.stop(out); }
+        }
+        let too_soon = place == Place::End && self.screen.is_some_and(|(_, since)| now.time - since < END_WAIT);
         self.lift(now, out);
         let busy = self.match_play.busy();
         self.acts(out);
@@ -210,7 +221,7 @@ impl Core {
         let pressed = self.pads.pressed;
         // (One click at a time.)
         let busy = self.match_play.busy();
-        if pressed.has(Button::South) && !busy {
+        if pressed.has(Button::South) && !busy && !too_soon {
             // (Just beside a button is meant for it.)
             if targets::on(&self.targets, self.here).is_none() && let Some((off, at)) = targets::nearest(&self.targets, self.here) && off <= BESIDE * now.size.y { self.go(at, out); }
             self.press(now.time, out);
