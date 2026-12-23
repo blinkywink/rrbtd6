@@ -204,6 +204,10 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 
 - **The hand** is the game's own cursor. Its speed goes by time, not by frames, and Cursor Speed in Settings > Advanced > Controller sets it. It's a
   little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then.
+- **In a menu** the D-pad goes to everything that takes a click: buttons, switches, dropdowns and their lists, text fields, slider
+  handles. If the hand is nowhere, as when a screen has just opened, any way on the D-pad leads to the nearest button. The hand is a
+  little slower over a small button ([Destiny does that too](https://gamedeveloper.com/design/what-to-steal-from-destiny-s-ui)), and A
+  pressed just beside one is on it.
 - **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped. Held, it runs on. The
   shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
 - **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off nothing
@@ -219,8 +223,9 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   until it closes.
 - **Everything else** (tower specials, collecting a bank, target points, camo priority, co-op cash, emotes, obstacles, map machines, mod
   buttons) is a button on the screen already: hand and A.
+- **The screen stays on** while a controller is used. Systems only count the mouse and the keyboard, and would turn it off in a long match.
 - **Unplugged** in the middle of something: what was held is let go without a click, the tower stays in hand, nothing is placed or
-  sold. A single-player match pauses.
+  sold. A single-player match pauses, unless the mouse or keyboard was used last.
 - **Changing buttons**: in Settings > Advanced > Controller (the owner's choice, not in Hotkeys), made of that screen's own rows: Cursor
   Speed, Swap Sticks, a dead zone for each stick, Button Layout (Default puts the sheet back) and a row for each line of the sheet. Click a
   row, then press the button. A button that's taken swaps, the same button again takes it off. Hero has a row too and starts without a

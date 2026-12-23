@@ -330,6 +330,11 @@ fn unplugging_does_not_pause_co_op_or_the_menus() {
         d.send(Event::Disconnected { pad: 0 }).frame();
         assert_eq!(d.did(), [], "{place:?}");
     }
+    // Nor a match played with the mouse, when the pad beside it switches itself off.
+    let mut d = Desk::new(Place::Match);
+    d.core.mouse_last = true;
+    d.send(Event::Disconnected { pad: 0 }).frame();
+    assert_eq!(d.did(), []);
 }
 
 #[test]
@@ -538,4 +543,73 @@ fn a_button_that_is_waited_for_does_nothing_else() {
     assert_eq!((d.pointer, d.wheel, d.did.len()), (at.0, at.1, 1));
     d.free(Button::Down).frame().hold(Button::East);
     assert_eq!((listen(&mut d), d.did.len()), (Some(Button::East), 1));
+}
+
+#[test]
+fn from_nowhere_any_way_on_the_dpad_leads_to_a_button() {
+    for (from, way) in [(vec2(900.0, 1000.0), Button::Down), (vec2(20.0, 20.0), Button::Up), (vec2(1900.0, 900.0), Button::Right), (vec2(900.0, 540.0), Button::Left)] {
+        let mut d = Desk::new(Place::Front);
+        d.core.targets = page();
+        d.pointer = from;
+        d.tap(way);
+        assert!(targets::on(&page(), d.pointer).is_some(), "{from} {way:?}: {}", d.pointer);
+        assert_eq!((d.wheel, d.did()), (0.0, vec![]));
+    }
+}
+
+#[test]
+fn every_button_of_any_page_is_reached_with_the_dpad_alone() {
+    let mut n = 11u32;
+    let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
+    let (mut all, mut found) = (0, 0);
+    for _ in 0..150 {
+        let mut page: Vec<Target> = Vec::new();
+        let count = 4 + roll(12);
+        while page.len() < count {
+            let (w, h) = ([60.0, 120.0, 250.0, 500.0][roll(4)], [60.0, 100.0, 160.0][roll(3)]);
+            let rect = Rect::new(roll(1920 - w as usize) as f32, roll(1080 - h as usize) as f32, w, h);
+            let wide = Rect::new(rect.x - 5.0, rect.y - 5.0, w + 10.0, h + 10.0);
+            if page.iter().all(|t| !t.rect.overlaps(&wide)) { page.push(Target { rect, close: false }); }
+        }
+        for from in 0..count {
+            let (mut seen, mut todo) = (vec![from], vec![from]);
+            while let Some(i) = todo.pop() {
+                for (_, way) in super::core::DIRECTIONS {
+                    let Some(at) = targets::next(&page, page[i].rect.center(), way) else { continue };
+                    let j = page.iter().position(|t| t.rect.center() == at).unwrap();
+                    if !seen.contains(&j) { seen.push(j); todo.push(j); }
+                }
+            }
+            all += count;
+            found += seen.len();
+        }
+    }
+    assert!(found as f32 >= 0.995 * all as f32, "{found} of {all}");
+}
+
+#[test]
+fn a_press_just_beside_a_button_is_on_it() {
+    let mut d = Desk::new(Place::Front);
+    d.core.targets = page();
+    let edge = page()[2].rect;
+    d.pointer = vec2(edge.x - 8.0, edge.y + 10.0);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    assert_eq!(d.pointer, edge.center());
+    // Further off it's a click where the hand is, for whatever is there.
+    d.pointer = vec2(edge.x - 40.0, edge.y + 10.0);
+    let at = d.pointer;
+    assert_eq!((d.tap(Button::South), d.pointer), (vec![Did::Down, Did::Up], at));
+}
+
+#[test]
+fn the_hand_is_slower_over_a_small_button() {
+    let run = |from: Vec2| {
+        let mut d = Desk::new(Place::Front);
+        d.core.targets = page();
+        d.pointer = from;
+        d.axis(Axis::LeftX, 1.0).frame();
+        d.pointer.x - from.x
+    };
+    let (open, small, card) = (run(vec2(800.0, 900.0)), run(page()[0].rect.center()), run(vec2(1100.0, 600.0)));
+    assert!((small / open - 0.6).abs() < 0.01 && (card / open - 1.0).abs() < 0.01, "{open} {small} {card}");
 }

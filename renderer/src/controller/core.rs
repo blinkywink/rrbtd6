@@ -104,6 +104,11 @@ const SLOWEST: f32 = 0.2;
 const CURVE: f32 = 2.0;
 /// One D-pad step while something is held: this part of the window's height.
 const STEP: f32 = 1.0 / 90.0;
+/// The pointer's speed over a tower or a small button: what counts as small, of the window's height.
+pub(super) const STICKY: f32 = 0.6;
+const SMALL: f32 = 0.12;
+/// A pressed this near a button's edge, of the window's height, presses the button.
+const BESIDE: f32 = 0.012;
 /// Wheel notches for a D-pad press with no button that way.
 const SCROLL_STEP: f32 = 2.0;
 /// Wheel notches a second at full tilt.
@@ -119,6 +124,8 @@ pub const DIRECTIONS: [(Button, Vec2); 4] = [(Button::Up, vec2(0.0, -1.0)), (But
 #[derive(Default)]
 pub struct Core {
     pub pads: Pads,
+    /// The mouse or the keyboard was used since the controller was.
+    pub mouse_last: bool,
     /// This frame's buttons in a match, as bound.
     pub(super) hands: Hands,
     /// The left mouse button is down because of us.
@@ -149,7 +156,8 @@ impl Core {
     pub(super) fn unplugged(&mut self, pause: bool, out: &mut impl Out) -> bool {
         if !self.pads.lost { return false; }
         self.let_go(out);
-        if pause { out.pause(); }
+        // (A pad that lies there and switches itself off doesn't stop a game played with the mouse.)
+        if pause && !self.mouse_last { out.pause(); }
         self.pads.end_frame();
         true
     }
@@ -189,10 +197,14 @@ impl Core {
         self.lift(now, out);
         let busy = self.match_play.busy();
         self.acts(out);
-        if !busy { self.point(now, settings, self.pads.l2(), 1.0, out); }
+        if !busy { self.point(now, settings, self.pads.l2(), self.friction(now), out); }
         self.walk(now, out);
         let pressed = self.pads.pressed;
-        if pressed.has(Button::South) { self.press(now.time, out); }
+        if pressed.has(Button::South) {
+            // (Just beside a button is meant for it.)
+            if targets::on(&self.targets, self.here).is_none() && let Some((off, at)) = targets::nearest(&self.targets, self.here) && off <= BESIDE * now.size.y { self.go(at, out); }
+            self.press(now.time, out);
+        }
         if pressed.has(Button::East) {
             if self.escape_is_safe(place, game) { self.tap(KeyCode::Escape, out); }
             // (A popup over the main menu has a button of its own to close it.)
@@ -233,6 +245,9 @@ impl Core {
                 self.go(to, out);
             } else if let Some(at) = targets::next(&self.targets, self.here, way) {
                 self.go(at, out);
+            } else if targets::on(&self.targets, self.here).is_none() && let Some((_, at)) = targets::nearest(&self.targets, self.here) {
+                // (The hand is nowhere, as when a screen has just opened: any way leads to a button.)
+                self.go(at, out);
             } else if way.y != 0.0 {
                 out.wheel(-way.y * SCROLL_STEP);
             }
@@ -267,6 +282,11 @@ impl Core {
         let moved = to != self.here;
         if moved { self.go(to, out); }
         moved
+    }
+
+    /// Slower over a small button, so it's easier to stop on one.
+    pub(super) fn friction(&self, now: Now) -> f32 {
+        if targets::on(&self.targets, self.here).is_some_and(|r| r.w.min(r.h) < SMALL * now.size.y) { STICKY } else { 1.0 }
     }
 
     /// Whether Escape means "back" here. On the main menu it quits, and in a match with nothing

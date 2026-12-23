@@ -8,10 +8,12 @@
 //! - `shape`: dead zones, curves, repeat; `core`: what each button does, as events; `play`: the same
 //!   in a match, which it sees through `Field` (controller_field.rs: to look at, not to touch).
 //! - `binds`: which button does what in a match; `rows`: the options, in Settings > Advanced > Controller.
+//! - `awake`: keeps the screen on while somebody plays with a controller.
 //! - `targets`: the buttons on the screen, for the D-pad; `keyboard`: Steam's, for text fields.
 //!
 //! Nothing here draws: what a player sees are the game's own screens and cursor.
 //! - Here: the hooks main.rs and the menus call. Without a controller each is one check.
+mod awake;
 mod binds;
 mod core;
 mod device;
@@ -43,6 +45,7 @@ struct State {
     asked: Asked,
     played: bool,
     keyboard: keyboard::Keyboard,
+    awake: awake::Awake,
     pad_last: bool,
     /// The action whose row in the settings waits for a button.
     waiting: Option<&'static str>,
@@ -102,18 +105,20 @@ pub fn frame(place: Place) {
         // (Lost: the last one went, and what it held is still to be let go.)
         if events.is_empty() && !s.core.pads.connected() && !s.core.pads.lost && s.waiting.is_none() { return; }
         s.settings();
-        let State { core, settings: Some(settings), asked, played, keyboard, pad_last, waiting } = s else { return };
+        let State { core, settings: Some(settings), asked, played, keyboard, awake, pad_last, waiting } = s else { return };
         // (Nothing of ours is in this frame yet: these are the mouse's and the keyboard's own.)
         if is_mouse_button_pressed(MouseButton::Left) { *waiting = None; }
         if is_mouse_button_pressed(MouseButton::Left) || get_last_key_pressed().is_some() { *pad_last = false; }
         *asked = Asked::default();
         ANY.set(false);
         for event in events { core.pads.apply(event); }
-        *pad_last |= core.pads.pressed != Default::default();
+        *pad_last |= core.pads.used;
+        core.mouse_last = !*pad_last;
         keyboard.frame(inject::listening(), *pad_last, get_time());
         targets::turn(core.pads.connected(), vec2(screen_width(), screen_height()), &mut core.targets);
         let mut out = GameInput { asked };
         if !in_front() { core.let_go(&mut out); return; }
+        if awake.due(core.pads.used, get_time()) { awake::tell(); }
         // A settings row waits for a button: that button does nothing else.
         if waiting.is_some() {
             if let Some(button) = core.listen(now(), &mut out) { s.got(button); }

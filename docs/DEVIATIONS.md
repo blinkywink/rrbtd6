@@ -1017,4 +1017,7 @@ claimed from the single final capture (concurrent asset work affects timings).
   normal speed), Swap Sticks, a dead zone for each stick (0 to 50%), Button Layout (Default brings the sheet back) and a row for
   each button's job, Hero included, which starts without one. Click a row, then press the button: a taken button swaps, the
   same button again takes it off. A and B stay press and back, and menus don't change. Saved in settings.json "controller".
-- Unplugging the last controller during a single-player match pauses it. Nothing held at that moment is clicked.
+- Unplugging the last controller during a single-player match pauses it, unless the mouse or keyboard was used last. Nothing held
+  at that moment is clicked.
+- The cursor is a little slower over small buttons, and A within about a hundredth of the window's height of one presses it. While a
+  controller is used the display doesn't go to sleep.

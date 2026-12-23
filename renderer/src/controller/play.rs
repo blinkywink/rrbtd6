@@ -3,7 +3,7 @@
 //! pointer, clicks and the hotkeys' names go out, and nothing is drawn: what a player sees is the
 //! game's own hand, shop, tower panel and ability bar. What's on the map comes from `Field`, which
 //! can look but not touch.
-use super::core::{Core, MatchView, Now, Out};
+use super::core::{Core, MatchView, Now, Out, STICKY};
 use super::pad::Button;
 use super::settings::Settings;
 use super::shape::Repeat;
@@ -132,7 +132,7 @@ impl Core {
         let busy = !self.match_play.acts.is_empty() || self.match_play.sale.is_some();
         self.acts(out);
         // (Slower over a tower, so it's easier to stop on one. Not while looking for a place.)
-        let drag = if game.on_tower && !game.in_hand() { 0.6 } else { 1.0 };
+        let drag = if game.on_tower && !game.in_hand() && !game.over_hud { STICKY } else if game.over_hud { self.friction(now) } else { 1.0 };
         if !busy && self.point(now, settings, self.hands.l2, drag, out) { (self.match_play.visit, self.match_play.hop) = (None, None); }
 
         self.sell(&game, now, out);

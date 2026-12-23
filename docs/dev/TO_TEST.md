@@ -2,6 +2,15 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 5: every control, and the screen stays on (Claude, 2026-12-23)
+
+- [ ] With the D-pad only: Settings > Advanced (sections, switches, sliders, an open dropdown's list), text fields, the co-op lobby's
+      dropdowns, the custom rules. Note anything it skips, or a place it stops at that isn't a button.
+- [ ] A screen has just opened: the first press of the D-pad, any way, puts the hand on a button.
+- [ ] Play longer than the display's sleep time with only a controller: the screen stays on (each system; on Linux it needs
+      xdg-screensaver). Put the controller down: it goes to sleep as ever.
+- [ ] Play with the mouse while a wireless controller switches itself off: the match goes on.
+
 ## Controller 4: Settings > Advanced > Controller (Claude, 2026-12-22)
 
 - [ ] The section is last in the list on the left, fits the list's box, and all of its rows can be scrolled to.
