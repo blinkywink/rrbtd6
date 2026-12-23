@@ -1000,7 +1000,7 @@ claimed from the single final capture (concurrent asset work affects timings).
 
 - Our own controls, not BTD6's console layout; the button sheet and the reasons are in
   [dev/CONTROLLER.md](dev/CONTROLLER.md). Nothing is added to the screen. Pads in SDL's mapping list on Windows, macOS and
-  Linux (gilrs), several at once, plugged in or out at any time. `RRBTD6_NO_GAMEPAD=1` turns it off.
+  Linux (gilrs), several at once, plugged in or out at any time; flight sticks and wheels are left alone. `RRBTD6_NO_GAMEPAD=1` turns it off.
 - The controller moves the same cursor as the mouse and presses the same button, keys and hotkeys, so matches, co-op and saves
   can't tell the difference. Both can be used at once.
 - Everywhere: left stick cursor (LT slows it), A press, B back (never quits or pauses), right stick scroll, Menu pause. In

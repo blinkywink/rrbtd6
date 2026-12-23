@@ -59,6 +59,16 @@ fn ignored(ids: Option<(u16, u16)>, ignore: Option<&str>, except: Option<&str>) 
         || except.map(parse_ids).is_some_and(|keep| !keep.is_empty() && !keep.contains(&ids))
 }
 
+/// Whether this is something held in two hands and not a flight stick, a throttle, pedals or a wheel:
+/// those count as controllers too, and one that rests off its centre would drag the cursor along.
+/// `known`: SDL's list has it (or the player gave it a mapping in SDL_GAMECONTROLLERCONFIG).
+/// `parts`: the system calls it a gamepad itself: it says which of its buttons are A and B, and which stick is the left one.
+#[cfg_attr(not(any(windows, target_os = "macos", target_os = "linux")), allow(dead_code))]
+fn playable(known: bool, parts: bool) -> bool {
+    // (macOS only numbers a device's buttons, so any joystick seems to have an A.)
+    known || parts && !cfg!(target_os = "macos")
+}
+
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod backend {
     use super::super::pad::{Axis, Button, Event};
@@ -93,7 +103,13 @@ mod backend {
 
     fn connected(gilrs: &Gilrs, id: GamepadId) {
         if skip(gilrs, id) { return; }
-        eprintln!("controllers: {} connected", gilrs.gamepad(id).name());
+        let pad = gilrs.gamepad(id);
+        let parts = pad.button_code(gilrs::Button::South).is_some() && pad.button_code(gilrs::Button::East).is_some() && pad.axis_code(gilrs::Axis::LeftStickX).is_some();
+        if !super::playable(pad.mapping_source() == gilrs::MappingSource::SdlMappings, parts) {
+            eprintln!("controllers: {} isn't a gamepad we know, left alone (SDL_GAMECONTROLLERCONFIG can hold a mapping for it)", pad.name());
+            return;
+        }
+        eprintln!("controllers: {} connected", pad.name());
         super::push(Event::Connected { pad: id.into() });
     }
 
@@ -150,6 +166,17 @@ mod tests {
         for junk in ["", "nonsense", "0x12", "/", "0xZZZZ/0x1", "@/no/such/file", "99999/1"] {
             assert!(!ignored(Some((1, 1)), Some(junk), Some(junk)), "{junk}");
         }
+    }
+
+    #[test]
+    fn flight_sticks_and_wheels_are_left_alone() {
+        assert!(playable(true, false) && playable(true, true));
+        assert!(!playable(false, false));
+        assert_eq!(playable(false, true), !cfg!(target_os = "macos"));
+        // One that isn't announced moves nothing, wherever its axes rest.
+        let mut pads = super::super::pad::Pads::default();
+        for axis in [Axis::LeftX, Axis::LeftY, Axis::RightY] { pads.apply(Event::Axis { pad: 3, axis, value: -1.0 }); }
+        assert!(!pads.connected() && !pads.used && pads.left() == macroquad::math::Vec2::ZERO);
     }
 
     #[test]

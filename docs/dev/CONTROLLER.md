@@ -243,6 +243,8 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   Speed, Swap Sticks, a dead zone for each stick, Button Layout (Default puts the sheet back) and a row for each line of the sheet. Click a
   row, then press the button. A button that's taken swaps, the same button again takes it off. Hero has a row too and starts without a
   button. A and B stay press and back, and menus stay as they are, so nobody can lock themselves out.
+- **Flight sticks, throttles, pedals and wheels** are left alone: they count as controllers to the system, and one that rests off its
+  centre would drag the hand along. Gamepads are those in SDL's list, and those the system itself says are one.
 - **Mouse and controller** both work at any moment, with nothing to switch, because there's nothing on the screen to change.
 
 **Checks:** every action is reached (section 1's table, by a button or the hand). Nothing urgent is more than two presses away except a
