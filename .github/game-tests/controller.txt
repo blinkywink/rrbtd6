@@ -1,4 +1,4 @@
-# Controller: dead zones, repeat, several pads, unplugging, what each button sends, damaged settings (renderer/src/controller/tests.rs).
+# Controller: changed buttons, dead zones, repeat, several pads, unplugging, what each button sends, damaged settings (renderer/src/controller/tests.rs).
 controller::
 # The controller in a real match on the determinism fixture: the same commands and states as mouse and keyboard (renderer/src/controller_field.rs).
 controller_field::

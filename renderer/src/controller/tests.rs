@@ -409,7 +409,7 @@ fn damaged_settings_cost_only_themselves() {
     assert_eq!(Settings::load(&json!({})), d);
     let odd = read(json!({ "cursor_speed": 1e30, "left_dead": -4, "right_dead": 0.3 }));
     assert_eq!((odd.cursor_speed, odd.left_dead, odd.right_dead), (1.0, 0.0, 0.3));
-    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25 };
+    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25, swap_sticks: true, ..d.clone() };
     assert_eq!(read(mine.to_json()), mine);
     assert_eq!((d.speed() * 100.0).round(), 100.0);
 }
@@ -514,4 +514,28 @@ fn the_controller_has_no_way_to_the_simulation() {
             assert!(!text.contains(name), "{:?} mentions {name}", file.file_name());
         }
     }
+}
+
+#[test]
+fn a_button_that_is_waited_for_does_nothing_else() {
+    let mut d = Desk::new(Place::Front);
+    let listen = |d: &mut Desk| {
+        d.time += d.dt as f64;
+        let now = Now { dt: d.dt, time: d.time, size: SIZE, pointer: d.pointer };
+        d.core.listen(now, &mut List { pointer: &mut d.pointer, wheel: &mut d.wheel, did: &mut d.did, moves: &mut d.moves })
+    };
+    // A opened the wait and is still held: it comes up as ever, once.
+    d.frame().hold(Button::South).frame();
+    d.did.clear();
+    assert_eq!(listen(&mut d), None);
+    d.free(Button::South);
+    assert_eq!((listen(&mut d), listen(&mut d), d.did.clone()), (None, None, vec![Did::Up]));
+    let at = (d.pointer, d.wheel);
+    d.hold(Button::Down);
+    assert_eq!((listen(&mut d), listen(&mut d)), (Some(Button::Down), None));
+    // Held a moment longer, back in the menu: no step from that press.
+    d.frame();
+    assert_eq!((d.pointer, d.wheel, d.did.len()), (at.0, at.1, 1));
+    d.free(Button::Down).frame().hold(Button::East);
+    assert_eq!((listen(&mut d), d.did.len()), (Some(Button::East), 1));
 }

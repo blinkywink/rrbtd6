@@ -6,7 +6,7 @@
 use super::core::{Core, MatchView, Now, Out};
 use super::pad::Button;
 use super::settings::Settings;
-use super::shape::{self, Repeat};
+use super::shape::Repeat;
 use macroquad::math::Vec2;
 use macroquad::prelude::KeyCode;
 
@@ -125,13 +125,15 @@ impl Core {
             return;
         }
         self.lift(now, out);
+        self.hands = settings.buttons.read(&self.pads);
+        for action in std::mem::take(&mut self.hands.others) { out.ask(&action); }
         if let Some(id) = &game.placing && self.match_play.last_tower.as_ref() != Some(id) { self.match_play.last_tower = Some(id.clone()); }
         // (A click that's under way, or the Sell button, keeps the hand: the stick waits.)
         let busy = !self.match_play.acts.is_empty() || self.match_play.sale.is_some();
         self.acts(out);
         // (Slower over a tower, so it's easier to stop on one. Not while looking for a place.)
         let drag = if game.on_tower && !game.in_hand() { 0.6 } else { 1.0 };
-        if !busy && self.point(now, settings, drag, out) { (self.match_play.visit, self.match_play.hop) = (None, None); }
+        if !busy && self.point(now, settings, self.hands.l2, drag, out) { (self.match_play.visit, self.match_play.hop) = (None, None); }
 
         self.sell(&game, now, out);
         self.abilities(field, &game, out);
@@ -165,7 +167,7 @@ impl Core {
     /// Y, held: the hand goes to the panel's own Sell button, and after a moment the tower is sold.
     /// Let go before that, or another tower selected: nothing is.
     fn sell(&mut self, game: &MatchView, now: Now, out: &mut impl Out) {
-        if let Some(tower) = game.selected && self.pads.pressed.has(Button::North) && self.match_play.acts.is_empty() {
+        if let Some(tower) = game.selected && self.hands.pressed.has(Button::North) && self.match_play.acts.is_empty() {
             self.leave(out);
             self.match_play.hop = None;
             self.match_play.sale = Some(Sale { tower, since: now.time, back: self.here });
@@ -174,7 +176,7 @@ impl Core {
         let Some(sale) = self.match_play.sale else { return };
         let mine = game.selected == Some(sale.tower);
         let done = mine && now.time - sale.since >= SELL_HOLD;
-        if mine && !done && self.pads.held.has(Button::North) { return; }
+        if mine && !done && self.hands.held.has(Button::North) { return; }
         self.match_play.sale = None;
         if done { out.ask("sell"); }
         self.go(sale.back, out);
@@ -183,7 +185,7 @@ impl Core {
     /// RT: the hand goes to the next ability that's ready. A uses it and goes on to the next; with
     /// none left, or one to aim, the hand goes back where it was.
     fn abilities(&mut self, field: &dyn Field, game: &MatchView, out: &mut impl Out) {
-        let pressed = self.pads.pressed;
+        let pressed = self.hands.pressed;
         let next = |after: Option<usize>, again: bool| {
             let all = field.abilities();
             let n = all.len().min(ABILITIES);
@@ -218,7 +220,7 @@ impl Core {
     fn shop(&mut self, field: &dyn Field, game: &MatchView, now: Now, out: &mut impl Out) {
         let mut by = 0;
         for (i, (button, way)) in [(Button::L1, -1), (Button::R1, 1)].into_iter().enumerate() {
-            if self.match_play.step[i].tick(self.pads.held.has(button) || self.pads.pressed.has(button), now.time) { by = way; }
+            if self.match_play.step[i].tick(self.hands.held.has(button) || self.hands.pressed.has(button), now.time) { by = way; }
         }
         if by == 0 || !self.match_play.acts.is_empty() || self.match_play.sale.is_some() { return; }
         let shop = field.shop();
@@ -244,7 +246,7 @@ impl Core {
     }
 
     fn buttons(&mut self, field: &dyn Field, game: &MatchView, now: Now, out: &mut impl Out) {
-        let pressed = self.pads.pressed;
+        let pressed = self.hands.pressed;
         let free = self.match_play.acts.is_empty() && self.match_play.sale.is_none();
         if pressed.has(Button::Start) { out.pause(); }
         if pressed.has(Button::West) { out.ask("play"); }
@@ -286,7 +288,7 @@ impl Core {
 
     /// The right stick jumps from tower to tower; over a list it scrolls.
     fn hop(&mut self, field: &dyn Field, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
-        let stick = shape::dead_zone(self.pads.right(), settings.right_dead);
+        let stick = self.sticks(settings).1;
         if stick.length() < HOP_REST { self.match_play.right_free = true; }
         if !game.in_hand() && self.match_play.right_free && self.match_play.sale.is_none() {
             if game.over_list && self.match_play.hop.is_none() && self.match_play.visit.is_none() {

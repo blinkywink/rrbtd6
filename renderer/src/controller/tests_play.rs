@@ -349,3 +349,35 @@ fn with_powers_open_the_dpad_walks_its_buttons() {
     d.board.view.in_menu = false;
     assert_eq!(d.tap(Button::Down), [ask("upgrade3")]);
 }
+
+#[test]
+fn changed_buttons_do_their_new_job_in_a_match() {
+    let mut d = row();
+    d.settings.buttons.set("sell", Button::R1);
+    d.settings.buttons.set("ability3", Button::L3);
+    d.settings.buttons.set("slow", Button::Up);
+    d.board.bar = vec![(true, false); 3];
+    assert_eq!(d.tap(Button::North), [take("Tower0")], "Y has RB's old job");
+    d.tap(Button::East);
+    d.board.view.selected = Some(1);
+    d.hold(Button::R1).frames(40).free(Button::R1).frames(2);
+    assert_eq!(d.did(), [ask("sell")]);
+    assert_eq!(d.tap(Button::L3), [ask("ability3")]);
+    let run = |d: &mut Desk| { d.pointer = vec2(100.0, 200.0); d.axis(Axis::LeftX, 1.0).frames(10).axis(Axis::LeftX, 0.0).frame(); d.pointer.x - 100.0 };
+    let full = run(&mut d);
+    d.hold(Button::Up);
+    assert!((run(&mut d) / full - 0.2).abs() < 0.01);
+    // In a menu the D-pad is the D-pad.
+    d.free(Button::Up).frame();
+}
+
+#[test]
+fn the_sticks_can_be_swapped() {
+    let mut d = row();
+    d.settings.swap_sticks = true;
+    d.frame().axis(Axis::LeftX, 1.0).frames(3).axis(Axis::LeftX, 0.0).frames(6);
+    assert_eq!(d.board.view.selected, Some(1), "the left stick jumps");
+    let at = d.pointer;
+    d.right(1.0, 0.0).frames(10);
+    assert!(d.pointer.x > at.x + 50.0, "the right one moves the hand");
+}

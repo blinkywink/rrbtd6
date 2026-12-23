@@ -19,6 +19,10 @@ pub struct Buttons(u16);
 
 impl Buttons {
     pub fn has(self, b: Button) -> bool { self.0 & b.bit() != 0 }
+    pub fn first(self) -> Option<Button> {
+        use Button::*;
+        [South, East, West, North, L1, R1, L2, R2, Select, Start, L3, R3, Up, Right, Down, Left].into_iter().find(|b| self.has(*b))
+    }
     pub fn set(&mut self, b: Button, on: bool) { if on { self.0 |= b.bit() } else { self.0 &= !b.bit() } }
 }
 

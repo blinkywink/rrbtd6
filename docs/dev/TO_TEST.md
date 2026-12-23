@@ -2,6 +2,16 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 4: Settings > Advanced > Controller (Claude, 2026-12-22)
+
+- [ ] The section is last in the list on the left, fits the list's box, and all of its rows can be scrolled to.
+- [ ] A on a button's row shows "...", then the next controller button is bound. It swaps with the row that had it, works in a
+      match and after a restart. The box around the button's name looks right (it's a dropdown's, without its list).
+- [ ] B, Escape or a mouse click while a row waits cancels, and the screen stays open. The same button again takes it off.
+- [ ] Button Layout says Custom after a change; picking Default brings every button back.
+- [ ] Cursor Speed, Swap Sticks and both dead zones work at once and after a restart.
+- [ ] Settings and Hotkeys look as before.
+
 ## Controller 3: menus (Claude, 2026-12-22)
 
 Tested in the cloud with made-up screens; the game's real screens weren't there to try:
@@ -41,8 +51,8 @@ Tested in the cloud with made-up pads (unit tests on all three systems) and a re
 real game data:
 
 - [ ] Any pad, on each system you have: left stick moves the hand cursor, A clicks, B goes back, right stick scrolls lists.
-- [ ] Is the default speed right? Settings > Cursor Speed (only there while a pad is connected): does the row fit the
-      panel, does dragging it with the pad work, is it kept after a restart?
+- [ ] Is the default speed right? It's Cursor Speed in Settings > Advanced > Controller: does dragging it with the pad
+      work, is it kept after a restart?
 - [ ] Left trigger slows the cursor. A tower can be put exactly where you want it with it and the D-pad.
 - [ ] Main menu: B does nothing. In a match with nothing selected: B does nothing, Menu pauses, Menu again resumes.
 - [ ] Hold a tower, pull the cable or switch the pad off: the game pauses, the tower isn't placed. Plug in again: works.

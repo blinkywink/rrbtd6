@@ -261,7 +261,7 @@ const ADV_PANEL_W: f32 = 3815.0;
 const ADV_ROW_H: f32 = 150.0;
 /// The sections, each with its options (by title) in order. The game's own rows (Accessibility)
 /// are the first section's; titles not listed here go to it too.
-const ADV_LAYOUT: [(&str,&[&str]);7] = [
+const ADV_LAYOUT: [(&str,&[&str]);8] = [
     ("Accessibility",&[]),
     ("Display",&["Fullscreen","Window Size","VSync","FPS Limit","Limit FPS In Background","Mute in Background","Pause When Unfocused","Show FPS"]),
     ("Graphics",&["Render Scale","Sharpening","Anti-aliasing"]),
@@ -269,6 +269,7 @@ const ADV_LAYOUT: [(&str,&[&str]);7] = [
     ("Interface",&["Show Performance Stats","Show Hotkeys On Shop","Scroll Maps with Mouse Wheel","Hide Double Cash Button","Hide Fast Track Button","Show Other Players' Custom Pictures"]),
     ("Main Menu",&["Skip Startup Screen","Hide Mailbox Button","Hide Boss Button","Custom Match Button"]),
     ("Mods",&["Show Mods Button","Auto-update Mods"]),
+    ("Controller",&crate::controller::rows::TITLES),
 ];
 /// The open dropdown row's list, the last of the Advanced rows' content.
 const ADV_LIST: &str = "DropdownList";
@@ -2588,7 +2589,6 @@ impl Hud {
                         let pct = if k == 3 { 50.0 + fe.sliders[k] * 100.0 } else { fe.sliders[k] * 100.0 };
                         m.set_text(&format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/{row}/PercentText"), &format!("{}%", pct.round()));
                     }
-                    crate::controller::speed_slider(m, &format!("{SETTINGS}/Panel/MainPanel/MainSettings/SFX/CursorSpeed"), &fe.root);
                     if fe.sliders[..3] != before[..3] {
                         out = Some(FrontAction::Volume([fe.sliders[0], fe.sliders[1], fe.sliders[2]]));
                     } else if fe.sliders[3] != before[3] {
@@ -2744,7 +2744,7 @@ impl Hud {
             Screen::Advanced => {
                 // Back with a dropdown's list open only closes the list.
                 let mut back = back;
-                if back && fe.adv_dropdown.take().is_some() {
+                if back && (fe.adv_dropdown.take().is_some() || crate::controller::rows::stop_waiting()) {
                     back = false;
                 }
                 if let Some(m) = fe.advanced.as_mut() {
@@ -2854,7 +2854,7 @@ impl Hud {
                                 let dd = format!("{r}/ToggleGroup/Dropdown");
                                 m.set_text(&format!("{dd}/Text"), &options.get(*k).map_or(String::new(), |s| crate::lang::ours(s)));
                                 if !sections_changed && m.clicked(&dd) {
-                                    fe.adv_dropdown = Some(i);
+                                    fe.adv_dropdown = Some(i).filter(|_| !crate::controller::rows::wait(label));
                                 }
                             }
                         }

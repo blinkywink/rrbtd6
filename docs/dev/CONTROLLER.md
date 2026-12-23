@@ -30,7 +30,7 @@ A first game, with only the sheet: RB (a Dart Monkey is in the hand), left stick
 selected, so D-pad up buys its top path. X starts the round. RB, stick, A for the next tower. Right stick back to the first one,
 D-pad to upgrade it. RT, A when an ability is ready.
 
-Status (2026-12-22): design. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
+Status (2026-12-22): built, in the PRs of section 8. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
 and a settings screen of its own. The test for this one: **a player reads the sheet once and can then play the whole game on the
 screens it already has.** Nobody has held a real controller to it yet. Times below are worked out on paper.
 
@@ -202,7 +202,7 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 
 ## 5. How each part works
 
-- **The hand** is the game's own cursor. Its speed goes by time, not by frames, and Settings' existing Cursor Speed row sets it. It's a
+- **The hand** is the game's own cursor. Its speed goes by time, not by frames, and Cursor Speed in Settings > Advanced > Controller sets it. It's a
   little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then.
 - **RB / LB**: the tower is taken as its hotkey takes it. Towers that can't be bought (grey in the shop) are skipped. Held, it runs on. The
   shop scrolls to the marked tile. The hero is one of the tiles. A on a tile takes that tower too, where a mouse has to drag it.
@@ -221,12 +221,16 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   buttons) is a button on the screen already: hand and A.
 - **Unplugged** in the middle of something: what was held is let go without a click, the tower stays in hand, nothing is placed or
   sold. A single-player match pauses.
+- **Changing buttons**: in Settings > Advanced > Controller (the owner's choice, not in Hotkeys), made of that screen's own rows: Cursor
+  Speed, Swap Sticks, a dead zone for each stick, Button Layout (Default puts the sheet back) and a row for each line of the sheet. Click a
+  row, then press the button. A button that's taken swaps, the same button again takes it off. Hero has a row too and starts without a
+  button. A and B stay press and back, and menus stay as they are, so nobody can lock themselves out.
 - **Mouse and controller** both work at any moment, with nothing to switch, because there's nothing on the screen to change.
 
 **Checks:** every action is reached (section 1's table, by a button or the hand). Nothing urgent is more than two presses away except a
 single ability far down the bar. Selling needs a hold, leaving a match goes through the pause menu, and the main menu's Escape,
 which quits at once, is never sent. One stick, A and B are enough for the whole game, with either hand once the buttons can be
-changed (build plan, 5).
+changed (build plan, 4).
 
 ## 6. What can't be done without new UI
 
@@ -252,11 +256,10 @@ the module's source never names the simulation. With no controller connected, ea
 
 | | What | Then you can |
 |---|---|---|
-| 1 | Hand, A, B, LT, scrolling, Menu, Cursor Speed, plugging in and out: **#132, as it is** (its D-pad steps and its Menu as Enter go in step 3) | play everything, slowly |
-| 2 | In a match: RB / LB, right stick, D-pad, RT, X, Y, View. **Replaces what's in #133**; its jumping, upgrades and the same-as-a-mouse test are reused, its wheel, ring, letters and layer go | play the sheet |
-| 3 | Menus: D-pad from button to button, pages, popups | use every menu without aiming |
-| 4 | Steam's keyboard when a text field opens | type on a Deck |
-| 5 | Changing buttons in the game's own Hotkeys screen (press a controller button where it waits for a key), saved with the hotkeys; damaged settings; either hand | make it yours |
+| 1 (#132) | Hand, A, B, LT, scrolling, Menu, Cursor Speed, plugging in and out | play everything, slowly |
+| 2 (#133) | In a match: RB / LB, right stick, D-pad, RT, X, Y, View | play the sheet |
+| 3 (#135) | Menus: D-pad from button to button, pages, popups, Steam's keyboard when a text field opens | use every menu without aiming, type on a Deck |
+| 4 (#136) | Settings > Advanced > Controller: buttons, speed, sticks, dead zones; damaged settings | make it yours |
 
 ## 9. Open questions, for a real controller
 

@@ -57,7 +57,8 @@ places the clone is meant to differ, by the owner's request.
 - Advanced settings is two panes (2026-12-16, owner's request), the panel as wide as Hotkeys': a
   list of sections on the left (selected one green; the choice is kept while the game runs), the
   selected section's options on the right, one full-width row each. Sections: **Accessibility** (the game's
-  own options), **Display**, **Graphics**, **Visuals**, **Interface**, **Main Menu**, **Mods**.
+  own options), **Display**, **Graphics**, **Visuals**, **Interface**, **Main Menu**, **Mods**,
+  **Controller**.
 - The menu UI should be a bit nicer than a plain list (section headers, consistent spacing).
 - The screen's title reads **Advanced Options** (the original says "Accessibility and Advanced Options").
 - Every row, the original's included, is laid out alike (2026-12-01): the title left-aligned at
@@ -1012,6 +1013,8 @@ claimed from the single final capture (concurrent asset work affects timings).
   half a second sells; View opens Powers (sandbox: the bloon menu).
 - With a controller, A on a shop tile takes the tower (a mouse drags it), A within 4 units of a spot that fits uses that spot,
   and in Lock & Drop one A both locks and confirms.
-- Settings shows the game's own Cursor Speed slider while a controller is connected: a quarter to four times the normal
-  speed, saved in settings.json "controller". BTD6 on PC keeps that row hidden.
+- Settings > Advanced has a **Controller** section, made of that screen's own rows: Cursor Speed (a quarter to four times the
+  normal speed), Swap Sticks, a dead zone for each stick (0 to 50%), Button Layout (Default brings the sheet back) and a row for
+  each button's job, Hero included, which starts without one. Click a row, then press the button: a taken button swaps, the
+  same button again takes it off. A and B stay press and back, and menus don't change. Saved in settings.json "controller".
 - Unplugging the last controller during a single-player match pauses it. Nothing held at that moment is clicked.
