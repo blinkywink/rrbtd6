@@ -296,6 +296,28 @@ fn rt_again_is_the_next_ability_and_b_goes_back() {
 }
 
 #[test]
+fn on_the_ability_bar_the_dpad_goes_along_it() {
+    let mut d = bar();
+    d.board.view.selected = Some(1);
+    rt(&mut d);
+    let mut go = |b| { let did = d.tap(b); assert_eq!(did, [], "no upgrade, no targeting"); d.pointer };
+    assert_eq!([Button::Right, Button::Right, Button::Left, Button::Left, Button::Left].map(&mut go), [2, 3, 2, 0, 5].map(icon), "only what's ready, and round the end");
+    assert_eq!(d.tap(Button::South), [ask("ability6")]);
+    // Held it goes on.
+    let mut d = bar();
+    rt(&mut d);
+    d.hold(Button::Right).frames(50).free(Button::Right).frame();
+    assert_eq!(d.pointer, icon(5));
+    // Off the bar the D-pad buys again, and up and down do so on it too.
+    let mut d = bar();
+    d.board.view.selected = Some(1);
+    rt(&mut d);
+    assert_eq!(d.tap(Button::Up), [ask("upgrade1")]);
+    d.tap(Button::East);
+    assert_eq!(d.tap(Button::Right), [ask("upgrade2")]);
+}
+
+#[test]
 fn from_the_abilities_the_other_buttons_carry_on() {
     let mut d = bar();
     let at = d.pointer;

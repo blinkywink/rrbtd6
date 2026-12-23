@@ -19,7 +19,7 @@
 | Button | What it does |
 |---|---|
 | **Right stick** | Jumps to the next tower that way and selects it. Over a list: scrolls it |
-| **RT** | Puts the hand on your abilities, again for the next one. A uses it |
+| **RT** | Puts the hand on your abilities. RT again or D-pad right for the next one, D-pad left for the one before, A uses it |
 | **Y, held** | Sells the selected tower |
 | **D-pad left** | Changes the selected tower's targeting |
 | **LT, held** | Slows the hand, for tight spots |
@@ -161,13 +161,13 @@ held down, 0.3 s to push a stick one way, and log2(distance / size + 1) / 2 s to
 | Between rounds: 5 towers, 2 upgrades each | 15, 3.5 s | 25, 15.0 s | 25, 9.5 s | 40, 7.5 s |
 | Targeting, three steps on | 3, 0.6 s | 4, 2.2 s | 3, 0.6 s | 7, 1.1 s |
 | Late round: three abilities at once | 4, 0.8 s | 6, 3.2 s | 3, 0.6 s | 7, 1.4 s |
-| Late round: only the eighth ability | 9, 1.1 s | 2, 2.0 s | 2, 0.3 s | 11, 1.5 s |
+| Late round: only the eighth ability | 3, 0.6 s | 2, 2.0 s | 2, 0.3 s | 11, 1.5 s |
 | An ability aimed at a spot | 4, 1.9 s | 4, 3.4 s | 3, 1.7 s | 5, 2.1 s |
 | Start the round, then fast forward | 2, 0.4 s | 3, 1.9 s | 2, 0.4 s | 3, 0.6 s |
 | Sell the selected tower | 1, 0.6 s | 2, 1.5 s | 1, 0.2 s | 5, 0.7 s |
 | Powers: use the third one | 7, 2.2 s | 6, 4.9 s | 6, 4.9 s | 10, 2.8 s |
 | Main menu to a map on page 3, Hard, Standard | 13, 2.3 s | 18, 2.9 s | 11, 6.1 s | 13, 2.3 s |
-| **All** | **97, 26.2 s** | **110, 67.7 s** | **88, 37.5 s** | **151, 35.0 s** |
+| **All** | **91, 25.7 s** | **110, 67.7 s** | **88, 37.5 s** | **151, 35.0 s** |
 
 - **B** is the easiest to learn and too slow for a late round: 15 s to upgrade five towers. But it always works, so it stays
   underneath A: everything can also be done with the hand, and a player who forgets a line of the sheet is never stuck.
@@ -175,7 +175,7 @@ held down, 0.3 s to push a stick one way, and log2(distance / size + 1) / 2 s to
   a slip buys or sells. Its upgrades are no quicker than A's.
 - **D** is tidy but needs the most presses, and the player has to know which area they're in, which only a new highlight could show.
 - **A** is the fastest overall and stays close to B in what there is to learn. Where it loses: a tower eleven tiles away (0.8 s
-  behind C) and one ability far down the bar.
+  behind C).
 
 **The first design against the same test.** Kept, because each is one line on a sheet: hand on the left stick, jumping with the
 right one, paths on the D-pad and tiny steps with a tower in hand, slow on LT, held sell. Dropped: the wheel, the ability layer on RT (twelve buttons to remember, and
@@ -210,7 +210,9 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 ## 5. How each part works
 
 - **The hand** is the game's own cursor. Its speed goes by time, not by frames, and Cursor Speed in Settings > Advanced > Controller sets it. It's a
-  little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then.
+  little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then. Full speed crosses the
+  window in 1.1 s. Tried with a made-up thumb (three reaction times, four distances): 0.9 and 1.1 windows a second get there soonest,
+  0.7 and 1.3 later, and a hand that speeds up while the stick is held overshoots and is no quicker, so it doesn't.
 - **In a menu** outside a match the left stick and the D-pad go to everything that takes a click: buttons, switches, dropdowns and their
   lists, text fields, slider handles (the owner's idea).
   - A flick is one button. Held, it goes on about six a second. Up, down, left or right counts, whichever is strongest; with nothing that
@@ -242,7 +244,8 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   and A aims. With a tower in hand it does nothing. In co-op it stays with your own towers. If the panel of the selected tower lies over the
   next one, that panel closes first, so the jump can't press Sell.
 - **RT**: the hand goes to the first ability that's ready, then to the next ready one. A uses it, and the hand goes to the next that's
-  ready, so RT A A A uses three. When there's none left, or on B, the hand goes back where it was. One that needs a target goes
+  ready, so RT A A A uses three. On the bar D-pad left and right go along it as in a menu, and round its ends, so the last of eight is
+  two presses away. When there's none left, or on B, the hand goes back where it was. One that needs a target goes
   back at once, and the next A aims it. Pushing the left stick goes on from where the hand was, too, not from the bottom of the screen.
 - **Y** goes to the panel's own Sell button, which shows the price, and sells after half a second. Let go before that, nothing is sold
   and the hand goes back, also when the game stutters just then.
@@ -265,7 +268,7 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 - **Mouse and controller** both work at any moment, with nothing to switch, because there's nothing on the screen to change.
 
 **Checks:** every action is reached (section 1's table, by a button or the hand). Nothing urgent is more than two presses away except a
-single ability far down the bar. Selling needs a hold, leaving a match goes through the pause menu, and the main menu's Escape,
+single ability in the middle of a long bar. Selling needs a hold, leaving a match goes through the pause menu, and the main menu's Escape,
 which quits at once, is never sent. One stick, A and B are enough for the whole game, with either hand once the buttons can be
 changed (build plan, 4).
 
@@ -301,6 +304,7 @@ the module's source never names the simulation. With no controller connected, ea
 | 6 (#138) | The right stick picks better and aims too, the hand comes back to the map, one click at a time | trust the jumps |
 | 7 (#139) | Tiny steps on the D-pad, nothing chosen by accident as a match ends, flight sticks left alone | fill the tightest gap |
 | 8 (#140) | In menus the left stick glides from button to button, and long lists scroll along | use the menus without aiming |
+| 9 (#141) | D-pad left and right along the ability bar | reach the last ability |
 
 ## 9. Open questions, for a real controller
 
