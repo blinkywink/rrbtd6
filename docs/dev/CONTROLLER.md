@@ -305,7 +305,7 @@ the module's source never names the simulation. With no controller connected, ea
 | 5 (#137) | The D-pad reaches switches, dropdowns and text fields too; the screen stays on | never need the stick in a menu |
 | 6 (#138) | The right stick picks better and aims too, the hand comes back to the map, one click at a time | trust the jumps |
 | 7 (#139) | Tiny steps on the D-pad, nothing chosen by accident as a match ends, flight sticks left alone | fill the tightest gap |
-| 8 (#140) | In menus the left stick glides from button to button, and long lists scroll along | use the menus without aiming |
+| 8 (#141) | In menus the left stick glides from button to button, and long lists scroll along | use the menus without aiming |
 | 9 (#141) | In a match: jumps the eye can follow, D-pad left and right along the ability bar | see where the hand went, reach the last ability |
 
 ## 9. Open questions, for a real controller
