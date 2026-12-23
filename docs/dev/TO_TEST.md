@@ -13,6 +13,7 @@ Added without a hands-on check. Tick them off (or note what's wrong) when you pl
 - [ ] Co-op: the right stick skips a teammate's towers.
 - [ ] A tower in hand, D-pad: one press is a small, clear step? Can you fill a gap that just fits?
 - [ ] Lose while pressing A again and again: the defeat screen stays until you mean it.
+- [ ] Challenge editor, towers: Y held and A on an included tower opens its path limits.
 
 ## Controller 5: every control, and the screen stays on (Claude, 2026-12-23)
 

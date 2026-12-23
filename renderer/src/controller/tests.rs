@@ -635,6 +635,24 @@ fn a_press_meant_for_the_match_chooses_nothing_as_it_ends() {
 }
 
 #[test]
+fn y_held_in_the_menus_is_shift() {
+    let shift = |down| if down { Did::KeyDown(KeyCode::LeftShift) } else { Did::KeyUp(KeyCode::LeftShift) };
+    let mut d = Desk::new(Place::Front);
+    d.hold(Button::North).frame();
+    assert_eq!(d.tap(Button::South), [shift(true), Did::Down, Did::Up]);
+    d.free(Button::North).frame();
+    assert_eq!(d.did(), [shift(false)]);
+    // Never left down: another screen, a match that starts, a pad that goes.
+    for next in [Place::Home, Place::Match] {
+        d.show(Place::Front).hold(Button::North).frame().show(next).frame();
+        assert_eq!(d.did(), [shift(true), shift(false)], "{next:?}");
+        d.free(Button::North).frames(2).did();
+    }
+    d.show(Place::Front).hold(Button::North).frame().send(Event::Disconnected { pad: 0 }).frame();
+    assert_eq!(d.did(), [shift(true), shift(false)]);
+}
+
+#[test]
 fn a_cat_in_the_menus_breaks_nothing() {
     use Button::*;
     const ALL: [Button; 14] = [South, East, West, North, L1, R1, Select, Start, L3, R3, Up, Right, Down, Left];
@@ -643,7 +661,7 @@ fn a_cat_in_the_menus_breaks_nothing() {
         let mut n = seed * 77;
         let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
         let mut d = Desk::new(Place::Title);
-        let (mut down, mut place, mut on) = (false, Place::Title, true);
+        let (mut down, mut shift, mut place, mut on) = (false, false, Place::Title, true);
         for _ in 0..4000 {
             match roll(12) {
                 0..=3 if on => { d.hold(ALL[roll(14)]); }
@@ -661,9 +679,12 @@ fn a_cat_in_the_menus_breaks_nothing() {
                     Did::Down => { assert!(!down, "seed {seed}: down twice"); down = true; }
                     Did::Up | Did::Dropped => { assert!(down, "seed {seed}: up without down"); down = false; }
                     Did::KeyDown(KeyCode::Escape) => assert!(!matches!(place, Place::Title | Place::Home | Place::End), "seed {seed}: Escape at {place:?}"),
+                    Did::KeyDown(KeyCode::LeftShift) => { assert!(!shift && place == Place::Front); shift = true; }
+                    Did::KeyUp(KeyCode::LeftShift) => { assert!(shift); shift = false; }
                     _ => {}
                 }
             }
+            assert!(!shift || place == Place::Front, "seed {seed}");
         }
         for b in ALL { d.free(b); }
         for a in [Axis::LeftX, Axis::LeftY, Axis::RightY, Axis::L2] { d.axis(a, 0.0); }

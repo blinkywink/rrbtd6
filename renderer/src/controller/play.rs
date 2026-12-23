@@ -136,6 +136,7 @@ impl Core {
     pub fn play(&mut self, field: &dyn Field, now: Now, settings: &Settings, out: &mut impl Out) {
         let game = field.state(now.pointer);
         self.screen = Some((super::core::Place::Match, now.time));
+        self.shift(false, out);
         if self.unplugged(!game.coop && !game.modal, out) { return; }
         // A popup or a text field: as in a menu.
         if game.modal {

@@ -148,6 +148,8 @@ pub struct Core {
     pub match_play: Play,
     /// The buttons on the screen.
     pub targets: Vec<Target>,
+    /// Shift is down because of us.
+    shift: bool,
     /// Keys that go up as the next frame starts.
     tapped: Vec<KeyCode>,
 }
@@ -160,6 +162,12 @@ impl Core {
         self.unpress(out);
         self.match_play.stop(out);
         for key in self.tapped.drain(..) { out.key(key, false); }
+        self.shift(false, out);
+    }
+
+    /// Shift, for what a mouse needs it for: a tower's path limits in the challenge editor.
+    pub(super) fn shift(&mut self, down: bool, out: &mut impl Out) {
+        if std::mem::replace(&mut self.shift, down) != down { out.key(KeyCode::LeftShift, down); }
     }
 
     /// The last pad went away: true, and everything is let go.
@@ -213,6 +221,7 @@ impl Core {
         }
         let too_soon = place == Place::End && self.screen.is_some_and(|(_, since)| now.time - since < END_WAIT);
         self.lift(now, out);
+        self.shift(place == Place::Front && self.pads.held.has(Button::North), out);
         let busy = self.match_play.busy();
         self.acts(out);
         if self.came_up { return; }

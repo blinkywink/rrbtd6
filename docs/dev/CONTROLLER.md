@@ -239,6 +239,8 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   until it closes.
 - **Everything else** (tower specials, collecting a bank, target points, camo priority, co-op cash, emotes, obstacles, map machines, mod
   buttons) is a button on the screen already: hand and A.
+- **One mouse action needs Shift**: a click on a tower in the challenge editor that sets its path limits. Y held counts as Shift in the
+  menus, so Y and A do it. It isn't on the sheet: nothing else needs it.
 - **The screen stays on** while a controller is used. Systems only count the mouse and the keyboard, and would turn it off in a long match.
 - **Unplugged** in the middle of something: what was held is let go without a click, the tower stays in hand, nothing is placed or
   sold. A single-player match pauses, unless the mouse or keyboard was used last.
