@@ -145,20 +145,25 @@ impl Screens {
                 Page::Editor => for i in 0..12 { let y = 20.0 + 110.0 * i as f32; row(format!("less{i}"), 330.0, y, 80.0, 80.0); row(format!("bar{i}"), 440.0 + 23.0 * ((i * 5) % 11) as f32, y + 5.0, 60.0, 70.0); row(format!("more{i}"), 760.0, y, 80.0, 80.0); },
                 _ => {}
             }
-            // (An open dropdown lies over the rows under it, which are still there.)
-            if let Some(i) = self.open { for k in 0..4 { row(format!("option{k}"), 640.0, 105.0 + 130.0 * i as f32 + 70.0 * k as f32, 380.0, 66.0); } }
+            // (An open dropdown lies over the rows next to it, which are still there: under its row, or above it when it
+            // would leave the view.)
+            if let Some(i) = self.open {
+                let top = 25.0 + 130.0 * i as f32;
+                let y = if (top + 75.0 + 280.0) * s - self.by <= l.h { top + 75.0 } else { top - 280.0 };
+                for k in 0..4 { row(format!("Option{k}"), 640.0, y + 70.0 * k as f32, 380.0, 70.0); }
+            }
         }
         all
     }
     fn room(&self) -> f32 {
         let Some(l) = self.list() else { return 0.0 };
-        let low = self.items().iter().filter(|i| i.list.is_some() && !i.name.starts_with("option")).map(|i| i.whole.bottom()).fold(0.0, f32::max) + self.by;
+        let low = self.items().iter().filter(|i| i.list.is_some() && !i.name.starts_with("Option")).map(|i| i.whole.bottom()).fold(0.0, f32::max) + self.by;
         (low + 15.0 - l.bottom()).max(0.0)
     }
     /// What a click there hits: the last drawn, and nothing under an open dropdown.
     pub fn under(&self, p: Vec2) -> Option<String> {
         let hit = self.items().into_iter().rev().find(|i| i.shown().contains(p)).map(|i| i.name);
-        hit.filter(|n| self.open.is_none() || n.starts_with("option"))
+        hit.filter(|n| self.open.is_none() || n.starts_with("Option"))
     }
     pub fn place(&self) -> Place {
         match self.page { Page::Home => Place::Home, Page::Pause => Place::Menu { pause: true }, Page::Defeat => Place::End, Page::Match => Place::Match, _ => Place::Front }
@@ -313,7 +318,7 @@ pub const JOBS: [Job; 12] = [
     Job { name: "A hero far down the list, then Select", start: Page::Heroes, run: |p, w, t| { let n = format!("hero{}", 6 + p.dice.below(11)); choose(p, w, &n, t) && choose(p, w, "Select", t) } },
     Job { name: "Settings: an option in another section", start: Page::Settings, run: |p, w, t| {
         let (s, r) = (1 + p.dice.below(6), p.dice.below(14));
-        choose(p, w, "Advanced", t) && choose(p, w, &format!("section{s}"), t) && choose(p, w, &format!("row{r}"), t) && (r % 3 != 1 || { let n = format!("option{}", p.dice.below(4)); choose(p, w, &n, t) })
+        choose(p, w, "Advanced", t) && choose(p, w, &format!("section{s}"), t) && choose(p, w, &format!("row{r}"), t) && (r % 3 != 1 || { let n = format!("Option{}", p.dice.below(4)); choose(p, w, &n, t) })
     } },
     Job { name: "Hotkeys: a row in the middle", start: Page::Hotkeys, run: |p, w, t| { let n = format!("key{}", p.dice.below(60)); choose(p, w, &n, t) } },
     Job { name: "Mod browser: install one of forty", start: Page::Mods, run: |p, w, t| { let n = format!("get{}", p.dice.below(40)); choose(p, w, &n, t) } },

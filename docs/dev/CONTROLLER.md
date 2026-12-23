@@ -270,7 +270,7 @@ job that works gets worse. *Wrong*: presses that did something else. *Stuck*: th
 | Any button of the main menu | 100% | 4 | 1.2 s | 2.1 s | 0 | 0 |
 | Another map's star, a tab, search | 100% | 4 | 1.4 s | 2.3 s | 0 | 0 |
 | A hero far down the list, then Select | 100% | 9 | 3.1 s | 3.6 s | 0 | 0 |
-| Settings: an option in another section | **61.2%** | 16 | 6.3 s | 22.7 s | 0 | 186 |
+| Settings: an option in another section | **83.8%** | 15 | 5.9 s | 17.5 s | 0 | 78 |
 | Hotkeys: a row in the middle | 100% | 4 | 2.4 s | 3.9 s | 0 | 0 |
 | Mod browser: install one of forty | 100% | 6 | 3.7 s | 5.7 s | 0 | 0 |
 | Co-op lobby: any button | 100% | 3 | 0.9 s | 1.4 s | 0 | 0 |
