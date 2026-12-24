@@ -3,7 +3,7 @@
 use super::{Score, Setting, Try, rounds, screens, settings};
 
 /// Not good enough yet. A job comes off this list with the change that fixes it.
-const TO_FIX: [&str; 2] = ["One ability, while the bar changes under the hand", "Ten quick presses, ten upgrades"];
+const TO_FIX: [&str; 1] = ["Ten quick presses, ten upgrades"];
 
 /// How many times each job is done: a few as a test, many for the table.
 fn count() -> usize { if std::env::var_os("RRBTD6_CONTROLLER_REPORT").is_some() { 480 } else { 20 } }

@@ -4,6 +4,7 @@ use crate::controller::{Ability, Field as Ask, Item, MatchView, Tile, Tower};
 use crate::game::Game;
 use crate::hud::Hud;
 use macroquad::prelude::*;
+use std::hash::{Hash, Hasher};
 
 pub struct Field<'a> {
     pub game: &'a Game,
@@ -22,6 +23,8 @@ pub struct Field<'a> {
     /// An obstacle's or a map machine's button is up.
     pub popup: bool,
 }
+
+fn id_of(name: &str) -> u64 { let mut h = std::hash::DefaultHasher::new(); name.hash(&mut h); h.finish() }
 
 impl Field<'_> {
     fn layout(&self) -> crate::render3d::Layout { crate::render3d::layout(self.size.x, self.size.y) }
@@ -112,7 +115,7 @@ impl Ask for Field<'_> {
 
     fn abilities(&self) -> Vec<Ability> {
         let Some(hud) = self.hud else { return Vec::new() };
-        hud.ability_buttons().zip(self.game.ability_groups()).map(|(at, g)| Ability { at, ready: g.ready > 0 }).collect()
+        hud.ability_buttons().zip(self.game.ability_groups()).map(|(at, g)| Ability { id: id_of(&g.name), at, ready: g.ready > 0 }).collect()
     }
 
     fn fits(&self, at: Vec2) -> bool {
