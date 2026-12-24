@@ -403,9 +403,51 @@ fn with_powers_open_the_dpad_walks_its_buttons() {
     d.board.view.selected = Some(1);
     d.core.targets = [500.0, 600.0].map(|y| super::targets::Target::new(Rect::new(1700.0, y, 80.0, 80.0), false)).to_vec();
     d.pointer = vec2(1740.0, 540.0);
-    assert_eq!((d.tap(Button::Down), d.pointer), (vec![], vec2(1740.0, 640.0)), "and buys no upgrade");
+    assert_eq!((d.tap(Button::Down), d.frames(30).pointer.y > 640.0), (vec![], true), "and buys no upgrade");
     d.board.view.in_menu = false;
     assert_eq!(d.tap(Button::Down), [ask("upgrade3")]);
+}
+
+#[test]
+fn an_open_menu_in_a_match_is_a_menu() {
+    let list = Rect::new(1640.0, 100.0, 260.0, 700.0);
+    let slots = [0, 1, 2, 3].map(|i| Rect::new(1650.0 + 120.0 * (i % 2) as f32, 220.0 + 120.0 * (i / 2) as f32, 100.0, 100.0));
+    let on = |d: &Desk| slots.iter().position(|r| r.contains(d.pointer));
+    let open = || {
+        let mut d = row();
+        d.board.view.in_menu = true;
+        d.core.targets = slots.iter().zip(1..).map(|(r, id)| super::targets::Target { list: Some(list), id, ..super::targets::Target::new(*r, false) }).collect();
+        d.pointer = slots[0].center();
+        d.frames(5);
+        d
+    };
+    // The stick goes from one to the next.
+    let mut d = open();
+    for (x, y, to) in [(1.0, 0.0, 1), (0.0, -1.0, 3), (-1.0, 0.0, 2), (0.0, 1.0, 0)] {
+        d.axis(Axis::LeftX, x).axis(Axis::LeftY, y).frames(4).axis(Axis::LeftX, 0.0).axis(Axis::LeftY, 0.0).frames(30);
+        assert_eq!((on(&d), d.did()), (Some(to), vec![]), "{x} {y}");
+    }
+    // A right after the push presses the one it goes to, at any moment.
+    for wait in 0..15 {
+        let mut d = open();
+        d.axis(Axis::LeftX, 1.0).frame().axis(Axis::LeftX, 0.0).frames(wait).hold(Button::South).frame();
+        assert_eq!((d.did(), on(&d)), (vec![Did::Down], Some(1)), "{wait} frames in");
+    }
+    // Over the map the stick moves the hand freely, and the D-pad brings it to the menu.
+    let mut d = open();
+    d.pointer = vec2(900.0, 540.0);
+    d.frames(60);
+    assert_eq!(d.pointer, vec2(900.0, 540.0), "it isn't pulled there");
+    d.axis(Axis::LeftX, 0.8).frames(5).axis(Axis::LeftX, 0.0).frames(30);
+    assert!(d.pointer.x > 910.0 && d.pointer.x < SHOP);
+    d.tap(Button::Right);
+    d.frames(30);
+    assert!(on(&d).is_some());
+    // Closed: all as before.
+    d.board.view.in_menu = false;
+    d.pointer = vec2(900.0, 540.0);
+    d.axis(Axis::LeftX, 0.8).frames(5).axis(Axis::LeftX, 0.0).frames(60);
+    assert!(d.pointer.x > 910.0 && d.pointer.x < SHOP);
 }
 
 #[test]

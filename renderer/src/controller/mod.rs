@@ -35,7 +35,7 @@ mod tests_play;
 
 pub use self::core::{MatchView, Place, Refused};
 pub use self::play::{Ability, Field, Item, Tile, Tower};
-pub use self::targets::{drawn, seen, watching};
+pub use self::targets::{curtain, drawn, seen, watching};
 use self::core::{Core, Now, Out};
 use macroquad::input::inject;
 use macroquad::prelude::*;

@@ -194,6 +194,7 @@ impl ModsPopup {
             a.rt.scale = vec2(e, e);
         }
         block_input(false);
+        crate::controller::curtain();
         draw_tree(n, full, ctx);
         let choice = if k < 1.0 {
             None

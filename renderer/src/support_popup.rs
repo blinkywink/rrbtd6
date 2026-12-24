@@ -90,6 +90,7 @@ impl Hud {
             a.rt.scale = vec2(e, e);
         }
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h, clip: None };
+        crate::controller::curtain();
         draw_tree(n, full, &mut ctx);
         if k < 1.0 {
             return None;

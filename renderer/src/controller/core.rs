@@ -23,6 +23,8 @@ pub enum Place {
     /// Victory and defeat: nothing is chosen for the player.
     End,
     Match,
+    /// A popup or a text field over the match.
+    Popup,
 }
 
 impl Place {
@@ -282,13 +284,13 @@ impl Core {
         if pressed.has(Button::East) {
             if self.escape_is_safe(place, game) { self.tap(KeyCode::Escape, out); }
             // (A popup over the main menu has a button of its own to close it.)
-            else if place != Place::Match && !busy && !self.clicking && let Some(close) = self.targets.iter().find(|t| t.close).copied() {
+            else if !busy && !self.clicking && let Some(close) = self.targets.iter().find(|t| t.close).copied() {
                 self.go(close.rect.center(), out);
                 self.match_play.click_here(out);
             }
         }
         // The pages, which the game turns with the arrow keys.
-        if place != Place::Match {
+        if !matches!(place, Place::Match | Place::Popup) {
             if pressed.has(Button::L1) { self.tap(KeyCode::Left, out); }
             if pressed.has(Button::R1) { self.tap(KeyCode::Right, out); }
         }
@@ -369,7 +371,8 @@ impl Core {
         match place {
             Place::Title | Place::Home | Place::End => false,
             Place::Front | Place::Menu { .. } => true,
-            Place::Match => game.can_cancel || game.modal,
+            Place::Popup => true,
+            Place::Match => game.can_cancel,
         }
     }
 

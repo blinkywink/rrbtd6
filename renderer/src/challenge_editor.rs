@@ -1489,6 +1489,7 @@ impl ChallengeEditor {
         if let Some(c) = cancel { node.set_text(&format!("{BASE}/Buttons/CancelButton/CancelText"), c); }
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.45));
         crate::uitree::block_input(false);
+        crate::controller::curtain();
         draw_tree(node, full, ctx);
         let confirm = node.clicked(&format!("{BASE}/Buttons/ConfirmButton")) || is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter);
         let cancelled = (cancel.is_some() && node.clicked(&format!("{BASE}/Buttons/CancelButton"))) || is_key_pressed(KeyCode::Escape);

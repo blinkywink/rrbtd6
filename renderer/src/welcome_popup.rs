@@ -458,6 +458,7 @@ impl WelcomePopup {
             a.rt.scale = vec2(e, e);
         }
         block_input(false);
+        crate::controller::curtain();
         draw_tree(n, full, ctx);
         let ready = k >= 1.0;
         let confirm = ready && (n.clicked(&format!("{LAYOUT}/Buttons/ConfirmButton")) || is_key_pressed(KeyCode::Enter));

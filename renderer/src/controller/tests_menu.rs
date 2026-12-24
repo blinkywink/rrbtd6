@@ -285,3 +285,86 @@ fn whatever_is_pushed_every_press_lands_on_a_button() {
         assert!(presses > 50, "seed {seed}: {presses}");
     }
 }
+
+/// What the screen shows, as the controller has it a frame later.
+fn shown(draw: impl Fn()) -> Vec<Target> {
+    let (mut out, mut away) = (Vec::new(), Vec::new());
+    targets::turn(true, SIZE, &mut out, &mut away);
+    draw();
+    targets::turn(true, SIZE, &mut out, &mut away);
+    out
+}
+
+#[test]
+fn a_popup_or_an_open_dropdown_has_the_hand_to_itself() {
+    let (yes, no, under) = (Rect::new(1000.0, 700.0, 300.0, 100.0), Rect::new(600.0, 700.0, 300.0, 100.0), Rect::new(1000.0, 850.0, 300.0, 100.0));
+    let popup = shown(|| {
+        targets::seen(under, under, "Shop/Tile");
+        targets::drawn(under, under, None, "Upgrade");
+        targets::curtain();
+        for (r, name) in [(yes, "ConfirmButton"), (no, "CancelButton")] { targets::drawn(r, r, None, name); }
+    });
+    assert_eq!(popup.iter().map(|t| t.rect).collect::<Vec<_>>(), [yes, no]);
+    // In a match too: a flick is one button, and the first one goes to the nearest.
+    let mut d = Desk::new(Place::Match);
+    (d.board.view.modal, d.core.targets, d.pointer) = (true, popup, vec2(1700.0, 500.0));
+    d.frames(40);
+    assert!(yes.contains(d.pointer), "{}", d.pointer);
+    flick(&mut d, -1.0, 0.0);
+    d.frames(30);
+    assert!(no.contains(d.pointer), "{}", d.pointer);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    assert_eq!(d.tap(Button::R1), [], "no pages to turn");
+    // The rows under a dropdown's list take no click while it's open.
+    let options = [0.0, 70.0, 140.0].map(|y| Rect::new(900.0, 300.0 + y, 300.0, 70.0));
+    let row = Rect::new(1220.0, 370.0, 90.0, 70.0);
+    let open = shown(|| {
+        targets::drawn(row, row, None, "HitBox");
+        for (i, r) in options.into_iter().enumerate() { targets::drawn(r, r, None, &format!("Option{i}")); }
+        targets::seen(row, row, "Rows/HitBox");
+    });
+    assert_eq!(open.iter().map(|t| t.rect).collect::<Vec<_>>(), options);
+    assert_eq!(shown(|| targets::drawn(row, row, None, "Options")).len(), 1, "a button that's only called that");
+}
+
+/// Popups dim the screen behind them. Each says that nothing behind takes a click now, or is no popup.
+#[test]
+fn everything_that_dims_the_screen_is_a_curtain() {
+    const NO_POPUP: [(&str, usize); 2] = [("mod_editor.rs", 1), ("startup.rs", 0)];
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut seen = 0;
+    for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")) {
+        let name = file.file_name().to_string_lossy().into_owned();
+        let text: String = std::fs::read_to_string(file.path()).unwrap().replace("0.0", "0.").split_whitespace().collect();
+        let dims = text.matches("draw_rectangle(0.,0.,screen_width(),screen_height(),").count();
+        let backdrops = NO_POPUP.iter().find(|n| n.0 == name).map_or(0, |n| n.1);
+        let curtains = text.matches("crate::controller::curtain();").count();
+        assert!(curtains >= dims.saturating_sub(backdrops), "{name}: a popup that dims the screen calls crate::controller::curtain() before it draws or asks for its buttons, so a controller's hand stays on them");
+        seen += dims;
+    }
+    assert!(seen >= 15, "the search still finds them: {seen}");
+}
+
+#[test]
+fn no_row_of_a_list_is_skipped() {
+    // As in Settings > Advanced: a switch, a dropdown and a slider's handle, each at its own place.
+    let frame = Rect::new(600.0, 200.0, 1060.0, 700.0);
+    let rows = [(880.0, 120.0), (640.0, 380.0), (625.0, 60.0), (880.0, 120.0), (30.0, 60.0), (880.0, 120.0)].iter().enumerate()
+        .map(|(i, (x, w))| Rect::new(frame.x + x, 220.0 + 110.0 * i as f32, *w, 75.0)).collect::<Vec<_>>();
+    let section = Rect::new(200.0, 400.0, 300.0, 80.0);
+    let mut d = Desk::new(Place::Front);
+    d.core.targets = shown(|| { targets::drawn(section, section, None, "Section"); for r in &rows { targets::drawn(*r, *r, Some(frame), "Row"); } });
+    d.pointer = rows[0].center();
+    d.frames(40);
+    for (y, order) in [(-1.0, vec![1, 2, 3, 4, 5]), (1.0, vec![4, 3, 2, 1, 0])] {
+        for i in order { flick(&mut d, 0.0, y); d.frames(30); assert_eq!(on(&d), Some(i + 1), "row {i}, going {y}"); }
+    }
+    // Right of a row's only control there's nothing; left is the way out of the list.
+    for _ in 0..2 { flick(&mut d, 0.0, -1.0); d.frames(30); }
+    flick(&mut d, 1.0, 0.0);
+    d.frames(30);
+    assert_eq!(on(&d), Some(3));
+    flick(&mut d, -1.0, 0.0);
+    d.frames(30);
+    assert_eq!(on(&d), Some(0));
+}

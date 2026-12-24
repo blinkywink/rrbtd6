@@ -167,7 +167,7 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then. Full speed crosses the
   window in 1.1 s. Tried with a made-up thumb (three reaction times, four distances): 0.9 and 1.1 windows a second get there soonest,
   0.7 and 1.3 later, and a hand that speeds up while the stick is held overshoots and is no quicker, so it doesn't.
-- **In a menu** outside a match the left stick and the D-pad go to everything that takes a click: buttons, switches, dropdowns and their
+- **In a menu** the left stick and the D-pad go to everything that takes a click: buttons, switches, dropdowns and their
   lists, text fields, slider handles (the owner's idea).
   - A flick is one button. Held, it goes on about six a second. Up, down, left or right counts, whichever is strongest; with nothing that
     way, the stick's other direction. A stick that springs back past its middle doesn't count.
@@ -175,7 +175,10 @@ This is reasoning, not a test. The first thing to do with a real controller is t
     It rests a little under the middle, so the finger points at the button and covers neither picture nor text.
   - A presses the button the hand is on or on its way to, at any moment. A frame sooner or later never makes a difference.
   - In a list that goes on out of sight, down goes to the next row and the list scrolls along until all of it shows. After the last
-    row comes what's under the list. (Before, the hand left the list at the last row in sight.)
+    row comes what's under the list. No row is skipped because its switch is further to the side, and left or right stays in the row or
+    leaves the list.
+  - An open dropdown and a popup have the hand to themselves: what lies under them takes no click, so the hand doesn't go there. (Each popup
+    says so with `controller::curtain`; a test finds popups that don't.)
   - A new screen with nothing under the hand: it goes to the nearest button by itself, a third of a second after A at the soonest, so that a
     second tap can't press what has just opened. Not at victory and defeat, where nothing is chosen for the player.
   - With A held for a fifth of a second or more on something (a slider, a drag) the stick moves it freely, and with LT held it moves the hand freely, slower the
@@ -213,8 +216,8 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   back at once, and the next A aims it. Pushing the left stick goes on from where the hand was, too, not from the bottom of the screen.
 - **Y** goes to the panel's own Sell button, which shows the price, and sells after half a second. Let go before that, nothing is sold
   and the hand goes back, also when the game stutters just then.
-- **An open menu or popup in a match** (Powers, Geraldo's shop, temple, names, sandbox numbers): the menu line of the sheet holds
-  until it closes.
+- **An open menu or popup in a match** (Powers, Geraldo's shop, the bloon menu, temple, names, sandbox numbers) is a menu like any other:
+  the hand glides from button to button and long lists scroll along. Over the map the stick still moves it freely, and the D-pad brings it back.
 - **Everything else** (tower specials, collecting a bank, target points, camo priority, co-op cash, emotes, obstacles, map machines, mod
   buttons) is a button on the screen already: hand and A.
 - **One mouse action needs Shift**: a click on a tower in the challenge editor that sets its path limits. Y held counts as Shift in the
@@ -262,20 +265,20 @@ off (one time in twenty 24 or more), overshoots, and rests a little off the midd
 Each job is done 480 times with other numbers from a fixed start: 30, 60, 144 and 240 frames a second, a third of them with stutters of 0.1 to
 0.3 s, in windows of 1024x576, 1280x800 (Steam Deck), 1920x1080, 2560x1080 (21:9) and 3840x2160.
 `cargo test controller_player -- --nocapture` prints the table (20 times each; `RRBTD6_CONTROLLER_REPORT=1` for all 480), and fails when a
-job that works gets worse. *Wrong*: presses that did something else. *Stuck*: the player gave up on that way and tried another.
+job that works gets worse. **Before** is #142 with today's player. *Wrong*: presses that did something else. *Stuck*: the player gave up on that way and tried another.
 
-| Before (#142) | Done | Presses | Time | 95 of 100 within | Wrong | Stuck |
+| Before → now | Done | Presses | Time | 95 of 100 within | Wrong | Stuck |
 |---|---|---|---|---|---|---|
 | Main menu to a match: map, difficulty, mode | 100% | 14 | 4.4 s | 6.0 s | 0 | 0 |
 | Any button of the main menu | 100% | 4 | 1.2 s | 2.1 s | 0 | 0 |
 | Another map's star, a tab, search | 100% | 4 | 1.4 s | 2.3 s | 0 | 0 |
 | A hero far down the list, then Select | 100% | 9 | 3.1 s | 3.6 s | 0 | 0 |
-| Settings: an option in another section | **83.8%** | 15 | 5.9 s | 17.5 s | 0 | 78 |
+| Settings: an option in another section | 94.6% → **100%** | 15 | 5.4 s | 15.2 s → **9.5 s** | 0 | 26 → **0** |
 | Hotkeys: a row in the middle | 100% | 4 | 2.4 s | 3.9 s | 0 | 0 |
 | Mod browser: install one of forty | 100% | 6 | 3.7 s | 5.7 s | 0 | 0 |
 | Co-op lobby: any button | 100% | 3 | 0.9 s | 1.4 s | 0 | 0 |
 | Challenge editor: a step up or down | 100% | 4 | 1.6 s | 3.0 s | 0 | 0 |
-| Pause: music louder, then continue | **97.7%** | 10 | 3.6 s | 4.0 s | 11 | 0 |
+| Pause: music louder, then continue | 97.7% | 10 | 3.6 s | 4.0 s | 11 | 0 |
 | Defeat: the button that's wanted | 100% | 3 | 1.0 s | 1.5 s | 0 | 0 |
 | Back from a screen, and into it again | 100% | 6 | 1.9 s | 3.4 s | 0 | 0 |
 | **In a match** | | | | | | |
@@ -289,16 +292,16 @@ job that works gets worse. *Wrong*: presses that did something else. *Stuck*: th
 | Select a tower in a base of 100 | 100% | 5 | 2.1 s | 4.1 s | 4 | 17 |
 | Upgrade five towers, two each | 99% | 19 | 6.2 s | 8.3 s | 2 | 15 |
 | Three abilities, as fast as it goes | 99.2% | 4 | 0.8 s | 0.9 s | 0 | 0 |
-| One ability, while the bar changes under the hand | **45.8%** | 3 | 1.1 s | 1.6 s | 259 | 0 |
+| One ability, while the bar changes under the hand | 45.8% | 3 | 1.1 s | 1.6 s | 259 | 0 |
 | An ability aimed at a tower | 100% | 6 | 2.0 s | 2.8 s | 0 | 0 |
 | A small button in the tower panel, then a target point | 100% | 5 | 3.8 s | 4.8 s | 0 | 4 |
 | A Power from its menu, onto the map | 100% | 7 | 3.0 s | 3.8 s | 0 | 0 |
-| Sandbox: a bloon far down its menu | **0%** | 42 | 14.6 s | 16.6 s | 480 | 0 |
+| Sandbox: a bloon far down its menu | 0% → **100%** | 42 → **9** | 14.6 s → **3.2 s** | 16.6 s → **5.1 s** | 480 → **0** | 0 |
 | An obstacle on the map, and its button | 100% | 4 | 2.1 s | 2.6 s | 0 | 0 |
-| A Power with the stick, as the sheet says | **81.5%** | 12 | 4.9 s | 6.2 s | 118 | 0 |
-| A question over the match (temple, Paragon): yes or no | **20.6%** | 9 | 3.8 s | 4.3 s | 381 | 0 |
+| A Power with the stick, as the sheet says | 81.5% → **100%** | 12 → **5** | 4.9 s → **1.9 s** | 6.2 s → **2.7 s** | 118 → **0** | 0 |
+| A question over the match (temple, Paragon): yes or no | 20.6% → **100%** | 9 → **2** | 3.8 s → **1.1 s** | 4.3 s → **1.5 s** | 381 → **0** | 0 |
 | Select a hero that walks about | 100% | 2 | 0.8 s | 1.8 s | 8 | 8 |
-| Ten quick presses, ten upgrades | **93.8%** | 11 | 1.8 s | 2.3 s | 37 | 1 |
+| Ten quick presses, ten upgrades | 93.8% | 11 | 1.8 s | 2.3 s | 37 | 1 |
 | Sell a tower, and only that one | 100% | 2 | 1.6 s | 2.3 s | 0 | 0 |
 | The same tower three times over | 100% | 12 | 5.8 s | 7.0 s | 0 | 0 |
 

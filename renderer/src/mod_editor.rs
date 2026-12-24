@@ -2187,6 +2187,7 @@ impl ModEditor {
             a.rt.scale = vec2(e, e);
         }
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.5 * k));
+        crate::controller::curtain();
         draw_tree(n, full, ctx);
         if k >= 1.0 && is_mouse_button_pressed(MouseButton::Left) {
             let at = vec2(mouse_position().0, mouse_position().1);

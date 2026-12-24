@@ -15,11 +15,13 @@ pub struct Target {
     pub list: Option<Rect>,
     /// The same button has the same number from frame to frame, wherever it moves (0: not known).
     pub id: u64,
+    /// An option of an open dropdown's list: the list has the next click, wherever it goes.
+    pub option: bool,
 }
 
 impl Target {
     #[cfg(test)]
-    pub fn new(rect: Rect, close: bool) -> Self { Self { rect, close, whole: rect, list: None, id: 0 } }
+    pub fn new(rect: Rect, close: bool) -> Self { Self { rect, close, whole: rect, list: None, id: 0, option: false } }
 }
 
 thread_local! {
@@ -42,8 +44,14 @@ fn add(shown: Rect, whole: Rect, drawn: Option<Option<Rect>>, name: &str) {
     let close = matches!(name.rsplit('/').next(), Some("CancelButton" | "CloseButton" | "Close" | "Cancel" | "CloseBtn" | "CancelBtn"));
     // (FNV-1a. `turn` makes it one of a kind.)
     let id = if drawn.is_some() { name.bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) } else { 0 };
-    SEEN.with_borrow_mut(|s| s.push(Target { rect: shown, close, whole, list: drawn.flatten(), id }));
+    SEEN.with_borrow_mut(|s| s.push(Target { rect: shown, close, whole, list: drawn.flatten(), id, option: option(name) }));
 }
+
+/// What comes next lies over everything so far and takes every click, as a popup does.
+pub fn curtain() { if ON.get() { SEEN.with_borrow_mut(Vec::clear); } }
+
+/// An option of an open dropdown's list (TMP_Dropdown: "Option" and its number).
+fn option(name: &str) -> bool { name.rsplit('/').next().and_then(|n| n.strip_prefix("Option")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) }
 
 /// The last frame's buttons, once each, and whether to go on collecting. `away`: those that are
 /// further up or down in a list, out of sight.
@@ -54,6 +62,7 @@ pub fn turn(on: bool, size: Vec2, into: &mut Vec<Target>, away: &mut Vec<Target>
     let mut names = std::collections::HashMap::<u64, u64>::new();
     SEEN.with_borrow_mut(|s| {
         if !on { s.clear(); }
+        if s.iter().any(|t| t.option) { s.retain(|t| t.option); }
         for mut t in s.drain(..) {
             if t.id != 0 {
                 let n = names.entry(t.id).or_default();
@@ -140,4 +149,17 @@ pub fn ahead<T>(all: impl Iterator<Item = (Rect, T)>, on: Rect, way: Vec2) -> Op
         let off_row = if way.x == 0.0 || aside <= 0.0 { 0.0 } else if steep { 1e6 } else { 1e5 };
         (way.x != 0.0 || !steep).then_some((off_row + gap + aside * 3.0 + (mid(tc) - mid(c)).abs() * 0.3 + ahead * 0.1, t))
     }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, t)| t)
+}
+
+/// Up or down a list: as `ahead`, and no row in between is left out because what it holds is further to the
+/// side (a list of settings has a switch here and a slider's handle there).
+pub fn row<T: Copy>(all: impl Iterator<Item = (Rect, T)> + Clone, on: Rect, way: Vec2) -> Option<T> {
+    let mut best = ahead(all.clone().map(|a| (a.0, a)), on, way);
+    let gap = |a: Rect, b: Rect| if way.y > 0.0 { b.y - a.bottom() } else { a.y - b.bottom() };
+    // (The nearest to the side in the first row that lies wholly between.)
+    while let Some(next) = all.clone().filter(|(r, _)| gap(on, *r) >= -1.0 && best.is_none_or(|(b, _)| gap(*r, b) >= -1.0)).min_by(|a, b| {
+        let far = |r: Rect| (gap(on, r) / (0.5 * r.h)).floor() * 1e5 + (r.center().x - on.center().x).abs();
+        far(a.0).total_cmp(&far(b.0))
+    }) { best = Some(next); }
+    best.map(|(_, t)| t)
 }
