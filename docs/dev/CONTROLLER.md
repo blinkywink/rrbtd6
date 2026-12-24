@@ -289,45 +289,45 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 
 | Before → now | Done | Presses | Time | 95 of 100 within | Wrong | Stuck |
 |---|---|---|---|---|---|---|
-| Main menu to a match: map, difficulty, mode | 100% | 14 | 4.4 s | 6.0 s | 0 | 0 |
+| Main menu to a match: map, difficulty, mode | 100% | 14 | 4.3 s | 5.9 s | 0 | 0 |
 | Any button of the main menu | 100% | 4 | 1.2 s | 2.1 s | 0 | 0 |
-| Another map's star, a tab, search | 100% | 4 | 1.4 s | 2.3 s | 0 | 0 |
-| A hero far down the list, then Select | 100% | 9 | 3.1 s | 3.7 s | 0 | 0 |
-| Settings: an option in another section | 94.6% → **100%** | 15 | 5.4 s | 14.9 s → **9.8 s** | 0 | 25 → **0** |
+| Another map's star, a tab, search | 100% | 4 | 1.3 s | 2.3 s | 0 | 0 |
+| A hero far down the list, then Select | 100% | 9 | 3.1 s | 3.6 s | 0 | 0 |
+| Settings: an option in another section | 94.6% → **100%** | 15 | 5.7 s → **5.3 s** | 14.9 s → **9.8 s** | 0 | 25 → **0** |
 | Hotkeys: a row in the middle | 100% | 4 | 2.4 s | 3.9 s | 0 | 0 |
 | Mod browser: install one of forty | 100% | 6 | 3.6 s | 5.7 s | 0 | 0 |
-| Co-op lobby: any button | 100% | 3 | 0.9 s | 1.4 s | 0 | 0 |
+| Co-op lobby: any button | 100% | 3 | 0.9 s | 1.3 s | 0 | 0 |
 | Challenge editor: a step up or down | 100% | 4 | 1.6 s | 3.0 s | 0 | 0 |
-| Pause: music louder, then continue | 92.5% | 10 | 3.6 s | 4.0 s | 36 | 0 |
+| Pause: music louder, then continue | 92.5% → **98.3%** | 10 | 3.6 s | 4.0 s | 36 → **8** | 0 |
 | Defeat: the button that's wanted | 100% | 3 | 1.0 s | 1.4 s | 0 | 0 |
 | Back from a screen, and into it again | 100% | 6 | 1.9 s | 3.0 s | 0 | 0 |
 | **In a match** | | | | | | |
 | First game: two towers, upgrades, a round, back to the first | 100% | 16 | 6.1 s | 7.0 s | 0 | 0 |
-| Take any tower from the shop, place it in the open | 100% | 9 | 3.0 s | 4.0 s | 0 | 0 |
+| Take any tower from the shop, place it in the open | 100% | 9 | 2.9 s | 4.0 s | 0 | 0 |
 | Place in a gap that just fits | 100% | 4 | 2.1 s | 2.7 s | 0 | 0 |
-| Place right beside a tower, in a base of 10 | 100% | 4 | 2.0 s → **1.6 s** | 2.5 s | 0 | 5 |
-| Place right beside a tower, in a base of 40 | 100% | 4 → **6** | 2.0 s → 2.2 s | 2.6 s → 3.3 s | 0 | 4 |
-| Place on the water | 100% | 14 | 4.0 s | 4.5 s | 0 | 0 |
-| Place at the map's edge | 100% | 9 | 3.2 s | 4.3 s | 0 | 0 |
-| Select a tower in a base of 10 | 100% | 2 | 0.8 s | 1.5 s | 0 | 1 |
-| Select a tower in a base of 40 | 100% | 3 | 1.4 s | 2.8 s | 0 | 6 |
-| Select a tower in a base of 100 | 100% | 5 | 2.1 s | 4.1 s | 4 | 17 |
+| Place right beside a tower, in a base of 10 | 100% | 4 | 1.6 s | 2.4 s | 0 | 5 |
+| Place right beside a tower, in a base of 40 | 100% | 6 | 2.2 s | 3.3 s | 0 | 4 |
+| Place on the water | 100% | 14 | 3.9 s | 4.3 s | 0 | 0 |
+| Place at the map's edge | 100% | 9 | 3.1 s | 4.2 s | 0 | 0 |
+| Select a tower in a base of 10 | 100% | 2 | 0.8 s | 1.5 s | 0 | 0 |
+| Select a tower in a base of 40 | 100% | 3 | 1.4 s | 2.7 s | 0 | 0 |
+| Select a tower in a base of 100 | 100% | 5 | 2.1 s | 4.1 s | 0 | 11 |
 | Upgrade five towers, two each | 100% | 19 → **24** | 6.2 s → **6.9 s** | 8.2 s → **9.3 s** | 0 | 13 → **1** |
 | Three abilities, as fast as it goes | 100% | 4 | 0.8 s | 0.9 s | 0 | 0 |
 | One ability, while the bar changes under the hand | 45.8% → **100%** | 3 | 1.1 s | 1.6 s | 259 → **0** | 0 |
 | An ability aimed at a tower | 100% | 6 | 2.0 s | 2.8 s | 0 | 0 |
-| A small button in the tower panel, then a target point | 100% | 5 | 3.6 s | 4.5 s | 0 | 4 |
+| A small button in the tower panel, then a target point | 100% | 5 | 3.6 s | 4.5 s | 0 | 0 |
 | A Power from its menu, onto the map | 100% | 7 | 2.9 s | 3.7 s | 0 | 0 |
 | Sandbox: a bloon far down its menu | 0% → **100%** | 42 → **9** | 14.6 s → **3.2 s** | 16.6 s → **5.1 s** | 480 → **0** | 0 |
 | An obstacle on the map, and its button | 100% | 4 | 2.0 s | 2.4 s | 0 | 0 |
 | A Power with the stick, as the sheet says | 72.1% → **100%** | 13 → **5** | 5.0 s → **1.9 s** | 6.2 s → **2.7 s** | 183 → **0** | 0 |
 | A question over the match (temple, Paragon): yes or no | 21.2% → **100%** | 9 → **2** | 3.8 s → **1.1 s** | 4.4 s → **1.5 s** | 378 → **0** | 0 |
-| Select a hero that walks about | 100% | 2 | 0.8 s | 1.8 s | 8 | 8 |
+| Select a hero that walks about | 100% | 2 | 0.8 s | 1.7 s | 2 | 2 |
 | Ten quick presses, ten upgrades | 93.8% → **100%** | 12 | 1.9 s | 2.4 s | 37 → **0** | 0 |
 | Both paths of one tower: two tiers, then two of another | 100% | 8 | 1.8 s | 2.5 s | 0 | 0 |
 | To the shop, having forgotten that a tower is selected | 0% → **100%** | 8 | 2.5 s | 3.3 s | 960 → **0** | 2 |
 | Sell a tower, and only that one | 100% | 2 | 1.6 s | 2.3 s | 0 | 0 |
-| The same tower three times over | 100% | 11 | 5.6 s | 6.7 s | 0 | 0 |
+| The same tower three times over | 100% | 11 | 5.6 s | 6.6 s | 0 | 0 |
 
 **Measured on:** menus made up here with the shapes of the real ones, and matches on the determinism fixture, with the game's own placing rules, click
 handling and 3D camera, and a made-up shop, panel, ability bar and menus. The real screens need the game's data, which isn't in the repository.

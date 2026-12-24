@@ -350,7 +350,7 @@ impl Core {
         if push != Vec2::ZERO {
             // (The game's screens grow with the height; a window wider than 16:9 only shows more at the sides.)
             let wide = now.size.x.min(now.size.y * 16.0 / 9.0);
-            let step = push * (fast * settings.speed() * slow * drag * wide * now.dt.clamp(0.0, 0.05));
+            let step = push * (fast * settings.speed() * slow * drag * wide * now.dt.clamp(0.0, 0.1));
             to += vec2(step.x, -step.y);
         }
         let to = to.clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));
