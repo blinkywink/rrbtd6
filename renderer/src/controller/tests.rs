@@ -225,7 +225,7 @@ fn dead_zones_are_round_and_start_from_zero() {
         let just = shape::dead_zone(way * 0.16, 0.15);
         assert!(just.length() > 0.0 && just.length() < 0.02, "no jump at the edge");
         assert!((shape::dead_zone(way * 0.6, 0.15).normalize() - way).length() < 1e-4, "the direction is kept");
-        assert!((shape::dead_zone(way * 0.95, 0.15).length() - 1.0).abs() < 1e-4, "a worn stick reaches full speed");
+        assert!((shape::dead_zone(way * 0.9, 0.15).length() - 1.0).abs() < 1e-4, "a worn stick reaches full speed");
         assert!(shape::dead_zone(way * 1.4, 0.15).length() <= 1.0001, "a square stick's corners aren't faster");
     }
     for bad in [vec2(f32::NAN, 0.0), vec2(f32::INFINITY, 1.0)] { assert_eq!(shape::dead_zone(bad, 0.15), Vec2::ZERO); }

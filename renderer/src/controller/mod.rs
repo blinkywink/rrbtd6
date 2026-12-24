@@ -171,6 +171,8 @@ pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
 pub(crate) fn arrive(inbox: &mut Vec<pad::Event>, event: pad::Event) { device::add(inbox, event); }
 #[cfg(test)]
 pub(crate) use targets::{ahead, turn};
+#[cfg(test)]
+pub(crate) use shape::FEEL;
 
 /// Where to draw the hand for this pointer: where it is, or a moment behind after a controller's jump.
 pub fn hand(pointer: Vec2) -> Vec2 {

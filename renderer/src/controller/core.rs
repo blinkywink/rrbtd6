@@ -111,12 +111,8 @@ pub trait Out {
     fn mark(&mut self, tile: usize);
 }
 
-/// Window widths a second at full tilt, at the default speed.
-const SPEED: f32 = 0.9;
 /// The left trigger, all the way in, leaves this much of the speed.
 const SLOWEST: f32 = 0.2;
-/// How much finer the middle of the stick is.
-const CURVE: f32 = 2.0;
 /// One D-pad step while something is held: this part of the window's height.
 const STEP: f32 = 1.0 / 90.0;
 /// The pointer's speed over a tower or a small button: what counts as small, of the window's height.
@@ -337,7 +333,7 @@ impl Core {
     }
 
     pub(super) fn scroll(&mut self, now: Now, settings: &Settings, out: &mut impl Out) {
-        let y = shape::curve(self.sticks(settings).1, CURVE).y;
+        let y = shape::curve(self.sticks(settings).1, shape::CURVE).y;
         if y != 0.0 { out.wheel(y * SCROLL * now.dt); }
     }
 
@@ -349,9 +345,12 @@ impl Core {
         let mut to = self.here;
         let mut stick = self.sticks(settings).0;
         if now.time < self.steady_until && stick.length() < STEADY_LIMIT { stick = Vec2::ZERO; }
-        let push = shape::curve(stick, CURVE);
+        let (fast, power, ..) = shape::feel();
+        let push = shape::curve(stick, power);
         if push != Vec2::ZERO {
-            let step = push * (SPEED * settings.speed() * slow * drag * now.size.x * now.dt.clamp(0.0, 0.05));
+            // (The game's screens grow with the height; a window wider than 16:9 only shows more at the sides.)
+            let wide = now.size.x.min(now.size.y * 16.0 / 9.0);
+            let step = push * (fast * settings.speed() * slow * drag * wide * now.dt.clamp(0.0, 0.1));
             to += vec2(step.x, -step.y);
         }
         let to = to.clamp(Vec2::ZERO, (now.size - Vec2::ONE).max(Vec2::ZERO));

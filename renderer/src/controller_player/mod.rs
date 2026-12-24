@@ -6,6 +6,7 @@
 //! `screens`: made-up menus in the shape of the game's. `rounds`: matches on the determinism
 //! fixture, with the game's own rules for what fits where. `report`: the table in docs/dev/CONTROLLER.md
 //! (`RRBTD6_CONTROLLER_REPORT=1 cargo test -p btd6-game controller_player -- --nocapture`).
+mod feel;
 mod report;
 mod rounds;
 mod screens;
