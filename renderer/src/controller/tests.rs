@@ -50,6 +50,8 @@ pub struct Board {
     pub left_lying: usize,
     /// The ability bar: ready or not, and whether it wants a target.
     pub bar: Vec<(bool, bool)>,
+    /// Which ones they are, if not 0, 1, 2 and so on.
+    pub bar_ids: Vec<u64>,
     /// The shop has this many tiles in a row (0: one), shows this much of itself (0: all), is scrolled by this
     /// much and marks this tile.
     pub columns: usize,
@@ -151,7 +153,7 @@ impl Field for Board {
     fn tile_at(&self, at: Vec2) -> Option<usize> { let (top, bottom) = self.window(); (0..11).find(|i| at.y > top && at.y < bottom && self.tile(*i).contains(at)) }
     fn tiles(&self) -> Vec<Tile> { let (top, bottom) = self.window(); (0..11).map(|i| self.tile(i)).map(|rect| Tile { rect, shows: rect.y >= top && rect.bottom() <= bottom }).collect() }
     fn marked(&self) -> usize { self.marked }
-    fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
+    fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { id: self.bar_ids.get(i).copied().unwrap_or(i as u64), at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
     fn fits(&self, at: Vec2) -> bool {
         Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(at) && !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
     }

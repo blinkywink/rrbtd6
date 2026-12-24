@@ -158,7 +158,7 @@ impl Ask for Round {
     fn tile_at(&self, at: Vec2) -> Option<usize> { if self.menu || !self.window().contains(at) { return None; } (0..self.game.shop.len()).find(|i| self.tile(*i).contains(at)) }
     fn tiles(&self) -> Vec<Tile> { let w = self.window(); (0..self.game.shop.len()).map(|i| self.tile(i)).map(|rect| Tile { rect, shows: rect.y >= w.y - 1.0 && rect.bottom() <= w.bottom() + 1.0 }).collect() }
     fn marked(&self) -> usize { self.marked }
-    fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { at: self.icon(i), ready: b.ready }).collect() }
+    fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { id: b.id as u64, at: self.icon(i), ready: b.ready }).collect() }
     fn fits(&self, at: Vec2) -> bool { self.placing.is_some() && !self.state(at).over_hud && self.field().fits(at) }
 }
 

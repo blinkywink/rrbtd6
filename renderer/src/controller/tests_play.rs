@@ -409,6 +409,29 @@ fn with_powers_open_the_dpad_walks_its_buttons() {
 }
 
 #[test]
+fn a_bar_that_changes_never_uses_another_ability() {
+    // The hand is on the third of five when the first goes, or a new one comes in front, as A goes down.
+    let on_third = || { let mut d = row(); d.board.bar = vec![(true, false); 5]; d.board.bar_ids = vec![10, 11, 12, 13, 14]; for _ in 0..3 { rt(&mut d); } d };
+    for (ids, name) in [(vec![11, 12, 13, 14], "ability2"), (vec![9, 10, 11, 12, 13, 14], "ability4")] {
+        let mut d = on_third();
+        d.board.bar = vec![(true, false); ids.len()];
+        d.board.bar_ids = ids;
+        assert_eq!(d.tap(Button::South), [ask(name)]);
+    }
+    // Its own tower is sold: A does nothing just then, and uses the one the hand goes to a moment later.
+    let gone = |left: usize| { let mut d = on_third(); d.board.bar = vec![(true, false); left]; d.board.bar_ids = [10, 11, 13, 14][..left].to_vec(); d };
+    let mut d = gone(4);
+    assert_eq!(d.tap(Button::South), []);
+    d.frames(30);
+    assert_eq!((d.pointer, d.tap(Button::South)), (BAR + vec2(120.0, 0.0), vec![ask("ability3")]));
+    // With none left the hand goes back to the map, and that A does nothing there either.
+    let mut d = gone(0);
+    assert_eq!((d.tap(Button::South), d.pointer), (vec![], vec2(420.0, 610.0)));
+    d.frames(30);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+}
+
+#[test]
 fn an_open_menu_in_a_match_is_a_menu() {
     let list = Rect::new(1640.0, 100.0, 260.0, 700.0);
     let slots = [0, 1, 2, 3].map(|i| Rect::new(1650.0 + 120.0 * (i % 2) as f32, 220.0 + 120.0 * (i / 2) as f32, 100.0, 100.0));

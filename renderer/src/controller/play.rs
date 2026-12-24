@@ -24,9 +24,9 @@ pub struct Item { pub id: String, pub hero: bool, pub can_buy: bool, pub dear: b
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tile { pub rect: Rect, pub shows: bool }
 
-/// An ability in the bar, in the bar's order: where its icon is, and whether it can be used now.
+/// An ability in the bar, in the bar's order: which one it is, where its icon is, and whether it can be used now.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ability { pub at: Vec2, pub ready: bool }
+pub struct Ability { pub id: u64, pub at: Vec2, pub ready: bool }
 
 /// The match as the controller sees it. Everything is a question; the lists cost something, and
 /// they're asked for on the frames that need them.
@@ -68,6 +68,8 @@ const LEAVE_PUSH: f32 = 0.35;
 const TILE_PACE: f64 = 0.11;
 /// Seconds from ability to ability while the D-pad is held.
 const BAR_PACE: f64 = 0.16;
+/// An ability that's gone from the bar takes the next presses of A with it for so long: they were meant for it.
+const GONE: f64 = 0.4;
 /// Y held this long sells.
 pub const SELL_HOLD: f64 = 0.5;
 /// A place that fits this near (map units) will do, looked for in rings this far apart.
@@ -80,9 +82,9 @@ const ABILITIES: usize = 12;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act { To(Vec2), Down, Up }
 
-/// The hand is on the ability bar: on which one, and where it came from.
+/// The hand is on the ability bar: on which one, its place there, and where it came from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Visit { on: usize, used: bool, back: Vec2 }
+struct Visit { id: u64, on: usize, used: bool, back: Vec2 }
 
 /// The hand is on the shop's tiles: on which one, where it was put, and where it came from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -110,6 +112,8 @@ pub struct Play {
     /// On the way to selecting this tower: since when, and whether what's over it was closed.
     hop: Option<(u64, f64, bool)>,
     visit: Option<Visit>,
+    /// A does nothing until then: what it was meant for has just gone.
+    quiet: Option<f64>,
     browse: Option<Browse>,
     /// The D-pad's job, and whether it's still held from the one before: that push is spent.
     moves: Moves,
@@ -208,6 +212,7 @@ impl Core {
         }
 
         self.match_play.took = false;
+        self.match_play.quiet = self.match_play.quiet.filter(|until| now.time < *until);
         self.sell(&game, now, out);
         self.abilities(field, &game, now, out);
         self.shop(field, &game, now, out);
@@ -337,33 +342,48 @@ impl Core {
             let all = field.abilities();
             let n = all.len().min(ABILITIES);
             let step = |i: usize| match after { None => i, Some(a) if back => a + 2 * n - 1 - i, Some(a) => a + 1 + i };
-            (0..n).map(|i| step(i) % n).find(|&i| all[i].ready && (again || Some(i) != after)).map(|i| (i, all[i].at))
+            (0..n).map(|i| step(i) % n).find(|&i| all[i].ready && (again || Some(i) != after)).map(|i| (i, all[i]))
         };
+        // The bar changes with the towers: the hand goes with its ability. If that's gone, to the one in its place.
+        if let Some(v) = self.match_play.visit {
+            let all = field.abilities();
+            match all.iter().position(|a| a.id == v.id) {
+                Some(on) if on != v.on => { self.match_play.visit = Some(Visit { on, ..v }); self.go(all[on].at, out); }
+                Some(_) => {}
+                None => {
+                    if !v.used { self.match_play.quiet = Some(now.time + GONE); }
+                    match next(v.on.checked_sub(1), true, false) {
+                        Some((on, a)) => { self.match_play.visit = Some(Visit { id: a.id, on, used: false, back: v.back }); self.go(a.at, out); }
+                        None => { self.leave(out); return; }
+                    }
+                }
+            }
+        }
         if let Some(v) = self.match_play.visit {
             if game.aiming && v.used { self.leave(out); return; }
             if v.used {
                 match next(Some(v.on), false, false) {
-                    Some((on, at)) => { self.match_play.visit = Some(Visit { on, used: false, back: v.back }); self.go(at, out); }
+                    Some((on, a)) => { self.match_play.visit = Some(Visit { id: a.id, on, used: false, ..v }); self.go(a.at, out); }
                     None => { self.leave(out); return; }
                 }
             }
         }
         if pressed.has(Button::R2) && self.match_play.acts.is_empty() && self.match_play.sale.is_none() {
             let was = self.match_play.visit;
-            if let Some((on, at)) = next(was.map(|v| v.on), true, false) {
+            if let Some((on, a)) = next(was.map(|v| v.on), true, false) {
                 self.match_play.hop = None;
-                self.match_play.visit = Some(Visit { on, used: false, back: was.map(|v| v.back).or(self.match_play.browse.take().map(|b| b.back)).unwrap_or(self.here) });
-                self.go(at, out);
+                self.match_play.visit = Some(Visit { id: a.id, on, used: false, back: was.map(|v| v.back).or(self.match_play.browse.take().map(|b| b.back)).unwrap_or(self.here) });
+                self.go(a.at, out);
             }
         }
         for (i, button, back) in [(1, Button::Right, false), (3, Button::Left, true)] {
             let Some(v) = self.match_play.visit else { break };
-            if self.repeat[i].every(BAR_PACE, self.hands.held.has(button), now.time) && let Some((on, at)) = next(Some(v.on), true, back) {
-                self.match_play.visit = Some(Visit { on, ..v });
-                self.go(at, out);
+            if self.repeat[i].every(BAR_PACE, self.hands.held.has(button), now.time) && let Some((on, a)) = next(Some(v.on), true, back) {
+                self.match_play.visit = Some(Visit { id: a.id, on, ..v });
+                self.go(a.at, out);
             }
         }
-        if let Some(v) = self.match_play.visit.as_mut() && pressed.has(Button::South) {
+        if let Some(v) = self.match_play.visit.as_mut() && pressed.has(Button::South) && self.match_play.quiet.is_none() {
             v.used = true;
             out.ask(&format!("ability{}", v.on + 1));
         }
@@ -418,7 +438,7 @@ impl Core {
             (self.match_play.visit, self.match_play.browse) = (None, None);
             self.click([Act::To(at), Act::Down, Act::Up], out);
         }
-        if pressed.has(Button::South) && self.free() && self.match_play.visit.is_none() && !self.match_play.took && !(self.at_menu(game) && self.reach_goal(now, out)) {
+        if pressed.has(Button::South) && self.match_play.quiet.is_none() && self.free() && self.match_play.visit.is_none() && !self.match_play.took && !(self.at_menu(game) && self.reach_goal(now, out)) {
             let at = self.here;
             let over_hud = field.state(at).over_hud;
             if let Some(b) = self.match_play.browse {

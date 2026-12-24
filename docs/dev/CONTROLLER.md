@@ -213,7 +213,8 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 - **RT**: the hand goes to the first ability that's ready, then to the next ready one. A uses it, and the hand goes to the next that's
   ready, so RT A A A uses three. On the bar D-pad left and right go along it as in a menu, and round its ends, so the last of eight is
   two presses away. When there's none left, or on B, the hand goes back where it was. One that needs a target goes
-  back at once, and the next A aims it. Pushing the left stick goes on from where the hand was, too, not from the bottom of the screen.
+  back at once, and the next A aims it. When the bar changes because a tower came or went, the hand goes with its ability. If that one
+  is gone, A does nothing for 0.4 s, as it was meant for what's gone. Pushing the left stick goes on from where the hand was, too, not from the bottom of the screen.
 - **Y** goes to the panel's own Sell button, which shows the price, and sells after half a second. Let go before that, nothing is sold
   and the hand goes back, also when the game stutters just then.
 - **An open menu or popup in a match** (Powers, Geraldo's shop, the bloon menu, temple, names, sandbox numbers) is a menu like any other:
@@ -292,7 +293,7 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | Select a tower in a base of 100 | 100% | 5 | 2.1 s | 4.1 s | 4 | 17 |
 | Upgrade five towers, two each | 99% | 19 | 6.2 s | 8.2 s | 2 | 13 |
 | Three abilities, as fast as it goes | 99.2% | 4 | 0.8 s | 0.9 s | 0 | 0 |
-| One ability, while the bar changes under the hand | 45.8% | 3 | 1.1 s | 1.6 s | 259 | 0 |
+| One ability, while the bar changes under the hand | 45.8% → **99.4%** | 3 | 1.1 s | 1.6 s | 259 → **2** | 0 |
 | An ability aimed at a tower | 100% | 6 | 2.0 s | 2.8 s | 0 | 0 |
 | A small button in the tower panel, then a target point | 100% | 5 | 3.6 s | 4.5 s | 0 | 4 |
 | A Power from its menu, onto the map | 100% | 7 | 2.9 s | 3.7 s | 0 | 0 |
