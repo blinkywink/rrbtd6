@@ -40,14 +40,20 @@ pub fn seen(shown: Rect, whole: Rect, name: &str) { if ON.get() { add(shown, who
 /// The same as it's drawn, when its place in a list is known as well.
 pub fn drawn(shown: Rect, whole: Rect, list: Option<Rect>, name: &str) { add(shown, whole, Some(list), name); }
 
+const MOST: usize = 20_000;
+
 fn add(shown: Rect, whole: Rect, drawn: Option<Option<Rect>>, name: &str) {
     // (Lists scroll with the right stick; their scrollbars would only be in the way.)
     if name.contains("Scrollbar") { return; }
     let close = matches!(name.rsplit('/').next(), Some("CancelButton" | "CloseButton" | "Close" | "Cancel" | "CloseBtn" | "CancelBtn"));
     // (FNV-1a. `turn` makes it one of a kind.)
     let id = if drawn.is_some() { name.bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) } else { 0 };
-    SEEN.with_borrow_mut(|s| s.push(Target { rect: shown, close, whole, list: drawn.flatten(), id, option: option(name), slider: name.rsplit('/').next().is_some_and(|n| n.contains("Slider")) }));
+    // (More than any screen has: whoever is drawing has stopped starting frames, as a loading screen might.)
+    SEEN.with_borrow_mut(|s| if s.len() < MOST { s.push(Target { rect: shown, close, whole, list: drawn.flatten(), id, option: option(name), slider: name.rsplit('/').next().is_some_and(|n| n.contains("Slider")) }) });
 }
+
+#[cfg(test)]
+pub fn seen_now() -> usize { SEEN.with_borrow(Vec::len) }
 
 /// What comes next lies over everything so far and takes every click, as a popup does.
 pub fn curtain() { if ON.get() { SEEN.with_borrow_mut(Vec::clear); } }

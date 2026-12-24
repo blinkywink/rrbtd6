@@ -102,6 +102,9 @@ impl Pads {
     pub fn arrive(&mut self, event: Event) { self.waiting.push_back(event); }
     pub fn waits(&self) -> bool { !self.waiting.is_empty() }
 
+    #[cfg(test)]
+    pub fn arrived(&self) -> usize { self.waiting.len() + self.turned.len() + self.pads.len() }
+
     /// This frame's events: as many as one frame can tell apart. After a long frame several presses may have
     /// arrived; each gets a frame of its own, in the order they were made, so none is lost and none overtakes
     /// another. `busy`: the last one's click is still under way. `more`: the same frame, a little later.

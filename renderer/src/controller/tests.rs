@@ -210,6 +210,11 @@ impl Desk {
         self.marked = mark;
         self.did()
     }
+    pub fn lose_focus(&mut self) {
+        let mut mark = None;
+        let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves, mark: &mut mark };
+        self.core.let_go(&mut out);
+    }
     pub fn show(&mut self, place: Place) -> &mut Self { self.place = place; self }
     pub fn frames(&mut self, n: usize) -> &mut Self { for _ in 0..n { self.frame(); } self }
     /// What happened since the last call.
@@ -734,6 +739,8 @@ fn a_cat_in_the_menus_breaks_nothing() {
         let mut n = seed * 77;
         let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
         let mut d = Desk::new(Place::Title);
+        (d.settings.nintendo, d.settings.no_hold) = (seed % 5 == 0, seed % 3 == 0);
+        d.settings.lay_out(seed as usize % 4 % 3);
         let (mut down, mut shift, mut place, mut on) = (false, false, Place::Title, true);
         for _ in 0..4000 {
             match roll(12) {
@@ -742,7 +749,7 @@ fn a_cat_in_the_menus_breaks_nothing() {
                 8 if on => { d.axis([Axis::LeftX, Axis::LeftY, Axis::RightY, Axis::L2][roll(4)], roll(201) as f32 / 100.0 - 1.0); }
                 9 if roll(20) == 0 => { place = PLACES[roll(7)]; d.show(place); }
                 10 if roll(40) == 0 => { d.send(if on { Event::Disconnected { pad: 0 } } else { Event::Connected { pad: 0 } }); on = !on; }
-                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target::new(Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), roll(6) == 0)).filter(|t| Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(t.rect.center())).collect(),
+                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target::new(Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), roll(6) == 0)).filter(|t| Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(t.rect.center())).map(|t| Target { slider: t.rect.w < 100.0, ..t }).collect(),
                 _ => {}
             }
             d.frame();
@@ -879,4 +886,53 @@ fn without_holding_a_slider_is_let_go_with_a_second_press() {
     // Any other button is a click as ever.
     d.core.targets[4].slider = false;
     assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+}
+
+#[test]
+fn an_hour_of_play_leaves_nothing_behind() {
+    use Button::*;
+    const ALL: [Button; 14] = [South, East, West, North, L1, R1, Select, Start, L3, R3, Up, Right, Down, Left];
+    let mut n = 11u32;
+    let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
+    let mut d = Desk::new(Place::Front);
+    d.board.bar = vec![(true, false); 4];
+    let (mut most, mut down) = (0, false);
+    for i in 0..216_000 {
+        // Another screen, or a match, every few seconds, each with buttons of its own.
+        if i % 240 == 0 {
+            d.show([Place::Front, Place::Match, Place::Popup, Place::Menu { pause: true }][roll(4)]);
+            d.board.view.selected = Some(roll(3) as u64).filter(|_| roll(2) == 0);
+            d.core.targets = (0..12).map(|k| Target { id: (i * 100 + k + 1) as u64, ..Target::new(Rect::new(100.0 + 280.0 * (k % 6) as f32, 200.0 + 300.0 * (k / 6) as f32, 200.0, 80.0), false) }).collect();
+        }
+        match roll(8) {
+            0..=1 => { d.core.pads.arrive(Event::Button { pad: 0, button: ALL[roll(14)], down: true }); }
+            2..=3 => { d.core.pads.arrive(Event::Button { pad: 0, button: ALL[roll(14)], down: false }); }
+            4 => { d.core.pads.arrive(Event::Axis { pad: 0, axis: [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::L2, Axis::R2][roll(5)], value: roll(201) as f32 / 100.0 - 1.0 }); }
+            // The window loses the keyboard, or the computer has slept for a while.
+            5 if roll(400) == 0 => d.lose_focus(),
+            6 if roll(400) == 0 => d.time += 9000.0,
+            _ => {}
+        }
+        let busy = d.core.match_play.busy();
+        d.core.pads.intake(busy, false);
+        d.frame();
+        for what in d.did() { match what { Did::Down => { assert!(!down); down = true; } Did::Up | Did::Dropped => { assert!(down); down = false; } _ => {} } }
+        most = most.max(d.core.kept_in_mind());
+    }
+    assert!(most < 200, "{most}");
+    d.lose_focus();
+    d.show(Place::Front).frames(120).did();
+    let at = d.pointer;
+    assert_eq!((d.frames(120).did(), d.pointer), (vec![], at));
+}
+
+#[test]
+fn what_is_drawn_without_a_frame_starting_does_not_pile_up() {
+    let r = Rect::new(100.0, 100.0, 100.0, 50.0);
+    let (mut some, mut away) = (Vec::new(), Vec::new());
+    targets::turn(true, SIZE, &mut some, &mut away);
+    for _ in 0..100_000 { targets::drawn(r, r, None, "Button"); }
+    assert!(targets::seen_now() <= 20_000);
+    targets::turn(true, SIZE, &mut some, &mut away);
+    assert_eq!((targets::seen_now(), some.len()), (0, 1));
 }

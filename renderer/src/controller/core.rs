@@ -255,6 +255,10 @@ impl Core {
         if std::mem::take(&mut self.clicking) { out.drop_button(); }
     }
 
+    /// Tests: how much it remembers from one frame to the next.
+    #[cfg(test)]
+    pub fn kept_in_mind(&self) -> usize { self.tapped.len() + self.pads.arrived() + self.menu.remembers() }
+
     /// One frame of a menu, or of a popup in a match.
     pub fn step(&mut self, place: Place, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
         if self.unplugged(false, out) { return; }

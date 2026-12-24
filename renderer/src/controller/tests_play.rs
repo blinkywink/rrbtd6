@@ -775,6 +775,8 @@ fn a_cat_on_the_controller_breaks_nothing() {
         d.board.cash = 1e6;
         d.board.panel = Some(Rect::new(1200.0, 200.0, 400.0, 850.0));
         d.board.lock_drop = seed % 3 == 0;
+        (d.settings.nintendo, d.settings.no_hold) = (seed % 5 == 0, seed % 7 == 0);
+        d.settings.lay_out(seed as usize % 8 % 3);
         d.settings.swap_sticks = seed % 4 == 0;
         let (mut down, mut keys, mut north) = (false, Vec::new(), 0);
         let mut on = true;
@@ -800,7 +802,7 @@ fn a_cat_on_the_controller_breaks_nothing() {
                     Did::Up | Did::Dropped => { assert!(down, "seed {seed}: up without down"); down = false; }
                     Did::KeyDown(k) => { assert!(!keys.contains(&k)); keys.push(k); }
                     Did::KeyUp(k) => { assert!(keys.contains(&k)); keys.retain(|x| *x != k); }
-                    Did::Ask(a) if a == "sell" => assert!(north >= 2, "seed {seed}: sold with Y let go"),
+                    Did::Ask(a) if a == "sell" => assert!(north >= 2 || d.settings.no_hold, "seed {seed}: sold with Y let go"),
                     Did::Ask(a) if a.starts_with("upgrade") => assert!(selected.is_some(), "seed {seed}: {a} for nothing"),
                     _ => {}
                 }
