@@ -36,7 +36,7 @@ A first game, with only the sheet: RB (a Dart Monkey is in the hand), left stick
 selected, so D-pad up, A buys its top path. X starts the round. B, D-pad down to another tower in the shop, A, stick, A. Right stick
 back to the first one, D-pad and A to upgrade it. RT, A when an ability is ready.
 
-Status (2026-12-23): built (PRs 132 to 142) and measured with a pretend player (section 8). This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
+Status (2026-12-24): built (PRs 132 to 152) and measured with a pretend player (section 8). This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
 and a settings screen of its own. The test for this one: **a player reads the sheet once and can then play the whole game on the
 screens it already has.** Nobody has held a real controller to it yet.
 
@@ -250,7 +250,7 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   row, then press the button. A button that's taken swaps, the same button again takes it off. Hero has a row too and starts without a
   button. A and B stay press and back, and menus stay as they are, so nobody can lock themselves out.
   - **One hand.** Button Layout has the sheet (Default) and one for each hand. *Left Hand*: left stick, LB presses, LT goes back, View starts the
-    round, L3 is the abilities, the D-pad as ever. *Right Hand*: the right stick moves the hand, A B X Y RB RT as on the sheet, R3 changes targeting.
+    round, L3 is the abilities, the D-pad as ever. *Right Hand*: the right stick moves the hand, A B X Y RB RT as on the sheet, R3 goes to targeting.
     What's left over is done with the hand on the game's own buttons. A and B press and go back in all three.
   - **No Holding**: Y sells at once, and A takes hold of a slider until it's pressed again.
   - **Nintendo Buttons**: A and B, X and Y change places, for pads that have them printed the other way round. Not by itself: systems don't agree on
