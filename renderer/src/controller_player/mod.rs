@@ -133,7 +133,9 @@ impl Player {
         let end = self.desk.time + dt as f64;
         let mut inbox = Vec::new();
         while self.plan.front().is_some_and(|(t, _)| *t <= end) { let (_, e) = self.plan.pop_front().unwrap(); crate::controller::arrive(&mut inbox, e); }
-        for e in inbox { self.desk.send(e); }
+        for e in inbox { self.desk.core.pads.arrive(e); }
+        let busy = self.desk.core.match_play.busy();
+        self.desk.core.pads.intake(busy, false);
         world.frame(&mut self.desk);
         self.seen.push_back((self.desk.time, self.desk.pointer));
         if self.seen.len() > 400 { self.seen.pop_front(); }

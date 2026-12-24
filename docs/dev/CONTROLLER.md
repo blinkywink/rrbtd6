@@ -224,6 +224,8 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 - **One mouse action needs Shift**: a click on a tower in the challenge editor that sets its path limits. Y held counts as Shift in the
   menus, so Y and A do it. It isn't on the sheet: nothing else needs it.
 - **The screen stays on** while a controller is used. Systems only count the mouse and the keyboard, and would turn it off in a long match.
+- **A long frame loses nothing.** Presses that arrived together get a frame each, in the order they were made, so ten taps during a stutter are ten
+  taps and a tower is placed before it's upgraded. A stick pushed and let go meanwhile was a push. The match reads its input as late in the frame as it can.
 - **Unplugged** in the middle of something: what was held is let go without a click, the tower stays in hand, nothing is placed or
   sold. A single-player match pauses, unless the mouse or keyboard was used last.
 - **Changing buttons**: in Settings > Advanced > Controller (the owner's choice, not in Hotkeys), made of that screen's own rows: Cursor
@@ -291,9 +293,9 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | Select a tower in a base of 10 | 100% | 2 | 0.8 s | 1.5 s | 0 | 1 |
 | Select a tower in a base of 40 | 100% | 3 | 1.4 s | 2.8 s | 0 | 6 |
 | Select a tower in a base of 100 | 100% | 5 | 2.1 s | 4.1 s | 4 | 17 |
-| Upgrade five towers, two each | 99% | 19 | 6.2 s | 8.2 s | 2 | 13 |
-| Three abilities, as fast as it goes | 99.2% | 4 | 0.8 s | 0.9 s | 0 | 0 |
-| One ability, while the bar changes under the hand | 45.8% → **99.4%** | 3 | 1.1 s | 1.6 s | 259 → **2** | 0 |
+| Upgrade five towers, two each | 100% | 19 | 6.2 s | 8.1 s | 0 | 13 → **0** |
+| Three abilities, as fast as it goes | 100% | 4 | 0.8 s | 0.9 s | 0 | 0 |
+| One ability, while the bar changes under the hand | 45.8% → **100%** | 3 | 1.1 s | 1.6 s | 259 → **0** | 0 |
 | An ability aimed at a tower | 100% | 6 | 2.0 s | 2.8 s | 0 | 0 |
 | A small button in the tower panel, then a target point | 100% | 5 | 3.6 s | 4.5 s | 0 | 4 |
 | A Power from its menu, onto the map | 100% | 7 | 2.9 s | 3.7 s | 0 | 0 |
@@ -302,7 +304,7 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | A Power with the stick, as the sheet says | 72.1% → **100%** | 13 → **5** | 5.0 s → **1.9 s** | 6.2 s → **2.7 s** | 183 → **0** | 0 |
 | A question over the match (temple, Paragon): yes or no | 21.2% → **100%** | 9 → **2** | 3.8 s → **1.1 s** | 4.4 s → **1.5 s** | 378 → **0** | 0 |
 | Select a hero that walks about | 100% | 2 | 0.8 s | 1.8 s | 8 | 8 |
-| Ten quick presses, ten upgrades | 93.8% | 11 | 1.8 s | 2.3 s | 37 | 1 |
+| Ten quick presses, ten upgrades | 93.8% → **100%** | 11 | 1.8 s | 2.2 s | 37 → **0** | 0 |
 | Sell a tower, and only that one | 100% | 2 | 1.6 s | 2.3 s | 0 | 0 |
 | The same tower three times over | 100% | 11 | 5.6 s | 6.7 s | 0 | 0 |
 

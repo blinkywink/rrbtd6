@@ -13,14 +13,26 @@ fn push(event: Event) {
     WAITING.store(true, Ordering::Release);
 }
 
-/// Adds an event. A stick that moves while the game is busy (a map loading) keeps only its latest
-/// place, so the list stays short.
+/// Adds an event. A stick that moves while the game is busy (a map loading) keeps only a few places, so the list
+/// stays short: each time it was pushed out how far it went and where it is by now, and each time it came back.
 pub(super) fn add(inbox: &mut Vec<Event>, event: Event) {
-    if let Event::Axis { pad, axis, .. } = event
-        && let Some(old) = inbox.iter_mut().rev().take_while(|e| matches!(e, Event::Axis { .. }))
-            .find(|e| matches!(e, Event::Axis { pad: p, axis: a, .. } if *p == pad && *a == axis)) {
-        *old = event;
-        return;
+    if let Event::Axis { pad, axis, value } = event {
+        let moves = inbox.iter().rposition(|e| !matches!(e, Event::Axis { .. })).map_or(0, |i| i + 1);
+        let mut old = (moves..inbox.len()).rev().filter_map(|i| match inbox[i] { Event::Axis { pad: p, axis: a, value } if p == pad && a == axis => Some((i, value)), _ => None });
+        let (last, before) = (old.next(), old.next());
+        let furthest = last.zip(before).filter(|((_, l), (_, b))| axis.same(*l, *b) && b.abs() > l.abs()).map(|(_, b)| b);
+        if let Some((i, was)) = last {
+            if !axis.same(was, value) {
+                // (Back again: how far it went is enough.)
+                if furthest.is_some() { inbox.remove(i); }
+            } else if let Some((far, most)) = furthest {
+                if value.abs() >= most.abs() { inbox[far] = event; inbox.remove(i); } else { inbox[i] = event; }
+                return;
+            } else if value.abs() >= was.abs() || axis.side(value).is_none_or(|s| s == 0) {
+                inbox[i] = event;
+                return;
+            }
+        }
     }
     inbox.push(event);
 }
@@ -185,10 +197,18 @@ mod tests {
     fn a_stick_moving_while_the_game_is_busy_keeps_only_its_last_place() {
         let mut inbox = Vec::new();
         let press = Event::Button { pad: 0, button: super::super::pad::Button::South, down: true };
-        for i in 0..1000 { add(&mut inbox, Event::Axis { pad: 0, axis: Axis::LeftX, value: i as f32 / 1000.0 }); add(&mut inbox, Event::Axis { pad: 1, axis: Axis::LeftX, value: 0.5 }); }
+        let at = |pad, value| Event::Axis { pad, axis: Axis::LeftX, value };
+        for i in 0..1000 { add(&mut inbox, at(0, 0.501 + i as f32 / 2100.0)); add(&mut inbox, at(1, 0.4)); }
         add(&mut inbox, press);
-        add(&mut inbox, Event::Axis { pad: 0, axis: Axis::LeftX, value: 0.0 });
-        assert_eq!(inbox, vec![Event::Axis { pad: 0, axis: Axis::LeftX, value: 0.999 }, Event::Axis { pad: 1, axis: Axis::LeftX, value: 0.5 },
-            press, Event::Axis { pad: 0, axis: Axis::LeftX, value: 0.0 }], "and the order around a press is kept");
+        add(&mut inbox, at(0, 0.0));
+        assert_eq!(inbox, vec![at(0, 0.501 + 999.0 / 2100.0), at(1, 0.4), press, at(0, 0.0)], "and the order around a press is kept");
+        // Pushed and let go again: both are kept, or the push would never have been.
+        for axis in [Axis::LeftY, Axis::R2] {
+            let mut inbox = Vec::new();
+            for _ in 0..3 { for i in (0..=50).chain((0..50).rev()) { add(&mut inbox, Event::Axis { pad: 0, axis, value: i as f32 / 50.0 }); } }
+            let pushes = inbox.windows(2).filter(|w| matches!(w, [Event::Axis { value: a, .. }, Event::Axis { value: b, .. }] if !axis.same(*b, 0.0) && axis.same(*b, 1.0) && !axis.same(*a, 1.0))).count();
+            let far = inbox.iter().filter(|e| matches!(e, Event::Axis { value: 1.0, .. })).count();
+            assert_eq!((pushes, far, inbox.len() < 20), (3, 3, true), "{axis:?} {inbox:?}");
+        }
     }
 }
