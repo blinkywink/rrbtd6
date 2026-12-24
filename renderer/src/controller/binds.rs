@@ -17,6 +17,27 @@ const NAMES: [(Button, &str); 16] = [
     (Button::Select, "View"), (Button::Start, "Menu"), (Button::L3, "L3"), (Button::R3, "R3"), (Button::Up, "Up"), (Button::Right, "Right"), (Button::Down, "Down"), (Button::Left, "Left"),
 ];
 
+/// Ready-made ones, by their names in Button Layout's list: the sheet with these changes (None: that action has no
+/// button), the buttons that also press and go back, and whether the right stick moves the hand. What has no button is
+/// done with the hand, on the game's own buttons.
+pub struct Layout { pub name: &'static str, changes: &'static [(&'static str, Option<Button>)], also: &'static [(Button, Button)], pub right: bool }
+impl Layout { pub fn changes(&self) -> &'static [(&'static str, Option<Button>)] { self.changes } }
+pub const LAYOUTS: [Layout; 3] = [
+    Layout { name: "Default", changes: &[], also: &[], right: false },
+    // Left stick, D-pad, LB, LT, L3 and View.
+    Layout { name: "Left Hand", changes: &[("previous_tower", None), ("slow", None), ("play", Some(Button::Select)), ("abilities", Some(Button::L3))], also: &[(Button::L1, Button::South), (Button::L2, Button::East)], right: false },
+    // Right stick, A, B, X, Y, RB, RT, R3 and Menu.
+    Layout { name: "Right Hand", changes: &[("targeting", Some(Button::R3))], also: &[], right: true },
+];
+
+/// The buttons that count as another one, for a layout and for a Nintendo controller, whose A and X are where B and Y
+/// are on the sheet's.
+pub fn swaps(layout: usize, nintendo: bool) -> &'static [(Button, Button)] {
+    use Button::*;
+    const TURNED: [(Button, Button); 6] = [(South, East), (East, South), (West, North), (North, West), (L1, South), (L2, East)];
+    match (nintendo, LAYOUTS[layout].also) { (false, also) => also, (true, []) => &TURNED[..4], (true, _) => &TURNED }
+}
+
 pub fn name(button: Button) -> &'static str { NAMES.iter().find(|(b, _)| *b == button).map_or("", |(_, n)| n) }
 
 /// Action -> button. One button never has two actions.
@@ -28,6 +49,13 @@ impl Default for Binds {
 }
 
 impl Binds {
+    pub fn of(layout: usize) -> Self {
+        let mut all = Self::default();
+        for (action, button) in LAYOUTS[layout].changes {
+            match button { Some(b) => all.set(action, *b), None => { all.0.remove(*action); } }
+        }
+        all
+    }
     pub fn button(&self, action: &str) -> Option<Button> { self.0.get(action).copied() }
     fn action(&self, button: Button) -> Option<String> { self.0.iter().find(|(_, b)| **b == button).map(|(a, _)| a.clone()) }
 

@@ -1018,9 +1018,10 @@ claimed from the single final capture (concurrent asset work affects timings).
   victory or defeat comes up. While something is aimed the right stick moves only the cursor from tower to tower. With a tower in hand it moves
   the cursor to the nearest spot beside the next tower where this one fits; A places.
 - Settings > Advanced has a **Controller** section, made of that screen's own rows: Cursor Speed (a quarter to four times the
-  normal speed), Swap Sticks, a dead zone for each stick (0 to 50%), Button Layout (Default brings the sheet back) and a row for
+  normal speed), Swap Sticks, a dead zone for each stick (0 to 50%), Nintendo Buttons (A and B, X and Y change places), No Holding (one press sells,
+  A holds a slider until it's pressed again), Button Layout (the sheet as Default, Left Hand, Right Hand) and a row for
   each button's job, Hero included, which starts without one. Click a row, then press the button: a taken button swaps, the
-  same button again takes it off. A and B stay press and back, and menus don't change. Saved in settings.json "controller".
+  same button again takes it off. A and B stay press and back (with Left Hand LB and LT are too), and menus don't change. Saved in settings.json "controller".
 - Unplugging the last controller during a single-player match pauses it, unless the mouse or keyboard was used last. Nothing held
   at that moment is clicked.
 - The cursor is a little slower over small buttons, and A within about a hundredth of the window's height of one presses it. While a

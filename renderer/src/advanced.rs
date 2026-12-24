@@ -516,12 +516,12 @@ mod hidden_features_tests{
     use super::*;
     #[test]
     fn the_controllers_rows_come_last(){
-        let first=|a:&Advanced|a.rows()[CONTROLLER-ROW_OFFSET..].iter().map(|r|match r{Row::Slider(_,t,..)=>(t*100.0).round() as i32,Row::Toggle(_,on,_)=> -(*on as i32),Row::Dropdown(..)=>7}).take(5).collect::<Vec<_>>();
+        let first=|a:&Advanced|a.rows()[CONTROLLER-ROW_OFFSET..].iter().map(|r|match r{Row::Slider(_,t,..)=>(t*100.0).round() as i32,Row::Toggle(_,on,_)=> -(*on as i32),Row::Dropdown(..)=>7}).take(7).collect::<Vec<_>>();
         let mut a=Advanced::default();
         assert_eq!(a.rows().len(),CONTROLLER-ROW_OFFSET+crate::controller::rows::TITLES.len());
-        assert_eq!(first(&a),[50,0,30,40,7]);
-        a.slide(CONTROLLER-ROW_OFFSET,1.0);a.toggle(CONTROLLER+1-ROW_OFFSET);a.pick(CONTROLLER+4-ROW_OFFSET,0);
-        assert_eq!(first(&a),[100,-1,30,40,7]);
+        assert_eq!(first(&a),[50,0,30,40,0,0,7]);
+        a.slide(CONTROLLER-ROW_OFFSET,1.0);a.toggle(CONTROLLER+1-ROW_OFFSET);a.pick(CONTROLLER+6-ROW_OFFSET,0);
+        assert_eq!(first(&a),[100,-1,30,40,0,0,7]);
         // (Kept with the controller's own settings, not these.)
         assert_eq!(a,Advanced::default());
     }

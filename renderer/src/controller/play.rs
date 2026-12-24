@@ -182,6 +182,7 @@ impl Core {
         if !game.modal { self.screen = Some((super::core::Place::Match, now.time)); }
         self.shift(false, out);
         if self.unplugged(!game.coop && !game.modal, out) { return; }
+        self.no_hold = settings.no_hold;
         // A popup or a text field: as in a menu.
         if game.modal {
             (self.match_play.visit, self.match_play.sale, self.match_play.hop, self.match_play.browse, self.match_play.pick) = (None, None, None, None, None);
@@ -338,7 +339,7 @@ impl Core {
         let mine = game.selected == Some(sale.tower);
         // (Still held: a tap just before a frame that took long isn't a hold.)
         let held = self.hands.held.has(Button::North);
-        let done = mine && held && now.time - sale.since >= SELL_HOLD;
+        let done = mine && (self.no_hold || held && now.time - sale.since >= SELL_HOLD);
         if mine && !done && held { return; }
         self.match_play.sale = None;
         if done { out.ask("sell"); }

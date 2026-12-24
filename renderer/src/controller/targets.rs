@@ -17,11 +17,13 @@ pub struct Target {
     pub id: u64,
     /// An option of an open dropdown's list: the list has the next click, wherever it goes.
     pub option: bool,
+    /// A slider's handle.
+    pub slider: bool,
 }
 
 impl Target {
     #[cfg(test)]
-    pub fn new(rect: Rect, close: bool) -> Self { Self { rect, close, whole: rect, list: None, id: 0, option: false } }
+    pub fn new(rect: Rect, close: bool) -> Self { Self { rect, close, whole: rect, list: None, id: 0, option: false, slider: false } }
 }
 
 thread_local! {
@@ -44,7 +46,7 @@ fn add(shown: Rect, whole: Rect, drawn: Option<Option<Rect>>, name: &str) {
     let close = matches!(name.rsplit('/').next(), Some("CancelButton" | "CloseButton" | "Close" | "Cancel" | "CloseBtn" | "CancelBtn"));
     // (FNV-1a. `turn` makes it one of a kind.)
     let id = if drawn.is_some() { name.bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) } else { 0 };
-    SEEN.with_borrow_mut(|s| s.push(Target { rect: shown, close, whole, list: drawn.flatten(), id, option: option(name) }));
+    SEEN.with_borrow_mut(|s| s.push(Target { rect: shown, close, whole, list: drawn.flatten(), id, option: option(name), slider: name.rsplit('/').next().is_some_and(|n| n.contains("Slider")) }));
 }
 
 /// What comes next lies over everything so far and takes every click, as a popup does.

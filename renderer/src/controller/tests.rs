@@ -182,7 +182,7 @@ impl Desk {
         core.pads.apply(Event::Connected { pad: 0 });
         Self { core, settings: Settings::default(), place, board: Board { cash: 1000.0, ..Default::default() }, time: 100.0, dt: 1.0 / 60.0, pointer: vec2(800.0, 540.0), wheel: 0.0, did: Vec::new(), moves: 0, size: SIZE, marked: None }
     }
-    pub fn send(&mut self, event: Event) -> &mut Self { self.core.pads.apply(event); self }
+    pub fn send(&mut self, event: Event) -> &mut Self { self.core.pads.swap(self.settings.swaps()); self.core.pads.apply(event); self }
     pub fn hold(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: true }) }
     pub fn free(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: false }) }
     pub fn axis(&mut self, axis: Axis, value: f32) -> &mut Self { self.send(Event::Axis { pad: 0, axis, value }) }
@@ -464,9 +464,16 @@ fn damaged_settings_cost_only_themselves() {
     assert_eq!(Settings::load(&json!({})), d);
     let odd = read(json!({ "cursor_speed": 1e30, "left_dead": -4, "right_dead": 0.3 }));
     assert_eq!((odd.cursor_speed, odd.left_dead, odd.right_dead), (1.0, 0.0, 0.3));
-    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25, swap_sticks: true, ..d.clone() };
+    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25, swap_sticks: true, nintendo: true, no_hold: true, ..d.clone() };
     assert_eq!(read(mine.to_json()), mine);
     assert_eq!((d.speed() * 100.0).round(), 100.0);
+    for layout in 0..3 {
+        let mut one = Settings::default();
+        one.lay_out(layout);
+        assert_eq!(read(one.to_json()), one);
+        assert_eq!(read(json!({ "layout": (["Default", "Left Hand", "Right Hand"][layout]), "swap_sticks": layout == 2, "buttons": 7 })), one, "its buttons, when they're damaged");
+    }
+    for junk in [json!(1), json!("Third Hand"), json!(["Left Hand"])] { assert_eq!(read(json!({ "layout": junk, "nintendo": 1, "no_hold": "yes" })), d); }
 }
 
 /// A page: a title bar with two buttons, a column of three, a large card with a small button in it.
@@ -829,4 +836,47 @@ fn what_was_waiting_is_gone_with_the_window() {
     d.core.pads.release();
     d.core.pads.intake(false, false);
     assert!(d.core.pads.lost && !d.core.pads.waits() && !d.core.pads.connected());
+}
+
+#[test]
+fn a_nintendo_controller_has_a_where_it_says_a() {
+    for place in [Place::Front, Place::Match] {
+        let mut d = Desk::new(place);
+        d.settings.nintendo = true;
+        assert_eq!(d.tap(Button::East), [Did::Down, Did::Up]);
+        if place == Place::Match { d.board.view.selected = Some(1); }
+        d.tap(Button::South);
+        d.settings.nintendo = false;
+        assert_eq!(d.tap(Button::South).first(), Some(&Did::Down));
+    }
+    // Switched with that very press: the button that's down is let go, and nothing else comes of it.
+    let mut d = Desk::new(Place::Front);
+    d.hold(Button::South).frames(3);
+    d.settings.nintendo = true;
+    d.axis(Axis::LeftX, 0.0).frames(30).free(Button::South).frames(5);
+    assert_eq!(d.did(), [Did::Down, Did::Up]);
+}
+
+#[test]
+fn without_holding_a_slider_is_let_go_with_a_second_press() {
+    let mut d = Desk::new(Place::Front);
+    d.settings.no_hold = true;
+    d.core.targets = page();
+    d.core.targets.truncate(5);
+    d.core.targets[4].slider = true;
+    d.pointer = targets::rest(&d.core.targets, &page()[4], SIZE);
+    let at = d.pointer;
+    assert_eq!(d.tap(Button::South), [Did::Down]);
+    d.frames(30).tap(Button::Right);
+    assert_eq!((d.did(), d.pointer), (vec![], at + vec2(12.0, 0.0)));
+    for end in [Button::South, Button::East] {
+        assert_eq!(d.tap(end), [Did::Up], "and that press is nothing more");
+        d.pointer = at;
+        assert_eq!(d.tap(Button::South), [Did::Down]);
+    }
+    d.show(Place::Menu { pause: true }).frame();
+    assert_eq!(d.did(), [Did::Dropped], "another screen: it's let go");
+    // Any other button is a click as ever.
+    d.core.targets[4].slider = false;
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
 }

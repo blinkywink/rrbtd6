@@ -4,12 +4,13 @@ use super::{STATE, State, binds, pad::Button, settings::Settings};
 use crate::advanced::Row;
 
 /// The rows in order: the options, then what each button does (`ACTIONS`).
-pub const TITLES: [&str; 18] = [
-    "Cursor Speed", "Swap Sticks", "Left Stick Dead Zone", "Right Stick Dead Zone", "Button Layout",
+pub const TITLES: [&str; 20] = [
+    "Cursor Speed", "Swap Sticks", "Left Stick Dead Zone", "Right Stick Dead Zone", "Nintendo Buttons", "No Holding", "Button Layout",
     "Previous Tower", "Next Tower", "Upgrade Top Path", "Upgrade Middle Path", "Upgrade Bottom Path", "Change Targeting", "Next Ability",
     "Start / Fast Forward", "Sell (hold)", "Slow Cursor", "Powers", "Pause", "Hero",
 ];
-const FIRST: usize = 5;
+const FIRST: usize = 7;
+const LAYOUT: usize = 6;
 /// The button sheet's, in its order, and one that has no button until it's given one.
 const ACTIONS: [&str; TITLES.len() - FIRST] = ["previous_tower", "next_tower", "upgrade1", "upgrade2", "upgrade3", "targeting", "abilities", "play", "sell", "slow", "powers", "pause", "hero"];
 const PRESS: &str = "Click, then press a button on the controller. A button that is taken swaps; the same button again takes it off.";
@@ -42,14 +43,17 @@ pub fn rows() -> Vec<Row> {
         let waiting = s.waiting;
         let s = s.settings();
         let percent = |v: f32| format!("{}%", (v * 100.0).round());
-        let mut layout = vec!["Default".to_string()];
-        if s.buttons != Default::default() { layout.push("Custom".into()); }
+        let mut layouts: Vec<String> = binds::LAYOUTS.iter().map(|l| l.name.into()).collect();
+        let mine = s.buttons != binds::Binds::of(s.layout);
+        if mine { layouts.push("Custom".into()); }
         let mut rows = vec![
             Row::Slider(TITLES[0], s.cursor_speed, percent(s.speed()), 0, "How fast a controller's stick moves the cursor."),
             Row::Toggle(TITLES[1], s.swap_sticks, "The right stick moves the cursor, and the left one jumps between towers and scrolls."),
             Row::Slider(TITLES[2], s.left_dead / DEAD_MAX, percent(s.left_dead), 0, DEAD),
             Row::Slider(TITLES[3], s.right_dead / DEAD_MAX, percent(s.right_dead), 0, DEAD),
-            Row::Dropdown(TITLES[4], layout.len() - 1, layout, "What each controller button does in a match. Default puts every button back."),
+            Row::Toggle(TITLES[4], s.nintendo, "A and B, and X and Y, change places, as they are printed on a Nintendo controller."),
+            Row::Toggle(TITLES[5], s.no_hold, "Nothing needs a button held down. Sell sells at once, and A holds a slider until you press it again."),
+            Row::Dropdown(TITLES[LAYOUT], if mine { layouts.len() - 1 } else { s.layout }, layouts, "What each controller button does in a match. Default puts every button back."),
         ];
         rows.extend(ACTIONS.iter().zip(&TITLES[FIRST..]).map(|(action, title)| {
             let now = if waiting == Some(*action) { "..." } else { s.buttons.button(action).map_or("None", binds::name) };
@@ -59,7 +63,14 @@ pub fn rows() -> Vec<Row> {
     })
 }
 
-pub fn toggle(row: usize) { if row == 1 { STATE.with_borrow_mut(|s| s.change(|s| s.swap_sticks = !s.swap_sticks)); } }
+pub fn toggle(row: usize) {
+    STATE.with_borrow_mut(|s| s.change(|s| match row {
+        1 => s.swap_sticks = !s.swap_sticks,
+        4 => s.nintendo = !s.nintendo,
+        5 => s.no_hold = !s.no_hold,
+        _ => {}
+    }));
+}
 
 /// Slider `row` moved to `t` (0..=1), in steps, so a drag saves a few times and not every frame.
 pub fn slide(row: usize, t: f32) {
@@ -72,8 +83,8 @@ pub fn slide(row: usize, t: f32) {
     }));
 }
 
-/// Button Layout's list: Default.
-pub fn pick(row: usize, option: usize) { if (row, option) == (4, 0) { STATE.with_borrow_mut(|s| s.change(|s| s.buttons = Default::default())); } }
+/// Button Layout's list: one of the ready-made ones.
+pub fn pick(row: usize, option: usize) { if row == LAYOUT && option < binds::LAYOUTS.len() { STATE.with_borrow_mut(|s| s.change(|s| s.lay_out(option))); } }
 
 /// A click on this row's button: true when it now waits for a controller button instead of
 /// opening a list.
@@ -113,9 +124,9 @@ mod tests {
         // Back only ends the wait.
         assert!(wait("Pause") && stop_waiting() && !stop_waiting());
         assert_eq!(shown("Pause"), "Menu");
-        pick(4, 1);
+        pick(LAYOUT, 3);
         assert_eq!(shown("Hero"), "RB");
-        pick(4, 0);
+        pick(LAYOUT, 0);
         assert_eq!((shown("Hero"), shown("Next Tower"), shown("Button Layout")), ("None".into(), "RB".into(), "Default".into()));
     }
 
