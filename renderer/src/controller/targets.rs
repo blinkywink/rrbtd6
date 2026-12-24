@@ -33,7 +33,7 @@ thread_local! {
 pub fn watching() -> bool { ON.get() }
 
 /// This button is on the screen: the part of it that shows, all of it, and its name or path.
-pub fn seen(shown: Rect, whole: Rect, name: &str) { add(shown, whole, None, name); }
+pub fn seen(shown: Rect, whole: Rect, name: &str) { if ON.get() { add(shown, whole, None, name); } }
 
 /// The same as it's drawn, when its place in a list is known as well.
 pub fn drawn(shown: Rect, whole: Rect, list: Option<Rect>, name: &str) { add(shown, whole, Some(list), name); }
