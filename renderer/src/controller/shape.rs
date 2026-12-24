@@ -1,13 +1,24 @@
 //! What a stick's numbers become: dead zone, curve, repeat.
 use macroquad::math::Vec2;
 
+/// Widths of a 16:9 window a second at full tilt, at the default speed; how much finer the middle of the stick is; and
+/// how far out counts as the rim, since worn sticks don't reach 1. Tried against others: controller_player/feel.rs.
+const SPEED: f32 = 0.9;
+pub const CURVE: f32 = 2.0;
+const RIM: f32 = 0.9;
+#[cfg(not(test))]
+pub fn feel() -> (f32, f32, f32) { (SPEED, CURVE, RIM) }
+#[cfg(test)]
+thread_local! { pub static FEEL: std::cell::Cell<(f32, f32, f32)> = const { std::cell::Cell::new((SPEED, CURVE, RIM)) }; }
+#[cfg(test)]
+pub fn feel() -> (f32, f32, f32) { FEEL.get() }
+
 /// Scaled radial dead zone: nothing inside `dead`, then from 0 at its edge to 1 at the rim, the
-/// direction kept (no pull toward the axes). The outer 5% counts as the rim: worn sticks don't
-/// reach 1.
+/// direction kept (no pull toward the axes).
 pub fn dead_zone(stick: Vec2, dead: f32) -> Vec2 {
     let m = stick.length();
     if !m.is_finite() || m <= dead { return Vec2::ZERO; }
-    let out = ((m - dead) / (0.95 - dead).max(0.05)).min(1.0);
+    let out = ((m - dead) / (feel().2 - dead).max(0.05)).min(1.0);
     stick * (out / m)
 }
 

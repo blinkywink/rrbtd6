@@ -163,9 +163,12 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 ## 5. How each part works
 
 - **The hand** is the game's own cursor. Its speed goes by time, not by frames, and Cursor Speed in Settings > Advanced > Controller sets it. It's a
-  little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then. Full speed crosses the
-  window in 1.1 s. Tried with a made-up thumb (three reaction times, four distances): 0.9 and 1.1 windows a second get there soonest,
-  0.7 and 1.3 later, and a hand that speeds up while the stick is held overshoots and is no quicker, so it doesn't.
+  little slower over a tower, and holds still for a moment as A goes down, since the thumb pushes the stick then. Full speed crosses a
+  16:9 window in 1.1 s, and is the same for towers and buttons in any window: a wider one only shows more at the sides. Nine tenths of the way out
+  counts as all the way, since worn sticks get no further.
+  - Tried with the pretend player (`feel.rs`, 420 settings): straight, finer in the middle by 1.5, 2 (ours), 2.5 or 3, all get there within 2% of each
+    other. Speed matters more: 0.7 windows a second takes 7% longer, 1.1 is 6% and 1.4 8% quicker. It stays at 0.9, as a thumb on a real stick may
+    overshoot more than ours; Cursor Speed is there for it. A hand that speeds up while the stick is held overshoots and is no quicker, so it doesn't.
 - **In a menu** the left stick and the D-pad go to everything that takes a click: buttons, switches, dropdowns and their
   lists, text fields, slider handles (the owner's idea).
   - A flick is one button. Held, it goes on about six a second. Up, down, left or right counts, whichever is strongest; with nothing that
