@@ -259,7 +259,7 @@ impl Core {
             // (What was held in the match isn't a click here.)
             if place == Place::End { self.unpress(out); self.match_play.stop(out); }
         }
-        let too_soon = place == Place::End && self.screen.is_some_and(|(_, since)| now.time - since < END_WAIT);
+        let too_soon = place == Place::End && self.screen.is_some_and(|(_, since)| now.time - since < END_WAIT) || self.just_bought(now);
         self.lift(now, out);
         self.shift(place == Place::Front && self.pads.held.has(Button::North), out);
         let busy = self.match_play.busy();

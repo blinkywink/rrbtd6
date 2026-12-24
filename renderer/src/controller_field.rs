@@ -1,6 +1,6 @@
 //! What the controller may know about the match (`controller::Field`): the game and the HUD, to
 //! look at only. Built on the frames a controller is connected.
-use crate::controller::{Ability, Field as Ask, Item, MatchView, Tile, Tower};
+use crate::controller::{Ability, Can, Field as Ask, Item, MatchView, Slot, Tile, Tower};
 use crate::game::Game;
 use crate::hud::Hud;
 use macroquad::prelude::*;
@@ -113,6 +113,20 @@ impl Ask for Field<'_> {
 
     fn marked(&self) -> usize { self.hud.map_or(0, |h| h.marked_tile()) }
 
+    fn panel_slots(&self) -> [Slot; 4] {
+        // (What can be bought: as hud.rs has it for these buttons. A teammate's tower has nothing to press.)
+        let game = self.game;
+        let Some(t) = self.selected.filter(|t| game.towers.get(*t).is_some_and(|x| game.is_mine(x.id))) else { return Default::default() };
+        let hero = game.hero_def(game.towers[t].def).is_some();
+        let at = self.hud.map(|h| h.panel_buttons(hero)).unwrap_or_default();
+        std::array::from_fn(|i| {
+            if i == 3 { let there = !game.target_modes(t).is_empty(); return Slot { there, at: at[3], can: if there { Can::Yes } else { Can::No } }; }
+            let shut = game.upgrade_block_id(t, i).is_some() || !game.next_is_paragon(t, i) && game.challenge_path_locked(t, i);
+            let can = match game.next_upgrade(t, i).filter(|_| !shut) { None => Can::No, Some((_, cost)) if game.cash < cost => Can::Dear, Some(_) => Can::Yes };
+            Slot { there: game.towers[t].paragon.is_none() && (!hero || i == 0), at: at[i], can }
+        })
+    }
+
     fn abilities(&self) -> Vec<Ability> {
         let Some(hud) = self.hud else { return Vec::new() };
         hud.ability_buttons().zip(self.game.ability_groups()).map(|(at, g)| Ability { id: id_of(&g.name), at, ready: g.ready > 0 }).collect()
@@ -147,6 +161,8 @@ mod tests {
         fn new() -> Self {
             let mut game = crate::determinism_tests::fixture_game();
             game.cash = 6000.0;
+            // (The fixture's towers have nothing to choose from.)
+            for a in game.tower_tiers.iter_mut().flatten().flat_map(|t| t.tiers.values_mut()).flat_map(|t| std::sync::Arc::make_mut(t).attacks.iter_mut()) { a.targets = vec!["First".into(), "Last".into()]; }
             // (The 2D view: the 3D camera needs a window. The map's middle is the map area's.)
             let (map, s) = (crate::render3d::layout(SIZE.x, SIZE.y).map.center(), 4.0);
             Self { game, view: crate::View { s, ox: map.x, oy: map.y, zmax: 0.0, xmin: 0.0 }, selected: None, placing: None, commands: vec![], states: vec![] }
@@ -240,9 +256,7 @@ mod tests {
             assert_eq!(p.game.game.towers.len(), i + 1, "tower {i}");
         }
         p.tap(Button::West);
-        p.tap(Button::Up);
-        p.tap(Button::Down);
-        p.tap(Button::Left);
+        for b in [Button::Up, Button::Down, Button::Left] { p.tap(b); p.tap(Button::South); }
         p.frames(200);
         // Off to another tower, and sell it.
         p.tap(Button::East);
@@ -250,6 +264,7 @@ mod tests {
         for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { if p.game.selected.is_none() { p.desk.right(x, y); p.frames(4); p.desk.right(0.0, 0.0); p.frames(6); } }
         assert!(before.is_none() && p.game.selected.is_some());
         p.tap(Button::Right);
+        p.tap(Button::South);
         p.tap(Button::West);
         p.desk.hold(Button::North); p.frames(60); p.desk.free(Button::North);
         p.frames(600);
@@ -273,7 +288,7 @@ mod tests {
         for i in 0..300 {
             let f = seen.field();
             let at = vec2((i * 37 % 1600) as f32, (i * 53 % 1080) as f32);
-            (f.state(at), f.towers(), f.shop(), f.abilities(), f.fits(at));
+            (f.state(at), f.towers(), f.shop(), f.panel_slots(), f.abilities(), f.fits(at));
             for m in [&mut seen, &mut alone] { m.frame(&(at, vec![])); }
         }
         assert_eq!(seen.states, alone.states);

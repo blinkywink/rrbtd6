@@ -2,6 +2,17 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 9: the D-pad goes to an upgrade, A buys it (Claude, 2026-12-24)
+
+Tested in the cloud with a made-up tower panel; the real one wasn't there to try:
+
+- [ ] A tower selected: D-pad up, right, down, left without A. The hand goes to the top, middle and bottom upgrade and to the
+      targeting arrow, and the cash stays.
+- [ ] D-pad up, A, A: two tiers, and the hand stays. A path that's closed, at its top or too dear: nothing is bought ("Not enough cash").
+- [ ] B: the tower is let go of and the hand is back on the map. The left stick: the hand goes on from the map.
+- [ ] Right after placing a tower, D-pad and A at once: it upgrades, and doesn't click on the map as the panel slides in.
+- [ ] A hero (any direction: its next level), a tower with two targeting rows (Robo Monkey), a Mortar, the temple and a Paragon.
+
 ## Controller 8: the D-pad in the shop (Claude, 2026-12-23)
 
 Tested in the cloud with a made-up shop of two tiles in a row; the real one wasn't there to try:
@@ -12,7 +23,7 @@ Tested in the cloud with a made-up shop of two tiles in a row; the real one wasn
 - [ ] Does the hand cover the price or the picture?
 - [ ] A puts the tower in hand and the hand is back on the map. B and the left stick go back with nothing taken.
 - [ ] A on a tower you can't afford: "Not enough cash", and the hand stays.
-- [ ] Place a tower, then D-pad: it buys upgrades. B, then D-pad: the shop. Do you ever land in the shop when you wanted an upgrade?
+- [ ] Place a tower, then D-pad: it goes to its upgrades. B, then D-pad: the shop. Do you ever land in the shop when you wanted an upgrade?
 - [ ] Is holding the D-pad quick enough, and can you stop where you want?
 - [ ] Sandbox and Powers: with their menu open the D-pad stays in the menu.
 

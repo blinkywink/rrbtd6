@@ -21,6 +21,7 @@ mod device;
 mod keyboard;
 mod menu;
 pub(crate) mod pad;
+mod panel;
 mod play;
 pub mod rows;
 mod settings;
@@ -34,6 +35,7 @@ mod tests_menu;
 mod tests_play;
 
 pub use self::core::{MatchView, Place, Refused};
+pub use self::panel::{Can, Slot};
 pub use self::play::{Ability, Field, Item, Tile, Tower};
 pub use self::targets::{curtain, drawn, seen, watching};
 use self::core::{Core, Now, Out};

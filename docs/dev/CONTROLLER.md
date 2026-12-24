@@ -2,7 +2,7 @@
 
 ## The button sheet
 
-**These play the game:**
+**The rule: the sticks and the D-pad move the hand, A does it, B goes back.** The D-pad never buys, picks or changes anything by itself.
 
 | Button | What it does |
 |---|---|
@@ -10,19 +10,17 @@
 | **A** | Presses what the hand is on. With a tower in hand: places it |
 | **B** | Back. Puts the tower down again, lets go of the selected tower, closes the menu |
 | **RB / LB** | Next / previous tower from the shop, straight into your hand. The first press gives the last one you bought |
-| **D-pad** | Goes through the shop, up, down, left and right. A takes the tower it's on |
-| **D-pad, tower selected** | Up / right / down buy its top / middle / bottom upgrade. B lets go of the tower, and the D-pad is back in the shop |
+| **D-pad** | Goes through the shop. With a tower selected: up, right and down to its top, middle and bottom upgrade, left to its targeting |
 | **X** | Starts the round, then fast forward on and off |
 | **Menu** | Pause |
 
-**These six are quicker ways** to what the hand and A can do too. Pick them up when you like:
+**These five are quicker ways** to what the hand and A can do too. Pick them up when you like:
 
 | Button | What it does |
 |---|---|
 | **Right stick** | Jumps to the next tower that way and selects it. Over a list: scrolls it |
-| **RT** | Puts the hand on your abilities. RT again or D-pad right for the next one, D-pad left for the one before, A uses it |
+| **RT** | Puts the hand on your abilities, and again on the next one. The D-pad goes along them |
 | **Y, held** | Sells the selected tower |
-| **D-pad left** | Changes the selected tower's targeting |
 | **LT, held** | Slows the hand, for tight spots. With a tower in hand each press of the D-pad is a tiny step |
 | **View** | Powers (in sandbox: the bloon menu) |
 
@@ -35,8 +33,8 @@ pad A B X Y are Cross, Circle, Square, Triangle, LB RB LT RT are L1 R1 L2 R2, Vi
 pad A is the bottom button and B the right one.
 
 A first game, with only the sheet: RB (a Dart Monkey is in the hand), left stick to the track, A. The tower is placed and
-selected, so D-pad up buys its top path. X starts the round. B, D-pad down to another tower in the shop, A, stick, A. Right stick
-back to the first one, D-pad to upgrade it. RT, A when an ability is ready.
+selected, so D-pad up, A buys its top path. X starts the round. B, D-pad down to another tower in the shop, A, stick, A. Right stick
+back to the first one, D-pad and A to upgrade it. RT, A when an ability is ready.
 
 Status (2026-12-23): built (PRs 132 to 142) and measured with a pretend player (section 8). This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
 and a settings screen of its own. The test for this one: **a player reads the sheet once and can then play the whole game on the
@@ -141,11 +139,11 @@ Fourteen tasks, from a first tower to the third Power, in presses and in seconds
 | Line | Why it sticks |
 |---|---|
 | Left stick, A, B, Menu, everything in menus | the same in nearly every game |
-| D-pad | in the shop it goes where it points. With a tower selected the panel shows the three paths from top to bottom |
+| D-pad | it only moves the hand, everywhere: in the shop, on a tower's panel, along the abilities, with a tower in hand, in menus. The panel shows the three paths from top to bottom |
 | RB / LB | next and previous, as with weapons and tabs. The shop marks the tower in hand and shows its name, so one press explains it |
 | Right stick | the other stick moves too, in bigger steps; one push explains it |
 | LT | nothing happens when it's pressed alone, so trying it is free |
-| RT, X, Y, View, D-pad left | **these have to be learned**. RT and X come up every round. Y, View and D-pad left don't, and each has a button on the screen that the hand can press instead |
+| RT, X, Y, View | **these have to be learned**. RT and X come up every round. Y and View don't, and each has a button on the screen that the hand can press instead |
 
 What a wrong guess does:
 
@@ -153,6 +151,7 @@ What a wrong guess does:
 |---|---|---|
 | RT | "fire", to place the tower | the hand jumps to the abilities, the tower stays in hand; B or the stick goes back |
 | Y | something other than selling | nothing: it has to be held for half a second, and the hand goes to the panel's Sell button as it starts |
+| D-pad with a tower still selected | the shop | the hand goes to an upgrade. It buys nothing without A; B, and the D-pad is in the shop |
 | D-pad with no tower selected | an upgrade | the hand goes to the shop. It takes nothing without A; B or the stick goes back |
 | X | "reload", "use" | the round starts. As with Space on a keyboard; can't be undone |
 | B, again and again | getting out | nothing once everything is closed. It never pauses, leaves or quits |
@@ -195,10 +194,16 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   - A selected tower comes first: the D-pad is its upgrades until B lets go of it. The shop is often behind its panel then anyway.
   - D-pad still held as its job changes does nothing until it's let go: a tower picked with down held doesn't slide down the map.
   - RB and LB stay for the tower after or before, and for the same one again.
+- **D-pad on a tower** (the owner's choice, 2026-12-24): it only goes to an upgrade, from anywhere with one press, and A buys. The hand stays, so A A A
+  is three tiers. Another path costs one press more than when the D-pad bought by itself, and a slip costs no cash.
+  - Each A is one tier at most, also in a stutter. Without the cash the game says so; a closed path or one at its top does nothing.
+  - B lets go of the tower and puts the hand back on the map in one press. The left stick, RT, RB and the right stick go on from the map too.
+  - If the tower goes just then, or the temple or a Paragon asks first, A does nothing for 0.4 s: it was meant for the next tier.
+  - Left does the same with targeting. A tower without any: the hand goes back to the map, so that A isn't for the upgrade it was on.
 - **Placing**: A places where the ring shows it fits. Up to 4 units beside a spot that fits, it uses that spot; further off the tower
   stays in hand and the game says that it can't go there, as it does to a mouse. In Lock & Drop one A does both clicks.
 - **Tight spots**: with something in hand the D-pad moves it one map unit a press, so a gap between two towers doesn't depend on a
-  steady thumb. The upgrades it buys otherwise have no use then. (BTD6 on a controller moves in steps too coarse or too fast for some:
+  steady thumb. The upgrades it goes to otherwise have no use then. (BTD6 on a controller moves in steps too coarse or too fast for some:
   the last complaint under Steam layouts in section 2.)
 - **A jump can be followed.** The right stick, RT and the hand coming back move the pointer at once, so the next A is right at any moment.
   The hand that's drawn follows in about a tenth of a second, so the eye doesn't lose it (Stardew's players, section 2).
@@ -285,7 +290,7 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | Defeat: the button that's wanted | 100% | 3 | 1.0 s | 1.4 s | 0 | 0 |
 | Back from a screen, and into it again | 100% | 6 | 1.9 s | 3.3 s | 0 | 0 |
 | **In a match** | | | | | | |
-| First game: two towers, upgrades, a round, back to the first | 100% | 14 | 6.1 s | 7.0 s | 0 | 0 |
+| First game: two towers, upgrades, a round, back to the first | 100% | 16 | 6.1 s | 7.0 s | 0 | 0 |
 | Take any tower from the shop, place it in the open | 100% | 9 | 3.0 s | 4.0 s | 0 | 0 |
 | Place in a gap that just fits | 100% | 4 | 2.1 s | 2.7 s | 0 | 0 |
 | Place on the water | 100% | 14 | 4.0 s | 4.5 s | 0 | 0 |
@@ -293,7 +298,7 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | Select a tower in a base of 10 | 100% | 2 | 0.8 s | 1.5 s | 0 | 1 |
 | Select a tower in a base of 40 | 100% | 3 | 1.4 s | 2.8 s | 0 | 6 |
 | Select a tower in a base of 100 | 100% | 5 | 2.1 s | 4.1 s | 4 | 17 |
-| Upgrade five towers, two each | 100% | 19 | 6.2 s | 8.1 s | 0 | 13 → **0** |
+| Upgrade five towers, two each | 100% | 19 → **24** | 6.2 s → **6.9 s** | 8.2 s → **9.3 s** | 0 | 13 → **1** |
 | Three abilities, as fast as it goes | 100% | 4 | 0.8 s | 0.9 s | 0 | 0 |
 | One ability, while the bar changes under the hand | 45.8% → **100%** | 3 | 1.1 s | 1.6 s | 259 → **0** | 0 |
 | An ability aimed at a tower | 100% | 6 | 2.0 s | 2.8 s | 0 | 0 |
@@ -304,7 +309,9 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | A Power with the stick, as the sheet says | 72.1% → **100%** | 13 → **5** | 5.0 s → **1.9 s** | 6.2 s → **2.7 s** | 183 → **0** | 0 |
 | A question over the match (temple, Paragon): yes or no | 21.2% → **100%** | 9 → **2** | 3.8 s → **1.1 s** | 4.4 s → **1.5 s** | 378 → **0** | 0 |
 | Select a hero that walks about | 100% | 2 | 0.8 s | 1.8 s | 8 | 8 |
-| Ten quick presses, ten upgrades | 93.8% → **100%** | 11 | 1.8 s | 2.2 s | 37 → **0** | 0 |
+| Ten quick presses, ten upgrades | 93.8% → **100%** | 12 | 1.9 s | 2.4 s | 37 → **0** | 0 |
+| Both paths of one tower: two tiers, then two of another | 100% | 8 | 1.8 s | 2.5 s | 0 | 0 |
+| To the shop, having forgotten that a tower is selected | 0% → **100%** | 8 | 2.5 s | 3.3 s | 960 → **0** | 2 |
 | Sell a tower, and only that one | 100% | 2 | 1.6 s | 2.3 s | 0 | 0 |
 | The same tower three times over | 100% | 11 | 5.6 s | 6.7 s | 0 | 0 |
 
@@ -324,7 +331,8 @@ match are only covered by jobs of the same shape (Powers, an obstacle, a questio
 ## 10. Try this by hand (10 minutes)
 
 1. Main menu, left stick only: open a map on page 3, Hard, Standard. *The hand goes to the button you meant, every time.*
-2. RB, stick, A, D-pad up twice, X. *A Dart Monkey is placed, upgraded twice, and the round runs.*
+2. RB, stick, A, D-pad up, A A, X. *A Dart Monkey is placed, upgraded twice, and the round runs.* Then D-pad down, right, up without A. *The hand moves
+   along the panel, and the cash stays.*
 3. Fill a corner with ten towers, some touching (LT and the D-pad). Right stick from one to the other. *It goes where you point.*
 4. A round with three abilities: RT A A A. *All three go off, none twice.*
 5. View, a Power, A, onto the map, A. *It's used where the hand was.*

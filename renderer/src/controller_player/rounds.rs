@@ -4,7 +4,7 @@
 use super::{Pace, Player, Setting, Try, World};
 use crate::controller::pad::Button;
 use crate::controller::tests::{Desk, Did};
-use crate::controller::{Ability, Field as Ask, Item, MatchView, Place, Tile, Tower, curtain, drawn, turn};
+use crate::controller::{Ability, Can, Field as Ask, Item, MatchView, Place, Slot, Tile, Tower, curtain, drawn, turn};
 use crate::controller_field::Field;
 use crate::game::Game;
 use macroquad::prelude::*;
@@ -158,6 +158,10 @@ impl Ask for Round {
     fn tile_at(&self, at: Vec2) -> Option<usize> { if self.menu || !self.window().contains(at) { return None; } (0..self.game.shop.len()).find(|i| self.tile(*i).contains(at)) }
     fn tiles(&self) -> Vec<Tile> { let w = self.window(); (0..self.game.shop.len()).map(|i| self.tile(i)).map(|rect| Tile { rect, shows: rect.y >= w.y - 1.0 && rect.bottom() <= w.bottom() + 1.0 }).collect() }
     fn marked(&self) -> usize { self.marked }
+    fn panel_slots(&self) -> [Slot; 4] {
+        let (Some(p), s) = (self.panel(), self.scale()) else { return Default::default() };
+        std::array::from_fn(|i| Slot { there: true, at: Some(vec2(p.x + 420.0 * s, p.y + if i == 3 { 300.0 } else { 590.0 + 130.0 * i as f32 } * s)), can: Can::Yes })
+    }
     fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { id: b.id as u64, at: self.icon(i), ready: b.ready }).collect() }
     fn fits(&self, at: Vec2) -> bool { self.placing.is_some() && !self.state(at).over_hud && self.field().fits(at) }
 }
@@ -229,6 +233,13 @@ impl Hands {
     }
     fn press(&mut self, b: Button) { self.p.press(&mut self.w, b); }
     fn steer(&mut self, to: [f32; 2], near: f32) -> bool { let (at, near) = (self.w.screen(to), near * self.w.unit()); self.p.steer(&mut self.w, &self.pace, at, near) }
+
+    /// So many tiers of one path of the selected tower, as fast as it goes: the D-pad once, then A for each.
+    fn tiers(&mut self, path: Button, count: usize, at: f64) -> f64 {
+        let mut at = self.p.press_at(path, at) + 0.07;
+        for _ in 0..count { at = self.p.press_at(Button::South, at) + 0.07; }
+        at
+    }
 
     /// A tower from the shop: a few along with the bumpers, further with the D-pad.
     fn take(&mut self, kind: usize) -> bool {
@@ -318,19 +329,19 @@ const MAP: [f32; 4] = [-140.0, 140.0, -105.0, 105.0];
 
 pub struct Job { pub name: &'static str, run: fn(&mut Hands) -> bool }
 
-pub const JOBS: [Job; 22] = [
+pub const JOBS: [Job; 24] = [
     Job { name: "First game: two towers, upgrades, a round, back to the first", run: |h| {
         h.w.bar = vec![Power { id: 1, ready: true, aimed: false }];
         let (a, b) = (h.spot(0, 5.0, MAP), h.spot(3, 5.0, MAP));
         h.press(Button::R1);
         if h.w.placing.is_none() || !h.place(a, 5.0) { return false; }
-        h.press(Button::Up); h.press(Button::Up);
+        let at = h.p.now(); h.tiers(Button::Up, 2, at); h.p.look(&mut h.w);
         h.press(Button::West);
         h.press(Button::R1); h.press(Button::R1);
         if (a[0] - b[0]).hypot(a[1] - b[1]) < 25.0 || !h.place(b, 5.0) { return h.w.game.towers.len() == 1 && h.t == Try::default(); }
         let first = h.w.id(0);
         if !h.choose(first) { return false; }
-        h.press(Button::Down);
+        let at = h.p.now(); h.tiers(Button::Down, 1, at); h.p.look(&mut h.w);
         h.press(Button::R2); h.press(Button::South);
         h.w.upgraded == [(first, 0), (first, 0), (first, 2)] && h.w.used == [1]
     } },
@@ -352,8 +363,8 @@ pub const JOBS: [Job; 22] = [
             let (id, path) = (h.w.id(h.p.dice.below(12)), h.p.dice.below(3));
             if !h.choose(id) { return false; }
             let b = [Button::Up, Button::Right, Button::Down][path];
-            let up = h.p.press_at(b, h.p.now());
-            h.p.press_at(b, up + 0.07);
+            let at = h.p.now();
+            h.tiers(b, 2, at);
             h.p.look(&mut h.w);
             want.extend([(id, path); 2]);
         }
@@ -491,11 +502,36 @@ pub const JOBS: [Job; 22] = [
         let id = h.w.id(0);
         if !h.choose(id) { return false; }
         let mut at = h.p.now();
-        for _ in 0..10 { let up = at + 0.055; h.p.hold(Button::Up, at, up); at = up + 0.055; }
+        at = h.p.press_at(Button::Up, at) + 0.055;
+        for _ in 0..10 { let up = at + 0.055; h.p.hold(Button::South, at, up); at = up + 0.055; }
         h.p.look(&mut h.w);
         let n = h.w.upgraded.len();
         if n != 10 { h.t.wrong += n.abs_diff(10); }
         n == 10
+    } },
+    Job { name: "Both paths of one tower: two tiers, then two of another", run: |h| {
+        h.w.build(&mut h.p, 12);
+        let (id, a) = (h.w.id(h.p.dice.below(12)), h.p.dice.below(3));
+        if !h.choose(id) { return false; }
+        let b = (a + 1 + h.p.dice.below(2)) % 3;
+        let mut at = h.p.now();
+        for p in [a, b] { at = h.tiers([Button::Up, Button::Right, Button::Down][p], 2, at); }
+        h.p.look(&mut h.w);
+        h.w.upgraded == [(id, a), (id, a), (id, b), (id, b)]
+    } },
+    Job { name: "To the shop, having forgotten that a tower is selected", run: |h| {
+        h.w.build(&mut h.p, 6);
+        let id = h.w.id(h.p.dice.below(6));
+        if !h.choose(id) { return false; }
+        // The D-pad, twice down as in the shop. Then it sees where the hand is, and B.
+        let at = h.p.press_at(Button::Down, h.p.now()) + 0.07;
+        h.p.press_at(Button::Down, at);
+        h.p.look(&mut h.w);
+        h.press(Button::East);
+        let k = h.p.dice.below(6);
+        let ok = h.take(k);
+        h.t.wrong += h.w.upgraded.len();
+        ok && h.w.upgraded.is_empty()
     } },
     Job { name: "Sell a tower, and only that one", run: |h| {
         h.w.build(&mut h.p, 10);

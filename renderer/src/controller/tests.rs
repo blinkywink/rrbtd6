@@ -2,6 +2,7 @@
 //! (`Board`) answers `Field` and does with the events what the game does. The match's own
 //! controls are tested in tests_play.rs.
 use super::core::{Core, MatchView, Now, Out, Place, Refused};
+use super::panel::{Can, Slot};
 use super::play::{Ability, Field, Item, Tile, Tower};
 use super::pad::{Axis, Button, Event, Pads};
 use super::settings::Settings;
@@ -58,6 +59,12 @@ pub struct Board {
     pub view_h: f32,
     pub scrolled: f32,
     pub marked: usize,
+    /// The selected tower's panel: the cash an upgrade costs, tiers bought on each path (5 at most), and paths that are shut.
+    pub price: f64,
+    pub tiers: [usize; 3],
+    pub shut: [bool; 3],
+    /// It has no targeting.
+    pub no_aim: bool,
     /// Clicks that landed on the HUD.
     pub hud_clicks: Vec<Vec2>,
 }
@@ -70,6 +77,9 @@ pub const SELL: Vec2 = vec2(1550.0, 1000.0);
 pub const POWERS: Vec2 = vec2(1880.0, 1040.0);
 pub const TILE: Vec2 = vec2(1650.0, 100.0);
 pub const BAR: Vec2 = vec2(300.0, 1040.0);
+/// The tower panel's first upgrade, and its targeting.
+pub const UPGRADE: Vec2 = vec2(1400.0, 500.0);
+pub const AIM: Vec2 = vec2(1480.0, 420.0);
 const RADIUS: f32 = 30.0;
 
 impl Board {
@@ -122,6 +132,7 @@ impl Board {
                     let (ready, aimed) = &mut self.bar[a["ability".len()..].parse::<usize>().unwrap() - 1];
                     if std::mem::take(ready) && *aimed { self.view.aiming = true; }
                 }
+                Did::Ask(a) if a.starts_with("upgrade") => { self.tiers[a.as_bytes()[7] as usize - b'1' as usize] += 1; self.cash -= self.price; }
                 Did::Ask(a) if a == "sell" => { let s = self.view.selected.take(); self.towers.retain(|t| Some(t.0) != s); }
                 _ => {}
             }
@@ -153,6 +164,11 @@ impl Field for Board {
     fn tile_at(&self, at: Vec2) -> Option<usize> { let (top, bottom) = self.window(); (0..11).find(|i| at.y > top && at.y < bottom && self.tile(*i).contains(at)) }
     fn tiles(&self) -> Vec<Tile> { let (top, bottom) = self.window(); (0..11).map(|i| self.tile(i)).map(|rect| Tile { rect, shows: rect.y >= top && rect.bottom() <= bottom }).collect() }
     fn marked(&self) -> usize { self.marked }
+    fn panel_slots(&self) -> [Slot; 4] {
+        std::array::from_fn(|i| if i == 3 { Slot { there: !self.no_aim, at: Some(AIM), can: Can::Yes } } else {
+            Slot { there: true, at: Some(UPGRADE + vec2(0.0, 100.0 * i as f32)), can: if self.shut[i] || self.tiers[i] >= 5 { Can::No } else if self.cash < self.price { Can::Dear } else { Can::Yes } }
+        })
+    }
     fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { id: self.bar_ids.get(i).copied().unwrap_or(i as u64), at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
     fn fits(&self, at: Vec2) -> bool {
         Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(at) && !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
@@ -745,7 +761,7 @@ fn a_cat_in_the_menus_breaks_nothing() {
 }
 
 /// Every pad event of these seconds, brought to the game in frames as long as `frames` says, over and over.
-fn played(mut d: Desk, events: &[(f64, Event)], frames: &[f64]) -> Desk {
+pub fn played(mut d: Desk, events: &[(f64, Event)], frames: &[f64]) -> Desk {
     let (mut left, mut t) = (events.iter().peekable(), 0.0);
     for i in 0.. {
         d.dt = frames[i % frames.len()] as f32;
@@ -781,7 +797,7 @@ fn no_press_is_lost_or_out_of_turn_in_a_long_frame() {
     let clicks = |d: &mut Desk| format!("{:?}", d.did.iter().filter(|x| matches!(x, Did::Down | Did::Up)).collect::<Vec<_>>());
     assert_eq!(same(&|| Desk::new(Place::Front), &taps(&[South; 5], 0.12), &clicks).matches("Down").count(), 5);
     // Three towers on in the shop, down it goes, and its first upgrade: in that order.
-    let first = same(&shop, &taps(&[R1, R1, R1, South, Up], 0.12), &|d| format!("{:?} {:?}", d.board.towers.len(), d.did));
+    let first = same(&shop, &taps(&[R1, R1, R1, South, Up, South], 0.12), &|d| format!("{:?} {:?}", d.board.towers.len(), d.did));
     assert!(first.starts_with('1') && first.ends_with("Ask(\"upgrade1\")]"), "{first}");
     // Three abilities with the trigger, which is an axis.
     let bar = || { let mut d = Desk::new(Place::Match); d.board.bar = vec![(true, false); 6]; d };

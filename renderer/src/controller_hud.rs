@@ -50,6 +50,20 @@ impl Hud {
         self.tsm.rect("Ratio/Scaler/TowerElements/SelectedTowerWorth/Sell").filter(|r| self.tsm.active && r.w > 0.0).map(|r| r.center())
     }
 
+    /// The selected tower's three upgrades (a hero has only the first) and the arrow that changes its targeting (its
+    /// name, when there's only one).
+    pub fn panel_buttons(&self, hero: bool) -> [Option<Vec2>; 4] {
+        let at = |path: String| self.tsm.rect(&path).filter(|r| self.tsm.active && r.w > 0.0).map(|r| r.center());
+        let row = |i: usize| if hero {
+            (i == 0).then(|| ["Buttons/UnlockNextLevel", "NextUpgrade"].iter().find_map(|n| at(format!("{TSM_OPTS}/HeroDetails/{n}")))).flatten()
+        } else {
+            ["NextUpgrade", "ClosedPath"].iter().find_map(|n| at(format!("{TSM_OPTS}/TowerDetails/UpgradeObject_{}/{n}", i + 1)))
+        };
+        let theme = self.tsm.find(THEMES).and_then(|n| n.children.iter().find(|c| c.active)).map(|c| format!("{THEMES}/{}", c.name));
+        let aim = theme.and_then(|t| ["TargetType/ForwardsButton", "BothHandsContainer/TSMTargetTypeRightHand/ForwardsButton", "TargetType"].iter().find_map(|n| at(format!("{t}/{n}"))));
+        [row(0), row(1), row(2), aim]
+    }
+
     /// The shop's Powers button, or the sandbox's bloon button in its place.
     pub fn powers_button(&self) -> Option<Vec2> {
         let shop = if Self::layout().bottom { SHOP_BOTTOM } else { SHOP };
