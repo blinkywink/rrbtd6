@@ -936,3 +936,34 @@ fn what_is_drawn_without_a_frame_starting_does_not_pile_up() {
     targets::turn(true, SIZE, &mut some, &mut away);
     assert_eq!((targets::seen_now(), some.len()), (0, 1));
 }
+
+/// Steam passes a pad on as one of its own, and on some systems the real one is heard as well, a few milliseconds apart.
+#[test]
+fn a_pad_that_is_there_twice_presses_once() {
+    for lag in [0.0, 0.004, 0.015, 0.03] {
+        for fps in [30.0, 60.0, 240.0] {
+            let mut d = Desk::new(Place::Match);
+            d.core.pads.apply(Event::Connected { pad: 1 });
+            let mut events = Vec::new();
+            for i in 0..10 { for pad in 0..2 { for (after, down) in [(0.0, true), (0.07, false)] {
+                events.push((0.1 + 0.2 * i as f64 + lag * pad as f64 + after, Event::Button { pad, button: Button::North, down }));
+                events.push((0.15 + 0.2 * i as f64 + lag * pad as f64 + after, Event::Button { pad, button: Button::West, down }));
+            } } }
+            events.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let d = played(d, &events, &vec![1.0 / fps; (3.0 * fps) as usize]);
+            assert_eq!(d.did.iter().filter(|x| **x == Did::Ask("play".into())).count(), 10, "{lag} {fps}");
+        }
+    }
+}
+
+#[test]
+fn a_pad_that_comes_back_with_a_button_down_presses_nothing() {
+    let mut d = Desk::new(Place::Front);
+    d.hold(Button::South).frames(5);
+    d.send(Event::Disconnected { pad: 0 }).frames(5);
+    assert_eq!(d.did(), [Did::Down, Did::Dropped]);
+    // (Still down as it's plugged in again: only the button coming up is heard.)
+    d.send(Event::Connected { pad: 0 }).frames(5).free(Button::South).frames(5);
+    assert_eq!(d.did(), []);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+}

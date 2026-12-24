@@ -318,7 +318,7 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | Select a tower in a base of 10 | 100% | 2 | 0.8 s | 1.5 s | 0 | 0 |
 | Select a tower in a base of 40 | 100% | 3 | 1.4 s | 2.7 s | 0 | 0 |
 | Select a tower in a base of 100 | 100% | 5 | 2.1 s | 4.1 s | 0 | 11 |
-| Upgrade five towers, two each | 100% | 19 → **24** | 6.2 s → **6.9 s** | 8.2 s → **9.3 s** | 0 | 13 → **1** |
+| Upgrade five towers, two each | 100% | 19 → **24** | 6.2 s → **6.9 s** | 8.2 s → **9.3 s** | 0 | 13 → **0** |
 | Three abilities, as fast as it goes | 100% | 4 | 0.8 s | 0.9 s | 0 | 0 |
 | One ability, while the bar changes under the hand | 45.8% → **100%** | 3 | 1.1 s | 1.6 s | 259 → **0** | 0 |
 | An ability aimed at a tower | 100% | 6 | 2.0 s | 2.8 s | 0 | 0 |
@@ -331,7 +331,7 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | Select a hero that walks about | 100% | 2 | 0.8 s | 1.7 s | 2 | 2 |
 | Ten quick presses, ten upgrades | 93.8% → **100%** | 12 | 1.9 s | 2.4 s | 37 → **0** | 0 |
 | Both paths of one tower: two tiers, then two of another | 100% | 8 | 1.8 s | 2.5 s | 0 | 0 |
-| To the shop, having forgotten that a tower is selected | 0% → **100%** | 8 | 2.5 s | 3.3 s | 960 → **0** | 2 |
+| To the shop, having forgotten that a tower is selected | 0% → **100%** | 8 | 2.5 s | 3.3 s | 960 → **0** | 1 |
 | Sell a tower, and only that one | 100% | 2 | 1.6 s | 2.3 s | 0 | 0 |
 | The same tower three times over | 100% | 11 | 5.6 s | 6.6 s | 0 | 0 |
 
