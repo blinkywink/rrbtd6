@@ -263,6 +263,7 @@ impl Hud {
     pub fn draw_set_value(&mut self, full: R, canvas_h: f32, s: f32, out: &mut Vec<Action>) {
         let Some(edit)=self.sandbox.resource.as_mut() else{return};
         out.clear();
+        crate::controller::curtain();
         while let Some(c)=get_char_pressed(){
             if c.is_ascii_digit()||c=='-'{
                 if edit.replace{edit.text.clear();edit.replace=false;}

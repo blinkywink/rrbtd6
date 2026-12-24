@@ -78,6 +78,7 @@ impl Hud {
         if self.mod_ui.open {
             draw_rectangle(0.0,0.0,screen_width(),screen_height(),Color::new(0.0,0.0,0.0,0.45));
             block_input(false);
+            crate::controller::curtain();
             if let Some(node)=self.mod_ui.popup.as_mut(){
                 if let Some(a)=node.find_mut("AnimatedObject"){a.rt.scale=Vec2::ONE;}
                 draw_tree(node,full,&mut ctx);

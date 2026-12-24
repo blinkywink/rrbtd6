@@ -248,7 +248,7 @@ impl World for Screens {
 /// buttons between, then a look. False: given up.
 pub fn choose(p: &mut Player, w: &mut Screens, name: &str, t: &mut Try) -> bool {
     let page = w.page;
-    let (mut last, mut other, mut tries) = (None, false, 0);
+    let (mut last, mut before, mut other, mut tries) = (None, None, false, 0);
     loop {
         let items = w.items();
         let Some(goal) = items.iter().find(|i| i.name == name).cloned() else { t.stuck += 1; return false };
@@ -258,8 +258,8 @@ pub fn choose(p: &mut Player, w: &mut Screens, name: &str, t: &mut Try) -> bool 
         tries += 1;
         if tries > 25 { t.stuck += 1; return false; }
         // (A push that changed nothing, or came back to where it was: the other way round.)
-        if last.is_some() && last == on { other = !other; } else { other = false; }
-        last.clone_from(&on);
+        if last.is_some() && last == on { other = !other; } else { other = before.is_some() && before == on; }
+        before = std::mem::replace(&mut last, on.clone());
         let from = on.as_ref().and_then(|n| items.iter().find(|i| i.name == *n)).map_or(Rect::new(here.x, here.y, 0.0, 0.0), |i| i.whole);
         let (a, b) = (from.center(), goal.whole.center());
         let gap = |a0: f32, a1: f32, b0: f32, b1: f32| (b0 - a1).max(a0 - b1).max(0.0);

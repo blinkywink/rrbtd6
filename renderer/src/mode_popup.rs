@@ -240,6 +240,7 @@ impl ModePopup {
             draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.5 * k));
         }
         crate::uitree::block_input(false);
+        crate::controller::curtain();
         draw_tree(n, full, ctx);
         if open.closing.is_none() {
             let pressed = if apop { n.clicked("AnimatedObject/PlayButton") } else { n.clicked("AnimatedObject/Buttons/OKButton") };

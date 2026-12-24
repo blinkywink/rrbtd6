@@ -85,6 +85,7 @@ impl Warning {
         if let Some(bg)=&self.backdrop{bg.draw();}
         draw_rectangle(0.0,0.0,screen_width(),screen_height(),Color::new(0.0,0.0,0.0,0.35));
         block_input(false);
+        crate::controller::curtain();
         let Some(node)=self.node.as_mut()else{return None;};
         let t=((get_time()-self.began)/0.25).clamp(0.0,1.0) as f32;
         if let Some(animated)=node.find_mut("AnimatedObject"){animated.rt.scale=Vec2::splat(1.0-(1.0-t).powi(3));}

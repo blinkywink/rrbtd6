@@ -156,6 +156,7 @@ impl NamedUi {
     /// (InGame.OnSetNamedMonkeyName; ProfileModel.SetMonkeyName ignores an empty name).
     pub fn draw_popup(&mut self, loc: &HashMap<String, String>, sprites: &mut Sprites, fonts: &Fonts, full: R, canvas_h: f32, s: f32) -> Option<(String, String)> {
         let edit = self.edit.as_mut()?;
+        crate::controller::curtain();
         while let Some(c) = get_char_pressed() {
             if !c.is_control() && edit.text.chars().count() < crate::local_profile::MONKEY_NAME_MAX {
                 edit.text.push(c);

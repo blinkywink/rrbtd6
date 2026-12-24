@@ -103,6 +103,7 @@ impl ContinuePopup {
             a.rt.scale = vec2(e, e);
         }
         block_input(false);
+        crate::controller::curtain();
         draw_tree(n, full, ctx);
         let confirm = match kind {
             Kind::Pay => Answer::Continue,

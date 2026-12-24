@@ -3,15 +3,14 @@
 use super::{Score, Setting, Try, rounds, screens, settings};
 
 /// Not good enough yet. A job comes off this list with the change that fixes it.
-const TO_FIX: [&str; 6] = [
-    "Settings: an option in another section", "One ability, while the bar changes under the hand", "Sandbox: a bloon far down its menu",
-    "A Power with the stick, as the sheet says", "A question over the match (temple, Paragon): yes or no", "Ten quick presses, ten upgrades",
-];
+const TO_FIX: [&str; 2] = ["One ability, while the bar changes under the hand", "Ten quick presses, ten upgrades"];
 
 /// How many times each job is done: a few as a test, many for the table.
 fn count() -> usize { if std::env::var_os("RRBTD6_CONTROLLER_REPORT").is_some() { 480 } else { 20 } }
 
 fn measure(name: &str, play: impl Fn(Setting) -> (Try, usize, f64)) -> Option<String> {
+    // (One job alone: RRBTD6_CONTROLLER_JOB=<a part of its name>.)
+    if std::env::var("RRBTD6_CONTROLLER_JOB").is_ok_and(|j| !name.contains(&j)) { return None; }
     let mut s = Score::default();
     for set in settings(count()) { let (t, presses, seconds) = play(set); s.add(t, presses, seconds, || format!("{set:?} {t:?}")); }
     println!("{}", s.line(name));

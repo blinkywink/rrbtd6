@@ -214,12 +214,14 @@ impl AccountUi {
             }
         }
         block_input(asking);
+        crate::controller::curtain();
         {let mut ctx=Ctx{sprites:&mut hud.sprites,fonts:&hud.fonts,scale,canvas_h:canvas.y,clip:None};draw_tree(node,full,&mut ctx);}
         block_input(false);
         if let Some((ask,opened))=self.ask {
             let (k,e)=ease(opened);
             let Some(n)=self.confirm.as_mut() else{self.ask=None;return};
             draw_rectangle(0.0,0.0,screen_width(),screen_height(),Color::new(0.0,0.0,0.0,0.4*k));
+            crate::controller::curtain();
             if let Some(a)=n.find_mut("AnimatedObject"){a.rt.scale=vec2(e,e);}
             {let mut ctx=Ctx{sprites:&mut hud.sprites,fonts:&hud.fonts,scale,canvas_h:canvas.y,clip:None};draw_tree(n,full,&mut ctx);}
             if k<1.0{return;}

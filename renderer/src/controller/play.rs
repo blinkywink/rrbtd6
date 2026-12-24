@@ -163,13 +163,13 @@ impl Core {
     /// One frame of a match.
     pub fn play(&mut self, field: &dyn Field, now: Now, settings: &Settings, out: &mut impl Out) {
         let game = field.state(now.pointer);
-        self.screen = Some((super::core::Place::Match, now.time));
+        if !game.modal { self.screen = Some((super::core::Place::Match, now.time)); }
         self.shift(false, out);
         if self.unplugged(!game.coop && !game.modal, out) { return; }
         // A popup or a text field: as in a menu.
         if game.modal {
             (self.match_play.visit, self.match_play.sale, self.match_play.hop, self.match_play.browse) = (None, None, None, None);
-            self.step(super::core::Place::Match, &game, now, settings, out);
+            self.step(super::core::Place::Popup, &game, now, settings, out);
             return;
         }
         // (The game hears the button come up this frame or later: until the next one it's still that click.)
@@ -192,10 +192,13 @@ impl Core {
         // (Off the abilities or the shop the stick goes on where the hand was, not from the bottom of the screen.
         // It takes a real push: a thumb that only rests there mustn't send A to the map.)
         if !busy && self.sticks(settings).0.length() > LEAVE_PUSH { self.leave(out); }
-        if !busy && self.match_play.visit.is_none() && self.match_play.browse.is_none() && self.point(now, settings, self.hands.l2, drag, out) { self.match_play.hop = None; }
+        let menu = self.at_menu(&game);
+        if menu {
+            if !busy && !pressing { self.menu(super::core::Place::Popup, now, settings, out); }
+        } else if !busy && self.match_play.visit.is_none() && self.match_play.browse.is_none() && self.point(now, settings, self.hands.l2, drag, out) { self.match_play.hop = None; }
         // What's picked on the HUD to be aimed (an ability, a Power, a target point) is aimed on the
         // map: the hand goes back there, once the click that picked it is over. (Not the mouse's.)
-        if !game.over_hud && !busy && self.match_play.visit.is_none() { self.match_play.map_at = Some(self.here); }
+        if !game.over_hud && !busy && !menu && self.match_play.visit.is_none() { self.match_play.map_at = Some(self.here); }
         if !busy && !pressing {
             if game.aiming && !self.match_play.aimed && game.over_hud && !self.mouse_last && self.match_play.visit.is_none() {
                 let at = self.map_spot(field, &game);
@@ -212,6 +215,14 @@ impl Core {
         self.buttons(field, &game, now, out);
         self.hop(field, &game, now, settings, out);
         self.pads.end_frame();
+    }
+
+    /// Powers, Geraldo's shop or the bloon menu is open: there the hand goes from button to button as in any
+    /// menu. The stick brings it there and moves it freely over the map, the D-pad starts from anywhere.
+    fn at_menu(&mut self, game: &MatchView) -> bool {
+        let there = game.in_menu && !game.in_hand() && !self.match_play.took && self.match_play.visit.is_none() && self.match_play.sale.is_none();
+        if !there { self.forget_menu(); }
+        there && (game.over_hud || self.heading() || DIRECTIONS.iter().any(|(b, _)| self.pads.held.has(*b) || self.pads.pressed.has(*b)))
     }
 
     /// Where the hand goes from the HUD: where it was on the map, or its middle.
@@ -407,7 +418,7 @@ impl Core {
             (self.match_play.visit, self.match_play.browse) = (None, None);
             self.click([Act::To(at), Act::Down, Act::Up], out);
         }
-        if pressed.has(Button::South) && self.free() && self.match_play.visit.is_none() && !self.match_play.took {
+        if pressed.has(Button::South) && self.free() && self.match_play.visit.is_none() && !self.match_play.took && !(self.at_menu(game) && self.reach_goal(now, out)) {
             let at = self.here;
             let over_hud = field.state(at).over_hud;
             if let Some(b) = self.match_play.browse {
@@ -436,8 +447,7 @@ impl Core {
         if game.in_hand() {
             if self.free() && self.match_play.visit.is_none() && !self.match_play.spent { self.nudge(game, now, out); }
         } else if game.in_menu {
-            // (As in any menu.)
-            if self.match_play.visit.is_none() { self.walk(now, out); }
+            // (`menu` has it.)
         } else if game.selected.is_some() && self.match_play.sale.is_none() {
             for (button, action) in [(Button::Up, "upgrade1"), (Button::Right, "upgrade2"), (Button::Down, "upgrade3"), (Button::Left, "targeting")] {
                 // (On the ability bar left and right go along it.)

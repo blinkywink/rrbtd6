@@ -1,4 +1,4 @@
-//! The hand in the menus, outside a match: the left stick or the D-pad sends it to the next button
+//! The hand in the menus, in a match those that are open there: the left stick or the D-pad sends it to the next button
 //! that way, and it glides there and rests just under the middle. In a list that goes on out of
 //! sight the list scrolls along. LT held, or A held on something, moves it freely as in a match.
 use super::core::{Core, DIRECTIONS, Now, Out, Place};
@@ -112,12 +112,22 @@ impl Core {
 
     /// A: on the button the hand is on or on its way to, wherever it is by now. False: there's none.
     pub(super) fn press_goal(&mut self, now: Now, out: &mut impl Out) -> bool {
-        self.menu.pressed = now.time;
-        let Some(goal) = self.menu.goal else { return false };
-        if self.menu.scroll.is_some() { self.menu.pending = true; return true; }
-        self.arrive(goal.target, now, out);
+        if self.reach_goal(now, out) { return true; }
+        if self.menu.goal.is_none() { return false; }
         self.press(now.time, out);
         true
+    }
+
+    /// The hand is on its way to a button.
+    pub(super) fn heading(&self) -> bool { self.menu.goal.is_some() }
+
+    /// For A: the hand is on its goal at once. True: that's still out of sight, and the click comes when it's there.
+    pub(super) fn reach_goal(&mut self, now: Now, out: &mut impl Out) -> bool {
+        self.menu.pressed = now.time;
+        let Some(goal) = self.menu.goal else { return false };
+        self.menu.pending = self.menu.scroll.is_some();
+        if !self.menu.pending { self.arrive(goal.target, now, out); }
+        self.menu.pending
     }
 
     fn arrive(&mut self, target: Target, now: Now, out: &mut impl Out) {
@@ -189,15 +199,17 @@ impl Core {
         self.targets.iter().find(|t| t.rect.center() == at).copied()
     }
 
-    /// The next button that way: up and down in a list first what's in the list, also what's out of
+    /// The next button that way: up and down in a list first its next row, also one that's out of
     /// sight, then the rest of the screen.
     fn following(&self, from: &Target, way: Vec2) -> Option<Target> {
         let list = from.list.filter(|l| way.y != 0.0 && !targets::same_list(Some(*l), self.menu.stuck));
         if list.is_some() {
             let in_list = self.targets.iter().chain(&self.away).filter(|t| targets::same_list(t.list, list));
-            if let Some(t) = targets::ahead(in_list.map(|t| (t.whole, t)), from.whole, way) { return Some(*t); }
+            if let Some(t) = targets::row(in_list.map(|t| (t.whole, t)), from.whole, way) { return Some(*t); }
         }
-        targets::ahead(self.targets.iter().map(|t| (t.rect, t)), from.rect, way).copied()
+        // (Left and right stay in the row or leave the list: another of its rows is up or down.)
+        let row = |t: &&Target| way.y != 0.0 || from.list.is_none() || !targets::same_list(t.list, from.list) || t.rect.y < from.rect.bottom() && t.rect.bottom() > from.rect.y;
+        targets::ahead(self.targets.iter().filter(row).map(|t| (t.rect, t)), from.rect, way).copied()
     }
 
     fn set_out(&mut self, target: Target, from: Option<Target>, now: Now) {

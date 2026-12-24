@@ -54,6 +54,7 @@ impl Hud {
     pub fn draw_temple(&mut self, full: R, canvas_h: f32, s: f32, out: &mut Vec<Action>) {
         let Some((t, path, two)) = self.temple.open else { return };
         out.clear();
+        crate::controller::curtain();
         let (title_key, body_key) = if two { ("True Sun Temple Title", "True Sun Temple Body") } else { ("Sun Temple Title", "Sun Temple Body") };
         let text = |k: &str| self.menus.loc.get(k).cloned().unwrap_or_default().replace("\\n", "\n");
         let (title, body, ok, cancel) = (text(title_key), text(body_key), text("OK"), text("Cancel"));

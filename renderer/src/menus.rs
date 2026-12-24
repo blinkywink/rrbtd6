@@ -851,6 +851,7 @@ impl Hud {
     fn draw_paragon(&mut self, game: &Game, full: R, canvas_h: f32, s: f32) -> Vec<MenuAction> {
         let mut out = Vec::new();
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.5));
+        crate::controller::curtain();
         let t = self.menus.paragon_tower;
         let Some((cost, max, _)) = (t < game.towers.len()).then(|| game.paragon_quote(t)).flatten() else {
             out.push(MenuAction::Close);

@@ -4,7 +4,7 @@
 use super::{Pace, Player, Setting, Try, World};
 use crate::controller::pad::Button;
 use crate::controller::tests::{Desk, Did};
-use crate::controller::{Ability, Field as Ask, Item, MatchView, Place, Tile, Tower, drawn, turn};
+use crate::controller::{Ability, Field as Ask, Item, MatchView, Place, Tile, Tower, curtain, drawn, turn};
 use crate::controller_field::Field;
 use crate::game::Game;
 use macroquad::prelude::*;
@@ -167,7 +167,6 @@ impl World for Round {
         d.show(Place::Match);
         let (mut a, mut b) = (Vec::new(), Vec::new());
         turn(true, self.size, &mut a, &mut b);
-        if self.ask { for y in [true, false] { let r = self.reply(y); drawn(r, r, None, if y { "Yes" } else { "No" }); } }
         if self.menu {
             // (The menu's own wheel: 150 units a notch, as the shop's.)
             let (view, last) = (self.window(), self.slot(self.slots - 1).bottom() + self.rolled);
@@ -176,7 +175,9 @@ impl World for Round {
         }
         self.wheel = d.wheel;
         if let Some(r) = self.clear() { drawn(r, r, None, "Clear"); }
-        for r in (0..4).filter_map(|i| self.little(i)).chain([self.powers()]).filter(|_| !self.ask) { drawn(r, r, None, "Small"); }
+        for r in (0..4).filter_map(|i| self.little(i)).chain([self.powers()]) { drawn(r, r, None, "Small"); }
+        // (As the popups do: what they lie over is still drawn, and takes no click.)
+        if self.ask { curtain(); for y in [true, false] { let r = self.reply(y); drawn(r, r, None, if y { "Yes" } else { "No" }); } }
         turn(true, self.size, &mut d.core.targets, &mut d.core.away);
         if let Some((i, way)) = self.walker.as_mut() {
             let t = &mut self.game.towers[*i];
