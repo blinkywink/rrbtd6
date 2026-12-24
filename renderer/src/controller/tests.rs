@@ -2,6 +2,7 @@
 //! (`Board`) answers `Field` and does with the events what the game does. The match's own
 //! controls are tested in tests_play.rs.
 use super::core::{Core, MatchView, Now, Out, Place, Refused};
+use super::panel::{Can, Slot};
 use super::play::{Ability, Field, Item, Tile, Tower};
 use super::pad::{Axis, Button, Event, Pads};
 use super::settings::Settings;
@@ -58,6 +59,12 @@ pub struct Board {
     pub view_h: f32,
     pub scrolled: f32,
     pub marked: usize,
+    /// The selected tower's panel: the cash an upgrade costs, tiers bought on each path (5 at most), and paths that are shut.
+    pub price: f64,
+    pub tiers: [usize; 3],
+    pub shut: [bool; 3],
+    /// It has no targeting.
+    pub no_aim: bool,
     /// Clicks that landed on the HUD.
     pub hud_clicks: Vec<Vec2>,
 }
@@ -70,6 +77,9 @@ pub const SELL: Vec2 = vec2(1550.0, 1000.0);
 pub const POWERS: Vec2 = vec2(1880.0, 1040.0);
 pub const TILE: Vec2 = vec2(1650.0, 100.0);
 pub const BAR: Vec2 = vec2(300.0, 1040.0);
+/// The tower panel's first upgrade, and its targeting.
+pub const UPGRADE: Vec2 = vec2(1400.0, 500.0);
+pub const AIM: Vec2 = vec2(1480.0, 420.0);
 const RADIUS: f32 = 30.0;
 
 impl Board {
@@ -122,6 +132,7 @@ impl Board {
                     let (ready, aimed) = &mut self.bar[a["ability".len()..].parse::<usize>().unwrap() - 1];
                     if std::mem::take(ready) && *aimed { self.view.aiming = true; }
                 }
+                Did::Ask(a) if a.starts_with("upgrade") => { self.tiers[a.as_bytes()[7] as usize - b'1' as usize] += 1; self.cash -= self.price; }
                 Did::Ask(a) if a == "sell" => { let s = self.view.selected.take(); self.towers.retain(|t| Some(t.0) != s); }
                 _ => {}
             }
@@ -153,6 +164,11 @@ impl Field for Board {
     fn tile_at(&self, at: Vec2) -> Option<usize> { let (top, bottom) = self.window(); (0..11).find(|i| at.y > top && at.y < bottom && self.tile(*i).contains(at)) }
     fn tiles(&self) -> Vec<Tile> { let (top, bottom) = self.window(); (0..11).map(|i| self.tile(i)).map(|rect| Tile { rect, shows: rect.y >= top && rect.bottom() <= bottom }).collect() }
     fn marked(&self) -> usize { self.marked }
+    fn panel_slots(&self) -> [Slot; 4] {
+        std::array::from_fn(|i| if i == 3 { Slot { there: !self.no_aim, at: Some(AIM), can: Can::Yes } } else {
+            Slot { there: true, at: Some(UPGRADE + vec2(0.0, 100.0 * i as f32)), can: if self.shut[i] || self.tiers[i] >= 5 { Can::No } else if self.cash < self.price { Can::Dear } else { Can::Yes } }
+        })
+    }
     fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { id: self.bar_ids.get(i).copied().unwrap_or(i as u64), at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
     fn fits(&self, at: Vec2) -> bool {
         Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(at) && !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
@@ -742,4 +758,74 @@ fn a_cat_in_the_menus_breaks_nothing() {
         d.frames(60);
         assert_eq!((d.did(), d.pointer), (vec![], at), "seed {seed}");
     }
+}
+
+/// Every pad event of these seconds, brought to the game in frames as long as `frames` says, over and over.
+pub fn played(mut d: Desk, events: &[(f64, Event)], frames: &[f64]) -> Desk {
+    let (mut left, mut t) = (events.iter().peekable(), 0.0);
+    for i in 0.. {
+        d.dt = frames[i % frames.len()] as f32;
+        t += frames[i % frames.len()];
+        let mut inbox = Vec::new();
+        while let Some((_, e)) = left.next_if(|(at, _)| *at <= t) { super::arrive(&mut inbox, *e); }
+        for e in inbox { d.core.pads.arrive(e); }
+        let busy = d.core.match_play.busy();
+        d.core.pads.intake(busy, false);
+        d.frame();
+        if left.peek().is_none() && !d.core.pads.waits() && i > 60 { break; }
+    }
+    d
+}
+fn taps(buttons: &[Button], every: f64) -> Vec<(f64, Event)> {
+    buttons.iter().enumerate().flat_map(|(i, b)| [(0.0, true), (0.4 * every, false)].map(|(later, down)| {
+        let event = match b { Button::R2 => Event::Axis { pad: 0, axis: Axis::R2, value: down as u8 as f32 }, _ => Event::Button { pad: 0, button: *b, down } };
+        (0.01 + i as f64 * every + later, event)
+    })).collect()
+}
+
+#[test]
+fn no_press_is_lost_or_out_of_turn_in_a_long_frame() {
+    use Button::*;
+    // As a game without a hitch has them, frame by frame, and with frames of up to half a second.
+    let hitches: [&[f64]; 5] = [&[1.0 / 30.0], &[0.3], &[0.016, 0.016, 0.25], &[0.5, 0.004], &[0.1, 0.02]];
+    let same = |start: &dyn Fn() -> Desk, events: &[(f64, Event)], what: &dyn Fn(&mut Desk) -> String| {
+        let smooth = what(&mut played(start(), events, &[1.0 / 240.0]));
+        for h in hitches { assert_eq!(what(&mut played(start(), events, h)), smooth, "{h:?}"); }
+        smooth
+    };
+    let shop = || Desk::new(Place::Match);
+    let clicks = |d: &mut Desk| format!("{:?}", d.did.iter().filter(|x| matches!(x, Did::Down | Did::Up)).collect::<Vec<_>>());
+    assert_eq!(same(&|| Desk::new(Place::Front), &taps(&[South; 5], 0.12), &clicks).matches("Down").count(), 5);
+    // Three towers on in the shop, down it goes, and its first upgrade: in that order.
+    let first = same(&shop, &taps(&[R1, R1, R1, South, Up, South], 0.12), &|d| format!("{:?} {:?}", d.board.towers.len(), d.did));
+    assert!(first.starts_with('1') && first.ends_with("Ask(\"upgrade1\")]"), "{first}");
+    // Three abilities with the trigger, which is an axis.
+    let bar = || { let mut d = Desk::new(Place::Match); d.board.bar = vec![(true, false); 6]; d };
+    let used = |d: &mut Desk| format!("{:?}", d.did);
+    assert_eq!(same(&bar, &taps(&[R2, R2, South, R2, South, South], 0.12), &used), r#"[Ask("ability2"), Ask("ability4"), Ask("ability5")]"#);
+}
+
+#[test]
+fn a_quick_flick_counts_in_a_long_frame_too() {
+    let flick = |at: f64| [(0.0, 0.4), (0.01, 1.0), (0.05, 0.6), (0.07, 0.0)].map(|(t, x)| (at + t, Event::Axis { pad: 0, axis: Axis::LeftX, value: x }));
+    let events: Vec<_> = (0..3).flat_map(|i| flick(0.01 + 0.15 * i as f64)).collect();
+    for h in [&[1.0 / 240.0][..], &[1.0 / 30.0], &[0.3], &[0.5, 0.004]] {
+        let mut d = Desk::new(Place::Front);
+        d.core.targets = (0..6).map(|i| Target::new(Rect::new(100.0 + 200.0 * i as f32, 500.0, 150.0, 150.0), false)).collect();
+        d.pointer = vec2(175.0, 575.0);
+        let mut d = played(d, &events, h);
+        d.dt = 1.0 / 60.0;
+        d.frames(40);
+        assert!(d.core.targets[3].rect.contains(d.pointer), "{h:?}: {}", d.pointer);
+    }
+}
+
+#[test]
+fn what_was_waiting_is_gone_with_the_window() {
+    let mut d = Desk::new(Place::Front);
+    for (_, e) in taps(&[Button::South; 4], 0.1) { d.core.pads.arrive(e); }
+    d.core.pads.arrive(Event::Disconnected { pad: 0 });
+    d.core.pads.release();
+    d.core.pads.intake(false, false);
+    assert!(d.core.pads.lost && !d.core.pads.waits() && !d.core.pads.connected());
 }

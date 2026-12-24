@@ -2,7 +2,7 @@
 use super::core::{Place, Refused};
 use super::pad::{Axis, Button, Event};
 use super::play::{SELL_HOLD, Tower, towards};
-use super::tests::{BAR, Desk, Did, POWERS, SELL, SHOP, TICK, TILE};
+use super::tests::{AIM, BAR, Desk, Did, POWERS, SELL, SHOP, TICK, TILE, UPGRADE};
 use macroquad::math::{Rect, Vec2, vec2};
 use macroquad::prelude::KeyCode;
 
@@ -76,18 +76,137 @@ fn hopping_needs_a_real_push_and_the_directions_make_sense() {
     assert_eq!(to(vec2(700.0, 900.0), vec2(1.0, 0.0)), Some(2), "straight above is not to the right");
 }
 
+/// The panel's four, as `Board` has them.
+fn slot(i: usize) -> Vec2 { if i == 3 { AIM } else { UPGRADE + vec2(0.0, 100.0 * i as f32) } }
+
 #[test]
-fn the_dpad_buys_for_the_selected_tower() {
+fn the_dpad_goes_to_an_upgrade_and_a_buys_it() {
     let mut d = row();
     for b in [Button::Up, Button::Right, Button::Down, Button::Left] { assert_eq!(d.tap(b), []); }
     assert_eq!(d.board.view.selected, None, "nothing selected: nothing is bought");
+    let mut d = row();
+    let at = d.pointer;
     d.board.view.selected = Some(2);
-    assert_eq!([Button::Up, Button::Right, Button::Down, Button::Left].map(|b| d.tap(b)), [[ask("upgrade1")], [ask("upgrade2")], [ask("upgrade3")], [ask("targeting")]]);
-    d.hold(Button::Up).frames(120);
-    assert_eq!(d.did(), [ask("upgrade1")], "held, an upgrade is bought once");
-    d.free(Button::Up);
+    for (i, (b, what)) in [(Button::Up, "upgrade1"), (Button::Right, "upgrade2"), (Button::Down, "upgrade3"), (Button::Left, "targeting"), (Button::Down, "upgrade3")].into_iter().enumerate() {
+        assert_eq!((d.tap(b), d.pointer), (vec![], slot(if i == 4 { 2 } else { i })), "it only goes there, from any of them");
+        assert_eq!(d.tap(Button::South), [ask(what)]);
+        assert_eq!(d.tap(Button::South), [ask(what)], "and stays, for the next tier");
+    }
+    // Held, or pressed again: nothing is bought either.
+    d.hold(Button::Up).frames(120).free(Button::Up).frame().tap(Button::Up);
+    assert_eq!((d.did(), d.pointer), (vec![], slot(0)));
+    // B lets go of the tower at once, and the hand is back where it was on the map.
+    d.tap(Button::East);
+    assert_eq!((d.board.view.selected, d.pointer), (None, at));
+    // The left stick goes on from there, with the tower still selected.
+    d.board.view.selected = Some(2);
+    d.tap(Button::Right);
+    d.axis(Axis::LeftX, 0.3).frames(20);
+    assert_eq!(d.pointer, slot(1), "a thumb that only rests on it changes nothing");
+    d.axis(Axis::LeftX, 1.0).frame().axis(Axis::LeftX, 0.0).frame();
+    assert!(d.pointer.distance(at) < 60.0 && d.board.view.selected == Some(2));
+    // With a tower in hand the D-pad moves that.
     d.board.view.placing = Some("Tower0".into());
+    d.did();
     assert_eq!(d.tap(Button::Up), []);
+}
+
+#[test]
+fn a_fast_double_a_buys_two_tiers_and_never_a_third() {
+    for gap in 1..8 { for frame in [1.0 / 240.0, 1.0 / 60.0, 1.0 / 30.0, 0.2] {
+        let mut d = row();
+        d.board.view.selected = Some(1);
+        d.dt = frame;
+        d.tap(Button::Down);
+        for _ in 0..2 { d.hold(Button::South).frames(gap).free(Button::South).frames(gap); }
+        d.frames(60);
+        assert_eq!((d.did(), d.board.tiers, d.board.view.selected), (vec![ask("upgrade3"); 2], [0, 0, 2], Some(1)));
+    } }
+    // Up, A, A inside one long frame is two tiers as well.
+    let mut d = row();
+    d.board.view.selected = Some(1);
+    let events: Vec<_> = [Button::Up, Button::South, Button::South].into_iter().enumerate().flat_map(|(i, b)| [(0, true), (1, false)].map(|(k, down)| (0.1 + 0.02 * (2 * i + k) as f64, Event::Button { pad: 0, button: b, down }))).collect();
+    let d = super::tests::played(d, &events, &[0.3, 1.0 / 60.0]);
+    assert_eq!((d.did, d.board.tiers), (vec![ask("upgrade1"); 2], [2, 0, 0]));
+}
+
+#[test]
+fn a_on_an_upgrade_that_cannot_be_bought_does_nothing_else() {
+    let mut d = row();
+    d.board.view.selected = Some(1);
+    (d.board.cash, d.board.price) = (250.0, 100.0);
+    d.tap(Button::Up);
+    assert_eq!([(); 4].map(|_| d.tap(Button::South)), [vec![ask("upgrade1")], vec![ask("upgrade1")], vec![Did::Refuse(Refused::Cash)], vec![Did::Refuse(Refused::Cash)]], "the game's own words for no cash");
+    d.board.cash = 1e6;
+    d.board.shut[2] = true;
+    d.tap(Button::Down);
+    assert_eq!((d.tap(Button::South), d.pointer, d.board.view.selected), (vec![], slot(2), Some(1)), "a closed path: nothing, and no click on what's there");
+    // At the top of its path too, however often.
+    d.tap(Button::Up);
+    for _ in 0..9 { d.tap(Button::South); }
+    assert_eq!((d.board.tiers, d.board.hud_clicks.len()), ([5, 0, 0], 0));
+}
+
+#[test]
+fn a_meant_for_a_panel_that_is_gone_does_nothing() {
+    // The tower goes (sold by a partner, or eaten) as A comes down.
+    let mut d = row();
+    let at = d.pointer;
+    d.board.view.selected = Some(2);
+    d.tap(Button::Up);
+    d.board.view.selected = None;
+    assert_eq!((d.tap(Button::South), d.pointer, d.board.view.selected), (vec![], at, None));
+    d.frames(30);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up], "a moment later it's a click again");
+    // Left on a tower without targeting: that A isn't for the upgrade the hand was on.
+    let mut d = row();
+    (d.board.view.selected, d.board.no_aim) = (Some(2), true);
+    d.tap(Button::Up);
+    assert_eq!((d.tap(Button::Left), d.pointer, d.tap(Button::South), d.board.view.selected), (vec![], at, vec![], Some(2)));
+    // An upgrade that asks first (the temple, a Paragon): the second A doesn't answer.
+    for place in [Place::Match, Place::Menu { pause: false }] {
+        let mut d = row();
+        d.board.view.selected = Some(2);
+        d.tap(Button::Up);
+        d.hold(Button::South).frame().free(Button::South);
+        assert_eq!(d.did(), [ask("upgrade1")]);
+        d.board.view.modal = place == Place::Match;
+        d.show(place);
+        d.core.targets = vec![super::targets::Target::new(Rect::new(slot(0).x - 50.0, slot(0).y - 50.0, 100.0, 100.0), false)];
+        d.frames(5);
+        assert_eq!(d.tap(Button::South), [], "{place:?}");
+        d.frames(30);
+        assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    }
+}
+
+#[test]
+fn from_the_panel_the_other_buttons_carry_on() {
+    let fresh = || { let mut d = bar(); d.board.view.selected = Some(1); d.pointer = vec2(690.0, 610.0); d.tap(Button::Up); assert_eq!(d.pointer, slot(0)); d };
+    // To the abilities, and from them back to the map.
+    let mut d = fresh();
+    rt(&mut d);
+    assert_eq!(d.pointer, icon(0));
+    d.tap(Button::East);
+    assert_eq!(d.pointer, vec2(690.0, 610.0));
+    // Selling, let go too early: back to the map, and A there is a click on it.
+    let mut d = fresh();
+    d.hold(Button::North).frames(10);
+    assert_eq!(d.pointer, SELL);
+    d.free(Button::North).frames(3);
+    assert_eq!((d.did(), d.pointer), (vec![], vec2(690.0, 610.0)));
+    // The next tower from the shop is in hand over the map.
+    let mut d = fresh();
+    assert_eq!((d.tap(Button::R1), d.pointer), (vec![take("Tower0")], vec2(690.0, 610.0)));
+    // The right stick goes on from the tower, and the D-pad has that one's panel.
+    let mut d = fresh();
+    assert_eq!(flick(&mut d, 1.0, 0.0), Some(2));
+    d.tap(Button::Down);
+    assert_eq!((d.pointer, d.tap(Button::South)), (slot(2), vec![ask("upgrade3")]));
+    // A mouse takes the hand away: A clicks where it is.
+    let mut d = fresh();
+    d.pointer = vec2(200.0, 200.0);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
 }
 
 #[test]
@@ -331,13 +450,14 @@ fn on_the_ability_bar_the_dpad_goes_along_it() {
     rt(&mut d);
     d.hold(Button::Right).frames(50).free(Button::Right).frame();
     assert_eq!(d.pointer, icon(5));
-    // Off the bar the D-pad buys again, and up and down do so on it too.
+    // Off the bar the D-pad has the tower's panel again, and up and down go there from it too.
     let mut d = bar();
     d.board.view.selected = Some(1);
     rt(&mut d);
-    assert_eq!(d.tap(Button::Up), [ask("upgrade1")]);
-    d.tap(Button::East);
-    assert_eq!(d.tap(Button::Right), [ask("upgrade2")]);
+    let at = d.pointer;
+    assert_eq!((d.tap(Button::Up), d.pointer != at, d.tap(Button::South)), (vec![], true, vec![ask("upgrade1")]));
+    d.tap(Button::Right);
+    assert_eq!(d.tap(Button::South), [ask("upgrade2")]);
 }
 
 #[test]
@@ -405,7 +525,8 @@ fn with_powers_open_the_dpad_walks_its_buttons() {
     d.pointer = vec2(1740.0, 540.0);
     assert_eq!((d.tap(Button::Down), d.frames(30).pointer.y > 640.0), (vec![], true), "and buys no upgrade");
     d.board.view.in_menu = false;
-    assert_eq!(d.tap(Button::Down), [ask("upgrade3")]);
+    d.tap(Button::Down);
+    assert_eq!((d.pointer, d.did()), (slot(2), vec![]));
 }
 
 #[test]
@@ -722,7 +843,7 @@ fn the_dpad_picks_from_the_shop() {
     // Placed, and the D-pad is that tower's. B lets go of it, and the shop is where it was.
     d.pointer = vec2(300.0, 200.0);
     assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
-    assert_eq!(d.tap(Button::Down), [ask("upgrade3")]);
+    assert_eq!((d.tap(Button::Down), d.tap(Button::South)), (vec![], vec![ask("upgrade3")]));
     d.tap(Button::East);
     d.tap(Button::Down);
     assert_eq!(tile(&d), Some(4));

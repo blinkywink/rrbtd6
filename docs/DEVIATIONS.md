@@ -1009,8 +1009,8 @@ claimed from the single final capture (concurrent asset work affects timings).
   turn pages, Y held is Shift (path limits in the challenge editor), and on the main menu B presses an open popup's own close button, since Escape there quits. Text fields ask Steam for its on-screen
   keyboard on a Steam Deck or in Big Picture; there's none of our own.
 - In a match: RB / LB take the next / previous tower that can be bought in hand (the first press the last one again); the right
-  stick jumps to the next tower that way and selects it; D-pad up / right / down buy the top / middle / bottom path and left
-  changes targeting; RT puts the cursor on the next ready ability, where D-pad left / right go along the bar, and A uses it; X starts the round or changes speed; Y held for
+  stick jumps to the next tower that way and selects it; D-pad up / right / down put the cursor on the top / middle / bottom upgrade and left
+  on targeting, where A buys or changes it and the cursor stays (B or the left stick: back to the map); RT puts the cursor on the next ready ability, where D-pad left / right go along the bar, and A uses it; X starts the round or changes speed; Y held for
   half a second sells; View opens Powers (sandbox: the bloon menu).
 - With a controller, A on a shop tile takes the tower (a mouse drags it), A within 4 units of a spot that fits uses that spot,
   and in Lock & Drop one A both locks and confirms. What's taken or picked on the HUD (a tower, a Power, something to aim) brings the

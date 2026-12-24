@@ -21,6 +21,7 @@ mod device;
 mod keyboard;
 mod menu;
 pub(crate) mod pad;
+mod panel;
 mod play;
 pub mod rows;
 mod settings;
@@ -34,6 +35,7 @@ mod tests_menu;
 mod tests_play;
 
 pub use self::core::{MatchView, Place, Refused};
+pub use self::panel::{Can, Slot};
 pub use self::play::{Ability, Field, Item, Tile, Tower};
 pub use self::targets::{curtain, drawn, seen, watching};
 use self::core::{Core, Now, Out};
@@ -113,7 +115,7 @@ pub fn frame(place: Place) {
     let events = device::take();
     STATE.with_borrow_mut(|s| {
         // (Lost: the last one went, and what it held is still to be let go.)
-        if events.is_empty() && !s.core.pads.connected() && !s.core.pads.lost && s.waiting.is_none() { return; }
+        if events.is_empty() && !s.core.pads.connected() && !s.core.pads.lost && !s.core.pads.waits() && s.waiting.is_none() { return; }
         s.settings();
         let State { core, settings: Some(settings), asked, played, keyboard, awake, pad_last, waiting } = s else { return };
         // (Nothing of ours is in this frame yet: these are the mouse's and the keyboard's own.)
@@ -121,7 +123,8 @@ pub fn frame(place: Place) {
         if is_mouse_button_pressed(MouseButton::Left) || get_last_key_pressed().is_some() { *pad_last = false; }
         *asked = Asked::default();
         ANY.set(false);
-        for event in events { core.pads.apply(event); }
+        for event in events { core.pads.arrive(event); }
+        core.pads.intake(core.match_play.busy(), false);
         *pad_last |= core.pads.used;
         core.mouse_last = !*pad_last;
         keyboard.frame(inject::listening(), *pad_last, get_time());
@@ -150,6 +153,9 @@ pub fn play<F: Field>(field: impl FnOnce() -> F) -> Asked {
         let State { core, settings: Some(settings), asked, played, waiting, .. } = s else { return Asked::default() };
         if waiting.is_some() || !core.pads.connected() && !core.pads.lost { return Asked::default(); }
         *played = true;
+        // (What has come since the frame began: the match reads its input as late as it can.)
+        for event in device::take() { core.pads.arrive(event); }
+        core.pads.intake(core.match_play.busy(), true);
         if in_front() { core.play(&field(), now(), settings, &mut GameInput { asked }); }
         Asked { pause: std::mem::take(&mut asked.pause), tower: asked.tower.take(), mark: asked.mark.take(), refused: asked.refused.take(), actions: Vec::new() }
     })

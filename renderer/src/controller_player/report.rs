@@ -3,7 +3,7 @@
 use super::{Score, Setting, Try, rounds, screens, settings};
 
 /// Not good enough yet. A job comes off this list with the change that fixes it.
-const TO_FIX: [&str; 1] = ["Ten quick presses, ten upgrades"];
+const TO_FIX: [&str; 0] = [];
 
 /// How many times each job is done: a few as a test, many for the table.
 fn count() -> usize { if std::env::var_os("RRBTD6_CONTROLLER_REPORT").is_some() { 480 } else { 20 } }
@@ -20,14 +20,21 @@ fn measure(name: &str, play: impl Fn(Setting) -> (Try, usize, f64)) -> Option<St
     (good == TO_FIX.contains(&name)).then(|| if good { format!("{name}: fixed, take it off the list") } else { format!("{name}: {} of {} done, {:?}", s.done, s.tries, s.notes) })
 }
 
+/// The jobs side by side, four at a time: they have nothing in common.
+fn all(jobs: usize, one: impl Fn(usize) -> Option<String> + Sync) -> Vec<String> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || std::iter::from_fn(|| Some(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).filter(|i| *i < jobs)).filter_map(&one).collect::<Vec<_>>();
+    std::thread::scope(|s| (0..4).map(|_| s.spawn(work)).collect::<Vec<_>>().into_iter().flat_map(|t| t.join().unwrap()).collect())
+}
+
 #[test]
 fn the_menus_can_be_played() {
-    let bad: Vec<String> = screens::JOBS.iter().filter_map(|job| measure(job.name, |set| screens::play(job, set))).collect();
+    let bad = all(screens::JOBS.len(), |i| measure(screens::JOBS[i].name, |set| screens::play(&screens::JOBS[i], set)));
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
 #[test]
 fn a_match_can_be_played() {
-    let bad: Vec<String> = rounds::JOBS.iter().filter_map(|job| measure(job.name, |set| rounds::play(job, set))).collect();
+    let bad = all(rounds::JOBS.len(), |i| measure(rounds::JOBS[i].name, |set| rounds::play(&rounds::JOBS[i], set)));
     assert!(bad.is_empty(), "{bad:#?}");
 }

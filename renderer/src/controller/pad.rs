@@ -2,6 +2,7 @@
 //! Every connected pad is merged into one (`Pads`), so any of them can be picked up, and a press
 //! that arrives twice (Steam's virtual pad beside the real one) is one press.
 use macroquad::math::{Vec2, vec2};
+use std::collections::VecDeque;
 
 /// Buttons by place, not by letter: `South` is A on an Xbox pad, Cross on a PlayStation one and B
 /// on a Nintendo one.
@@ -29,6 +30,16 @@ impl Buttons {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Axis { LeftX, LeftY, RightX, RightY, L2, R2 }
 
+impl Axis {
+    /// Whether an axis there is pushed (which way) or back, or in between, where it counts as what it was.
+    pub fn side(self, value: f32) -> Option<i8> {
+        let (on, off) = if matches!(self, Axis::L2 | Axis::R2) { (TRIGGER_ON, TRIGGER_OFF) } else { (OUT, BACK) };
+        if value.abs() > on { Some(value.signum() as i8) } else if value.abs() < off { Some(0) } else { None }
+    }
+    /// One place after the other is the same push, or the same rest.
+    pub fn same(self, a: f32, b: f32) -> bool { self.side(a) == self.side(b) }
+}
+
 /// What a pad reports, in the order it happened. Sticks run -1 to 1 with y up, triggers 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
@@ -42,9 +53,18 @@ pub enum Event {
 /// finger resting near the point doesn't press it again and again.
 const TRIGGER_ON: f32 = 0.35;
 const TRIGGER_OFF: f32 = 0.25;
+/// The same for a stick's axis, when it's a push and when it's back.
+const OUT: f32 = 0.5;
+const BACK: f32 = 0.3;
 
 #[derive(Clone, Debug, Default)]
 struct Pad { id: usize, buttons: Buttons, left: Vec2, right: Vec2, triggers: [f32; 2] }
+
+impl Pad {
+    fn axis(&self, axis: Axis) -> f32 {
+        match axis { Axis::LeftX => self.left.x, Axis::LeftY => self.left.y, Axis::RightX => self.right.x, Axis::RightY => self.right.y, Axis::L2 => self.triggers[0], Axis::R2 => self.triggers[1] }
+    }
+}
 
 /// Every connected pad as one: its state now, and what went down since the last `end_frame`
 /// (a button tapped between two slow frames is still a press).
@@ -57,9 +77,53 @@ pub struct Pads {
     pub used: bool,
     /// The last pad went away this frame.
     pub lost: bool,
+    /// What has arrived and waits for a frame of its own, in order.
+    waiting: VecDeque<Event>,
+    /// Down in the last frame: a button has to be seen up before it's pressed again.
+    was: Buttons,
+    last: Buttons,
+    /// Axes that have been pushed or let go in this frame.
+    turned: Vec<(usize, Axis)>,
 }
 
 impl Pads {
+    pub fn arrive(&mut self, event: Event) { self.waiting.push_back(event); }
+    pub fn waits(&self) -> bool { !self.waiting.is_empty() }
+
+    /// This frame's events: as many as one frame can tell apart. After a long frame several presses may have
+    /// arrived; each gets a frame of its own, in the order they were made, so none is lost and none overtakes
+    /// another. `busy`: the last one's click is still under way. `more`: the same frame, a little later.
+    pub fn intake(&mut self, busy: bool, more: bool) {
+        if !more { self.was = self.last; self.turned.clear(); }
+        while let Some(event) = self.waiting.front().copied() {
+            if !self.fits(event, busy) { break; }
+            self.waiting.pop_front();
+            self.apply(event);
+        }
+        self.last = Buttons(self.held.0 | self.pressed.0);
+    }
+
+    fn fits(&mut self, event: Event, busy: bool) -> bool {
+        let press = |b: Button| if self.held.has(b) { true } else { !busy && self.pressed.first().is_none() && !self.was.has(b) };
+        match event {
+            Event::Button { button: Button::L2 | Button::R2, .. } => true,
+            Event::Button { button, down, .. } => !down || press(button),
+            Event::Axis { pad, axis, value } => {
+                let Some(now) = self.pads.iter().find(|p| p.id == pad).map(|p| p.axis(axis)) else { return true };
+                let trigger = match axis { Axis::L2 => Some(Button::L2), Axis::R2 => Some(Button::R2), _ => None };
+                if let Some(b) = trigger { return value <= TRIGGER_ON || press(b); }
+                // (A stick that went out in this frame stays there for it, as far as it went, and one that came back stays back.)
+                let (side, was) = (axis.side(value), axis.side(now));
+                let turns = side.is_some() && side != was;
+                let stays = side == was && (side == Some(0) || value.abs() >= now.abs());
+                let ok = stays || !self.turned.contains(&(pad, axis));
+                if ok && turns { self.turned.push((pad, axis)); }
+                ok
+            }
+            _ => true,
+        }
+    }
+
     pub fn connected(&self) -> bool { !self.pads.is_empty() }
 
     pub fn apply(&mut self, event: Event) {
@@ -115,6 +179,8 @@ impl Pads {
         self.held = Buttons::default();
         self.pressed = Buttons::default();
         self.used = false;
+        // (What's still to come was meant for what's gone. Pads that came or went since are told, all the same.)
+        self.waiting.retain(|e| matches!(e, Event::Connected { .. } | Event::Disconnected { .. }));
     }
 
     pub fn end_frame(&mut self) {
