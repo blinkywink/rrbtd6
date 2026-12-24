@@ -31,15 +31,16 @@ impl Dice {
 
 /// Where and how it's played.
 #[derive(Clone, Copy, Debug)]
-pub struct Setting { pub fps: f32, pub size: Vec2, pub stutter: bool, pub seed: u64 }
+pub struct Setting { pub fps: f32, pub size: Vec2, pub stutter: bool, pub worn: bool, pub seed: u64 }
 
 pub const RATES: [f32; 4] = [30.0, 60.0, 144.0, 240.0];
 /// Small, a Steam Deck, the usual, ultrawide, 4K.
 pub const WINDOWS: [Vec2; 5] = [vec2(1024.0, 576.0), vec2(1280.0, 800.0), vec2(1920.0, 1080.0), vec2(2560.0, 1080.0), vec2(3840.0, 2160.0)];
 
-/// The settings one after the other: every frame rate and window, a third of them with stutters.
+/// The settings one after the other: every frame rate in every window, with and without stutters (a third), with sticks
+/// that reach the edge and worn ones that don't (two in seven). No two of these go together: 420 in all.
 pub fn settings(count: usize) -> impl Iterator<Item = Setting> {
-    (0..count).map(|i| Setting { fps: RATES[i % 4], size: WINDOWS[(i / 4 + i) % 5], stutter: i % 3 == 2, seed: 1 + i as u64 })
+    (0..count).map(|i| Setting { fps: RATES[i % 4], size: WINDOWS[(i / 4) % 5], stutter: i % 3 == 2, worn: i % 7 > 4, seed: 1 + i as u64 })
 }
 
 /// The screen or the match it plays on: what's shown before a frame, and what a frame does.
@@ -75,7 +76,7 @@ impl Player {
         desk.pointer = setting.size / 2.0;
         let mut off = || Vec2::from_angle(dice.between(0.0, 6.28)) * dice.between(0.0, 0.1);
         let rest = [off(), off()];
-        let (react, reach) = (dice.between(0.19, 0.28), if setting.seed % 4 == 0 { 0.9 } else { 1.0 });
+        let (react, reach) = (dice.between(0.19, 0.28), if setting.worn { 0.9 } else { 1.0 });
         let mut me = Self { desk, dice, setting, react, plan: VecDeque::new(), rest, reach, presses: 0, seen: VecDeque::new() };
         for stick in 0..2 { me.lay(stick, me.desk.time, rest[stick]); }
         me
@@ -202,7 +203,7 @@ impl Pace {
             d.size = setting.size;
             tune(&mut d);
             d.pointer = vec2(0.0, setting.size.y / 2.0);
-            d.axis(Axis::LeftX, i as f32 / 20.0).frames(20);
+            d.axis(Axis::LeftX, i as f32 / 20.0 * if setting.worn { 0.9 } else { 1.0 }).frames(20); // (its own stick, as it knows it)
             d.pointer.x * 3.0
         }))
     }
