@@ -15,6 +15,7 @@
 //! Nothing here draws: what a player sees are the game's own screens and cursor.
 //! - Here: the hooks main.rs and the menus call. Without a controller each is one check.
 mod awake;
+mod beside;
 mod binds;
 mod core;
 mod device;
@@ -35,6 +36,8 @@ mod tests_menu;
 mod tests_play;
 
 pub use self::core::{MatchView, Place, Refused};
+#[cfg(test)]
+pub use self::beside::spot as beside_spot;
 pub use self::panel::{Can, Slot};
 pub use self::play::{Ability, Field, Item, Tile, Tower};
 pub use self::targets::{curtain, drawn, seen, watching};

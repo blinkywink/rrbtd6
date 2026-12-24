@@ -999,3 +999,85 @@ fn random_presses_in_the_shop_take_only_what_is_marked() {
     }
     assert!(taken > 1000 && refused > 50, "{taken} {refused}");
 }
+
+/// How far the hand is from a tower's middle.
+fn off(d: &Desk, tower: usize) -> f32 { d.pointer.distance(d.board.towers[tower].1) }
+
+#[test]
+fn a_tower_in_hand_hops_from_tower_to_tower() {
+    // (Two of these stand clear of each other from 60 up.)
+    let fresh = || { let mut d = row(); d.pointer = vec2(150.0, 600.0); d.board.view.placing = Some("Tower0".into()); d.frame(); d };
+    let mut d = fresh();
+    for (x, y, tower) in [(1.0, 0.0, 0), (1.0, 0.0, 1), (1.0, 0.0, 2), (-1.0, 0.0, 1), (0.0, 1.0, 3)] {
+        assert_eq!(flick(&mut d, x, y), None);
+        assert!((60.0..65.0).contains(&off(&d, tower)), "to {tower}: {}", off(&d, tower));
+        assert!(super::play::Field::fits(&d.board, d.pointer));
+    }
+    assert_eq!((d.did(), d.board.towers.len()), (vec![], 4), "and nothing is placed by it");
+    // Tiny steps, and on: still from the tower it's beside. Then A.
+    let mut d = fresh();
+    flick(&mut d, 1.0, 0.0);
+    d.tap(Button::Up);
+    d.tap(Button::Left);
+    flick(&mut d, 1.0, 0.0);
+    assert!(off(&d, 1) < 65.0);
+    let at = d.pointer;
+    assert_eq!((d.tap(Button::South), d.board.towers[4].1, d.board.left_lying), (vec![Did::Down, Did::Up], at, 0));
+    // Moved well away with the left stick, it goes by where the hand is.
+    let mut d = fresh();
+    flick(&mut d, 1.0, 0.0);
+    d.pointer = vec2(1300.0, 600.0);
+    flick(&mut d, -1.0, 0.0);
+    assert!(off(&d, 2) < 65.0);
+}
+
+#[test]
+fn a_hop_with_a_tower_always_goes_on() {
+    // The hand is where the nearest room beside the next tower is: it goes further that way.
+    let mut d = row();
+    d.pointer = d.board.towers[0].1 - vec2(61.0, 0.0);
+    d.board.view.placing = Some("Tower0".into());
+    let from = d.frame().pointer;
+    flick(&mut d, 1.0, 0.0);
+    assert!(d.pointer.x > from.x + 15.0 && super::play::Field::fits(&d.board, d.pointer), "{}", d.pointer);
+}
+
+#[test]
+fn a_hop_with_a_tower_finds_room_or_stays() {
+    let at = vec2(150.0, 600.0);
+    let start = || { let mut d = row(); d.pointer = at; d.board.view.placing = Some("Tower0".into()); d.frame(); d };
+    // No room beside the next one: the one after it.
+    let mut d = start();
+    d.board.blocked = vec![Rect::new(200.0, 400.0, 400.0, 400.0)];
+    flick(&mut d, 1.0, 0.0);
+    assert!(off(&d, 1) < 130.0 && super::play::Field::fits(&d.board, d.pointer), "{}", d.pointer);
+    // No room anywhere, no tower that way, no tower at all: it stays.
+    d = start();
+    d.board.blocked = vec![Rect::new(200.0, 0.0, 1400.0, 1080.0)];
+    flick(&mut d, 1.0, 0.0);
+    assert_eq!(d.pointer, at);
+    d = start();
+    flick(&mut d, -1.0, 0.0);
+    assert_eq!(d.pointer, at);
+    d.board.towers.clear();
+    flick(&mut d, 1.0, 0.0);
+    assert_eq!((d.pointer, d.did()), (at, vec![]));
+}
+
+#[test]
+fn a_push_from_before_does_not_hop_with_the_tower_or_after_it() {
+    let mut d = row();
+    d.pointer = vec2(150.0, 600.0);
+    d.right(1.0, 0.0).frames(3);
+    d.board.view.placing = Some("Tower0".into());
+    d.did();
+    let at = d.pointer;
+    assert_eq!((d.frames(60).pointer, d.did()), (at, vec![]), "held since before the tower was taken");
+    d.right(0.0, 0.0).frames(3).right(1.0, 0.0).frames(3);
+    assert_ne!(d.pointer, at);
+    // Placed with it still held: the new tower stays selected.
+    let new = d.board.towers.len() as u64 + 100;
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+    d.frames(60);
+    assert_eq!((d.did(), d.board.view.selected), (vec![], Some(new)));
+}

@@ -170,6 +170,7 @@ impl Field for Board {
         })
     }
     fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { id: self.bar_ids.get(i).copied().unwrap_or(i as u64), at: BAR + vec2(60.0 * i as f32, 0.0), ready: b.0 }).collect() }
+    fn around(&self, tower: u64, off: Vec2) -> Option<Vec2> { self.towers.iter().find(|t| t.0 == tower).map(|t| t.1 + off * 4.0) }
     fn fits(&self, at: Vec2) -> bool {
         Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(at) && !self.over_hud(at) && !self.blocked.iter().any(|r| r.contains(at)) && self.towers.iter().all(|t| t.1.distance(at) > RADIUS * 2.0)
     }

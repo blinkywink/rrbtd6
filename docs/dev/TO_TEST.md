@@ -2,6 +2,16 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Controller 10: the right stick with a tower in hand (Claude, 2026-12-24)
+
+Tested in the cloud on made-up maps and towers:
+
+- [ ] A few towers down, a Dart Monkey in hand, right stick: it hops beside the tower you mean, and the ring always shows that it fits.
+- [ ] After a hop, left stick or D-pad, then A: does it end up where you want it? Is the side it lands on the one you'd pick?
+- [ ] A big tower among small ones, and a water tower: a tower with no room near it is passed over. Confusing, or right?
+- [ ] No towers yet: nothing happens. Let go of the right stick only after A: the new tower stays selected.
+- [ ] Co-op: it hops beside a teammate's towers too.
+
 ## Controller 9: the D-pad goes to an upgrade, A buys it (Claude, 2026-12-24)
 
 Tested in the cloud with a made-up tower panel; the real one wasn't there to try:

@@ -163,6 +163,7 @@ impl Ask for Round {
         std::array::from_fn(|i| Slot { there: true, at: Some(vec2(p.x + 420.0 * s, p.y + if i == 3 { 300.0 } else { 590.0 + 130.0 * i as f32 } * s)), can: Can::Yes })
     }
     fn abilities(&self) -> Vec<Ability> { self.bar.iter().enumerate().map(|(i, b)| Ability { id: b.id as u64, at: self.icon(i), ready: b.ready }).collect() }
+    fn around(&self, tower: u64, off: Vec2) -> Option<Vec2> { self.field().around(tower, off) }
     fn fits(&self, at: Vec2) -> bool { self.placing.is_some() && !self.state(at).over_hud && self.field().fits(at) }
 }
 
@@ -288,6 +289,38 @@ impl Hands {
         self.t.stuck += 1;
         false
     }
+    /// The tower in hand beside this one: hops of the right stick, and A. The left stick when that goes nowhere.
+    fn beside(&mut self, i: usize, near: f32) -> bool {
+        let (to, count) = (self.w.game.towers[i].pos, self.w.game.towers.len());
+        let mut been: Vec<Vec2> = Vec::new();
+        for _ in 0..if HOPS { 12 } else { 0 } {
+            let hand = self.p.desk.pointer;
+            if self.w.ground(hand).is_some_and(|p| (p[0] - to[0]).hypot(p[1] - to[1]) <= near) { self.press(Button::South); break; }
+            // (Round in circles: with the left stick.)
+            if been.iter().any(|b| b.distance(hand) < 2.0) { break; }
+            been.push(hand);
+            let way = (self.w.screen(to) - hand).normalize_or_zero();
+            self.p.push(1, vec2(way.x, -way.y), self.p.now(), 0.06);
+            self.p.look(&mut self.w);
+        }
+        if self.w.game.towers.len() == count {
+            if HOPS { self.t.stuck += 1; }
+            let hand = self.w.ground(self.p.desk.pointer).unwrap_or(to);
+            let Some(at) = self.room(to, hand) else { return false };
+            if !self.place(at, 2.0) { return false; }
+        }
+        let at = self.w.game.towers[count].pos;
+        let ok = (at[0] - to[0]).hypot(at[1] - to[1]) <= near;
+        if !ok { self.t.wrong += 1; }
+        ok
+    }
+    /// The open spot for the tower in hand nearest to this point, on the hand's side.
+    fn room(&self, to: [f32; 2], hand: [f32; 2]) -> Option<[f32; 2]> {
+        let def = self.w.placing?;
+        (0..80).find_map(|r| (0..32).map(|k| Vec2::from_angle(k as f32 * 0.19635) * r as f32 * 0.5).map(|v| [to[0] + v.x, to[1] + v.y])
+            .filter(|p| self.w.game.can_place(def, *p) && !self.w.state(self.w.screen(*p)).over_hud)
+            .min_by(|a, b| (a[0] - hand[0]).hypot(a[1] - hand[1]).total_cmp(&(b[0] - hand[0]).hypot(b[1] - hand[1]))))
+    }
     /// Selects this tower: pushes of the right stick its way, the hand when that goes nowhere.
     fn choose(&mut self, id: u64) -> bool {
         let mut been = Vec::new();
@@ -329,7 +362,7 @@ const MAP: [f32; 4] = [-140.0, 140.0, -105.0, 105.0];
 
 pub struct Job { pub name: &'static str, run: fn(&mut Hands) -> bool }
 
-pub const JOBS: [Job; 24] = [
+pub const JOBS: [Job; 26] = [
     Job { name: "First game: two towers, upgrades, a round, back to the first", run: |h| {
         h.w.bar = vec![Power { id: 1, ready: true, aimed: false }];
         let (a, b) = (h.spot(0, 5.0, MAP), h.spot(3, 5.0, MAP));
@@ -351,6 +384,8 @@ pub const JOBS: [Job; 24] = [
         let at = loop { let at = h.spot(0, 0.0, MAP); let r = 6.0 + 6.0 + 0.8; if h.w.put(0, [at[0] - r, at[1]]) { if h.w.put(0, [at[0] + r, at[1]]) && h.w.game.can_place(h.w.def(0), at) { break at; } h.w.game.towers.clear(); } };
         h.take(0) && h.place(at, 2.0)
     } },
+    Job { name: "Place right beside a tower, in a base of 10", run: |h| next_to(h, 10) },
+    Job { name: "Place right beside a tower, in a base of 40", run: |h| next_to(h, 40) },
     Job { name: "Place on the water", run: |h| { let at = h.spot(LAND, 3.0, [-135.0, -75.0, 15.0, 90.0]); h.take(LAND) && h.place(at, 4.0) } },
     Job { name: "Place at the map's edge", run: |h| { let k = h.p.dice.below(LAND); let at = if h.p.dice.below(2) == 0 { h.spot(k, 0.0, [-148.0, 148.0, 100.0, 114.0]) } else { h.spot(k, 0.0, [130.0, 148.0, -100.0, 100.0]) }; h.take(k) && h.place(at, 5.0) } },
     Job { name: "Select a tower in a base of 10", run: |h| base(h, 10) },
@@ -548,6 +583,24 @@ pub const JOBS: [Job; 24] = [
         true
     } },
 ];
+
+/// The right stick hops with a tower in hand.
+const HOPS: bool = true;
+
+/// As near to one tower as it fits, give or take 3 map units.
+fn next_to(h: &mut Hands, count: usize) -> bool {
+    h.w.build(&mut h.p, count);
+    if !h.take(0) { return false; }
+    for _ in 0..200 {
+        let i = h.p.dice.below(count.min(h.w.game.towers.len()));
+        let to = h.w.game.towers[i].pos;
+        let Some(at) = h.room(to, [0.0, 0.0]) else { continue };
+        let near = (at[0] - to[0]).hypot(at[1] - to[1]);
+        // (One with room right beside it.)
+        if near < 20.0 { return h.beside(i, near + 3.0); }
+    }
+    false
+}
 
 fn base(h: &mut Hands, count: usize) -> bool {
     h.w.build(&mut h.p, count);

@@ -76,8 +76,8 @@ impl Ask for Field<'_> {
     fn towers(&self) -> Vec<Tower> {
         let game = self.game;
         let frame = self.layout().map;
-        // (In co-op one's own: a teammate's can be looked at with the hand.)
-        game.towers.iter().enumerate().filter(|(_, t)| game.is_mine(t.id)).filter_map(|(i, t)| {
+        // (In co-op one's own: a teammate's can be looked at with the hand. To place beside, anyone's.)
+        game.towers.iter().enumerate().filter(|(_, t)| self.placing.is_some() || game.is_mine(t.id)).filter_map(|(i, t)| {
             // Where a click means this tower and not one it overlaps (`tower_at` takes the first),
             // clear of the HUD if it can be.
             let r = game.tower_defs[t.def].1.radius * 0.7;
@@ -130,6 +130,11 @@ impl Ask for Field<'_> {
     fn abilities(&self) -> Vec<Ability> {
         let Some(hud) = self.hud else { return Vec::new() };
         hud.ability_buttons().zip(self.game.ability_groups()).map(|(at, g)| Ability { id: id_of(&g.name), at, ready: g.ready > 0 }).collect()
+    }
+
+    fn around(&self, tower: u64, off: Vec2) -> Option<Vec2> {
+        let p = self.game.towers.iter().find(|t| t.id == tower)?.pos;
+        Some(self.to_screen([p[0] + off.x, p[1] + off.y])).filter(|at| self.layout().map.contains(*at))
     }
 
     fn fits(&self, at: Vec2) -> bool {
@@ -292,6 +297,29 @@ mod tests {
             for m in [&mut seen, &mut alone] { m.frame(&(at, vec![])); }
         }
         assert_eq!(seen.states, alone.states);
+    }
+
+    /// With a tower in hand every tower on the map counts, a teammate's too, and beside each is the nearest spot where
+    /// this one can stand.
+    #[test]
+    fn a_tower_in_hand_finds_the_nearest_room_beside_any_tower() {
+        let mut m = Match::new();
+        for at in [[-40.0, 0.0], [-20.0, 0.0], [60.0, 60.0]] { m.game.place(0, at); }
+        let ids: Vec<u64> = m.game.towers.iter().map(|t| t.id).collect();
+        assert!(ids.len() >= 2);
+        m.game.coop_init_cash(vec![0, 1]).unwrap();
+        m.game.coop_view = Some(1);
+        assert_eq!(m.field().towers().len(), 0, "all of them are player 0's");
+        m.placing = Some(1);
+        let field = m.field();
+        assert_eq!(field.towers().iter().map(|t| t.id).collect::<Vec<_>>(), ids);
+        for t in &m.game.towers {
+            let at = field.to_map(crate::controller::beside_spot(&field, t.id, vec2(0.0, 0.0), |_| true).unwrap()).unwrap();
+            assert!(m.game.can_place(1, at));
+            let r = (at[0] - t.pos[0]).hypot(at[1] - t.pos[1]);
+            let near = (0..400).map(|i| i as f32 * 0.1).find(|r| (0..360).any(|k| { let v = Vec2::from_angle((k as f32).to_radians()) * *r; m.game.can_place(1, [t.pos[0] + v.x, t.pos[1] + v.y]) })).unwrap();
+            assert!(r <= near + 1.0, "{r}, and {near} is free");
+        }
     }
 
     #[test]

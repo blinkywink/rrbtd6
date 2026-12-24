@@ -3,6 +3,7 @@
 //! pointer, clicks and the hotkeys' names go out, and nothing is drawn: what a player sees is the
 //! game's own hand, shop, tower panel and ability bar. What's on the map comes from `Field`, which
 //! can look but not touch.
+use super::beside::Beside;
 use super::core::{Core, DIRECTIONS, MatchView, Now, Out, Refused, STICKY};
 use super::pad::Button;
 use super::panel::{Pick, Slot};
@@ -45,6 +46,8 @@ pub trait Field {
     fn panel_slots(&self) -> [Slot; 4] { Default::default() }
     /// Empty while the bar isn't shown.
     fn abilities(&self) -> Vec<Ability>;
+    /// The point of the screen this many map units from a tower's middle.
+    fn around(&self, tower: u64, off: Vec2) -> Option<Vec2>;
     /// Whether the tower in hand could stand at this point of the screen.
     fn fits(&self, at: Vec2) -> bool;
 }
@@ -110,6 +113,9 @@ pub struct Play {
     /// The right stick has been back at its centre since the match began.
     right_free: bool,
     hop_repeat: Repeat,
+    /// It had a tower in hand when it last hopped, and which one it's beside.
+    carries: bool,
+    pub(super) beside: Option<Beside>,
     /// Which way the last jump went.
     hop_way: Vec2,
     /// On the way to selecting this tower: since when, and whether what's over it was closed.
@@ -505,10 +511,18 @@ impl Core {
     /// The right stick jumps from tower to tower; over a list it scrolls.
     fn hop(&mut self, field: &dyn Field, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
         let stick = self.sticks(settings).1;
+        // (Pushed before the tower was in hand, or still as it's placed: that push was for something else.)
+        if std::mem::replace(&mut self.match_play.carries, game.placing.is_some()) != game.placing.is_some() { (self.match_play.right_free, self.match_play.beside) = (false, None); }
         if stick.length() < HOP_REST { self.match_play.right_free = true; }
-        // (While something is aimed only the hand goes, and A aims. Not with a tower in hand: there it
-        // would always be in the way.)
-        if game.placing.is_none() && !self.match_play.took && self.match_play.right_free && self.match_play.sale.is_none() {
+        if game.placing.is_some() {
+            if !self.match_play.took && self.match_play.right_free && self.free() && self.jumps(stick, now.time) {
+                self.match_play.hop_way = stick;
+                self.hop_beside(field, game, Vec2::new(stick.x, -stick.y), out);
+            }
+            return;
+        }
+        // (While something is aimed only the hand goes, and A aims.)
+        if !self.match_play.took && self.match_play.right_free && self.match_play.sale.is_none() {
             // (The shop goes where the stick scrolls it, and the hand stays there.)
             if game.over_list && stick.length() >= HOP_REST { self.match_play.browse = None; }
             if game.over_list && !game.aiming && self.match_play.hop.is_none() && self.match_play.visit.is_none() {
