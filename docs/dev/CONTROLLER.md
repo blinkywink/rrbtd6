@@ -38,9 +38,9 @@ A first game, with only the sheet: RB (a Dart Monkey is in the hand), left stick
 selected, so D-pad up buys its top path. X starts the round. B, D-pad down to another tower in the shop, A, stick, A. Right stick
 back to the first one, D-pad to upgrade it. RT, A when an ability is ready.
 
-Status (2026-12-23): built, in the PRs of section 8. This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
+Status (2026-12-23): built (PRs 132 to 142) and measured with a pretend player (section 8). This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
 and a settings screen of its own. The test for this one: **a player reads the sheet once and can then play the whole game on the
-screens it already has.** Nobody has held a real controller to it yet. Times below are worked out on paper.
+screens it already has.** Nobody has held a real controller to it yet.
 
 ## 1. What a player has to be able to do
 
@@ -104,12 +104,10 @@ can reach everything and can't make a command that a mouse and keyboard couldn't
 |---|---|---|
 | Plants vs. Zombies, [review](https://destructoid.com/?p=90863), [buttons](https://plantsvszombies.wiki.gg/wiki/Plants_vs._Zombies_PlayStation_3_and_Xbox_360) | A mouse game with a row of things to buy and a field to put them on. Stick moves, A plants, bumpers step through the seeds, digging up is a held button, and the chosen seed is always in hand. The reviewer calls it "a much faster but less hectic game" | the bumpers, and the tower going straight into the hand. The closest game to ours that works |
 | BTD6 on consoles, [wiki](https://www.bloonswiki.com/Bloons_TD_6_(console)) | Free cursor, plus a second cursor for the side panel, a ring for upgrades, two-button combinations for abilities 3 to 10. On the Switch every tower action is a combination. Abilities can't be used with the cursor out, and the cursor slows down when the game does | what to avoid: a second cursor, combinations, speed tied to the frame rate. Slowing trigger and held sell are common to both |
-| Defense Grid, [review](https://www.siliconera.com/?p=47439) | Stick cursor, A builds and upgrades, fast forward on one button, which the reviewer understood without being told | one plain button for the round |
 | Kingdom Rush, [one](https://www.thexboxhub.com/kingdom-rush-origins-review/), [two](https://forum.playday.one/t/review-kingdom-rush/15149) | Getting the cursor onto a tower is "a task": too sensitive and no way to change it. Going from building to building one after the other is sometimes frustrating | cursor speed setting, slower over towers; jump by direction, not in a fixed order |
 | Frostpunk, [developers](https://gamedeveloper.com/design/the-simple-most-difficult-challenge-of-bringing-frostpunk-to-consoles) | Five schemes made by feel all failed. What worked started from what players do most (five things are 80% of the game). One button always closes, one always confirms | the buttons go to the frequent actions; A and B never change |
 | Terraria, [developer](https://medium.com/@watsonwelch/terraria-on-console-10-years-later-part-2-the-controls-bb84cac14700) | A cursor for exact building, a direction for quick picking: one alone didn't do both | hand on the left stick, jump on the right |
 | Stardew Valley, [players](https://steamcommunity.com/app/413150/discussions/0/405692758726881987) | Confusion comes from a cursor that is hidden and not where they think | the hand is always visible, and goes back where it was |
-| The King Is Watching, [review](https://www.siliconera.com/review-the-king-is-watching-feels-fiddly-on-switch) | "Begs for the mouse": the things done constantly are steps through screens | what's done constantly is one press |
 
 **What players expect**
 
@@ -117,7 +115,6 @@ can reach everything and can't make a command that a mouse and keyboard couldn't
   [Apple](https://developer.apple.com/design/human-interface-guidelines/game-controls.md),
   [Android](https://developer.android.com/games/sdk/game-controller/recommended-practices) and nearly every console game. Going against a
   habit [costs more than it seems](https://gamedeveloper.com/business/how-control-schemes-standardized-gameplay).
-- Android also asks for pick up, move, press again instead of dragging with a button held.
 
 **How many meanings a button can have**
 
@@ -126,62 +123,18 @@ can reach everything and can't make a command that a mouse and keyboard couldn't
   screen already shows the difference (a menu is open, a tower is selected).
 - "[Any command the player needs instantly](https://gamedeveloper.com/design/5-tips-for-designing-control-schemes) should get its own
   button", and a button's place should say what it does. Top, middle and bottom path on up, right and down do that.
-- Players [mock](https://tildes.net/~games/1awz/modern_controls_are_needlessly_convoluted) tap this, hold that, and two buttons plus a
-  third. One player took [40 hours](https://red.127.pp.ua/r/gamedesign/comments/1iz99rp/why_have_hold_to_pauseinteractskip_become_so)
-  to find a tap that differed from a hold. The same thread's good use of a hold: in place of "are you sure?".
-- What's read once [fades](https://ixdf.org/literature/article/long-term-memory-what-players-recall-vs-what-they-do-automatically); what's
-  pressed often stays. So a line on the sheet has to be something done every game, or else be left to the hand.
-- One page with every control on it is [what players ask for](https://www.pcgamer.com/every-pc-game-should-have-a-controls-cheat-sheet)
-  and what console games have always had.
 
-## 3. Four layouts, played on paper
+## 3. Four layouts, compared on paper
 
-| | A. One job each (chosen) | B. Only the hand | C. Combinations | D. Areas |
-|---|---|---|---|---|
-| Idea | each frequent action has a button of its own | a mouse on a stick: everything through what's on the screen | what players build in Steam: a direct button for everything | bumpers move between map, shop, panel and abilities, the D-pad moves inside |
-| Towers | bumpers step through, D-pad and A for one further off | hand to the shop | right stick, 10 directions, 10 more with RT | go to the shop, D-pad, A |
-| Upgrades | D-pad | hand to the panel | LT + X / A / B | go to the panel, D-pad, A |
-| Abilities | RT goes there, A uses | hand to the icon | D-pad, RT + D-pad | go there, D-pad, A |
-| Lines on the sheet | 13, and one for menus | 6 | 13, plus a table of 20 towers | 8 |
-| To learn by heart: not a habit, not visible, not given by its place | 6 (RB/LB, RT, X, Y, View, D-pad left) | 0 | 30 or more | 2 |
-| Most meanings of one button in a match | 1, right stick 2, D-pad 3 | 1 | 3 | 4 |
-| Two buttons at once | never | never | for upgrades and half the abilities and towers | never |
+Fourteen tasks, from a first tower to the third Power, in presses and in seconds by a
+[keystroke model](https://en.wikipedia.org/wiki/Keystroke-level_model), before anything was built:
 
-Presses and stick moves counted together, and time, once a player knows the layout. The time is a
-[keystroke model](https://en.wikipedia.org/wiki/Keystroke-level_model): 0.2 s a press, 0.1 s for each further step while a button is
-held down, 0.3 s to push a stick one way, and log2(distance / size + 1) / 2 s to move the hand
-([thumbsticks point at about 2 bits a second](https://www.yorku.ca/mack/gi2009.html)).
-
-| Task | A. One job each | B. Only the hand | C. Combinations | D. Areas |
-|---|---|---|---|---|
-| First tower: buy a Dart Monkey, place it, upgrade to 2-0-3 | 9, 2.7 s | 11, 6.5 s | 9, 2.8 s | 12, 3.4 s |
-| Four more of the same tower | 12, 4.8 s | 16, 13.7 s | 12, 5.2 s | 16, 5.6 s |
-| A tower far down the shop, place it | 10, 2.5 s | 5, 5.4 s | 4, 1.8 s | 16, 3.1 s |
-| Place in a tight gap | 4, 2.3 s | 5, 4.1 s | 4, 2.4 s | 4, 2.4 s |
-| Select the neighbour in a crowd | 1, 0.3 s | 3, 1.0 s | 3, 1.0 s | 2, 0.4 s |
-| Between rounds: 5 towers, 2 upgrades each | 15, 3.5 s | 25, 15.0 s | 25, 9.5 s | 40, 7.5 s |
-| Targeting, three steps on | 3, 0.6 s | 4, 2.2 s | 3, 0.6 s | 7, 1.1 s |
-| Late round: three abilities at once | 4, 0.8 s | 6, 3.2 s | 3, 0.6 s | 7, 1.4 s |
-| Late round: only the eighth ability | 3, 0.6 s | 2, 2.0 s | 2, 0.3 s | 11, 1.5 s |
-| An ability aimed at a spot | 4, 1.9 s | 4, 3.4 s | 3, 1.7 s | 5, 2.1 s |
-| Start the round, then fast forward | 2, 0.4 s | 3, 1.9 s | 2, 0.4 s | 3, 0.6 s |
-| Sell the selected tower | 1, 0.6 s | 2, 1.5 s | 1, 0.2 s | 5, 0.7 s |
-| Powers: use the third one | 7, 2.2 s | 6, 4.9 s | 6, 4.9 s | 10, 2.8 s |
-| Main menu to a map on page 3, Hard, Standard | 13, 2.3 s | 18, 2.9 s | 11, 6.1 s | 13, 2.3 s |
-| **All** | **88, 25.6 s** | **110, 67.7 s** | **88, 37.5 s** | **151, 35.0 s** |
-
-- **B** is the easiest to learn and too slow for a late round: 15 s to upgrade five towers. But it always works, so it stays
-  underneath A: everything can also be done with the hand, and a player who forgets a line of the sheet is never stuck.
-- **C** is fast at abilities, and fails the test. Nobody remembers from a sheet which direction with which trigger is the Alchemist, and
-  a slip buys or sells. Its upgrades are no quicker than A's.
-- **D** is tidy but needs the most presses, and the player has to know which area they're in, which only a new highlight could show.
-- **A** is the fastest overall and stays close to B in what there is to learn. Where it loses: a tower eleven tiles away (0.7 s
-  behind C).
-
-**The first design against the same test.** Kept, because each is one line on a sheet: hand on the left stick, jumping with the
-right one, paths on the D-pad and tiny steps with a tower in hand, slow on LT, held sell. Dropped: the wheel, the ability layer on RT (twelve buttons to remember, and
-letters on the screen to help), special on a tap of Y, LB walking outward, a tower that slides by
-itself when let go.
+| | All tasks | To learn by heart | |
+|---|---|---|---|
+| **A. A button for each frequent action** (chosen) | 88 presses, 25.6 s | 6 | the fastest, and close to B in what there is to learn |
+| **B. Only the hand** | 110, 67.7 s | 0 | the easiest, too slow for a late round. It stays underneath A, so a forgotten line never leaves anyone stuck |
+| **C. Combinations**, as players build in Steam | 88, 37.5 s | 30 or more | nobody remembers which direction with which trigger is the Alchemist, and a slip buys or sells |
+| **D. Areas**, bumpers between them, D-pad inside | 151, 35.0 s | 2 | needs a new highlight to show the area |
 
 ## 4. Does a new player remember it?
 
@@ -280,8 +233,8 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 
 **Checks:** every action is reached (section 1's table, by a button or the hand). Nothing urgent is more than two presses away except a
 single ability in the middle of a long bar. Selling needs a hold, leaving a match goes through the pause menu, and the main menu's Escape,
-which quits at once, is never sent. One stick, A and B are enough for the whole game, with either hand once the buttons can be
-changed (build plan, 4).
+which quits at once, is never sent. One stick, A and B are enough for the whole game, with either hand once the buttons are
+changed.
 
 ## 6. What can't be done without new UI
 
@@ -302,20 +255,57 @@ take the path a mouse or key takes, so a match gets the same commands. Tests hol
 determinism tests' fixture, and the same clicks and hotkeys without one, give the same commands and the same state every frame, and
 the module's source never names the simulation. With no controller connected, each hook is one check.
 
-## 8. Build plan
+## 8. Measured with a pretend player
 
-| | What | Then you can |
-|---|---|---|
-| 1 (#132) | Hand, A, B, LT, scrolling, Menu, Cursor Speed, plugging in and out | play everything, slowly |
-| 2 (#133) | In a match: RB / LB, right stick, D-pad, RT, X, Y, View | play the sheet |
-| 3 (#135) | Menus: D-pad from button to button, pages, popups, Steam's keyboard when a text field opens | use every menu without aiming, type on a Deck |
-| 4 (#136) | Settings > Advanced > Controller: buttons, speed, sticks, dead zones; damaged settings | make it yours |
-| 5 (#137) | The D-pad reaches switches, dropdowns and text fields too; the screen stays on | never need the stick in a menu |
-| 6 (#138) | The right stick picks better and aims too, the hand comes back to the map, one click at a time | trust the jumps |
-| 7 (#139) | Tiny steps on the D-pad, nothing chosen by accident as a match ends, flight sticks left alone | fill the tightest gap |
-| 8 (#141) | In menus the left stick glides from button to button, and long lists scroll along | use the menus without aiming |
-| 9 (#141) | In a match: jumps the eye can follow, D-pad left and right along the ability bar | see where the hand went, reach the last ability |
-| 10 | The D-pad goes through the shop, row by row | pick a far tower without stepping past all the others |
+`renderer/src/controller_player/` plays with a pad and knows only what's on the screen. Its thumb reacts in 0.19 to 0.28 s, pushes 12 degrees
+off (one time in twenty 24 or more), overshoots, and rests a little off the middle; one stick in four is worn and never reaches the edge.
+Each job is done 480 times with other numbers from a fixed start: 30, 60, 144 and 240 frames a second, a third of them with stutters of 0.1 to
+0.3 s, in windows of 1024x576, 1280x800 (Steam Deck), 1920x1080, 2560x1080 (21:9) and 3840x2160.
+`cargo test controller_player -- --nocapture` prints the table (20 times each; `RRBTD6_CONTROLLER_REPORT=1` for all 480), and fails when a
+job that works gets worse. *Wrong*: presses that did something else. *Stuck*: the player gave up on that way and tried another.
+
+| Before (#142) | Done | Presses | Time | 95 of 100 within | Wrong | Stuck |
+|---|---|---|---|---|---|---|
+| Main menu to a match: map, difficulty, mode | 100% | 14 | 4.4 s | 6.0 s | 0 | 0 |
+| Any button of the main menu | 100% | 4 | 1.2 s | 2.1 s | 0 | 0 |
+| Another map's star, a tab, search | 100% | 4 | 1.4 s | 2.3 s | 0 | 0 |
+| A hero far down the list, then Select | 100% | 9 | 3.1 s | 3.6 s | 0 | 0 |
+| Settings: an option in another section | **83.8%** | 15 | 5.9 s | 17.5 s | 0 | 78 |
+| Hotkeys: a row in the middle | 100% | 4 | 2.4 s | 3.9 s | 0 | 0 |
+| Mod browser: install one of forty | 100% | 6 | 3.7 s | 5.7 s | 0 | 0 |
+| Co-op lobby: any button | 100% | 3 | 0.9 s | 1.4 s | 0 | 0 |
+| Challenge editor: a step up or down | 100% | 4 | 1.6 s | 3.0 s | 0 | 0 |
+| Pause: music louder, then continue | **97.7%** | 10 | 3.6 s | 4.0 s | 11 | 0 |
+| Defeat: the button that's wanted | 100% | 3 | 1.0 s | 1.5 s | 0 | 0 |
+| Back from a screen, and into it again | 100% | 6 | 1.9 s | 3.4 s | 0 | 0 |
+| **In a match** | | | | | | |
+| First game: two towers, upgrades, a round, back to the first | 100% | 14 | 6.2 s | 7.2 s | 0 | 1 |
+| Take any tower from the shop, place it in the open | 100% | 9 | 3.0 s | 4.1 s | 0 | 0 |
+| Place in a gap that just fits | 100% | 4 | 2.2 s | 3.0 s | 0 | 0 |
+| Place on the water | 100% | 14 | 4.0 s | 4.6 s | 0 | 0 |
+| Place at the map's edge | 100% | 9 | 3.2 s | 4.4 s | 0 | 0 |
+| Select a tower in a base of 10 | 100% | 2 | 0.8 s | 1.5 s | 0 | 1 |
+| Select a tower in a base of 40 | 100% | 3 | 1.4 s | 2.8 s | 0 | 6 |
+| Select a tower in a base of 100 | 100% | 5 | 2.1 s | 4.1 s | 4 | 17 |
+| Upgrade five towers, two each | 99% | 19 | 6.2 s | 8.3 s | 2 | 15 |
+| Three abilities, as fast as it goes | 99.2% | 4 | 0.8 s | 0.9 s | 0 | 0 |
+| One ability, while the bar changes under the hand | **45.8%** | 3 | 1.1 s | 1.6 s | 259 | 0 |
+| An ability aimed at a tower | 100% | 6 | 2.0 s | 2.8 s | 0 | 0 |
+| A small button in the tower panel, then a target point | 100% | 5 | 3.8 s | 4.8 s | 0 | 4 |
+| A Power from its menu, onto the map | 100% | 7 | 3.0 s | 3.8 s | 0 | 0 |
+| Sandbox: a bloon far down its menu | **0%** | 42 | 14.6 s | 16.6 s | 480 | 0 |
+| An obstacle on the map, and its button | 100% | 4 | 2.1 s | 2.6 s | 0 | 0 |
+| A Power with the stick, as the sheet says | **81.5%** | 12 | 4.9 s | 6.2 s | 118 | 0 |
+| A question over the match (temple, Paragon): yes or no | **20.6%** | 9 | 3.8 s | 4.3 s | 381 | 0 |
+| Select a hero that walks about | 100% | 2 | 0.8 s | 1.8 s | 8 | 8 |
+| Ten quick presses, ten upgrades | **93.8%** | 11 | 1.8 s | 2.3 s | 37 | 1 |
+| Sell a tower, and only that one | 100% | 2 | 1.6 s | 2.3 s | 0 | 0 |
+| The same tower three times over | 100% | 12 | 5.8 s | 7.0 s | 0 | 0 |
+
+**Measured on:** menus made up here with the shapes of the real ones, and matches on the determinism fixture, with the game's own placing rules, click
+handling and 3D camera, and a made-up shop, panel, ability bar and menus. The real screens need the game's data, which isn't in the repository.
+**Not covered:** the real screens, a real pad, a Steam Deck, two machines in co-op. Geraldo's shop, map machines, level up, continue and the co-op buttons in a
+match are only covered by jobs of the same shape (Powers, an obstacle, a question over the match, a small button).
 
 ## 9. Open questions, for a real controller
 
@@ -324,3 +314,19 @@ the module's source never names the simulation. With no controller connected, ea
 3. Skipping what can't be bought: quick, or confusing because the order changes?
 4. Is half a second right for selling, with only the hand to show it?
 5. Which lines do people forget?
+
+## 10. Try this by hand (10 minutes)
+
+1. Main menu, left stick only: open a map on page 3, Hard, Standard. *The hand goes to the button you meant, every time.*
+2. RB, stick, A, D-pad up twice, X. *A Dart Monkey is placed, upgraded twice, and the round runs.*
+3. Fill a corner with ten towers, some touching (LT and the D-pad). Right stick from one to the other. *It goes where you point.*
+4. A round with three abilities: RT A A A. *All three go off, none twice.*
+5. View, a Power, A, onto the map, A. *It's used where the hand was.*
+6. Hold Y on a tower, let go early, then hold it again. *Kept, then sold.*
+7. Unplug the pad with a tower in hand and plug it in again. *The game pauses, nothing is placed.*
+8. Settings > Advanced > Controller: drag Cursor Speed, change a button, Button Layout > Default. *All with the pad.*
+
+## 11. For the owner to decide
+
+- **Typing without Steam.** Names, codes and search need a keyboard, unless the game draws one of its own. Recommendation: leave it. Nothing in a
+  match alone is typed, and Steam's keyboard covers the Deck and Big Picture.

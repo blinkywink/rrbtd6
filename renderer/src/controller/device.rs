@@ -15,7 +15,7 @@ fn push(event: Event) {
 
 /// Adds an event. A stick that moves while the game is busy (a map loading) keeps only its latest
 /// place, so the list stays short.
-fn add(inbox: &mut Vec<Event>, event: Event) {
+pub(super) fn add(inbox: &mut Vec<Event>, event: Event) {
     if let Event::Axis { pad, axis, .. } = event
         && let Some(old) = inbox.iter_mut().rev().take_while(|e| matches!(e, Event::Axis { .. }))
             .find(|e| matches!(e, Event::Axis { pad: p, axis: a, .. } if *p == pad && *a == axis)) {

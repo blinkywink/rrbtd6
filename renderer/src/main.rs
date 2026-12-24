@@ -85,6 +85,8 @@ mod presentation_check;
 mod round_bench;
 mod coop_game;
 #[cfg(test)]
+mod controller_player;
+#[cfg(test)]
 mod coop_replay_tests;
 #[cfg(test)]
 mod determinism_tests;

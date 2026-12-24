@@ -15,7 +15,7 @@ use serde_json::json;
 pub enum Did { Down, Up, Dropped, KeyDown(KeyCode), KeyUp(KeyCode), Pause, Ask(String), Take(String), Refuse(Refused) }
 
 /// A window, a clock and a pointer that goes where it's told.
-pub struct Desk { pub core: Core, pub settings: Settings, place: Place, pub board: Board, pub time: f64, pub dt: f32, pub pointer: Vec2, pub wheel: f32, pub did: Vec<Did>, pub moves: usize }
+pub struct Desk { pub core: Core, pub settings: Settings, place: Place, pub board: Board, pub time: f64, pub dt: f32, pub pointer: Vec2, pub wheel: f32, pub did: Vec<Did>, pub moves: usize, pub size: Vec2, pub marked: Option<usize> }
 
 struct List<'a> { pointer: &'a mut Vec2, wheel: &'a mut f32, did: &'a mut Vec<Did>, moves: &'a mut usize, mark: &'a mut Option<usize> }
 impl Out for List<'_> {
@@ -161,7 +161,7 @@ impl Desk {
     pub fn new(place: Place) -> Self {
         let mut core = Core::default();
         core.pads.apply(Event::Connected { pad: 0 });
-        Self { core, settings: Settings::default(), place, board: Board { cash: 1000.0, ..Default::default() }, time: 100.0, dt: 1.0 / 60.0, pointer: vec2(800.0, 540.0), wheel: 0.0, did: Vec::new(), moves: 0 }
+        Self { core, settings: Settings::default(), place, board: Board { cash: 1000.0, ..Default::default() }, time: 100.0, dt: 1.0 / 60.0, pointer: vec2(800.0, 540.0), wheel: 0.0, did: Vec::new(), moves: 0, size: SIZE, marked: None }
     }
     pub fn send(&mut self, event: Event) -> &mut Self { self.core.pads.apply(event); self }
     pub fn hold(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: true }) }
@@ -171,7 +171,7 @@ impl Desk {
     pub fn right(&mut self, x: f32, y: f32) -> &mut Self { self.axis(Axis::RightX, x).axis(Axis::RightY, y) }
     fn now(&mut self) -> Now {
         self.time += self.dt as f64;
-        Now { dt: self.dt, time: self.time, size: SIZE, pointer: self.pointer }
+        Now { dt: self.dt, time: self.time, size: self.size, pointer: self.pointer }
     }
     pub fn frame(&mut self) -> &mut Self {
         let (now, before) = (self.now(), self.did.len());
@@ -188,6 +188,7 @@ impl Desk {
         let mut mark = None;
         let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves, mark: &mut mark };
         self.core.play(field, now, &self.settings, &mut out);
+        self.marked = mark;
         self.did()
     }
     pub fn show(&mut self, place: Place) -> &mut Self { self.place = place; self }
