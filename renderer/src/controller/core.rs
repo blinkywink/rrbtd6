@@ -150,6 +150,9 @@ pub struct Core {
     pub(super) hands: Hands,
     /// The left mouse button is down because of us.
     clicking: bool,
+    /// No Holding (settings.rs), and that A holds a slider though it's up again.
+    pub(super) no_hold: bool,
+    kept: bool,
     steady_until: f64,
     /// The screen in front, and since when.
     pub(super) screen: Option<(Place, f64)>,
@@ -207,8 +210,12 @@ impl Core {
         self.menu.moved_by_mouse(now.pointer);
         self.came_up = false;
         for key in self.tapped.drain(..) { out.key(key, false); }
-        if self.clicking && !self.pads.held.has(Button::South) {
-            self.clicking = false;
+        // (No Holding: a slider is let go with a second press.)
+        let again = self.pads.pressed.has(Button::South) || self.pads.pressed.has(Button::East);
+        if self.clicking && !self.pads.held.has(Button::South) && !self.kept || self.kept && again {
+            // (That press does nothing else.)
+            if self.kept { for b in [Button::South, Button::East] { self.pads.pressed.set(b, false); } }
+            (self.clicking, self.kept) = (false, false);
             self.came_up = true;
             out.button(false);
         }
@@ -237,19 +244,27 @@ impl Core {
     pub(super) fn press(&mut self, time: f64, out: &mut impl Out) {
         if self.clicking { return; }
         self.clicking = true;
+        self.kept = self.no_hold && self.targets.iter().any(|t| t.slider && t.rect.contains(self.here));
         self.steady_until = time + STEADY;
         out.button(true);
     }
     pub(super) fn clicking(&self) -> bool { self.clicking }
     /// The held button goes up and nothing comes of it.
     pub(super) fn unpress(&mut self, out: &mut impl Out) {
+        self.kept = false;
         if std::mem::take(&mut self.clicking) { out.drop_button(); }
     }
+
+    /// Tests: how much it remembers from one frame to the next.
+    #[cfg(test)]
+    pub fn kept_in_mind(&self) -> usize { self.tapped.len() + self.pads.arrived() + self.menu.remembers() }
 
     /// One frame of a menu, or of a popup in a match.
     pub fn step(&mut self, place: Place, game: &MatchView, now: Now, settings: &Settings, out: &mut impl Out) {
         if self.unplugged(false, out) { return; }
+        self.no_hold = settings.no_hold;
         if self.screen.is_none_or(|(p, _)| p != place) {
+            if self.kept { self.unpress(out); }
             self.screen = Some((place, now.time));
             self.forget_menu();
             // (What was held in the match isn't a click here.)

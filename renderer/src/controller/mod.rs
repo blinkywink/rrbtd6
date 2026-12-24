@@ -128,6 +128,7 @@ pub fn frame(place: Place) {
         if is_mouse_button_pressed(MouseButton::Left) || get_last_key_pressed().is_some() { *pad_last = false; }
         *asked = Asked::default();
         ANY.set(false);
+        core.pads.swap(settings.swaps());
         for event in events { core.pads.arrive(event); }
         core.pads.intake(core.match_play.busy(), false);
         *pad_last |= core.pads.used;

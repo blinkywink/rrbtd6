@@ -182,7 +182,7 @@ impl Desk {
         core.pads.apply(Event::Connected { pad: 0 });
         Self { core, settings: Settings::default(), place, board: Board { cash: 1000.0, ..Default::default() }, time: 100.0, dt: 1.0 / 60.0, pointer: vec2(800.0, 540.0), wheel: 0.0, did: Vec::new(), moves: 0, size: SIZE, marked: None }
     }
-    pub fn send(&mut self, event: Event) -> &mut Self { self.core.pads.apply(event); self }
+    pub fn send(&mut self, event: Event) -> &mut Self { self.core.pads.swap(self.settings.swaps()); self.core.pads.apply(event); self }
     pub fn hold(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: true }) }
     pub fn free(&mut self, button: Button) -> &mut Self { self.send(Event::Button { pad: 0, button, down: false }) }
     pub fn axis(&mut self, axis: Axis, value: f32) -> &mut Self { self.send(Event::Axis { pad: 0, axis, value }) }
@@ -209,6 +209,11 @@ impl Desk {
         self.core.play(field, now, &self.settings, &mut out);
         self.marked = mark;
         self.did()
+    }
+    pub fn lose_focus(&mut self) {
+        let mut mark = None;
+        let mut out = List { pointer: &mut self.pointer, wheel: &mut self.wheel, did: &mut self.did, moves: &mut self.moves, mark: &mut mark };
+        self.core.let_go(&mut out);
     }
     pub fn show(&mut self, place: Place) -> &mut Self { self.place = place; self }
     pub fn frames(&mut self, n: usize) -> &mut Self { for _ in 0..n { self.frame(); } self }
@@ -464,9 +469,16 @@ fn damaged_settings_cost_only_themselves() {
     assert_eq!(Settings::load(&json!({})), d);
     let odd = read(json!({ "cursor_speed": 1e30, "left_dead": -4, "right_dead": 0.3 }));
     assert_eq!((odd.cursor_speed, odd.left_dead, odd.right_dead), (1.0, 0.0, 0.3));
-    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25, swap_sticks: true, ..d.clone() };
+    let mine = Settings { cursor_speed: 0.8, left_dead: 0.1, right_dead: 0.25, swap_sticks: true, nintendo: true, no_hold: true, ..d.clone() };
     assert_eq!(read(mine.to_json()), mine);
     assert_eq!((d.speed() * 100.0).round(), 100.0);
+    for layout in 0..3 {
+        let mut one = Settings::default();
+        one.lay_out(layout);
+        assert_eq!(read(one.to_json()), one);
+        assert_eq!(read(json!({ "layout": (["Default", "Left Hand", "Right Hand"][layout]), "swap_sticks": layout == 2, "buttons": 7 })), one, "its buttons, when they're damaged");
+    }
+    for junk in [json!(1), json!("Third Hand"), json!(["Left Hand"])] { assert_eq!(read(json!({ "layout": junk, "nintendo": 1, "no_hold": "yes" })), d); }
 }
 
 /// A page: a title bar with two buttons, a column of three, a large card with a small button in it.
@@ -727,6 +739,8 @@ fn a_cat_in_the_menus_breaks_nothing() {
         let mut n = seed * 77;
         let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
         let mut d = Desk::new(Place::Title);
+        (d.settings.nintendo, d.settings.no_hold) = (seed % 5 == 0, seed % 3 == 0);
+        d.settings.lay_out(seed as usize % 4 % 3);
         let (mut down, mut shift, mut place, mut on) = (false, false, Place::Title, true);
         for _ in 0..4000 {
             match roll(12) {
@@ -735,7 +749,7 @@ fn a_cat_in_the_menus_breaks_nothing() {
                 8 if on => { d.axis([Axis::LeftX, Axis::LeftY, Axis::RightY, Axis::L2][roll(4)], roll(201) as f32 / 100.0 - 1.0); }
                 9 if roll(20) == 0 => { place = PLACES[roll(7)]; d.show(place); }
                 10 if roll(40) == 0 => { d.send(if on { Event::Disconnected { pad: 0 } } else { Event::Connected { pad: 0 } }); on = !on; }
-                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target::new(Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), roll(6) == 0)).filter(|t| Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(t.rect.center())).collect(),
+                11 if roll(10) == 0 => d.core.targets = (0..roll(12)).map(|_| Target::new(Rect::new(roll(1800) as f32, roll(1000) as f32, 20.0 + roll(300) as f32, 20.0 + roll(80) as f32), roll(6) == 0)).filter(|t| Rect::new(0.0, 0.0, SIZE.x, SIZE.y).contains(t.rect.center())).map(|t| Target { slider: t.rect.w < 100.0, ..t }).collect(),
                 _ => {}
             }
             d.frame();
@@ -829,4 +843,127 @@ fn what_was_waiting_is_gone_with_the_window() {
     d.core.pads.release();
     d.core.pads.intake(false, false);
     assert!(d.core.pads.lost && !d.core.pads.waits() && !d.core.pads.connected());
+}
+
+#[test]
+fn a_nintendo_controller_has_a_where_it_says_a() {
+    for place in [Place::Front, Place::Match] {
+        let mut d = Desk::new(place);
+        d.settings.nintendo = true;
+        assert_eq!(d.tap(Button::East), [Did::Down, Did::Up]);
+        if place == Place::Match { d.board.view.selected = Some(1); }
+        d.tap(Button::South);
+        d.settings.nintendo = false;
+        assert_eq!(d.tap(Button::South).first(), Some(&Did::Down));
+    }
+    // Switched with that very press: the button that's down is let go, and nothing else comes of it.
+    let mut d = Desk::new(Place::Front);
+    d.hold(Button::South).frames(3);
+    d.settings.nintendo = true;
+    d.axis(Axis::LeftX, 0.0).frames(30).free(Button::South).frames(5);
+    assert_eq!(d.did(), [Did::Down, Did::Up]);
+}
+
+#[test]
+fn without_holding_a_slider_is_let_go_with_a_second_press() {
+    let mut d = Desk::new(Place::Front);
+    d.settings.no_hold = true;
+    d.core.targets = page();
+    d.core.targets.truncate(5);
+    d.core.targets[4].slider = true;
+    d.pointer = targets::rest(&d.core.targets, &page()[4], SIZE);
+    let at = d.pointer;
+    assert_eq!(d.tap(Button::South), [Did::Down]);
+    d.frames(30).tap(Button::Right);
+    assert_eq!((d.did(), d.pointer), (vec![], at + vec2(12.0, 0.0)));
+    for end in [Button::South, Button::East] {
+        assert_eq!(d.tap(end), [Did::Up], "and that press is nothing more");
+        d.pointer = at;
+        assert_eq!(d.tap(Button::South), [Did::Down]);
+    }
+    d.show(Place::Menu { pause: true }).frame();
+    assert_eq!(d.did(), [Did::Dropped], "another screen: it's let go");
+    // Any other button is a click as ever.
+    d.core.targets[4].slider = false;
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
+}
+
+#[test]
+fn an_hour_of_play_leaves_nothing_behind() {
+    use Button::*;
+    const ALL: [Button; 14] = [South, East, West, North, L1, R1, Select, Start, L3, R3, Up, Right, Down, Left];
+    let mut n = 11u32;
+    let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
+    let mut d = Desk::new(Place::Front);
+    d.board.bar = vec![(true, false); 4];
+    let (mut most, mut down) = (0, false);
+    for i in 0..216_000 {
+        // Another screen, or a match, every few seconds, each with buttons of its own.
+        if i % 240 == 0 {
+            d.show([Place::Front, Place::Match, Place::Popup, Place::Menu { pause: true }][roll(4)]);
+            d.board.view.selected = Some(roll(3) as u64).filter(|_| roll(2) == 0);
+            d.core.targets = (0..12).map(|k| Target { id: (i * 100 + k + 1) as u64, ..Target::new(Rect::new(100.0 + 280.0 * (k % 6) as f32, 200.0 + 300.0 * (k / 6) as f32, 200.0, 80.0), false) }).collect();
+        }
+        match roll(8) {
+            0..=1 => { d.core.pads.arrive(Event::Button { pad: 0, button: ALL[roll(14)], down: true }); }
+            2..=3 => { d.core.pads.arrive(Event::Button { pad: 0, button: ALL[roll(14)], down: false }); }
+            4 => { d.core.pads.arrive(Event::Axis { pad: 0, axis: [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::L2, Axis::R2][roll(5)], value: roll(201) as f32 / 100.0 - 1.0 }); }
+            // The window loses the keyboard, or the computer has slept for a while.
+            5 if roll(400) == 0 => d.lose_focus(),
+            6 if roll(400) == 0 => d.time += 9000.0,
+            _ => {}
+        }
+        let busy = d.core.match_play.busy();
+        d.core.pads.intake(busy, false);
+        d.frame();
+        for what in d.did() { match what { Did::Down => { assert!(!down); down = true; } Did::Up | Did::Dropped => { assert!(down); down = false; } _ => {} } }
+        most = most.max(d.core.kept_in_mind());
+    }
+    assert!(most < 200, "{most}");
+    d.lose_focus();
+    d.show(Place::Front).frames(120).did();
+    let at = d.pointer;
+    assert_eq!((d.frames(120).did(), d.pointer), (vec![], at));
+}
+
+#[test]
+fn what_is_drawn_without_a_frame_starting_does_not_pile_up() {
+    let r = Rect::new(100.0, 100.0, 100.0, 50.0);
+    let (mut some, mut away) = (Vec::new(), Vec::new());
+    targets::turn(true, SIZE, &mut some, &mut away);
+    for _ in 0..100_000 { targets::drawn(r, r, None, "Button"); }
+    assert!(targets::seen_now() <= 20_000);
+    targets::turn(true, SIZE, &mut some, &mut away);
+    assert_eq!((targets::seen_now(), some.len()), (0, 1));
+}
+
+/// Steam passes a pad on as one of its own, and on some systems the real one is heard as well, a few milliseconds apart.
+#[test]
+fn a_pad_that_is_there_twice_presses_once() {
+    for lag in [0.0, 0.004, 0.015, 0.03] {
+        for fps in [30.0, 60.0, 240.0] {
+            let mut d = Desk::new(Place::Match);
+            d.core.pads.apply(Event::Connected { pad: 1 });
+            let mut events = Vec::new();
+            for i in 0..10 { for pad in 0..2 { for (after, down) in [(0.0, true), (0.07, false)] {
+                events.push((0.1 + 0.2 * i as f64 + lag * pad as f64 + after, Event::Button { pad, button: Button::North, down }));
+                events.push((0.15 + 0.2 * i as f64 + lag * pad as f64 + after, Event::Button { pad, button: Button::West, down }));
+            } } }
+            events.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let d = played(d, &events, &vec![1.0 / fps; (3.0 * fps) as usize]);
+            assert_eq!(d.did.iter().filter(|x| **x == Did::Ask("play".into())).count(), 10, "{lag} {fps}");
+        }
+    }
+}
+
+#[test]
+fn a_pad_that_comes_back_with_a_button_down_presses_nothing() {
+    let mut d = Desk::new(Place::Front);
+    d.hold(Button::South).frames(5);
+    d.send(Event::Disconnected { pad: 0 }).frames(5);
+    assert_eq!(d.did(), [Did::Down, Did::Dropped]);
+    // (Still down as it's plugged in again: only the button coming up is heard.)
+    d.send(Event::Connected { pad: 0 }).frames(5).free(Button::South).frames(5);
+    assert_eq!(d.did(), []);
+    assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
 }

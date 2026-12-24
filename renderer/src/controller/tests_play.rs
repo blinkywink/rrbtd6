@@ -775,6 +775,8 @@ fn a_cat_on_the_controller_breaks_nothing() {
         d.board.cash = 1e6;
         d.board.panel = Some(Rect::new(1200.0, 200.0, 400.0, 850.0));
         d.board.lock_drop = seed % 3 == 0;
+        (d.settings.nintendo, d.settings.no_hold) = (seed % 5 == 0, seed % 7 == 0);
+        d.settings.lay_out(seed as usize % 8 % 3);
         d.settings.swap_sticks = seed % 4 == 0;
         let (mut down, mut keys, mut north) = (false, Vec::new(), 0);
         let mut on = true;
@@ -800,7 +802,7 @@ fn a_cat_on_the_controller_breaks_nothing() {
                     Did::Up | Did::Dropped => { assert!(down, "seed {seed}: up without down"); down = false; }
                     Did::KeyDown(k) => { assert!(!keys.contains(&k)); keys.push(k); }
                     Did::KeyUp(k) => { assert!(keys.contains(&k)); keys.retain(|x| *x != k); }
-                    Did::Ask(a) if a == "sell" => assert!(north >= 2, "seed {seed}: sold with Y let go"),
+                    Did::Ask(a) if a == "sell" => assert!(north >= 2 || d.settings.no_hold, "seed {seed}: sold with Y let go"),
                     Did::Ask(a) if a.starts_with("upgrade") => assert!(selected.is_some(), "seed {seed}: {a} for nothing"),
                     _ => {}
                 }
@@ -1080,4 +1082,46 @@ fn a_push_from_before_does_not_hop_with_the_tower_or_after_it() {
     assert_eq!(d.tap(Button::South), [Did::Down, Did::Up]);
     d.frames(60);
     assert_eq!((d.did(), d.board.view.selected), (vec![], Some(new)));
+}
+
+#[test]
+fn without_holding_one_press_sells() {
+    let mut d = row();
+    d.settings.no_hold = true;
+    d.board.view.selected = Some(1);
+    let at = d.pointer;
+    assert_eq!((d.tap(Button::North), d.board.towers.len(), d.pointer), (vec![ask("sell")], 3, at));
+    assert_eq!(d.tap(Button::North), [], "and nothing without a tower");
+}
+
+/// With one hand on one side of the pad: the stick there moves the hand, and pressing, going back, starting the round and
+/// abilities are all on that side. (The rest is on the screen.)
+#[test]
+fn one_hand_is_enough() {
+    use Button::*;
+    for (layout, side, axis, [press, back, play, ability, target]) in [(1, vec![L1, L2, L3, Select, Up, Right, Down, Left], Axis::LeftX, [L1, L2, Select, L3, Left]), (2, vec![South, East, West, North, R1, R2, R3, Start], Axis::RightX, [South, East, West, R2, R3])] {
+        let mut d = row();
+        d.settings.lay_out(layout);
+        for b in [press, back, play, ability, target] { assert!(side.contains(&b)); }
+        let tap = |d: &mut Desk, b: Button| match b {
+            L2 | R2 => { let a = if b == L2 { Axis::L2 } else { Axis::R2 }; d.axis(a, 1.0).frames(3).axis(a, 0.0).frames(3); d.did() }
+            _ => d.tap(b),
+        };
+        let at = d.pointer;
+        d.axis(axis, 1.0).frames(10).axis(axis, 0.0).frame();
+        assert!(d.pointer.x > at.x + 50.0, "{layout}");
+        assert_eq!(tap(&mut d, press)[..2], [Did::Down, Did::Up]);
+        assert_eq!(tap(&mut d, play), [ask("play")]);
+        d.board.view.selected = Some(1);
+        assert_eq!((tap(&mut d, target), tap(&mut d, press)), (vec![], vec![ask("targeting")]));
+        assert!(tap(&mut d, back).contains(&Did::KeyDown(macroquad::input::KeyCode::Escape)), "{layout}");
+        d.board.view.selected = None;
+        d.board.bar = vec![(true, false)];
+        let before = d.pointer;
+        tap(&mut d, ability);
+        assert!(d.pointer != before, "{layout}: the hand goes to the ability");
+        // Back to the sheet: the sticks too.
+        d.settings.lay_out(0);
+        assert_eq!(d.settings, super::settings::Settings::default());
+    }
 }

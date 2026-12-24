@@ -30,13 +30,13 @@ turn the page, the right stick scrolls. LT held lets the hand go anywhere.
 That's all of it. No holding two buttons together, no button that does something else when tapped, and nothing new on the
 screen: what a player sees is the hand, the shop, the tower panel and the ability bar the game already has. On a PlayStation
 pad A B X Y are Cross, Circle, Square, Triangle, LB RB LT RT are L1 R1 L2 R2, View and Menu are Create and Options. On any
-pad A is the bottom button and B the right one.
+pad A is the bottom button and B the right one; Nintendo Buttons in the settings turns that round.
 
 A first game, with only the sheet: RB (a Dart Monkey is in the hand), left stick to the track, A. The tower is placed and
 selected, so D-pad up, A buys its top path. X starts the round. B, D-pad down to another tower in the shop, A, stick, A. Right stick
 back to the first one, D-pad and A to upgrade it. RT, A when an ability is ready.
 
-Status (2026-12-23): built (PRs 132 to 142) and measured with a pretend player (section 8). This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
+Status (2026-12-24): built (PRs 132 to 152) and measured with a pretend player (section 8). This replaces the first design (#131), which needed a tower wheel, an on-screen keyboard, a hint bar
 and a settings screen of its own. The test for this one: **a player reads the sheet once and can then play the whole game on the
 screens it already has.** Nobody has held a real controller to it yet.
 
@@ -246,9 +246,15 @@ This is reasoning, not a test. The first thing to do with a real controller is t
 - **Unplugged** in the middle of something: what was held is let go without a click, the tower stays in hand, nothing is placed or
   sold. A single-player match pauses, unless the mouse or keyboard was used last.
 - **Changing buttons**: in Settings > Advanced > Controller (the owner's choice, not in Hotkeys), made of that screen's own rows: Cursor
-  Speed, Swap Sticks, a dead zone for each stick, Button Layout (Default puts the sheet back) and a row for each line of the sheet. Click a
+  Speed, Swap Sticks, a dead zone for each stick, Nintendo Buttons, No Holding, Button Layout and a row for each line of the sheet. Click a
   row, then press the button. A button that's taken swaps, the same button again takes it off. Hero has a row too and starts without a
   button. A and B stay press and back, and menus stay as they are, so nobody can lock themselves out.
+  - **One hand.** Button Layout has the sheet (Default) and one for each hand. *Left Hand*: left stick, LB presses, LT goes back, View starts the
+    round, L3 is the abilities, the D-pad as ever. *Right Hand*: the right stick moves the hand, A B X Y RB RT as on the sheet, R3 goes to targeting.
+    What's left over is done with the hand on the game's own buttons. A and B press and go back in all three.
+  - **No Holding**: Y sells at once, and A takes hold of a slider until it's pressed again.
+  - **Nintendo Buttons**: A and B, X and Y change places, for pads that have them printed the other way round. Not by itself: systems don't agree on
+    whether they report such a pad by letter or by place.
 - **Victory and defeat** come while a thumb may be on A. What was held is let go, and A chooses nothing there for half a second.
 - **Flight sticks, throttles, pedals and wheels** are left alone: they count as controllers to the system, and one that rests off its
   centre would drag the hand along. Gamepads are those in SDL's list, and those the system itself says are one.
@@ -312,7 +318,7 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | Select a tower in a base of 10 | 100% | 2 | 0.8 s | 1.5 s | 0 | 0 |
 | Select a tower in a base of 40 | 100% | 3 | 1.4 s | 2.7 s | 0 | 0 |
 | Select a tower in a base of 100 | 100% | 5 | 2.1 s | 4.1 s | 0 | 11 |
-| Upgrade five towers, two each | 100% | 19 → **24** | 6.2 s → **6.9 s** | 8.2 s → **9.3 s** | 0 | 13 → **1** |
+| Upgrade five towers, two each | 100% | 19 → **24** | 6.2 s → **6.9 s** | 8.2 s → **9.3 s** | 0 | 13 → **0** |
 | Three abilities, as fast as it goes | 100% | 4 | 0.8 s | 0.9 s | 0 | 0 |
 | One ability, while the bar changes under the hand | 45.8% → **100%** | 3 | 1.1 s | 1.6 s | 259 → **0** | 0 |
 | An ability aimed at a tower | 100% | 6 | 2.0 s | 2.8 s | 0 | 0 |
@@ -325,7 +331,7 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | Select a hero that walks about | 100% | 2 | 0.8 s | 1.7 s | 2 | 2 |
 | Ten quick presses, ten upgrades | 93.8% → **100%** | 12 | 1.9 s | 2.4 s | 37 → **0** | 0 |
 | Both paths of one tower: two tiers, then two of another | 100% | 8 | 1.8 s | 2.5 s | 0 | 0 |
-| To the shop, having forgotten that a tower is selected | 0% → **100%** | 8 | 2.5 s | 3.3 s | 960 → **0** | 2 |
+| To the shop, having forgotten that a tower is selected | 0% → **100%** | 8 | 2.5 s | 3.3 s | 960 → **0** | 1 |
 | Sell a tower, and only that one | 100% | 2 | 1.6 s | 2.3 s | 0 | 0 |
 | The same tower three times over | 100% | 11 | 5.6 s | 6.6 s | 0 | 0 |
 
@@ -353,9 +359,11 @@ match are only covered by jobs of the same shape (Powers, an obstacle, a questio
 5. View, a Power, A, onto the map, A. *It's used where the hand was.*
 6. Hold Y on a tower, let go early, then hold it again. *Kept, then sold.*
 7. Unplug the pad with a tower in hand and plug it in again. *The game pauses, nothing is placed.*
-8. Settings > Advanced > Controller: drag Cursor Speed, change a button, Button Layout > Default. *All with the pad.*
+8. Settings > Advanced > Controller: drag Cursor Speed, change a button, Button Layout > Left Hand, press with LB, and back to Default. *All with the pad.*
 
 ## 11. For the owner to decide
 
+- **Rumble.** Not built: the library we read controllers with (gilrs 0.11) does nothing on a Mac when told to rumble, and the brief asks for all three
+  systems. Recommendation: leave it until the library can.
 - **Typing without Steam.** Names, codes and search need a keyboard, unless the game draws one of its own. Recommendation: leave it. Nothing in a
   match alone is typed, and Steam's keyboard covers the Deck and Big Picture.

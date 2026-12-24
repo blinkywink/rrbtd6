@@ -87,6 +87,8 @@ pub struct Menu {
 }
 
 impl Menu {
+    #[cfg(test)]
+    pub(super) fn remembers(&self) -> usize { self.steps.len() + self.pages.iter().map(|p| 1 + p.ids.len()).sum::<usize>() }
     pub(super) fn put(&mut self, at: Vec2) { self.put = Some(at); }
     /// Where the hand is as a frame starts. Not where it was left: a mouse has moved it, and it's the
     /// mouse's until the stick or the D-pad sends it off again.

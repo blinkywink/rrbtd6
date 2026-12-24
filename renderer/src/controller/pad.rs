@@ -71,6 +71,8 @@ impl Pad {
 #[derive(Clone, Debug, Default)]
 pub struct Pads {
     pads: Vec<Pad>,
+    /// Buttons that count as another one, in menus as in a match (settings.rs).
+    swaps: &'static [(Button, Button)],
     pub held: Buttons,
     pub pressed: Buttons,
     /// Any button, stick or trigger was used this frame.
@@ -87,8 +89,21 @@ pub struct Pads {
 }
 
 impl Pads {
+    /// Buttons that count as others from now on. What's down stays down and is no new press.
+    pub fn swap(&mut self, swaps: &'static [(Button, Button)]) {
+        if self.swaps == swaps { return; }
+        self.swaps = swaps;
+        let pressed = self.pressed;
+        self.merge();
+        self.pressed = pressed;
+        self.last = Buttons(self.last.0 | self.held.0);
+    }
+
     pub fn arrive(&mut self, event: Event) { self.waiting.push_back(event); }
     pub fn waits(&self) -> bool { !self.waiting.is_empty() }
+
+    #[cfg(test)]
+    pub fn arrived(&self) -> usize { self.waiting.len() + self.turned.len() + self.pads.len() }
 
     /// This frame's events: as many as one frame can tell apart. After a long frame several presses may have
     /// arrived; each gets a frame of its own, in the order they were made, so none is lost and none overtakes
@@ -103,8 +118,11 @@ impl Pads {
         self.last = Buttons(self.held.0 | self.pressed.0);
     }
 
+    /// The button this one counts as.
+    fn means(&self, button: Button) -> Button { self.swaps.iter().find(|(from, _)| *from == button).map_or(button, |(_, to)| *to) }
+
     fn fits(&mut self, event: Event, busy: bool) -> bool {
-        let press = |b: Button| if self.held.has(b) { true } else { !busy && self.pressed.first().is_none() && !self.was.has(b) };
+        let press = |b: Button| { let b = self.means(b); if self.held.has(b) { true } else { !busy && self.pressed.first().is_none() && !self.was.has(b) } };
         match event {
             Event::Button { button: Button::L2 | Button::R2, .. } => true,
             Event::Button { button, down, .. } => !down || press(button),
@@ -168,7 +186,10 @@ impl Pads {
     }
 
     fn merge(&mut self) {
-        let held = Buttons(self.pads.iter().fold(0, |all, p| all | p.buttons.0));
+        let all = Buttons(self.pads.iter().fold(0, |all, p| all | p.buttons.0));
+        let mut held = all;
+        for (from, _) in self.swaps { held.set(*from, false); }
+        for (_, to) in self.swaps.iter().filter(|(from, _)| all.has(*from)) { held.set(*to, true); }
         self.pressed.0 |= held.0 & !self.held.0;
         self.held = held;
     }
@@ -195,5 +216,5 @@ impl Pads {
     fn furthest(&self, stick: impl Fn(&Pad) -> Vec2) -> Vec2 {
         self.pads.iter().map(stick).fold(vec2(0.0, 0.0), |a, b| if b.length_squared() > a.length_squared() { b } else { a })
     }
-    pub fn l2(&self) -> f32 { self.pads.iter().map(|p| p.triggers[0]).fold(0.0, f32::max) }
+    pub fn l2(&self) -> f32 { if self.means(Button::L2) != Button::L2 { 0.0 } else { self.pads.iter().map(|p| p.triggers[0]).fold(0.0, f32::max) } }
 }
