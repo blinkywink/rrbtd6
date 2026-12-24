@@ -500,7 +500,7 @@ main .block { position: relative; }
 /* Names wrap instead of being cut short: many start the same way ("Every tier vs ...", "Tier 5 crosspaths
    vs ...") and only differ at the end. The count column fits "905/1179"; a row with nothing recorded says
    so on two short lines. */
-.prow { display: grid; grid-template-columns: minmax(0, 13em) minmax(3em, 1fr) 5.6em; align-items: center; gap: 12px; font-size: 14px; }
+.prow { display: grid; grid-template-columns: minmax(0, 13em) minmax(3em, 1fr) 5.9em; align-items: center; gap: 12px; font-size: 14px; }
 .pname { font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
 .pbar { height: 8px; border-radius: 4px; background: var(--deeper); overflow: clip; }
 .pbar i { display: block; width: var(--p); height: 100%; border-radius: inherit; background: var(--paper); transform-origin: left; }
@@ -549,7 +549,7 @@ main .block { position: relative; }
   .todo li { padding: 5px 11px; font-size: 13px; }
   .todo span { font-size: 12px; }
   .prows { padding: 16px 18px; gap: 10px; }
-  .prow { grid-template-columns: minmax(0, 1fr) 26% 5.2em; gap: 10px; font-size: 13.5px; }
+  .prow { grid-template-columns: minmax(0, 1fr) 26% 5.9em; gap: 10px; font-size: 13.5px; }
   .pcount { font-size: 12px; }
   .snippet { padding: 16px 18px 18px; }
   .snippet code { font-size: 12px; }
