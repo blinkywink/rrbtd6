@@ -18,7 +18,7 @@
 
 | Button | What it does |
 |---|---|
-| **Right stick** | Jumps to the next tower that way and selects it. Over a list: scrolls it |
+| **Right stick** | Jumps to the next tower that way and selects it. With a tower in hand: to the open spot beside it, and A places. Over a list: scrolls it |
 | **RT** | Puts the hand on your abilities, and again on the next one. The D-pad goes along them |
 | **Y, held** | Sells the selected tower |
 | **LT, held** | Slows the hand, for tight spots. With a tower in hand each press of the D-pad is a tiny step |
@@ -213,8 +213,13 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   another way. It starts at the selected tower, or at the hand once that has left it. The weights come from 60 made-up bases of 8 to 40
   towers and a thumb that's 15 degrees off: one of the three nearest towers is hit in 82 of 100 pushes, the next three in 43 (the first
   weights: 80 and 29), and it takes 2.4 pushes from any tower to any other (2.7). While an ability or a Power is aimed only the hand jumps,
-  and A aims. With a tower in hand it does nothing. In co-op it stays with your own towers. If the panel of the selected tower lies over the
+  and A aims. In co-op it stays with your own towers. If the panel of the selected tower lies over the
   next one, that panel closes first, so the jump can't press Sell.
+- **Right stick with a tower in hand** (the owner's choice, 2026-12-24): the hand hops the same way, to the nearest spot beside the next tower where this
+  one fits, on the side it comes from. The left stick or the D-pad nudges it, A places; the right stick never does. Directions
+  count from the hand. A tower with no room within 40 units is passed over for the one behind it; with none left the hand
+  stays. In co-op it goes to teammates' towers too, as anyone may build beside them. In a full base it's no quicker than the left stick of the pretend
+  player, who sees at once where there's room and stops right on it; what it saves is the aiming.
 - **RT**: the hand goes to the first ability that's ready, then to the next ready one. A uses it, and the hand goes to the next that's
   ready, so RT A A A uses three. On the bar D-pad left and right go along it as in a menu, and round its ends, so the last of eight is
   two presses away. When there's none left, or on B, the hand goes back where it was. One that needs a target goes
@@ -293,6 +298,8 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | First game: two towers, upgrades, a round, back to the first | 100% | 16 | 6.1 s | 7.0 s | 0 | 0 |
 | Take any tower from the shop, place it in the open | 100% | 9 | 3.0 s | 4.0 s | 0 | 0 |
 | Place in a gap that just fits | 100% | 4 | 2.1 s | 2.7 s | 0 | 0 |
+| Place right beside a tower, in a base of 10 | 100% | 4 | 2.0 s → **1.6 s** | 2.5 s | 0 | 5 |
+| Place right beside a tower, in a base of 40 | 100% | 4 → **6** | 2.0 s → 2.2 s | 2.6 s → 3.3 s | 0 | 4 |
 | Place on the water | 100% | 14 | 4.0 s | 4.5 s | 0 | 0 |
 | Place at the map's edge | 100% | 9 | 3.2 s | 4.3 s | 0 | 0 |
 | Select a tower in a base of 10 | 100% | 2 | 0.8 s | 1.5 s | 0 | 1 |
@@ -334,6 +341,7 @@ match are only covered by jobs of the same shape (Powers, an obstacle, a questio
 2. RB, stick, A, D-pad up, A A, X. *A Dart Monkey is placed, upgraded twice, and the round runs.* Then D-pad down, right, up without A. *The hand moves
    along the panel, and the cash stays.*
 3. Fill a corner with ten towers, some touching (LT and the D-pad). Right stick from one to the other. *It goes where you point.*
+   RB, then right stick. *The new tower hops from one to the next, always where it fits, and A places it.*
 4. A round with three abilities: RT A A A. *All three go off, none twice.*
 5. View, a Power, A, onto the map, A. *It's used where the hand was.*
 6. Hold Y on a tower, let go early, then hold it again. *Kept, then sold.*
