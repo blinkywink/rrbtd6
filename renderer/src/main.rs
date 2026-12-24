@@ -2929,6 +2929,7 @@ const VINE_END_FRAMES: i32 = 23;
                 draw_rectangle(r.x, r.y, r.w, r.h, Color::from_rgba(18, 28, 40, if over { 240 } else { 205 }));
                 draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, WHITE);
                 draw_text("Reset camera", r.x + 20.0, r.y + 31.0, 28.0, WHITE);
+                controller::seen(r, r, "Reset camera");
                 if over && is_mouse_button_pressed(MouseButton::Left) { mod_view.stock = true; close = true; }
             }
             if std::mem::take(&mut refresh_models_after_menu){refresh_mod_models!(front);}

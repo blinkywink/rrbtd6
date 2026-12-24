@@ -19,7 +19,7 @@ fn flick(d: &mut Desk, x: f32, y: f32) { d.axis(Axis::LeftX, x).axis(Axis::LeftY
 #[test]
 fn a_flick_of_the_stick_is_one_button_that_way() {
     let mut d = desk();
-    for (x, y, to) in [(1.0, 0.0, 1), (0.9, 0.3, 2), (0.0, -1.0, 6), (-0.3, -0.8, 10), (0.2, -1.0, 13), (0.0, 1.0, 9), (0.0, 1.0, 5), (-1.0, 0.0, 4)] {
+    for (x, y, to) in [(1.0, 0.0, 1), (0.9, 0.3, 2), (0.0, -1.0, 6), (-0.3, -0.8, 10), (0.2, -1.0, 13), (0.0, 1.0, 10), (0.0, 1.0, 6), (-1.0, 0.0, 5)] {
         flick(&mut d, x, y);
         d.frames(30);
         assert_eq!((on(&d), d.pointer), (Some(to), at(to)), "{x} {y}");
@@ -367,4 +367,113 @@ fn no_row_of_a_list_is_skipped() {
     flick(&mut d, -1.0, 0.0);
     d.frames(30);
     assert_eq!(on(&d), Some(0));
+}
+
+/// From every button to every other, on pages of every kind: a grid with uneven rows, a list of rows with one to four
+/// things in them that goes on out of sight, a card with buttons on it, and buttons strewn round the edge.
+#[test]
+fn there_is_a_way_from_every_button_to_every_other() {
+    let mut n = 11u32;
+    let mut roll = |k: usize| { n = n.wrapping_mul(1103515245).wrapping_add(12345); (n >> 16) as usize % k };
+    let (mut pages, mut bad) = (0, Vec::new());
+    for page in 0..600 {
+        let mut all: Vec<(Rect, Option<Rect>)> = Vec::new();
+        let fits = |all: &[(Rect, Option<Rect>)], r: Rect| all.iter().all(|(o, _)| !o.overlaps(&Rect::new(r.x - 6.0, r.y - 6.0, r.w + 12.0, r.h + 12.0)));
+        match page % 3 {
+            0 => for y in 0..2 + roll(3) {
+                let (columns, w) = (1 + roll(5), 120.0 + roll(120) as f32);
+                for x in 0..columns { all.push((Rect::new(960.0 + (x as f32 - columns as f32 / 2.0) * (w + 40.0), 220.0 + 210.0 * y as f32, w, 100.0 + roll(80) as f32), None)); }
+            },
+            1 => {
+                let list = Rect::new(500.0, 200.0, 900.0, 600.0);
+                for y in 0..3 + roll(25) {
+                    let mut x = 500.0 + roll(500) as f32;
+                    for _ in 0..1 + roll(4) {
+                        let w = 40.0 + roll(260) as f32;
+                        if x + w > 1400.0 { break; }
+                        all.push((Rect::new(x, 215.0 + 95.0 * y as f32, w, 40.0 + roll(40) as f32), Some(list)));
+                        x += w + 10.0 + roll(200) as f32;
+                    }
+                }
+            }
+            _ => for i in 0..4 {
+                let card = Rect::new(300.0 + 340.0 * i as f32, 260.0, 300.0, 380.0);
+                all.push((card, None));
+                for k in 0..roll(3) { all.push((Rect::new(card.x + 20.0 + 140.0 * k as f32, card.y + 290.0, 110.0, 60.0), None)); }
+            },
+        }
+        for _ in 0..roll(9) {
+            let r = [Rect::new(20.0 + roll(1700) as f32, 40.0, 130.0, 110.0), Rect::new(20.0 + roll(1700) as f32, 930.0, 150.0, 110.0), Rect::new(20.0, 200.0 + roll(600) as f32, 120.0, 90.0), Rect::new(1770.0, 200.0 + roll(600) as f32, 120.0, 90.0)][roll(4)];
+            if fits(&all, r) { all.push((r, None)); }
+        }
+        let mut d = Desk::new(Place::Front);
+        let draw = || for (i, (r, list)) in all.iter().enumerate() { targets::drawn(list.map_or(*r, |l| r.intersect(l).unwrap_or(Rect::new(r.x, l.y, 0.0, 0.0))), *r, *list, &format!("Node{i}")); };
+        let (mut out, mut away) = (Vec::new(), Vec::new());
+        targets::turn(true, SIZE, &mut out, &mut away);
+        draw();
+        targets::turn(true, SIZE, &mut d.core.targets, &mut d.core.away);
+        pages += 1;
+        for from in 0..d.core.targets.len() + d.core.away.len() {
+            for lost in d.core.out_of_reach(from) { bad.push((page, d.core.targets.iter().chain(&d.core.away).nth(from).unwrap().whole, lost.whole)); }
+        }
+    }
+    let on: std::collections::BTreeSet<_> = bad.iter().map(|b| b.0).collect();
+    assert!(bad.is_empty(), "{} of {pages} pages, {on:?}\n{:#?}", on.len(), &bad[..bad.len().min(4)]);
+}
+
+#[test]
+fn back_the_way_it_came_is_the_same_button() {
+    // Three buttons, one wide one under them: up again goes to the one it came from. (Three that stand closer in a column: always the next.)
+    let mut d = Desk::new(Place::Front);
+    d.core.targets = [0.0, 400.0, 800.0].map(|x| Rect::new(400.0 + x, 300.0, 200.0, 100.0)).into_iter().chain([Rect::new(500.0, 500.0, 900.0, 100.0)]).map(|r| Target::new(r, false)).collect();
+    d.pointer = vec2(1300.0, 350.0);
+    d.frames(30);
+    for (x, y, to) in [(0.0, -1.0, 3), (0.0, 1.0, 2), (-1.0, 0.0, 1), (1.0, 0.0, 2), (0.0, -1.0, 3), (0.0, 1.0, 2)] { flick(&mut d, x, y); d.frames(30); assert_eq!(on(&d), Some(to)); }
+    d.core.targets = [500.0, 700.0, 600.0].map(|y| Target::new(Rect::new(400.0, y, 200.0, 60.0), false)).to_vec();
+    d.pointer = vec2(500.0, 530.0);
+    d.core.targets.truncate(2);
+    flick(&mut d, 0.0, -1.0);
+    d.frames(30);
+    assert_eq!(on(&d), Some(1));
+    d.core.targets.push(Target::new(Rect::new(400.0, 600.0, 200.0, 60.0), false));
+    flick(&mut d, 0.0, 1.0);
+    d.frames(30);
+    assert_eq!(on(&d), Some(2), "one that has come between isn't skipped");
+}
+
+#[test]
+fn a_screen_that_comes_back_has_the_hand_where_it_was() {
+    let page = |name: &'static str, n: usize| shown(move || for i in 0..n { let r = Rect::new(200.0 + 250.0 * (i % 6) as f32, 200.0 + 250.0 * (i / 6) as f32, 200.0, 200.0); targets::drawn(r, r, None, &format!("{name}{i}")); });
+    let (home, heroes, popup) = (page("Home", 12), page("Hero", 9), page("Yes", 2));
+    let mut d = Desk::new(Place::Front);
+    (d.core.targets, d.pointer) = (home.clone(), home[0].rect.center());
+    d.frames(40);
+    for _ in 0..4 { flick(&mut d, 1.0, 0.0); d.frames(25); }
+    assert_eq!((on(&d), d.tap(Button::South)), (Some(4), vec![Did::Down, Did::Up]));
+    // Another page, a popup over it, and back again, step by step.
+    d.core.targets = heroes.clone();
+    d.frames(40);
+    flick(&mut d, -1.0, 0.0);
+    flick(&mut d, 0.0, -1.0);
+    d.frames(40);
+    let hero = on(&d);
+    assert_ne!(hero, Some(4));
+    d.tap(Button::South);
+    d.core.targets = popup;
+    d.frames(60);
+    d.tap(Button::East);
+    d.core.targets = heroes;
+    d.frames(60);
+    assert_eq!(on(&d), hero);
+    d.core.targets = home.clone();
+    d.frames(60);
+    assert_eq!(on(&d), Some(4));
+    // Whoever moves it first has it.
+    d.core.targets = page("Other", 8);
+    d.frames(60);
+    d.core.targets = home;
+    d.frames(4);
+    flick(&mut d, 0.0, -1.0);
+    d.frames(60);
+    assert_eq!(on(&d), Some(10));
 }

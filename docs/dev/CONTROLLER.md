@@ -176,6 +176,10 @@ This is reasoning, not a test. The first thing to do with a real controller is t
   - In a list that goes on out of sight, down goes to the next row and the list scrolls along until all of it shows. After the last
     row comes what's under the list. No row is skipped because its switch is further to the side, and left or right stays in the row or
     leaves the list.
+  - One way and back again is the button it came from, unless another has come in between. A screen that's shown again (B out of a hero's page) has the
+    hand where it was, unless the player moves it first.
+  - Whatever takes a click is somewhere to go. A test reads every click in the source, so a new screen's buttons are found or the test fails, and
+    another goes from every button to every other on 600 made-up pages.
   - An open dropdown and a popup have the hand to themselves: what lies under them takes no click, so the hand doesn't go there. (Each popup
     says so with `controller::curtain`; a test finds popups that don't.)
   - A new screen with nothing under the hand: it goes to the nearest button by itself, a third of a second after A at the soonest, so that a
@@ -286,14 +290,14 @@ job that works gets worse. **Before** is #142 with today's player. *Wrong*: pres
 | Any button of the main menu | 100% | 4 | 1.2 s | 2.1 s | 0 | 0 |
 | Another map's star, a tab, search | 100% | 4 | 1.4 s | 2.3 s | 0 | 0 |
 | A hero far down the list, then Select | 100% | 9 | 3.1 s | 3.7 s | 0 | 0 |
-| Settings: an option in another section | 94.6% → **100%** | 15 | 5.7 s → **5.3 s** | 14.9 s → **9.6 s** | 0 | 25 → **0** |
+| Settings: an option in another section | 94.6% → **100%** | 15 | 5.4 s | 14.9 s → **9.8 s** | 0 | 25 → **0** |
 | Hotkeys: a row in the middle | 100% | 4 | 2.4 s | 3.9 s | 0 | 0 |
 | Mod browser: install one of forty | 100% | 6 | 3.6 s | 5.7 s | 0 | 0 |
 | Co-op lobby: any button | 100% | 3 | 0.9 s | 1.4 s | 0 | 0 |
 | Challenge editor: a step up or down | 100% | 4 | 1.6 s | 3.0 s | 0 | 0 |
 | Pause: music louder, then continue | 92.5% | 10 | 3.6 s | 4.0 s | 36 | 0 |
 | Defeat: the button that's wanted | 100% | 3 | 1.0 s | 1.4 s | 0 | 0 |
-| Back from a screen, and into it again | 100% | 6 | 1.9 s | 3.3 s | 0 | 0 |
+| Back from a screen, and into it again | 100% | 6 | 1.9 s | 3.0 s | 0 | 0 |
 | **In a match** | | | | | | |
 | First game: two towers, upgrades, a round, back to the first | 100% | 16 | 6.1 s | 7.0 s | 0 | 0 |
 | Take any tower from the shop, place it in the open | 100% | 9 | 3.0 s | 4.0 s | 0 | 0 |

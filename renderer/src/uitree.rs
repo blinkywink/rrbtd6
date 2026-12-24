@@ -1052,7 +1052,7 @@ fn draw_node(n: &mut Node, r: R, pt: T, alpha: f32, ctx: &mut Ctx) {
     // text for off-screen catalog cards (hundreds of Trophy Store / Achievement entries).
     let graphic_visible = n.screen.w > 0.0 && n.screen.h > 0.0 && alpha > 0.001;
     // (A dropdown and its options, a switch, a text field or a slider is no Button, but it takes clicks too.)
-    if (n.button || n.selectable.as_ref().is_some_and(|s| s.interactable)) && alpha > 0.05 && crate::controller::watching() && !input_blocked() {
+    if crate::controller::watching() && !input_blocked() && alpha > 0.05 && (n.button || n.selectable.as_ref().is_some_and(|s| s.interactable) || crate::controller::takes_clicks(&n.name)) {
         let at = n.active_node("Handle Slide Area/Handle").unwrap_or(n);
         crate::controller::drawn(at.screen, at.unclipped_screen, ctx.clip, &n.name);
     }

@@ -39,8 +39,33 @@ struct Goal { target: Target, moving: bool }
 #[derive(Clone, Copy, Debug)]
 struct Scroll { from: Target, moved: f64, first: f32, last: f32, sent: [f32; 3], notch: f32, still: u8 }
 
+/// A flick that was made: from this button to that one.
+#[derive(Clone, Copy, Debug)]
+struct Step { from: Target, to: Target, way: Vec2 }
+/// So many are remembered, and so many pages.
+const STEPS: usize = 32;
+const PAGES: usize = 12;
+
+/// A page as its buttons have it (their numbers, sorted), and the one the hand was on.
+#[derive(Clone, Debug, Default)]
+struct Page { ids: Vec<u64>, on: Option<Target> }
+
+impl Page {
+    /// How much two pages have in common, 0 to 1.
+    fn like(&self, ids: &[u64]) -> f32 {
+        let both = ids.iter().filter(|id| self.ids.binary_search(id).is_ok()).count();
+        both as f32 / self.ids.len().max(ids.len()).max(1) as f32
+    }
+}
+
 #[derive(Default)]
 pub struct Menu {
+    /// The way the hand came, for going back it.
+    steps: Vec<Step>,
+    /// The page that's shown, those before it, and since when the hand is due where it was on this one.
+    page: Page,
+    pages: Vec<Page>,
+    back: Option<(Target, f64)>,
     goal: Option<Goal>,
     speed: Vec2,
     /// Where the hand was last seen or put.
@@ -66,7 +91,7 @@ impl Menu {
     /// Where the hand is as a frame starts. Not where it was left: a mouse has moved it, and it's the
     /// mouse's until the stick or the D-pad sends it off again.
     pub(super) fn moved_by_mouse(&mut self, at: Vec2) {
-        if self.put.is_some_and(|put| at.distance(put) > 2.0) { *self = Self { free: true, pressed: self.pressed, ..Self::default() }; }
+        if self.put.is_some_and(|put| at.distance(put) > 2.0) { *self = Self { free: true, pressed: self.pressed, page: std::mem::take(&mut self.page), pages: std::mem::take(&mut self.pages), ..Self::default() }; }
         self.put = Some(at);
     }
 }
@@ -91,6 +116,7 @@ impl Core {
             if self.repeat[i].tick(held, now.time) { self.head([Some(way), None], now, out); }
         }
         if wheel.y != 0.0 { self.forget(); self.menu.free = false; }
+        self.turn_page(place, now);
         self.settle(place, now);
         self.follow(now, out);
         self.glide(now, out);
@@ -108,7 +134,7 @@ impl Core {
     pub(super) fn dragged(&mut self) { self.forget(); self.menu.centre = true; }
 
     /// Another screen.
-    pub(super) fn forget_menu(&mut self) { self.menu = Menu { pressed: self.menu.pressed, put: self.menu.put, ..Menu::default() }; }
+    pub(super) fn forget_menu(&mut self) { self.menu = Menu { pressed: self.menu.pressed, put: self.menu.put, page: std::mem::take(&mut self.menu.page), pages: std::mem::take(&mut self.menu.pages), ..Menu::default() }; }
 
     /// A: on the button the hand is on or on its way to, wherever it is by now. False: there's none.
     pub(super) fn press_goal(&mut self, now: Now, out: &mut impl Out) -> bool {
@@ -146,9 +172,11 @@ impl Core {
             .filter(|t| scrolling || t.rect.center().distance(old.rect.center()) < 0.1 * now.size.y);
         // (A button with no number, or a new one in its place.)
         let there = || self.targets.iter().find(|t| t.rect.center().distance(old.rect.center()) < 0.25 * old.rect.w.min(old.rect.h));
+        // (Its list has gone on scrolling: it's still that row, wherever it is now.)
+        let carried = || self.targets.iter().chain(&self.away).find(|t| old.id != 0 && t.id == old.id && targets::same_list(t.list, old.list) && (t.whole.x - old.whole.x).abs() < 4.0);
         match known.or_else(there).copied() {
             Some(target) => self.menu.goal = Some(Goal { target, ..goal }),
-            None => self.forget(),
+            None => match carried().copied() { Some(t) => self.set_out(t, Some(t), now), None => self.forget() },
         }
     }
 
@@ -178,6 +206,7 @@ impl Core {
     fn head(&mut self, ways: [Option<Vec2>; 2], now: Now, out: &mut impl Out) {
         self.menu.free = false;
         self.menu.pending = false;
+        self.menu.back = None;
         let from = self.menu.goal.map(|g| g.target).or_else(|| {
             let on = targets::on(&self.targets, self.here)?;
             self.targets.iter().find(|t| t.rect == on).copied()
@@ -187,8 +216,25 @@ impl Core {
             if let Some(t) = self.nearest() { self.set_out(t, None, now); }
             return;
         };
+        // (Back the way it came: of a row, or a column, the button it came from, though another may be nearer.)
+        let same = |a: &Target, b: &Target| if a.id != 0 { a.id == b.id } else { a.rect.center().distance(b.rect.center()) < 4.0 };
+        if self.menu.steps.last().is_some_and(|s| !same(&s.to, &from)) { self.menu.steps.clear(); }
+        if let Some(s) = self.menu.steps.last().copied().filter(|s| ways[0] == Some(-s.way)) {
+            let (to, old) = (self.following(&from, -s.way), self.targets.iter().chain(&self.away).find(|t| same(t, &s.from)).copied());
+            let abreast = |a: Rect, b: Rect| if s.way.y != 0.0 { a.y < b.bottom() && b.y < a.bottom() } else { a.x < b.right() && b.x < a.right() };
+            if let (Some(to), Some(old)) = (to, old) && abreast(to.whole, old.whole) {
+                self.menu.steps.pop();
+                self.set_out(old, Some(from), now);
+                return;
+            }
+        }
         for way in ways.into_iter().flatten() {
-            if let Some(t) = self.following(&from, way) { self.set_out(t, Some(from), now); return; }
+            if let Some(to) = self.following(&from, way) {
+                if self.menu.steps.len() == STEPS { self.menu.steps.remove(0); }
+                self.menu.steps.push(Step { from, to, way });
+                self.set_out(to, Some(from), now);
+                return;
+            }
         }
         // The end of the page: maybe there's more to scroll to.
         if let Some(way) = ways[0].filter(|w| w.y != 0.0) { out.wheel(-way.y * super::core::SCROLL_STEP); }
@@ -209,7 +255,32 @@ impl Core {
         }
         // (Left and right stay in the row or leave the list: another of its rows is up or down.)
         let row = |t: &&Target| way.y != 0.0 || from.list.is_none() || !targets::same_list(t.list, from.list) || t.rect.y < from.rect.bottom() && t.rect.bottom() > from.rect.y;
-        targets::ahead(self.targets.iter().filter(row).map(|t| (t.rect, t)), from.rect, way).copied()
+        let next = targets::ahead(self.targets.iter().filter(row).map(|t| (t.rect, t)), from.rect, way);
+        // (Nothing below but a button in the corner: that one, or there may be no way to it.)
+        let far = || self.targets.iter().filter(|t| if way.y > 0.0 { t.rect.y >= from.rect.bottom() } else { t.rect.bottom() <= from.rect.y })
+            .min_by(|a, b| { let far = |r: Rect| (r.center() - from.rect.center()).length(); far(a.rect).total_cmp(&far(b.rect)) });
+        next.or_else(|| far().filter(|_| way.y != 0.0)).copied()
+    }
+
+    /// Tests: the buttons that can't be got to from this one, by flicks and lists that scroll.
+    #[cfg(test)]
+    pub(crate) fn out_of_reach(&self, from: usize) -> Vec<Target> {
+        let all: Vec<Target> = self.targets.iter().chain(&self.away).copied().collect();
+        let (mut been, mut next) = (vec![false; all.len()], vec![from]);
+        while let Some(i) = next.pop() {
+            if std::mem::replace(&mut been[i], true) { continue; }
+            // (On a row that was out of sight the list has scrolled there.)
+            let by = lacking(&all[i]);
+            let mut there = Core::default();
+            for t in &all {
+                let moved = if targets::same_list(t.list, all[i].list) { Rect::new(t.whole.x, t.whole.y - by, t.whole.w, t.whole.h) } else { t.whole };
+                let rect = t.list.map_or(moved, |l| moved.intersect(l).unwrap_or(Rect::new(moved.x, l.y, 0.0, 0.0)));
+                if rect.w * rect.h < 0.5 * moved.w * moved.h { there.away.push(Target { rect, whole: moved, ..*t }); } else { there.targets.push(Target { rect, whole: moved, ..*t }); }
+            }
+            let Some(from) = there.targets.iter().find(|t| t.id == all[i].id).copied() else { continue };
+            next.extend(DIRECTIONS.iter().filter_map(|(_, way)| { let to = there.following(&from, *way)?; all.iter().position(|o| o.id == to.id) }));
+        }
+        all.iter().zip(been).filter(|(_, b)| !b).map(|(t, _)| *t).collect()
     }
 
     fn set_out(&mut self, target: Target, from: Option<Target>, now: Now) {
@@ -221,10 +292,39 @@ impl Core {
         });
     }
 
+    /// Another page: the hand will go where it was on it, if it has been there.
+    fn turn_page(&mut self, place: Place, now: Now) {
+        let mut ids: Vec<u64> = self.targets.iter().chain(&self.away).map(|t| t.id).filter(|id| *id != 0).collect();
+        if ids.is_empty() { return; }
+        ids.sort_unstable();
+        if self.menu.page.like(&ids) < 0.5 {
+            let on = self.menu.pages.iter().rposition(|p| p.like(&ids) >= 0.7).and_then(|i| self.menu.pages.remove(i).on);
+            let old = std::mem::replace(&mut self.menu.page, Page { ids, on });
+            if old.on.is_some() {
+                self.menu.pages.retain(|p| p.like(&old.ids) < 0.7);
+                if self.menu.pages.len() == PAGES { self.menu.pages.remove(0); }
+                self.menu.pages.push(old);
+            }
+            self.menu.steps.clear();
+            // (Not at victory and defeat, where nothing is chosen for the player.)
+            self.menu.back = on.filter(|_| place != Place::End && !self.mouse_last).map(|t| (t, now.time));
+            if self.menu.back.is_some() { self.forget(); }
+        } else {
+            self.menu.page.ids = ids;
+        }
+        if let Some((t, since)) = self.menu.back {
+            if now.time - since < LOST || now.time - self.menu.pressed < AFTER_A || self.clicking() { return; }
+            self.menu.back = None;
+            if let Some(to) = self.targets.iter().chain(&self.away).find(|o| o.id == t.id).copied() { let from = self.nearest(); self.set_out(to, from, now); }
+        } else if let Some(goal) = self.menu.goal {
+            self.menu.page.on = Some(goal.target);
+        }
+    }
+
     /// No button under the hand: it goes to the nearest, unless the player has put it there or a
     /// match has just ended (nothing is chosen for the player).
     fn settle(&mut self, place: Place, now: Now) {
-        if self.menu.goal.is_some() || self.menu.free || self.mouse_last || place == Place::End || self.clicking() || self.match_play.busy() { self.menu.lost = None; return; }
+        if self.menu.goal.is_some() || self.menu.back.is_some() || self.menu.free || self.mouse_last || place == Place::End || self.clicking() || self.match_play.busy() { self.menu.lost = None; return; }
         let since = *self.menu.lost.get_or_insert(now.time);
         if now.time - since < LOST || now.time - self.menu.pressed < AFTER_A { return; }
         let on = targets::on(&self.targets, self.here);
