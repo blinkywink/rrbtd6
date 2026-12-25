@@ -51,6 +51,10 @@ impl Field<'_> {
 }
 
 impl Ask for Field<'_> {
+    fn stick_keys(&self) -> Option<[KeyCode; 4]> {
+        let k = self.game.mod_input_claims.stick()?.map(crate::mod_input::to_keycode);
+        Some([k[0]?, k[1]?, k[2]?, k[3]?])
+    }
     fn state(&self, pointer: Vec2) -> MatchView {
         let (game, hud) = (self.game, self.hud);
         let aiming = self.aiming || game.mod_runtime.pick_for(game.mod_view_slot()).is_some();

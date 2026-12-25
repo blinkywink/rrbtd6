@@ -62,6 +62,7 @@ mod mod_spawn;
 mod mod_input;
 mod mod_camera;
 mod mod_entities;
+mod mod_names;
 mod mod_ui;
 mod mod_visual;
 mod mod_shaders;
@@ -2972,7 +2973,7 @@ const VINE_END_FRAMES: i32 = 23;
             let (a, b) = v.split_once(',')?;
             Some([a.parse().ok()?, b.parse().ok()?])
         });
-        let cam = render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh);
+        let cam = render3d::camera(look.or_else(|| game.swarm_view()).unwrap_or([0.0, 0.0]), vw, vh);
         // A mod camera (`mod_camera`): this player's, as last frame showed it (the input below
         // picks what was seen); re-posed after the steps for drawing. Without one, the stock
         // camera as before.
@@ -2999,7 +3000,7 @@ const VINE_END_FRAMES: i32 = 23;
         // Input.
         // Hotkeys (keybinds.rs, rebindable in Settings > Hotkeys); none while a sandbox text
         // field is being typed in.
-        if let Some(h)=hud.as_mut(){h.mod_ui.sync(&game, selected, game.mod_view_slot());}
+        if let Some(h)=hud.as_mut(){h.sync_mod_ui(&game, selected);}
         let mod_modal=hud.as_ref().is_some_and(|h|h.mod_ui.modal());
         binds.muted = review.active||mod_modal||hud.as_ref().is_some_and(|h| h.sandbox.typing()||h.named.editing()||h.mode_popup.is_open());
         // Mods' pointer lock and look (`mod_camera`), before anything reads the pointer: while
@@ -3801,7 +3802,7 @@ const VINE_END_FRAMES: i32 = 23;
                         game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref).map(|s| (s.seq, s.request.eye))); }
                     if let Some(e) = present_eye { p.eye = vec3(e[0], e[1], e[2]); } p })
         } else { None };
-        let cam = match mod_pose { Some(p) => p.camera(&render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh)), None => cam };
+        let cam = match mod_pose { Some(p) => p.camera(&render3d::camera(look.or_else(|| game.swarm_view()).unwrap_or([0.0, 0.0]), vw, vh)), None => cam };
         if mod_cams || mod_pose.is_some() {
             fx::set_camera(&cam);
             shaders.forward = (cam.target - cam.position).normalize();
@@ -4175,8 +4176,11 @@ const VINE_END_FRAMES: i32 = 23;
                 if hidden(t) || revealing(t) {
                     continue;
                 }
+                let mut hop = (0.0, 1.0);
                 if mod_visuals {
                     anim::set_tint(mod_visual::tint(&game, mod_refs::TOWER, t.id, &t.mod_data));
+                    hop = mod_visual::hop(&game, t.id);
+                    anim::set_squash(hop.1);
                 }
                 let (key,top_key)=model_keys(&game,t,&tier_index[t.def]);
                 // A Heli's pad keeps its placement facing; the Heli itself turns.
@@ -4198,7 +4202,7 @@ const VINE_END_FRAMES: i32 = 23;
                     _ => 0.0,
                 };
                 // Towers on a ship's deck stand at the deck's height.
-                let pos = [t.pos[0], t.deck.map_or(0.0, |d| d.1) - sink, t.pos[1]];
+                let pos = [t.pos[0], t.deck.map_or(0.0, |d| d.1) - sink + hop.0, t.pos[1]];
                 let sel_outline = (selected == Some(ti)).then_some([255u8; 4]);
                 if let Some(a) = &t.air {
                     // STAND-IN P-HELIHEIGHT: the Heli hovers at height 40, moved back along the
@@ -4548,6 +4552,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             if mod_visuals {
                 anim::set_tint(None);
+                anim::set_squash(1.0);
             }
             // Tower parts with the game's translated effect shaders (Apex Plasma Master's lightning).
             anim::draw_fx(get_time() as f32);
@@ -4772,7 +4777,7 @@ const VINE_END_FRAMES: i32 = 23;
                     let h = 120.0;
                     // b.pos already has the bloon's 4 off the path line (Track::bloon_pos).
                     let ahead = game.tracks[b.path as usize].bloon_pos(b.dist + 1.0);
-                    let heading = (ahead[1] - p[1]).atan2(ahead[0] - p[0]);
+                    let heading = game.swarm_face(b.id).map_or((ahead[1] - p[1]).atan2(ahead[0] - p[0]), |f| f[1].atan2(f[0]));
                     // (A mod camera: on the track, low, no draw-order lift.)
                     let (h, lift) = if mod_pose.is_some() { (MOD_MOAB_H, 0.0) } else { (h, moab_rank.get(&i).copied().unwrap_or(0.0) * MOAB_STEP) };
                     let a = render3d::PITCH_DEG.to_radians();
@@ -4823,7 +4828,7 @@ const VINE_END_FRAMES: i32 = 23;
                                 sprite_batch.flush();
                                 let h = 120.0;
                                 let ahead = game.tracks[b.path as usize].bloon_pos(b.dist + 1.0);
-                                let heading = (ahead[1] - p[1]).atan2(ahead[0] - p[0]);
+                                let heading = game.swarm_face(b.id).map_or((ahead[1] - p[1]).atan2(ahead[0] - p[0]), |f| f[1].atan2(f[0]));
                                 let (h, lift) = if mod_pose.is_some() { (MOD_MOAB_H, 0.0) } else { (h, moab_rank.get(&i).copied().unwrap_or(0.0) * MOAB_STEP) };
                                 let a = render3d::PITCH_DEG.to_radians();
                                 let (fx, fz) = (heading.cos(), heading.sin());
@@ -6218,7 +6223,7 @@ const VINE_END_FRAMES: i32 = 23;
                 let (x0, x1) = (a.x.min(b.x).max(0.0), a.x.max(b.x).min(vw));
                 let (y0, y1) = (a.y.min(b.y).max(0.0), a.y.max(b.y).min(vh));
                 let bg = Color::from_rgba(12, 14, 12, 255);
-                let masked = mod_pose.is_none() && game.has_terrain && (x0 > 0.5 || y0 > 0.5 || x1 < vw - 0.5 || y1 < vh - 0.5);
+                let masked = mod_pose.is_none() && game.swarm_view().is_none() && game.has_terrain && (x0 > 0.5 || y0 > 0.5 || x1 < vw - 0.5 || y1 < vh - 0.5);
                 if masked {
                     draw_rectangle(0.0, 0.0, vw, y0, bg);
                     draw_rectangle(0.0, y1, vw, vh - y1, bg);

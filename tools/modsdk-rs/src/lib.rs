@@ -799,6 +799,14 @@ impl Op {
         for &x in v { self.c.raw(&[3]); self.c.raw(&(x as i64).to_le_bytes()); }
         self
     }
+    /// Field `id`: a list of entity ids.
+    pub(crate) fn ids(mut self, id: u16, v: &[u64]) -> Self {
+        self.key(id);
+        self.c.raw(&[6]);
+        self.c.raw(&(v.len() as u32).to_le_bytes());
+        for &x in v { self.c.raw(&[3]); self.c.raw(&(x as i64).to_le_bytes()); }
+        self
+    }
     /// A nested value (a widget, an entity query): a map built in `f`, with its own keys.
     pub fn value(mut self, id: u16, f: impl FnOnce(Value) -> Value) -> Self {
         self.key(id);
@@ -1134,6 +1142,8 @@ pub mod visual {
         /// The entity's texel in this mod's shader data (0-4095): the `sprites` hook reads it as
         /// `rtd6_slot` (e.g. `glow_slot(rtd6_slot)`). Presentation only.
         pub fn slot(self, n: u16) -> Self { Look(self.0.int(f::SLOT, n as i64)) }
+        /// Towers: `lift` 0-60 units off the ground, `squash` 0.4-1.6 times as tall.
+        pub fn hop(self, lift: f64, squash: f64) -> Self { Look(self.0.num(f::LIFT, lift).num(f::SQUASH, squash)) }
         /// Replaces this mod's look on `r`: 0 done, 1 gone, 2 refused.
         pub fn show(mut self, r: Ref) -> u32 {
             let Some(b) = self.0.bytes() else { return 2 };

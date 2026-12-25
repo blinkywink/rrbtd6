@@ -150,6 +150,7 @@ mod crt_powf;
 use crt_powf::crt_powf;
 mod det_minmax;
 mod mod_api;
+pub mod mod_swarm;
 mod mod_event_api;
 mod projectile_list;
 pub(crate) use projectile_list::{End, Projectiles};
@@ -171,6 +172,8 @@ mod mod_spawn_tests;
 #[cfg(test)]
 mod mod_input_tests;
 #[cfg(test)]
+mod mod_swarm_tests;
+#[cfg(test)]
 mod mod_versus_tests;
 #[cfg(test)]
 mod mod_first_person_tests;
@@ -191,9 +194,14 @@ const WORLD_X: f32 = 150.0;
 const WORLD_Z: f32 = 116.0;
 /// `Map.IsPointOnMap(p, border)`: inside the world bounds grown by `border`. The bounds are
 /// symmetric, so our z = -sim.y is fine.
+/// (About the middle of what's in play: (0, 0), or where a mod's team is, `mod_swarm`.)
 fn on_map(p: [f32; 2], border: f32) -> bool {
-    p[0].abs() <= WORLD_X + border && p[1].abs() <= WORLD_Z + border
+    let o = mod_swarm::middle();
+    (p[0] - o[0]).abs() <= WORLD_X + border && (p[1] - o[1]).abs() <= WORLD_Z + border
 }
+/// `Map.GetPointWithinMap`, a coordinate at a time.
+fn within_x(x: f32, border: f32) -> f32 { let o = mod_swarm::middle()[0]; x.clamp(o - WORLD_X - border, o + WORLD_X + border) }
+fn within_z(z: f32, border: f32) -> f32 { let o = mod_swarm::middle()[1]; z.clamp(o - WORLD_Z - border, o + WORLD_Z + border) }
 
 /// Medium `SellMultiplierModModel.addition`.
 pub const SELL_MULTIPLIER: f64 = 0.7;
@@ -1005,7 +1013,8 @@ fn wrap_line_around_map_edge(from: [f32; 2], to: [f32; 2]) -> Option<[f32; 2]> {
     let d = [to[0] - from[0], to[1] - from[1]];
     let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
     let dir = if l >= f32::from_bits(1) { [d[0] / l, d[1] / l] } else { [0.0; 2] };
-    let (x0, x1, y0, y1) = (-WORLD_X, WORLD_X, -WORLD_Z, WORLD_Z);
+    let o = mod_swarm::middle();
+    let (x0, x1, y0, y1) = (o[0] - WORLD_X, o[0] + WORLD_X, o[1] - WORLD_Z, o[1] + WORLD_Z);
     let (up, down, left, right) = ([0.0f32, 1.0], [0.0f32, -1.0], [-1.0f32, 0.0], [1.0f32, 0.0]);
     let (hit, a, b) = if let Some(p) = intersect_segments([x0, y0], [x1, y0], from, to) {
         (p, right, left)
@@ -1882,7 +1891,8 @@ const GAME_GRID_CELL: f32 = 10.0;
 
 /// The bloon-grid cell of a clone-space point (the game's y is the clone's -y).
 fn grid_cell(p: [f32; 2]) -> (i32, i32) {
-    (((p[0] - (-150.0 - 52.0)) / GAME_GRID_CELL) as i32, ((-p[1] - (-116.0 - 52.0)) / GAME_GRID_CELL) as i32)
+    let o = mod_swarm::middle();
+    (((p[0] - o[0] - (-150.0 - 52.0)) / GAME_GRID_CELL) as i32, ((-(p[1] - o[1]) - (-116.0 - 52.0)) / GAME_GRID_CELL) as i32)
 }
 
 /// Math.FindIntersectionLineLine (VERIFIED-DISASM @0xea6f20): where segment p1-p2 crosses
@@ -5502,6 +5512,8 @@ pub struct Game {
     pub(crate) mod_hit: crate::mod_events::Hit,
     pub(crate) mod_cause: u8,
     pub(crate) mod_events: crate::mod_events::Events,
+    /// Bloons that walk to a mod's towers, off the track (`mod_swarm`).
+    pub mod_swarm: Option<Box<mod_swarm::Swarm>>,
     /// Mod API 2 stage D: the statuses the mods declare (`mod_status`; a status's key is its index).
     pub(crate) mod_statuses: Vec<crate::mod_status::Decl>,
     pub(crate) mod_icons: Vec<String>,
@@ -6795,7 +6807,7 @@ macro_rules! collide_pass {
             if pr.spec.rebound && !edge_expired {
                 if let Some(last) = pr.border_last {
                     if on_map(last, 0.0) && !on_map(pr.pos, 0.0) {
-                        let n = if pr.pos[0] < -WORLD_X || pr.pos[0] > WORLD_X { [1.0f32, 0.0] } else { [0.0, 1.0] };
+                        let n = if within_x(pr.pos[0], 0.0) != pr.pos[0] { [1.0f32, 0.0] } else { [0.0, 1.0] };
                         let d = [last[0] - pr.pos[0], last[1] - pr.pos[1]];
                         let dn = d[0] * n[0] + d[1] * n[1];
                         let r = [n[0] * 2.0 * dn - d[0], n[1] * 2.0 * dn - d[1]];
@@ -9646,6 +9658,7 @@ impl Game {
             mod_hit: Default::default(),
             mod_cause: 0,
             mod_events: Default::default(),
+            mod_swarm: None,
             mod_statuses: std::mem::take(&mut d.mod_statuses),
             mod_icons: std::mem::take(&mut d.mod_icons),
             mod_input_claims: crate::mod_input::Claims::new(d.mod_input.iter().map(|o| (o.owner.as_str(), &o.input))),
@@ -11674,6 +11687,7 @@ impl Game {
 
     fn circle_off(&self, b: &Bloon, ci: usize) -> [f32; 2] {
         let c = self.defs[b.kind].circles[ci];
+        if let Some(fwd) = self.swarm_face(b.id) { return [fwd[0] * c[1] - fwd[1] * c[0], fwd[1] * c[1] + fwd[0] * c[0]]; }
         // (The family's shared precalculatedOffset, `mrot`: recording ninja_502_village_r102 rt
         // 576, a Seeking Shuriken's ZomgFortified circle.)
         match self.path_rot(b.path, 0.0).map(|_| self.mrot(b)) {
@@ -14065,12 +14079,7 @@ impl Game {
         }
         let placed_id=self.next_id;
         let placed=self.place_native(def,p);
-        if placed&&self.mod_runtime.listens("on_tower_placed"){
-            if let Some(i)=self.towers.iter().position(|t|t.id==placed_id){
-                let rhai=self.mod_runtime.rhai_listens("on_tower_placed");
-                let event=crate::mod_events::tower_top(self,i,crate::mod_runtime::EventData::new()).rhai(rhai,||crate::mod_entities::tower(self,i));
-                self.mod_event_payload("on_tower_placed",None,event);}
-        }
+        if placed{self.mod_note_placed(placed_id);}
         placed
     }
     fn place_native(&mut self, def: usize, p: [f32; 2]) -> bool {
@@ -15542,7 +15551,7 @@ impl Game {
             }
         }
         let b = -1.0f32;
-        let q = [p[0].clamp(-WORLD_X - b, WORLD_X + b), p[1].clamp(-WORLD_Z - b, WORLD_Z + b)];
+        let q = [within_x(p[0], b), within_z(p[1], b)];
         let tr3 = |v: f32| (((v * 1000.0) as f64).trunc() / 1000.0f32 as f64) as f32;
         [tr3(q[0]), tr3(q[1])]
     }
@@ -15760,7 +15769,7 @@ impl Game {
         if std::env::var("RRBTD6_DBGSP").is_ok() {
             eprintln!("DBGAIM sp rt {} state {} tgt {:?} goal {:?} pos {:?} dir {:?} last {:?} speed {} accel {} angle {} sm {:?}", self.steps, st.state, st.target, goal, pos, st.dir, st.last_dir, st.speed, st.accel, angle, sm);
         }
-        let np = [np[0].clamp(-WORLD_X, WORLD_X), np[1].clamp(-WORLD_Z, WORLD_Z)];
+        let np = [within_x(np[0], 0.0), within_z(np[1], 0.0)];
         let np = [tr3(np[0]), tr3(np[1])];
         let target_live = match st.target {
             SpTarget::Bloon(id) => bloon_idx(&self.bloons, &self.bidx, id).is_some(),
@@ -16107,7 +16116,7 @@ impl Game {
                     };
                     match q {
                         // (+ groupOffset, (0, 0) for one Rosalia; Map.GetPointWithinMap.)
-                        Some(q) => [q[0].clamp(-WORLD_X, WORLD_X), q[1].clamp(-WORLD_Z, WORLD_Z)],
+                        Some(q) => [within_x(q[0], 0.0), within_z(q[1], 0.0)],
                         None => last,
                     }
                 }
@@ -16393,7 +16402,7 @@ impl Game {
                     off
                 };
                 let p = [p[0] + off[0], p[1] - off[1]];
-                [p[0].clamp(-WORLD_X, WORLD_X), p[1].clamp(-WORLD_Z, WORLD_Z)]
+                [within_x(p[0], 0.0), within_z(p[1], 0.0)]
             }
             _ => [touch[0] + off[0], touch[1] - off[1]],
         };
@@ -16472,8 +16481,8 @@ impl Game {
         // Map.GetPointWithinMap (VERIFIED-DECOMP @0x180f5a0c0), border 0, unless
         // canMoveOutsideScreen.
         if !self.comanche_out.contains(&self.towers[t].id) {
-            np[0] = np[0].clamp(-WORLD_X, WORLD_X);
-            np[1] = np[1].clamp(-WORLD_Z, WORLD_Z);
+            np[0] = within_x(np[0], 0.0);
+            np[1] = within_z(np[1], 0.0);
         }
         if env_flag!("DBGHELI") {
             let here = self.towers[t].air.as_ref().map_or([0.0; 2], |a| a.pos);
@@ -16552,7 +16561,7 @@ impl Game {
                 // start through Map.GetPointWithinMap(p, 0): recording lg_78 rt 2, a handler at y -106
                 // starts its Gyrfalcon at y -116 (the world edge), not -136.
                 if !env_flag!("RRBTD6_NO_GYRSTARTMAP") {
-                    pos = [pos[0].clamp(-WORLD_X, WORLD_X), pos[1].clamp(-WORLD_Z, WORLD_Z)];
+                    pos = [within_x(pos[0], 0.0), within_z(pos[1], 0.0)];
                 }
                 st.idle = Some(pos);
                 st.hover = true;
@@ -16639,7 +16648,7 @@ impl Game {
                     let r = d2 * hr;
                     let q = [hp[0] - sa * r, hp[1] - ca * r];
                     // Map.GetPointWithinMap @0xf5a0c0: Constants' world bounds.
-                    let q = [q[0].clamp(-WORLD_X, WORLD_X), q[1].clamp(-WORLD_Z, WORLD_Z)];
+                    let q = [within_x(q[0], 0.0), within_z(q[1], 0.0)];
                     st.target = GyrTarget::Point(q, st.hov);
                     st.idle = Some(q);
                     st.next_idle = -1;
@@ -18794,7 +18803,7 @@ impl Game {
         // (Map.GetPointWithinMap with -(the parent's radius) as border, xorps with -0.0
         // (VERIFIED-DISASM @0x180d1fea8): that far inside the edges.)
         let border = -self.tower_radius(pi);
-        let within = |q: [f32; 2]| [q[0].clamp(-WORLD_X - border, WORLD_X + border), q[1].clamp(-WORLD_Z - border, WORLD_Z + border)];
+        let within = |q: [f32; 2]| [within_x(q[0], border), within_z(q[1], border)];
         let gpos = within(gpos);
         let cpos = [gpos[0], -gpos[1]];
         // (The end marker is added to the new drone's Tower position, its parent's spot, not its air
@@ -20321,11 +20330,12 @@ impl Game {
         if m == TargetMode::Patrol && !self.towers[t].patrol_set && let Some(pm) = self.patrol_model(t) {
             if pm.lock {
                 let (p, r) = (self.towers[t].pos, self.range(t));
-                let within = |x: f32| [x.clamp(-WORLD_X, WORLD_X), p[1].clamp(-WORLD_Z, WORLD_Z)];
+                let within = |x: f32| [within_x(x, 0.0), within_z(p[1], 0.0)];
                 self.towers[t].patrol = [within(p[0] - r), within(p[0] + r)];
             } else if !env_flag!("RRBTD6_NO_PATROLDEFAULT") {
                 let w = WORLD_X - -WORLD_X;
-                self.towers[t].patrol = [[-WORLD_X + w / 3.0, 0.0], [WORLD_X - w / 3.0, 0.0]];
+                let o = mod_swarm::middle();
+                self.towers[t].patrol = [[o[0] - WORLD_X + w / 3.0, o[1]], [o[0] + WORLD_X - w / 3.0, o[1]]];
             }
         }
         if self.tier(t).is_some_and(|tr| tr.submerge.is_some()) {
@@ -22617,7 +22627,8 @@ impl Game {
     /// 0.25) (recording helipilot_040_ab_mk rt 424: the Support Chinook's crates fly to the resting
     /// cursor at -22.14, 15.66, z 250 x 0.75 a frame).
     fn pickup_cursor_step(&mut self) {
-        let cursor = self.cursor;
+        // (A swarm: the first tower picks up what it walks past.)
+        let cursor = self.swarm_view().or(self.cursor);
         let now = self.sim_elapsed;
         let mut i = 0;
         while i < self.projectiles.len() {
@@ -26630,6 +26641,7 @@ impl Game {
                     ch.pos = pp0;
                     ch.prev = pp0;
                 }
+                if self.mod_swarm.is_some() { self.swarm_child(pp0, n, n_kids); }
                 let j = self.bloons.len() - 1;
                 out_children.push(id);
                 direct.push(id);
@@ -35079,6 +35091,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // track spot (Path.DistanceToPointInfoBloon, z 20 / 120 / 180) within sqrt(110.25), the
         // mutator goes; else 3.5 a frame straight at it in 3D.
         if let Some(pos) = b.mod_hold { b.fresh = false; b.unplaced = false; b.pos = pos; return false; }
+        if self.mod_swarm.is_some() && let Some(gone) = self.swarm_move(i, mult, leak_voice) { return gone; }
+        let b = &mut self.bloons[i];
         if b.scrap.is_some() {
             b.fresh = false;
             b.unplaced = false;
@@ -36578,7 +36592,8 @@ impl Game {
                 // GetMeDaChoppas(k + 1): made until there are that many.
                 let have = mine(self) + self.comanche_due.iter().filter(|x| x.0 == t).count();
                 for _ in have..k as usize + 1 {
-                    let (gx, gy) = (bp[0], -bp[1]);
+                    let o = mod_swarm::middle();
+                    let (gx, gy) = (bp[0] - o[0], -(bp[1] - o[1]));
                     let (dl, dr) = ((gx - -WORLD_X).abs(), (gx - WORLD_X).abs());
                     let (db, dt) = ((gy - -WORLD_Z).abs(), (gy - WORLD_Z).abs());
                     let mut best_d = dl;
@@ -36600,7 +36615,7 @@ impl Game {
                             _ => [gx, -WORLD_Z - 50.0],
                         }
                     };
-                    self.comanche_due.push((t, spot));
+                    self.comanche_due.push((t, [spot[0] + o[0], spot[1] - o[1]]));
                 }
                 self.towers[t].comanche.1 |= 1 << k;
                 // (activationTime = the Process argument, Simulation.time: RootObject.
@@ -37919,7 +37934,7 @@ impl Game {
         let k = s.speed * dt;
         let np = [pos[0] + fwd[0] * k, pos[1] + fwd[1] * k];
         // (Map.GetPointWithinMap: canMoveOutsideScreen is false.)
-        s.pos = [np[0].clamp(-WORLD_X, WORLD_X), np[1].clamp(-WORLD_Z, WORLD_Z)];
+        s.pos = [within_x(np[0], 0.0), within_z(np[1], 0.0)];
     }
 
     /// HoverMovement.OnBloonDestroy / OnBloonDegrade (VERIFIED-DECOMP 58.2 @0x18105cbe0 /
@@ -40373,7 +40388,7 @@ impl Game {
             // taken; druid_400_mk rt 3408: Blue 5584's cell (10, 14) at 50.1 taken, past range + half a
             // cell's diagonal (50.07, the earlier limit: RRBTD6_CELLHALFDIAG)). RRBTD6_NO_CELLCIRCLE.
             let in_circle = env_flag!("RRBTD6_NO_CELLCIRCLE") || {
-                let (cx, cy) = (c.0 as f32 * GAME_GRID_CELL - 202.0 + GAME_GRID_CELL * 0.5, c.1 as f32 * GAME_GRID_CELL - 168.0 + GAME_GRID_CELL * 0.5);
+                let (cx, cy) = (c.0 as f32 * GAME_GRID_CELL - 202.0 + GAME_GRID_CELL * 0.5 + mod_swarm::middle()[0], c.1 as f32 * GAME_GRID_CELL - 168.0 + GAME_GRID_CELL * 0.5 - mod_swarm::middle()[1]);
                 let (dx, dy) = (cx - pos[0], cy + pos[1]);
                 let lim = if env_flag!("RRBTD6_CELLHALFDIAG") { range + GAME_GRID_CELL * 0.5 * std::f32::consts::SQRT_2 } else { range + self.defs[self.bloons[i].kind].radius };
                 dx * dx + dy * dy <= lim * lim
@@ -41396,7 +41411,9 @@ impl Game {
         if env_flag!("RRBTD6_NO_SPIRITBODYEND") {
             self.body_late_tick();
         }
+        self.swarm_window();
         if !self.mod_runtime.active()&&!self.mod_runtime.pending_entities(){self.step_native();return;}
+        if self.swarm_frozen() { return; }
         let (round,active,towers,popped)=(self.round,self.round_active,self.mod_runtime.last_towers,self.popped);
         self.mod_prune_tags(); self.mod_entity_commands(); self.mod_fire_timers(); self.mod_status_step();
         // (Versus: once the co-op players are known, before the match's first step.)

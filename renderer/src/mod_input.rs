@@ -69,6 +69,8 @@ pub struct Decl {
     #[serde(skip_serializing_if = "Vec::is_empty")] pub claim_mouse: Vec<String>,
     /// `on_mouse` also gets moves.
     #[serde(skip_serializing_if = "std::ops::Not::not")] pub mouse_move: bool,
+    /// Four of `claim_keys`, up, left, down and right, that a controller's left stick holds in a match.
+    #[serde(skip_serializing_if = "Option::is_none")] pub stick_keys: Option<[String; 4]>,
 }
 pub const MAX_CLAIMS: usize = 16;
 /// A mod's `input` in the game JSON (`mod_input`, load order), so co-op players agree.
@@ -84,6 +86,9 @@ pub fn validate(d: Option<&Decl>, api: u32) -> Result<(), String> {
         if RESERVED_KEYS.contains(&key.as_str()) { return Err(format!("{key} is the game's own key; it can't be claimed")); }
         if d.claim_keys[..k].contains(key) { return Err(format!("{key} is claimed twice")); }
     }
+    if let Some(s) = &d.stick_keys {
+        if let Some(k) = s.iter().find(|k| !d.claim_keys.contains(k)) { return Err(format!("input.stick_keys has {k:?}, which isn't in claim_keys")); }
+    }
     for (k, b) in d.claim_mouse.iter().enumerate() {
         if !BUTTONS.contains(&b.as_str()) { return Err(format!("Unknown button {b:?} in input.claim_mouse (right or middle)")); }
         if RESERVED_BUTTONS.contains(&b.as_str()) { return Err(format!("The {b} button is the game's own; it can't be claimed")); }
@@ -98,6 +103,8 @@ pub struct Claims {
     keys: Vec<(u8, String)>,
     buttons: Vec<(u8, String)>,
     pub moves: Vec<String>,
+    /// The first mod's `stick_keys` that has all four.
+    stick: Option<[u8; 4]>,
 }
 impl Claims {
     /// (mod id, its `input`) in load order; a mod may be listed once per script.
@@ -106,6 +113,10 @@ impl Claims {
         for (owner, d) in decls {
             for k in d.claim_keys.iter().filter_map(|k| key_code(k)) {
                 if !c.keys.iter().any(|x| x.0 == k) { c.keys.push((k, owner.into())); }
+            }
+            if let (None, Some(s)) = (c.stick, &d.stick_keys) {
+                let keys = [0, 1, 2, 3].map(|i| key_code(&s[i]).unwrap_or(0));
+                if keys.iter().all(|k| c.key(*k) == Some(owner)) { c.stick = Some(keys); }
             }
             for b in d.claim_mouse.iter().filter_map(|b| BUTTONS.iter().position(|n| n == b)) {
                 if !c.buttons.iter().any(|x| x.0 == b as u8) { c.buttons.push((b as u8, owner.into())); }
@@ -116,6 +127,8 @@ impl Claims {
     }
     pub fn key(&self, code: u8) -> Option<&str> { self.keys.iter().find(|x| x.0 == code).map(|x| x.1.as_str()) }
     pub fn button(&self, b: u8) -> Option<&str> { self.buttons.iter().find(|x| x.0 == b).map(|x| x.1.as_str()) }
+    /// The keys the left stick holds: up, left, down, right.
+    pub fn stick(&self) -> Option<[u8; 4]> { self.stick }
     pub fn claimed_keys(&self) -> impl Iterator<Item = u8> + '_ { self.keys.iter().map(|x| x.0) }
     pub fn is_empty(&self) -> bool { self.keys.is_empty() && self.buttons.is_empty() }
     /// The mod the event goes to alone, if claimed (a button only over the map).
@@ -427,7 +440,7 @@ mod tests {
     }
     #[test]
     fn mod_input_claims_validate_and_resolve_by_load_order() {
-        let d = |keys: &[&str], mouse: &[&str]| Decl { claim_keys: keys.iter().map(|s| s.to_string()).collect(), claim_mouse: mouse.iter().map(|s| s.to_string()).collect(), mouse_move: false };
+        let d = |keys: &[&str], mouse: &[&str]| Decl { claim_keys: keys.iter().map(|s| s.to_string()).collect(), claim_mouse: mouse.iter().map(|s| s.to_string()).collect(), mouse_move: false, stick_keys: None };
         assert!(validate(Some(&d(&["B", "Space", "Num5"], &["right", "middle"])), 2).is_ok());
         assert!(validate(Some(&d(&["B"], &[])), 1).unwrap_err().contains("api_version 2"));
         assert!(validate(Some(&d(&["b"], &[])), 2).unwrap_err().contains("Unknown key"));
