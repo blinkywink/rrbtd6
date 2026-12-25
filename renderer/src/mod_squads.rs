@@ -155,20 +155,29 @@ fn worth(game: &Value, tower: &str, tiers: &str) -> Result<f64, String> {
     Ok(sum)
 }
 
-/// The `shop_only` edit: the shop holds the hero and these towers, in this order.
+/// The `shop_only` edit: the shop holds the hero and these towers, in this order. The hero's price and
+/// what its levels cost can be shared out as a squad's are (`Squad`'s `share` and `price`).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShopOnly {
     pub towers: Vec<String>,
     #[serde(default = "yes")]
     pub heroes: bool,
+    #[serde(default = "one")]
+    pub hero_share: Num,
+    #[serde(default = "full")]
+    pub hero_price: Num,
 }
+fn one() -> Num { Num::Value(1.0) }
 fn yes() -> bool { true }
 
 impl ShopOnly {
     pub fn validate(&self) -> Result<(), String> {
         if self.towers.is_empty() || self.towers.len() > 64 || !self.towers.iter().all(|t| super::content::identifier(t)) {
             return Err("shop_only names 1 to 64 towers".into());
+        }
+        if !within(&self.hero_share, 1.0..=1000.0) || !within(&self.hero_price, 1.0..=1000.0) {
+            return Err("shop_only's hero_share and hero_price are 1 to 1000".into());
         }
         Ok(())
     }
@@ -177,6 +186,19 @@ impl ShopOnly {
         let mut kept: Vec<Value> = if self.heroes { shop.iter().filter(|s| s["hero"] == true).cloned().collect() } else { Vec::new() };
         for id in &self.towers {
             kept.push(shop.iter().find(|s| s["id"] == *id).ok_or_else(|| format!("{id} is not in the shop"))?.clone());
+        }
+        let by = number(&self.hero_price, "hero_price", 1.0..=1000.0)? / 100.0 / number(&self.hero_share, "hero_share", 1.0..=1000.0)?;
+        if by != 1.0 {
+            for hero in kept.iter_mut().filter(|s| s["hero"] == true) {
+                let id = hero["id"].as_str().ok_or("A hero has no id")?.to_owned();
+                let cost = hero["cost"].as_f64().ok_or_else(|| format!("{id} has no price"))?;
+                let cost = json!(((cost * by / 5.0).round() * 5.0).max(5.0));
+                if let Some(t) = game["towers"].get_mut(&id) { t["cost"] = cost.clone(); }
+                hero["cost"] = cost;
+                if let Some(h) = game["tower_tiers"].get_mut(&id).and_then(|t| t.get_mut("hero")).filter(|h| h.is_object()) {
+                    h["cost_per_xp"] = json!(h["cost_per_xp"].as_f64().unwrap_or(1.0) * by);
+                }
+            }
         }
         game["shop"] = Value::Array(kept);
         Ok(())

@@ -1,6 +1,6 @@
 # RustTD6 mod API 1
 
-[Website guide](https://rusttd6.com/docs/) · [Schema](mod.schema.json) · [SDK](https://github.com/blinkywink/rrbtd6/blob/main/tools/modsdk.py) · [Check a hand-written mod.json](https://github.com/blinkywink/rrbtd6/blob/main/tools/mod_check.py)
+[Website guide](https://rusttd6.com/docs/) · [Schema](https://github.com/blinkywink/rrbtd6/blob/main/mods/mod.schema.json) · [SDK](https://github.com/blinkywink/rrbtd6/blob/main/tools/modsdk.py) · [Check a hand-written mod.json](https://github.com/blinkywink/rrbtd6/blob/main/tools/mod_check.py)
 
 Mods are authored in files, not an in-game editor. Author scripts run only on an explicit build
 command. The native client loads generated data and optional embedded Rhai event scripts, never Python or injected DLLs.
@@ -293,7 +293,8 @@ Four operations for large battles. They work together or alone; each does nothin
   own tier on path `count_by` and `tiers_by`. `upgrades` names up to five upgrades a path (`text` gives what the
   player reads; a name with one dash shows the icon of the game's upgrade after it, like `"Camp3-Crossbow"`).
   A squad has at most 200 members.
-- `shop_only`: `{op,towers,heroes?}` leaves only these towers (and the hero) in the shop.
+- `shop_only`: `{op,towers,heroes?,hero_share?,hero_price?}` leaves only these towers (and the hero) in the shop.
+  `hero_share` and `hero_price` make the hero and its levels cost as a squad's member does (below).
 
 A squad has no price of its own: it costs what its members cost, base price and every upgrade, added up from
 the player's own game data, divided by `share`, times `price` per cent (100 if left out). An upgrade costs what

@@ -293,7 +293,8 @@ Four operations for large battles. They work together or alone; each does nothin
   own tier on path `count_by` and `tiers_by`. `upgrades` names up to five upgrades a path (`text` gives what the
   player reads; a name with one dash shows the icon of the game's upgrade after it, like `"Camp3-Crossbow"`).
   A squad has at most 200 members.
-- `shop_only`: `{op,towers,heroes?}` leaves only these towers (and the hero) in the shop.
+- `shop_only`: `{op,towers,heroes?,hero_share?,hero_price?}` leaves only these towers (and the hero) in the shop.
+  `hero_share` and `hero_price` make the hero and its levels cost as a squad's member does (below).
 
 A squad has no price of its own: it costs what its members cost, base price and every upgrade, added up from
 the player's own game data, divided by `share`, times `price` per cent (100 if left out). An upgrade costs what

@@ -1,5 +1,5 @@
 //! World size: a mod can make the map `scale` times larger than the game's 300 x 232 arena (the
-//! `world` content edit, `mod_squads.rs`), while towers, bloons, ranges and speeds keep their real
+//! `world` content edit, `mod_world.rs`), while towers, bloons, ranges and speeds keep their real
 //! sizes. A match on it plays like the normal game seen from further out.
 //!
 //! The map's own numbers (tracks, areas, heights, terrain) are scaled once, before the match is made

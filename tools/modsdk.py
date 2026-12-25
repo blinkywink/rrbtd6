@@ -582,9 +582,13 @@ class Mod:
         if texts: self.text(texts)
         return Tower(self, identifier)
 
-    def shop_only(self, towers, *, heroes=True):
-        """Leaves only `towers` (and the hero, unless heroes=False) in the shop, in this order."""
-        self.manifest["content"].append(dict(op="shop_only", towers=[t.id if isinstance(t, Tower) else t for t in towers], heroes=heroes))
+    def shop_only(self, towers, *, heroes=True, hero_share=None, hero_price=None):
+        """Leaves only `towers` (and the hero, unless heroes=False) in the shop, in this order. With
+        `hero_share` and `hero_price` (per cent) the hero and its levels cost as a squad's member does."""
+        edit = dict(op="shop_only", towers=[t.id if isinstance(t, Tower) else t for t in towers], heroes=heroes)
+        if hero_share is not None: edit["hero_share"] = hero_share
+        if hero_price is not None: edit["hero_price"] = hero_price
+        self.manifest["content"].append(edit)
         return self
 
     def crowd(self, count, *, gap=0.0, moab_gap=0.0):
