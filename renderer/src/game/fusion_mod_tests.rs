@@ -37,9 +37,18 @@ fn data() -> crate::data::GameData {
     d.mod_input = vec![serde_json::from_value(json!({"owner":"fusion","input":{"claim_keys":["Grave"],"mouse_move":true}})).unwrap()];
     d
 }
+static DATA: std::sync::LazyLock<crate::data::GameData> = std::sync::LazyLock::new(data);
+/// A match with the mod's fusions but not its script, and every tower that can be in one (those
+/// without made-up data as a Dart Monkey's copy, so what the mod's list gives is all they bring).
+pub(super) fn every_tower() -> (Game, Vec<String>) {
+    let mut names = test_data::names();
+    names.extend(fusions()["upgrades"].as_object().unwrap().keys().filter(|k| !test_data::names().contains(k)).cloned());
+    let mut g = Game::new(DATA.clone());
+    g.freeplay_seed = 5;
+    (g, names)
+}
 /// A match with the mod on, before its first step.
 fn fresh() -> Game {
-    static DATA: std::sync::LazyLock<crate::data::GameData> = std::sync::LazyLock::new(data);
     let mut g = Game::new(DATA.clone());
     g.freeplay_seed = 5;
     g.mod_runtime = Runtime::new(vec![Definition {

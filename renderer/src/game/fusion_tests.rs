@@ -197,8 +197,14 @@ fn tiers(d: &mut Draw) -> [u8; 3] {
 fn try_one(seed: u64, most: &mut usize) -> Result<String, String> {
     let mut d = Draw(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut names = test_data::names();
-    // (Every other one with the Tower Fusion mod's hand-made fusions on top.)
-    let mut g = if seed % 2 == 0 { test_data::game() } else { test_data::game_with(&super::fusion_mod_tests::fusions()) };
+    // (Two of three with the Tower Fusion mod's fusions on top, and every tower it lists.)
+    let mut g = if seed % 3 == 0 {
+        test_data::game()
+    } else {
+        let (g, all) = super::fusion_mod_tests::every_tower();
+        names = all;
+        g
+    };
     let merges = 1 + d.next(4) as usize;
     let mut label = String::new();
     let mut base = 0;
@@ -207,7 +213,11 @@ fn try_one(seed: u64, most: &mut usize) -> Result<String, String> {
         if name == "Quincy" {
             names.retain(|n| n != "Quincy");
         }
-        let t = if name == "Quincy" { [0; 3] } else { tiers(&mut d) };
+        let mut t = if name == "Quincy" { [0; 3] } else { tiers(&mut d) };
+        // (A second tier 5 of a path that stands already can't be bought.)
+        if t.contains(&5) && g.towers.iter().any(|x| g.tower_defs[x.def].0 == name && (0..3).any(|k| t[k] == 5 && x.tiers[k] == 5)) {
+            t = t.map(|k| k.min(4));
+        }
         label += &format!("{}{name} {t:?}", if i > 0 { " + " } else { "" });
         let id = put(&mut g, &name, t, [[-34.0, -10.0], [-60.0, 20.0], [15.0, 25.0], [80.0, 20.0], [-60.0, -40.0]][i]);
         if i == 0 {
