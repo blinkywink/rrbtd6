@@ -83,19 +83,39 @@ fn blend(colors: &[[f32; 3]], keep: f32) -> [u8; 3] {
     })
 }
 
-/// The colour a fused tower's body is washed in: mostly its own, breathing slowly.
+/// The colour at `at` when each of `colors` has its turn of 1 and fades into the next. (All of
+/// them averaged is brown for every big merge.)
+fn turn_of(colors: &[[f32; 3]], at: f32) -> [f32; 3] {
+    let n = colors.len();
+    if n == 0 {
+        return [1.0; 3];
+    }
+    let k = at.max(0.0) as usize;
+    let (a, b, x) = (colors[k % n], colors[(k + 1) % n], smooth(at.max(0.0).fract() * 2.0 - 1.0));
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * x)
+}
+fn hue_clock(g: &Game, t: &Tower) -> f32 {
+    g.sim_elapsed as f32 / FPS * 0.8 + (t.id % 7) as f32
+}
+
+/// The colour a fused tower's body is washed in: mostly its own, going through those of what it
+/// absorbed and breathing slowly.
 pub fn tint(g: &Game, t: &Tower) -> Option<[u8; 3]> {
     let f = t.fusion.as_ref()?;
     let breathe = 0.5 + 0.5 * (g.sim_elapsed as f32 / FPS * 1.7 + t.id as f32).sin();
-    Some(blend(&f.colors, 0.72 + 0.12 * breathe))
+    Some(blend(&[turn_of(&f.colors, hue_clock(g, t))], 0.66 + 0.12 * breathe))
 }
 
-/// The colour of a fused tower's shots, by the tower's id.
-pub fn shot_colors(g: &Game) -> Vec<(u64, [u8; 3])> {
+/// The colours of the fused towers' shots, by the tower's id: each shot has one of them
+/// (`shot_color`), so a volley shows everything the tower absorbed.
+pub fn shot_colors(g: &Game) -> Vec<(u64, &[[f32; 3]])> {
     if g.fusion.rules.is_none() {
         return Vec::new();
     }
-    g.towers.iter().filter_map(|t| Some((t.id, blend(&t.fusion.as_ref()?.colors, 0.35)))).collect()
+    g.towers.iter().filter_map(|t| Some((t.id, t.fusion.as_ref()?.colors.as_slice()))).collect()
+}
+pub fn shot_color(colors: &[[f32; 3]], uid: u64) -> [u8; 3] {
+    blend(&[turn_of(colors, (uid % colors.len().max(1) as u64) as f32)], 0.3)
 }
 
 /// One thing circling a fused tower.
@@ -159,12 +179,12 @@ pub fn draw_overlay(g: &Game, cam: &Camera3D, vw: f32, vh: f32, drawn: impl Fn(&
         let Some(f) = &t.fusion else { continue };
         let at = pose(g, t, [t.pos[0], 0.0, t.pos[1]], 0.0, tilt);
         let (c, u) = screen([at.pos[0], at.pos[1], at.pos[2]]);
-        let mix = blend(&f.colors, 0.0);
-        let mix = [mix[0] as f32 / 255.0, mix[1] as f32 / 255.0, mix[2] as f32 / 255.0];
-        // More merged, more glow.
-        let strong = 0.05 + 0.012 * f.parts.len().min(10) as f32;
+        let hue = hue_clock(g, t);
+        let mix = turn_of(&f.colors, hue);
+        // More merged, more glow; its rings are a colour apart.
+        let strong = 0.07 + 0.013 * f.parts.len().min(10) as f32;
         for k in 0..3 {
-            draw_circle(c.x, c.y, (9.0 + 3.5 * k as f32) * at.scale * u, color(mix, strong));
+            draw_circle(c.x, c.y, (9.0 + 3.5 * k as f32) * at.scale * u, color(turn_of(&f.colors, hue + k as f32), strong));
         }
         let age = g.sim_elapsed.saturating_sub(f.merged_at) as f32 / FPS;
         if f.merged_at > 0 && age < WAVE {

@@ -205,7 +205,7 @@ impl Game {
             "gains": f.map(|f| gains(&f.did)).unwrap_or_default(), "shots": f.map_or(1.0, |f| f.lag)}))
     }
 
-    /// Starts fusing `absorb` into `base` (the mod command `fuse_tower`).
+    /// Starts fusing `absorb` into `base` (the mod command `fuse_towers`).
     pub fn fuse_towers(&mut self, base: u64, absorb: u64, player: Option<u8>) -> bool {
         let Ok((b, a)) = self.fusion_check(base, absorb, player) else { return false };
         let total = self.fusion.rules.as_ref().map_or(1, |r| r.absorb_frames).max(1);

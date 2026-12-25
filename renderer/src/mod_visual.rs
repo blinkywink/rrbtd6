@@ -299,7 +299,7 @@ pub fn projectile_tints(g: &Game) -> HashMap<u64, [u8; 3]> {
     let fused = crate::fusion_look::shot_colors(g);
     if !fused.is_empty() {
         for p in &g.projectiles {
-            if let Some((_, c)) = fused.iter().find(|(id, _)| *id == p.owner) { out.entry(p.uid).or_insert(*c); }
+            if let Some((_, c)) = fused.iter().find(|(id, _)| *id == p.owner) { out.entry(p.uid).or_insert_with(|| crate::fusion_look::shot_color(c, p.uid)); }
         }
     }
     out
