@@ -1446,6 +1446,35 @@
                 }
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "scale"
+            ],
+            "properties": {
+              "op": {
+                "const": "world"
+              },
+              "scale": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 5 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "lanes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "gap": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 40
+              }
+            }
           }
         ]
       }

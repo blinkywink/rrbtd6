@@ -1,6 +1,6 @@
 # RustTD6 mod API 1
 
-[Website guide](https://rusttd6.com/docs/) · [Schema](mod.schema.json) · [SDK](https://github.com/blinkywink/rrbtd6/blob/main/tools/modsdk.py) · [Check a hand-written mod.json](https://github.com/blinkywink/rrbtd6/blob/main/tools/mod_check.py)
+[Website guide](https://rusttd6.com/docs/) · [Schema](https://github.com/blinkywink/rrbtd6/blob/main/mods/mod.schema.json) · [SDK](https://github.com/blinkywink/rrbtd6/blob/main/tools/modsdk.py) · [Check a hand-written mod.json](https://github.com/blinkywink/rrbtd6/blob/main/tools/mod_check.py)
 
 Mods are authored in files, not an in-game editor. Author scripts run only on an explicit build
 command. The native client loads generated data and optional embedded Rhai event scripts, never Python or injected DLLs.
@@ -272,6 +272,19 @@ rules simply don't offer them. Upgrade prices and paragons are unchanged.
 [`mods/ultimate-crosspathing`](https://github.com/blinkywink/rrbtd6/blob/main/mods/ultimate-crosspathing/mod.json) is the full example: it lets every
 path reach tier 5 at once (up to 5-5-5), with a Max Tiers setting. To install it, copy that folder
 into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it on.
+
+## Squads, crowds and big worlds
+
+For large battles.
+
+- `world`: `{op,scale,lanes?,gap?}` makes every map `scale` times larger (1 to 5): tracks, land, water,
+  heights and the map's picture. Towers, bloons, ranges and speeds keep their real size and speed, so a map
+  at 4 looks like the same map with everything on it a quarter as big. `lanes` (odd, to 9) splits each track
+  into that many side by side, `gap` world units apart, and groups take them in turn, so a crowd fills the
+  road. The player zooms with the mouse wheel over the map and drags it with the middle button. Moving map
+  parts and events (removables, gates) are left out of a larger world.
+
+In the SDK: `mod.world(4, lanes=5, gap=11)`. `scale` may be a setting of the mod's.
 
 ## Python authoring helpers
 

@@ -542,6 +542,12 @@ class Mod:
         self.manifest["content"].append(dict(op="tower", id=identifier, base=base, patch=patch))
         return Tower(self, identifier)
 
+    def world(self, scale, *, lanes=1, gap=0.0):
+        """Makes every map `scale` times larger (1 to 5) while towers and bloons keep their size, and splits
+        each track into `lanes` side by side, `gap` apart."""
+        self.manifest["content"].append(dict(op="world", scale=scale, lanes=lanes, gap=gap))
+        return self
+
     def bloon(self, name, base="Red", **patch):
         identifier = f"{self.id}-{name}"
         self.manifest["content"].append(dict(op="bloon", id=identifier, base=base, patch=patch))

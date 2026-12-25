@@ -137,6 +137,7 @@ mod continue_popup;
 mod coop_defeat;
 mod tower_xp;
 mod perf_overlay;
+mod wide_view;
 
 use game::{FPS, Game};
 use hud::Hud;
@@ -1676,6 +1677,7 @@ const VINE_END_FRAMES: i32 = 23;
     let mut mod_capture=mod_input::Capture::default();
     // Mods' camera, look and pointer lock, as this player sees them (`mod_camera`).
     let mut mod_view=mod_camera::View::default();
+    let mut wide=wide_view::WideView::new();
     // SPIKE: the mod presentation layer (`mod_present`).
     let mut mod_present=mod_present::Layer::default();
     let mut present_from: Option<u32> = None;
@@ -2972,7 +2974,14 @@ const VINE_END_FRAMES: i32 = 23;
             let (a, b) = v.split_once(',')?;
             Some([a.parse().ok()?, b.parse().ok()?])
         });
-        let cam = render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh);
+        if game::world::scale() != 1.0 {
+            // A larger world (a mod's `world` edit): the wheel and the middle button move over it.
+            let (mx, my) = mouse_position();
+            let spot = mod_spot(hud.as_ref(), &view, &wide.camera(vw, vh), view3d, vw, vh, mx, my);
+            wide.update(spot.over_map.then_some(spot.at), hud::wheel_notches());
+        }
+        let stock_cam = || if game::world::scale() != 1.0 { wide.camera(vw, vh) } else { render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh) };
+        let cam = stock_cam();
         // A mod camera (`mod_camera`): this player's, as last frame showed it (the input below
         // picks what was seen); re-posed after the steps for drawing. Without one, the stock
         // camera as before.
@@ -3430,8 +3439,8 @@ const VINE_END_FRAMES: i32 = 23;
                 0 if !on_place_btn && mouse_world[0] < 1e8 => place_at = cursor,
                 1 => {
                     // Constants.worldXMin/Max, worldZMin/Max.
-                    place_at[0] = (place_at[0] + (cursor[0] - last[0]) * 0.33).clamp(-150.0, 150.0);
-                    place_at[1] = (place_at[1] + (cursor[1] - last[1]) * 0.33).clamp(-116.0, 116.0);
+                    place_at[0] = (place_at[0] + (cursor[0] - last[0]) * 0.33).clamp(-game::world::x(), game::world::x());
+                    place_at[1] = (place_at[1] + (cursor[1] - last[1]) * 0.33).clamp(-game::world::z(), game::world::z());
                 }
                 _ => {}
             }
@@ -3801,7 +3810,7 @@ const VINE_END_FRAMES: i32 = 23;
                         game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref).map(|s| (s.seq, s.request.eye))); }
                     if let Some(e) = present_eye { p.eye = vec3(e[0], e[1], e[2]); } p })
         } else { None };
-        let cam = match mod_pose { Some(p) => p.camera(&render3d::camera(look.unwrap_or([0.0, 0.0]), vw, vh)), None => cam };
+        let cam = match mod_pose { Some(p) => p.camera(&stock_cam()), None => cam };
         if mod_cams || mod_pose.is_some() {
             fx::set_camera(&cam);
             shaders.forward = (cam.target - cam.position).normalize();
@@ -4017,7 +4026,13 @@ const VINE_END_FRAMES: i32 = 23;
             }
             macroquad::set_draw_tag("map");
             if let Some(m) = &map_model {
+                // (A larger world: the map's model, made at the game's size, through a camera as much
+                // smaller.)
+                let big = game::world::scale();
+                let through = |by: f32| wide_view::shrunk(&cam, by, view_rt.as_ref().filter(|_| scaled).map(|r| r.0.clone()), world_viewport);
+                if big != 1.0 { set_camera(&through(big)); }
                 m.draw_map(world_viewport);
+                if big != 1.0 { set_camera(&through(1.0)); }
             }
             if let Some(p) = custom_props.as_mut() {
                 p.draw(&shaders, outline_scale);
@@ -5901,7 +5916,7 @@ const VINE_END_FRAMES: i32 = 23;
                     // (game y; the clone's y is flipped).
                     if let Some((name, life)) = &fx.degree_text {
                         fx_tag += 1;
-                        let at = [s.at[0].clamp(-150.0 + 20.0, 150.0 - 20.0), s.at[1].min(116.0 - 50.0)];
+                        let at = [s.at[0].clamp(20.0 - game::world::x(), game::world::x() - 20.0), s.at[1].min(game::world::z() - 50.0)];
                         // (Scene.PresentText: a sprite display too.)
                         if particles.spawn_display(name, [at[0], 0.0, at[1]], 1.0, 0.0, true, Some(fx_tag)) {
                             particles.set_text(fx_tag, &s.degree.to_string());

@@ -51,6 +51,9 @@ pub struct GameData {
     pub mod_text: HashMap<String, String>,
     #[serde(default)]
     pub mod_maps: HashMap<String,crate::mod_maps::Definition>,
+    /// A mod's world size (`world`, game/world.rs); the game's arena when none.
+    #[serde(default)]
+    pub world: Option<crate::game::world::WorldSize>,
     /// A mod's upgrade rules (`upgrade_rules`); BTD6's 5-2-0 rule when none.
     #[serde(default)]
     pub upgrade_rules: Option<crate::modding::rules::UpgradeRules>,
