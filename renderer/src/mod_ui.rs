@@ -69,6 +69,8 @@ impl Hud {
                 if !self.powers.open || self.powers.changed.is_some() {block_input(true);}
                 area
             }else{full};
+            // (A dialog: the controller's hand goes to its buttons, not to what's under it.)
+            if top_modal==Some(i){crate::controller::curtain();}
             draw_tree(node,parent,&mut ctx);
             for (path,event) in bindings.iter(){if node.clicked(path){
                 if !tower_types.is_empty(){if let Some(id)=sel_id{out.push(Action::ModTowerEvent(owner.clone(),event.clone(),id));}}

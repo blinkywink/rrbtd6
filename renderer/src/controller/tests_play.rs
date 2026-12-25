@@ -1125,3 +1125,37 @@ fn one_hand_is_enough() {
         assert_eq!(d.settings, super::settings::Settings::default());
     }
 }
+
+/// A mod's `stick_keys` (steer.rs): the left stick holds its keys and the hand stays where it is,
+/// until a dialog has the screen.
+#[test]
+fn the_left_stick_holds_a_mods_keys() {
+    let (up, left, down, right) = (KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D);
+    let mut d = row();
+    d.board.stick = Some([up, left, down, right]);
+    d.frame();
+    let at = d.pointer;
+    d.did();
+    d.axis(Axis::LeftX, 1.0).frames(5);
+    assert_eq!(d.did(), [Did::KeyDown(right)], "once, and it's held");
+    d.axis(Axis::LeftY, 1.0).frames(2);
+    assert_eq!(d.did(), [Did::KeyDown(up)], "both ways at once");
+    d.axis(Axis::LeftX, 0.0).frame();
+    assert_eq!(d.did(), [Did::KeyUp(right)]);
+    d.axis(Axis::LeftY, 0.0).frame().axis(Axis::LeftX, 0.2).frames(3);
+    assert_eq!(d.did(), [Did::KeyUp(up)], "a thumb that only rests on it does nothing");
+    d.axis(Axis::LeftY, -1.0).frame();
+    assert_eq!((d.did(), d.pointer), (vec![Did::KeyDown(down)], at), "the hand never moved");
+    // A dialog: the keys come up, and the stick is the hand's.
+    d.board.view.modal = true;
+    d.frame();
+    assert!(d.did().contains(&Did::KeyUp(down)));
+    d.frames(20);
+    assert!(d.pointer.distance(at) > 20.0 && !d.did().contains(&Did::KeyDown(down)));
+    // The pad goes away: nothing stays held.
+    d.board.view.modal = false;
+    d.axis(Axis::LeftX, -1.0).frame();
+    assert!(d.did().contains(&Did::KeyDown(left)));
+    d.send(Event::Disconnected { pad: 0 }).frame();
+    assert!(d.did().contains(&Did::KeyUp(left)));
+}
