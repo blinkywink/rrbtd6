@@ -53,14 +53,14 @@ pub const WAVES: [Wave; 18] = [
     w(&[(b("Pink"), 30), (b("Yellow"), 46), (b("Black"), 12)], None, Some((b("Moab"), 1)), "A MOAB is on its way"),
     w(&[(b("Pink"), 50), (b("White"), 20), (b("Lead"), 8)], None, None, "Leads"),
     w(&[(b("Zebra"), 26), (regrow("Pink"), 44), (b("Lead"), 10)], Some((b("Pink"), 34)), Some((b("Moab"), 2)), "Two MOABs"),
-    w(&[(b("Rainbow"), 16), (b("Zebra"), 32), (b("Purple"), 16)], None, None, "Rainbows"),
-    w(&[(b("Rainbow"), 30), (camo("Pink"), 24), (b("Lead"), 12)], None, Some((b("Moab"), 3)), "Three MOABs"),
-    w(&[(b("Ceramic"), 10), (b("Rainbow"), 34)], Some((b("Zebra"), 30)), None, "Ceramics"),
-    w(&[(b("Ceramic"), 22), (b("Zebra"), 44)], None, Some((b("monkey-squad-bfb"), 1)), "A BFB is on its way"),
-    w(&[(b("Ceramic"), 28), (regrow("Rainbow"), 30), (fort("Lead"), 12)], Some((b("Rainbow"), 24)), Some((b("Moab"), 3)), ""),
-    w(&[(b("Ceramic"), 38), (camo("Rainbow"), 20)], None, Some((fort("Moab"), 4)), "Fortified MOABs"),
-    w(&[(b("Ceramic"), 44), (fort("Ceramic"), 10)], Some((b("Ceramic"), 20)), Some((b("monkey-squad-bfb"), 3)), "Almost there"),
-    w(&[(b("Ceramic"), 36), (b("Rainbow"), 30)], None, Some((b("Moab"), 5)), "The boss is here"),
+    w(&[(b("Rainbow"), 10), (b("Zebra"), 30), (b("Purple"), 12)], None, None, "Rainbows"),
+    w(&[(b("Rainbow"), 18), (camo("Pink"), 22), (b("Lead"), 10)], None, Some((b("Moab"), 3)), "Three MOABs"),
+    w(&[(b("Ceramic"), 8), (b("Rainbow"), 26)], Some((b("Zebra"), 24)), None, "Ceramics"),
+    w(&[(b("Ceramic"), 16), (b("Zebra"), 36)], None, Some((b("monkey-squad-bfb"), 1)), "A BFB is on its way"),
+    w(&[(b("Ceramic"), 20), (regrow("Rainbow"), 22), (fort("Lead"), 10)], Some((b("Rainbow"), 18)), Some((b("Moab"), 2)), ""),
+    w(&[(b("Ceramic"), 28), (camo("Rainbow"), 16)], None, Some((fort("Moab"), 3)), "Fortified MOABs"),
+    w(&[(b("Ceramic"), 34), (fort("Ceramic"), 8)], Some((b("Ceramic"), 16)), Some((b("monkey-squad-bfb"), 2)), "Almost there"),
+    w(&[(b("Ceramic"), 30), (b("Rainbow"), 26)], None, Some((b("Moab"), 4)), "The boss is here"),
 ];
 /// No more than this many bloons about, by wave: a squad that's behind isn't buried for good.
 pub fn most(wave: usize) -> f64 { (40 + 10 * wave) as f64 }

@@ -84,9 +84,9 @@ fn texts(v: &Value, out: &mut Vec<String>) {
 fn stopped(g: &Game) -> bool { !g.mod_runtime.active() }
 
 /// The bot: runs from the thick of it, along the island, and takes the card it's told to.
-struct Bot { held: [bool; 4], cards: usize, takes: fn(usize, &[String]) -> usize }
+struct Bot { held: [bool; 4], cards: usize, walks: bool, takes: fn(usize, &[String]) -> usize }
 impl Bot {
-    fn new(takes: fn(usize, &[String]) -> usize) -> Self { Bot { held: [false; 4], cards: 0, takes } }
+    fn new(takes: fn(usize, &[String]) -> usize) -> Self { Bot { held: [false; 4], cards: 0, walks: true, takes } }
     fn turn(&mut self, g: &mut Game) {
         if let Some(w) = widget(g, "cards") {
             let mut words = Vec::new();
@@ -98,7 +98,7 @@ impl Bot {
             assert!(widget(g, "cards").is_none(), "taken");
             return;
         }
-        if g.sim_elapsed % 12 != 0 || g.towers.is_empty() { return; }
+        if !self.walks || g.sim_elapsed % 12 != 0 || g.towers.is_empty() { return; }
         let c = g.towers[0].pos;
         let mut v = [-c[0] * 0.001, -c[1] * 0.002];
         let mut near = ([0.0; 2], f32::MAX);
@@ -222,13 +222,16 @@ fn the_boss_and_victory() {
     assert!(g.won && boss > 60, "won {}, over {}, round {}, boss there for {boss} steps", g.won, g.game_over, g.round + 1);
 }
 
-/// All eighteen waves (minutes long: by hand, to see how it's balanced. SQUAD_POWER=1, 3 and so on).
+/// All eighteen waves (minutes long: by hand, to see how it's balanced. SQUAD_POWER=1, 3 and so on;
+/// SQUAD_FIRST=0 starts with another tower; SQUAD_PLAYER=careless takes any card, SQUAD_PLAYER=still doesn't walk either).
 #[test]
 #[ignore = "plays a whole match: run it by name"]
 fn a_strong_squad_beats_the_boss() {
     let mut g = squad(std::env::var("SQUAD_POWER").ok().and_then(|p| p.parse().ok()).unwrap_or(3.0));
-    start(&mut g, "pick_16");
-    let mut bot = Bot::new(sensible);
+    start(&mut g, &format!("pick_{}", std::env::var("SQUAD_FIRST").unwrap_or("16".into())));
+    let player = std::env::var("SQUAD_PLAYER").unwrap_or_default();
+    let mut bot = Bot::new(if player.is_empty() { sensible } else { |n, _| n % 3 });
+    bot.walks = player != "still";
     let (mut boss, mut most, mut log) = (false, 0, String::new());
     play(&mut g, &mut bot, 20 * 3600, |g| {
         boss |= widget(g, "boss").is_some();

@@ -397,9 +397,15 @@ fn reroll_cost() -> f64 { 150.0 + 100.0 * st().rerolls as f64 }
 fn offer() {
     let s = st();
     // (A level is a breather too.)
-    if ctx::lives() < s.lives { cmd::lives((ctx::lives() + 2.0).min(s.lives)).send(); }
-    s.phase = Phase::Cards;
+    if ctx::lives() < s.lives { cmd::lives((ctx::lives() + 3.0).min(s.lives)).send(); }
     s.cards = cards::deal(&s.team, s.n, ctx::lives());
+    // (Everyone has everything: nothing worth stopping the game for.)
+    if !s.cards.iter().any(|c| matches!(c, Card::Join(_) | Card::Up { .. } | Card::Paragon { .. })) {
+        if ctx::lives() < s.lives { cmd::lives((ctx::lives() + 12.0).min(s.lives)).send(); }
+        note("Nothing left to learn: a breather instead");
+        return;
+    }
+    s.phase = Phase::Cards;
     show_cards();
     cmd::freeze(true).send();
 }

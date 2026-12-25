@@ -19,7 +19,8 @@ has that mode's own rounds on top.) Then pick any of the 26 towers to start with
 | Three other cards | R or the button; costs cash, a bit more each time |
 
 - **Cards.** A new teammate (six at most), or the next tier for one that's there, with the game's own
-  upgrades and crosspath rules. Three tier 5s of one kind can become its Paragon. When nothing is left: lives or cash.
+  upgrades and crosspath rules. Three tier 5s of one kind can become its Paragon. When
+  nobody can get any better, a level up gives a few lives and doesn't stop the game.
 - **Waves.** 18 of 45 seconds, the first with Reds, a MOAB every few minutes, BFBs near the end, then the boss.
   Beat it and the match is won.
 - **Lives.** A bloon that touches a monkey leaks: the cube root of what it costs on a track, 10 at most,
