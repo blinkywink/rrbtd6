@@ -43,13 +43,15 @@ pub enum Fit {
 }
 
 /// What one absorbed upgrade did.
-#[cfg_attr(not(test), allow(dead_code))] // `path` and `fit`: the coverage report's
+#[cfg_attr(not(test), allow(dead_code))] // `path`, `listed` and `fit`: the coverage report's
 #[derive(Clone, Debug)]
 pub struct Did {
     pub part: usize,
     pub path: usize,
     pub tier: u8,
     pub fit: Fit,
+    /// Something of it comes from the mod's own list, not from the game's data.
+    pub listed: bool,
     pub words: Vec<String>,
 }
 
@@ -58,6 +60,8 @@ pub struct Merged {
     pub did: Vec<Did>,
     /// The name the latest recipe gives.
     pub name: Option<String>,
+    /// Without one: the latest big upgrade it is named after (tower, path 0-2, tier).
+    pub after: Option<(String, usize, u8)>,
     /// How much of the damage was moved from more shots to stronger ones (1: none).
     pub lag: f32,
 }
@@ -102,6 +106,8 @@ struct Work {
     states: Vec<StateMod>,
     kinds: Vec<TypeMod>,
     crits: Vec<Crit>,
+    /// A hand-made crit: every this many shots, this many times the damage.
+    lucky: Option<(u32, f32)>,
     features: Vec<(usize, Arc<Proj>, &'static str)>,
     camo: bool,
     walls: bool,
@@ -140,6 +146,7 @@ pub fn build(base_name: &str, base: &Tier, parts: &[Part], get: Lookup, rules: &
         states: Vec::new(),
         kinds: Vec::new(),
         crits: Vec::new(),
+        lucky: None,
         features: Vec::new(),
         camo: false,
         walls: false,
@@ -148,16 +155,22 @@ pub fn build(base_name: &str, base: &Tier, parts: &[Part], get: Lookup, rules: &
         delivery: how,
     };
     let mut did = Vec::new();
-    let mut name = None;
+    let (mut name, mut after) = (None, None);
     for (i, part) in parts.iter().enumerate() {
         for step in steps(part, get) {
             let mut fit = Fit::Bonus;
             let mut words = Vec::new();
             let recipes: Vec<_> = if step.path < 3 { rules.recipes_for(base_name, &part.tower, step.path, step.tier).collect() } else { Vec::new() };
             let general = !recipes.iter().any(|r| r.instead);
-            let hand: Vec<Change> = recipes.iter().flat_map(|r| r.add.changes(get)).collect();
+            // A recipe goes on top; the list of upgrades fills in what the general merge didn't find.
+            let mut hand: Vec<Change> = recipes.iter().enumerate().flat_map(|(k, r)| r.add.changes(step.path.min(3) as u8 + 4 * (k as u8 + 1), get)).collect();
+            if let Some(least) = rules.least(&part.tower, step.path, step.tier) {
+                hand.extend(least.changes(step.path as u8, get).into_iter().filter_map(|c| missing(c, &step.changes)));
+            }
             if let Some(n) = recipes.iter().rev().find_map(|r| r.name.clone()) {
-                name = Some(n);
+                (name, after) = (Some(n), None);
+            } else if step.path < 3 && step.tier >= 3 {
+                (name, after) = (None, Some((part.tower.clone(), step.path, step.tier)));
             }
             for (c, by_hand) in step.changes.iter().filter(|_| general).map(|c| (c, false)).chain(hand.iter().map(|c| (c, true))) {
                 if let Change::Fly(from) = c {
@@ -196,13 +209,13 @@ pub fn build(base_name: &str, base: &Tier, parts: &[Part], get: Lookup, rules: &
             }
             let mut seen: Vec<String> = Vec::new();
             words.retain(|x| !x.is_empty() && !seen.contains(x) && { seen.push(x.clone()); true });
-            did.push(Did { part: i, path: step.path, tier: step.tier, fit, words });
+            did.push(Did { part: i, path: step.path, tier: step.tier, fit, listed: !hand.is_empty(), words });
         }
     }
     let lag = w.finish(rules);
     let mut tier = w.tier;
     sane(&mut tier);
-    Merged { tier, did, name, lag }
+    Merged { tier, did, name, after, lag }
 }
 
 /// The model a part had when it was absorbed; its best single path when the data has no state for
@@ -213,6 +226,30 @@ pub fn own_model(p: &Part, get: Lookup) -> Option<Arc<Tier>> {
         get(&p.tower, super::pure(path, p.tiers[path])).or_else(|| get(&p.tower, [0; 3])).or_else(|| get(&p.tower, [1, 0, 0]))
     })
 }
+
+/// What `c` adds to the changes the general merge read off the real upgrade: nothing when one of
+/// them is of the same kind, whatever its numbers.
+fn missing(c: Change, real: &[Change]) -> Option<Change> {
+    // What a payload is like: a blast, something that stays, something that flies.
+    let like = |p: &Proj| if p.speed > 0.0 { 2 } else { i32::from(p.lifespan >= 1.0) };
+    let has = |f: &dyn Fn(&Change) -> bool| real.iter().any(f);
+    let found = match &c {
+        Change::Payload { shot, .. } => has(&|r| matches!(r, Change::Payload { shot: o, .. } if like(o) == like(shot))),
+        Change::Effect(e) => has(&|r| matches!(r, Change::Effect(o) if o.kind == e.kind && (o.mult <= 0.0) == (e.mult <= 0.0))),
+        Change::Tag(m) => has(&|r| matches!(r, Change::Tag(o) if o.tag == m.tag)),
+        Change::Range(_) => has(&|r| matches!(r, Change::Range(_) | Change::Global)),
+        Change::Crits(..) => has(&|r| matches!(r, Change::Crit(_))),
+        Change::Feature { from, names } => {
+            let real: Vec<&str> = real.iter().filter_map(|r| if let Change::Feature { names, .. } = r { Some(names) } else { None }).flatten().copied().collect();
+            let family = |n: &str| match n { "adora" => "seek", "push" | "wind" | "windlash" => "knockback", n => FAMILY.iter().find(|x| **x == n).copied().unwrap_or("") };
+            let names: Vec<_> = names.iter().copied().filter(|n| !real.iter().any(|r| r == n || (!family(n).is_empty() && family(r) == family(n)))).collect();
+            return (!names.is_empty()).then(|| Change::Feature { from: from.clone(), names });
+        }
+        c => has(&|r| std::mem::discriminant(r) == std::mem::discriminant(c)),
+    };
+    (!found).then_some(c)
+}
+const FAMILY: [&str; 2] = ["seek", "knockback"];
 
 /// Changes that are only about the shots (an adopted attack has them already).
 fn attack_only(c: &Change) -> bool {
@@ -338,6 +375,11 @@ impl Work {
             Change::State(m) => self.states.push(m.clone()),
             Change::Kind(m) => self.kinds.push(m.clone()),
             Change::Crit(c) => self.crits.push((**c).clone()),
+            Change::Crits(every, times) => {
+                // (Several add up: a crit more often, and each one's extra on top.)
+                let (e, t) = self.lucky.unwrap_or((*every, 1.0));
+                self.lucky = Some((e.min(*every), (t + times - 1.0).min(1000.0)));
+            }
             Change::Feature { from, names } => {
                 let mut fit = Fit::Whole;
                 for n in names {
@@ -634,6 +676,24 @@ impl Work {
                         }
                     }
                 });
+            }
+        }
+        // A crit is a damage of its own in the data: never below twice what the shots now do.
+        for w in self.tier.attacks.iter_mut().filter(|a| usable(a)).flat_map(|a| a.weapons.iter_mut()).filter(|w| fires(w)) {
+            let hit = super::hitter(&w.projectile).damage.max(0.0);
+            if let Some((every, times)) = self.lucky {
+                let every = every.max(1);
+                match &mut w.crit {
+                    Some(c) => {
+                        c.damage = c.damage.max(hit * times);
+                        c.upper = c.upper.min(every);
+                        c.lower = c.lower.min(c.upper).max(1);
+                    }
+                    None => w.crit = Some(Crit { damage: hit * times, lower: every, upper: every, display: None }),
+                }
+            }
+            if let Some(c) = &mut w.crit {
+                c.damage = c.damage.max(hit * 2.0);
             }
         }
         if bonus > 0.0 {

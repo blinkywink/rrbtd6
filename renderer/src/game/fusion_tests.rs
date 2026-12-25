@@ -283,3 +283,77 @@ fn the_same_fusions_twice_are_identical() {
     };
     assert_eq!(play(), play());
 }
+
+/// Every building block of a hand-made fusion (`fusion::does`) does its thing in a match, on a
+/// tower that throws, one that blasts and one that hits its target at once.
+#[test]
+fn every_building_block_shows_in_a_match() {
+    let piece = |every: f32| serde_json::json!({"count": 3, "damage": 0.1, "every": every, "seconds": 4, "pierce": 9});
+    let effect = |id: &'static str| -> Box<dyn Fn(&Game) -> bool> { Box::new(move |g| g.bloons.iter().any(|b| b.has_effect(id))) };
+    let shot = |f: fn(&crate::data::Proj) -> bool| -> Box<dyn Fn(&Game) -> bool> { Box::new(move |g| g.projectiles.iter().any(|p| f(&p.spec))) };
+    type Seen = Box<dyn Fn(&Game) -> bool>;
+    let blocks: Vec<(&str, serde_json::Value, Seen)> = vec![
+        ("burn", serde_json::json!([0.1, 3]), effect("FusionBurn2")),
+        ("freeze", serde_json::json!(1), effect("FusionFreeze2")),
+        ("stun", serde_json::json!(1), effect("FusionStun2")),
+        ("slow", serde_json::json!([0.5, 2]), effect("FusionSlow2")),
+        ("brittle", serde_json::json!([1, 2]), effect("FusionBrittle2")),
+        ("knock", serde_json::json!(1), effect("Knockback")),
+        ("blast", serde_json::json!({"damage": 0.1, "radius": 37}), shot(|p| p.radius == 37.0 && p.speed == 0.0)),
+        ("wave", serde_json::json!({"damage": 0.1, "radius": 33, "every": 0.5}), shot(|p| p.radius == 33.0 && p.speed > 0.0)),
+        ("field", serde_json::json!({"damage": 0.1, "radius": 31, "seconds": 2}), shot(|p| p.radius == 31.0 && p.clear_hits.is_some())),
+        ("shards", piece(0.0), shot(|p| p.speed == 320.0)),
+        ("leave", piece(0.0), shot(|p| p.speed == 0.0 && p.radius == 5.0 && p.lifespan >= 4.0)),
+        ("hunters", piece(0.5), shot(|p| p.speed == 220.0 && p.seek.is_some())),
+        ("bolt", piece(0.5), shot(|p| p.speed == 900.0 && p.retarget.is_some())),
+    ];
+    for base in ["DartMonkey", "BombShooter", "SniperMonkey"] {
+        for (name, value, seen) in &blocks {
+            let hand = serde_json::json!({ *name: value });
+            // (That Farm upgrade does nothing the merge knows, so nothing covers them.)
+            let mut g = test_data::game_with(&serde_json::json!({"upgrades": {"BananaFarm": [[], [], [hand]]}}));
+            let a = put(&mut g, base, [0; 3], A);
+            let b = put(&mut g, "BananaFarm", [0, 0, 1], B);
+            assert!(g.fuse_towers(a, b, None));
+            run(&mut g, 97);
+            send(&mut g, "Ceramic", 20);
+            let mut found = false;
+            for _ in 0..900 {
+                g.step();
+                found |= seen(&g);
+                drain(&mut g);
+            }
+            assert!(found, "{name} on {base}");
+        }
+    }
+}
+
+/// The list of upgrades only fills in what the general merge doesn't find; the game's numbers win.
+#[test]
+fn the_list_fills_in_and_never_doubles() {
+    let build = |list: serde_json::Value, tiers: [u8; 3]| {
+        let mut g = test_data::game_with(&serde_json::json!({"upgrades": {"IceMonkey": [list, [], []]}}));
+        let a = put(&mut g, "TackShooter", [0; 3], A);
+        let b = put(&mut g, "IceMonkey", tiers, B);
+        g.fuse_towers(a, b, None);
+        run(&mut g, 97);
+        let w = g.tier(0).unwrap().attacks[0].weapons[0].clone();
+        (w.projectile.pierce, w.projectile.radius, w.projectile.effects.len(), g.towers[0].fusion.as_ref().unwrap().name.clone())
+    };
+    let none = build(serde_json::json!([]), [1, 0, 0]);
+    let some = build(serde_json::json!([{"pierce": 7, "size": 1.5, "freeze": 2}]), [1, 0, 0]);
+    let changes = |t: [u8; 3]| {
+        let g = test_data::game();
+        let get = |n: &str, t: [u8; 3]| g.tower_tiers[def(&g, n)].as_ref()?.by_tiers(t).cloned();
+        crate::fusion::changes::diff(&get("IceMonkey", [t[0] - 1, 0, 0]).unwrap(), &get("IceMonkey", t).unwrap())
+    };
+    let real = changes([1, 0, 0]);
+    let has = |f: fn(&crate::fusion::changes::Change) -> bool| real.iter().any(f);
+    use crate::fusion::changes::Change;
+    assert_eq!(some.0 > none.0, !has(|c| matches!(c, Change::Pierce(_))), "{none:?} {some:?}");
+    assert_eq!(some.1 > none.1, !has(|c| matches!(c, Change::Size(_))), "{none:?} {some:?}");
+    assert_eq!(some.2 > none.2, !has(|c| matches!(c, Change::Effect(e) if e.kind == "freeze")), "{none:?} {some:?}");
+    // The newest big upgrade gives the name; the made-up one is called "IceMonkey 02".
+    let big = build(serde_json::json!([]), [3, 0, 0]);
+    assert_eq!(big.3.as_deref(), Some("Ice Monkey 02 Tack Shooter"));
+}
