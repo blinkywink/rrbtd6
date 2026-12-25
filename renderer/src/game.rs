@@ -155,6 +155,9 @@ pub(crate) mod fusion;
 #[cfg(test)]
 #[path = "game/fusion_tests.rs"]
 mod fusion_tests;
+#[cfg(test)]
+#[path = "game/fusion_mod_tests.rs"]
+mod fusion_mod_tests;
 mod mod_event_api;
 mod projectile_list;
 pub(crate) use projectile_list::{End, Projectiles};

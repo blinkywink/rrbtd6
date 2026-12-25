@@ -1126,3 +1126,17 @@ The mode itself is the `fusion` example mod, with its own list:
 - [ ] A match with no mods looks and plays as before (nothing of this runs without a mod's `fusion` edit).
 - [ ] `RRBTD6_FUSION_REPORT=fusion.md cargo test -p btd6-game fusion_report` on the PC with the game's data (PowerShell:
       `$env:RRBTD6_FUSION_REPORT="fusion.md"`): read which upgrades are handled, partly and not.
+
+## Tower Fusion: the mod (2026-12-25)
+Played only in simulated matches on made-up towers: button, picks, preview, wait, harder rounds, two co-op peers.
+Never seen on a screen. `python tools\modsdk.py build tools\mod_examples\fusion\mod.py --out mods\fusion\mod.json`,
+then Reload Mods, switch on Tower Fusion and start a new match:
+- [ ] The Fuse button sits over the ability bar at the bottom left and covers nothing, also with abilities showing.
+- [ ] Fuse (or the key left of 1), click a Tack Shooter, hover an Ice Monkey: a ring on each, the panel says what it gains.
+- [ ] Click it: both lift, spin together, flash and slam down as one tower with the other's things floating around it.
+- [ ] The fused tower's shots look and hit like both. Upgrade it, sell it, save and load the match.
+- [ ] Merge five or more towers into one: it grows and glows more, and the frame rate holds.
+- [ ] A Druid that absorbs an Ace 0-0-2 or higher flies the Ace's loop; 0-0-4 rides Spectre.
+- [ ] Right click, Escape and the button again each put the picking away (press Fuse once more: it starts afresh).
+- [ ] Round 31 and later send extra bloons only when something was fused; say if they are too many or too few.
+- [ ] Co-op: each player has their own button and wait, and can't fuse the other's towers.
