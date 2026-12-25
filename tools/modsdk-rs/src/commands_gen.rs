@@ -323,6 +323,80 @@ impl UpgradeTower {
     pub fn send(self) -> bool { self.0.send() }
 }
 
+///Bloons leave the track and walk to the nearest of `towers` (ids, the leader first), keeping apart; the screen in play and the stock camera follow the leader. A bloon that touches a tower leaks (`before_leak`); a MOAB-class one rams: it costs what `before_leak` says, bounces `push` back and stays. `touch` is added to the radii, `speed` and `spacing` multiply theirs, and one further than `wrap` from the leader comes in again on the other side (0: never). `on: false` ends it.
+pub fn swarm() -> Swarm { Swarm(Op::new(40)) }
+/// The `swarm` command (id 40); `send` it.
+#[must_use]
+pub struct Swarm(Op);
+impl Swarm {
+    /// Sets `towers` (optional; it has a default).
+    pub fn towers(self, v: impl FnOnce(Value) -> Value) -> Self { Swarm(self.0.value(1, v)) }
+    /// Sets `on` (optional; it has a default).
+    pub fn on(self, v: bool) -> Self { Swarm(self.0.bool(2, v)) }
+    /// Sets `touch` (optional; it has a default).
+    pub fn touch(self, v: f64) -> Self { Swarm(self.0.num(3, v)) }
+    /// Sets `speed` (optional; it has a default).
+    pub fn speed(self, v: f64) -> Self { Swarm(self.0.num(4, v)) }
+    /// Sets `spacing` (optional; it has a default).
+    pub fn spacing(self, v: f64) -> Self { Swarm(self.0.num(5, v)) }
+    /// Sets `push` (optional; it has a default).
+    pub fn push(self, v: f64) -> Self { Swarm(self.0.num(6, v)) }
+    /// Sets `wrap` (optional; it has a default).
+    pub fn wrap(self, v: f64) -> Self { Swarm(self.0.num(7, v)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Sends one bloon at a map point, now.
+pub fn spawn_at(name: &str, pos: [f64; 2]) -> SpawnAt { SpawnAt(Op::new(41).str(1, name).nums(2, &pos)) }
+/// The `spawn_at` command (id 41); `send` it.
+#[must_use]
+pub struct SpawnAt(Op);
+impl SpawnAt {
+    /// Sets `camo` (optional; it has a default).
+    pub fn camo(self, v: bool) -> Self { SpawnAt(self.0.bool(3, v)) }
+    /// Sets `regrow` (optional; it has a default).
+    pub fn regrow(self, v: bool) -> Self { SpawnAt(self.0.bool(4, v)) }
+    /// Sets `fortified` (optional; it has a default).
+    pub fn fortified(self, v: bool) -> Self { SpawnAt(self.0.bool(5, v)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Puts a tower down for nothing, wherever that is (water, another tower, past the map's edge).
+pub fn summon(tower: &str, pos: [f64; 2]) -> Summon { Summon(Op::new(42).str(1, tower).nums(2, &pos)) }
+/// The `summon` command (id 42); `send` it.
+#[must_use]
+pub struct Summon(Op);
+impl Summon {
+    /// Sets `player` (optional; it has a default).
+    pub fn player(self, v: u8) -> Self { Summon(self.0.int(3, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Moves a tower: at once, so a little each step makes it walk. `face`: it turns the way it goes, unless it attacked in the last half second.
+pub fn move_tower(tower: u64, pos: [f64; 2]) -> MoveTower { MoveTower(Op::new(43).int(1, tower as i64).nums(2, &pos)) }
+/// The `move_tower` command (id 43); `send` it.
+#[must_use]
+pub struct MoveTower(Op);
+impl MoveTower {
+    /// Sets `face` (optional; it has a default).
+    pub fn face(self, v: bool) -> Self { MoveTower(self.0.bool(3, v)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
+///Stops everything in the match (`on`), or lets it go on. Scripts still get buttons, keys and map picks, but no `on_tick`: whatever froze it has to end it from one of those.
+pub fn freeze(on: bool) -> Freeze { Freeze(Op::new(44).bool(1, on)) }
+/// The `freeze` command (id 44); `send` it.
+#[must_use]
+pub struct Freeze(Op);
+impl Freeze {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
 /// Spec ids (`query`, `visual_show`): the record's, then each field's.
 pub mod spec {
     /// The `query` spec's id.
@@ -368,5 +442,9 @@ pub mod spec {
         pub const SECONDS: u16 = 6;
         /// `slot`.
         pub const SLOT: u16 = 7;
+        /// `lift`.
+        pub const LIFT: u16 = 20;
+        /// `squash`.
+        pub const SQUASH: u16 = 21;
     }
 }

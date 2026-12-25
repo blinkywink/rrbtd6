@@ -19,10 +19,10 @@ impl ModUi {
     }
     /// `slot`: the local co-op slot (0 in single player): widgets, the popup and picks with a
     /// `player` show only to theirs (presentation; the widget list is the same everywhere).
-    pub fn sync(&mut self,g:&Game,selected:Option<usize>,slot:u8){
+    pub fn sync(&mut self,g:&Game,selected:Option<usize>,slot:u8,art:&crate::mod_names::Art){
         if self.revision!=Some((g.mod_runtime.session,g.mod_runtime.revision,slot)){
             self.revision=Some((g.mod_runtime.session,g.mod_runtime.revision,slot));
-            self.widgets=g.mod_runtime.widgets.iter().map(|w|(w.owner.clone(),Node::from_json(&w.widget.tree),w.widget.actions.clone(),w.widget.modal,w.widget.tower_types.clone())).collect();
+            self.widgets=g.mod_runtime.widgets.iter().map(|w|(w.owner.clone(),Node::from_json(crate::mod_names::filled(g,&w.widget.tree,art).as_ref().unwrap_or(&w.widget.tree)),w.widget.actions.clone(),w.widget.modal,w.widget.tower_types.clone())).collect();
             let popup=g.mod_runtime.popup_for(slot);
             self.open=popup.is_some();
             if let (Some(n),Some((title,body)))=(&mut self.popup,popup){
@@ -55,7 +55,7 @@ impl ModUi {
 }
 impl Hud {
     pub(crate) fn draw_mod_ui(&mut self,g:&Game,selected:Option<usize>,full:R,canvas_h:f32,s:f32,out:&mut Vec<Action>){
-        self.mod_ui.sync(g,selected,g.mod_view_slot());
+        self.sync_mod_ui(g,selected);
         block_input(false);
         let sel_id=selected.and_then(|t|g.towers.get(t)).map(|tw|tw.id);
         let mut ctx=Ctx{sprites:&mut self.sprites,fonts:&self.fonts,scale:s,canvas_h,clip:None};

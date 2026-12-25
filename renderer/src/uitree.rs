@@ -683,6 +683,11 @@ fn localized(c: &Value) -> Option<String> {
     Some(loc.get(key).cloned().unwrap_or_else(|| key.to_string()))
 }
 
+/// English.xml's text for `key`.
+pub fn loc_text(key: &str) -> Option<String> {
+    LOC.get()?.get(key).cloned()
+}
+
 pub fn block_input(on: bool) {
     INPUT_BLOCKED.store(on, std::sync::atomic::Ordering::Relaxed);
 }

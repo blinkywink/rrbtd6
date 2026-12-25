@@ -1012,6 +1012,13 @@ impl Hud {
         });
     }
 
+    /// The mods' widgets as the game stands, with the names and pictures they asked for.
+    pub fn sync_mod_ui(&mut self, g: &Game, selected: Option<usize>) {
+        let (icons, paragons, sprites) = (&self.icons, &self.paragon_portraits, std::cell::RefCell::new(&mut self.sprites));
+        let art = crate::mod_names::Art { upgrade: &|n, t, p, k| find_icon(icons, n, t, p, k), paragon: &|t| paragons.get(t).cloned(), has: &|n| sprites.borrow_mut().get(n).is_some() };
+        self.mod_ui.sync(g, selected, g.mod_view_slot(), &art);
+    }
+
     fn icon(&self, name: &str, tower: &str, path: usize, tier: usize) -> Option<String> {
         find_icon(&self.icons, name, tower, path, tier)
     }
@@ -1082,7 +1089,7 @@ impl Hud {
     }
 
     pub fn draw(&mut self, game: &Game, mut selected: Option<usize>, placing: Option<usize>, speed: u32, auto_start: bool) -> Vec<Action> {
-        self.mod_ui.sync(game, selected, game.mod_view_slot());
+        self.sync_mod_ui(game, selected);
         crate::uitree::block_input(self.mod_ui.modal());
         // The sandbox bloon menu and the open Powers menu sit over the shop: what's under them
         // takes no clicks (their own buttons are handled after, unblocked).
@@ -2156,7 +2163,7 @@ impl Hud {
         }
         let _ = auto_start;
 
-        self.mod_ui.sync(game, selected, game.mod_view_slot());
+        self.sync_mod_ui(game, selected);
         crate::uitree::block_input(self.mod_ui.modal());
         let mut ctx = Ctx { sprites: &mut self.sprites, fonts: &self.fonts, scale: s, canvas_h: canvas.y, clip: None };
         if self.tsm.active {

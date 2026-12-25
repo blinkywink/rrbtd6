@@ -1140,6 +1140,10 @@ impl AnimModel {
         let mut outlines = Vec::new();
         let body_color = TINT.with(|t| t.get());
         let ds = DISPLAY_SCALE.with(|t| t.get());
+        let (ds, dy) = match SQUASH.with(|t| t.get()) {
+            1.0 => (ds, ds),
+            tall => (ds / tall.sqrt(), ds * tall),
+        };
         for (pi, part) in self.parts.iter().enumerate().filter(|(_, p)|blink||!p.blink_only){
             let (mut vertices,mut outline_vertices)=if reuse{
                 (take_pose_vertices(part.vcount),if part.outline>0.0{take_pose_vertices(part.vcount)}else{Vec::new()})
@@ -1186,7 +1190,7 @@ impl AnimModel {
                 let (vp, vn) = (tilted(vp, scale), tilted(vn, 1.0));
                 let (px, pz) = rot(vp[0], vp[2]);
                 let (nx, nz) = rot(vn[0], vn[2]);
-                let p = gl(px * ds + pos[0], vp[1] * ds + pos[1], pz * ds + pos[2]);
+                let p = gl(px * ds + pos[0], vp[1] * dy + pos[1], pz * ds + pos[2]);
                 let n = gl(nx, vn[1], nz).normalize_or_zero();
                 vertices.push(Vertex { position: p, uv: part.uv[k], color: body_color, normal: n.extend(0.0) });
                 if part.outline > 0.0 {
@@ -1237,6 +1241,13 @@ pub fn set_display_scale(s: f32) {
 }
 pub fn display_scale() -> f32 {
     DISPLAY_SCALE.with(|t| t.get())
+}
+thread_local! {
+    /// How tall the models posed now stand (a mod's hop; 1: as they are), as wide the other way.
+    static SQUASH: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+pub fn set_squash(s: f32) {
+    SQUASH.with(|t| t.set(s));
 }
 pub fn set_tint(rgb: Option<[u8; 3]>) {
     TINT.with(|t| t.set(rgb.map_or([255; 4], |c| [c[0], c[1], c[2], 255])));
