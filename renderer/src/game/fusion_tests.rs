@@ -172,7 +172,8 @@ fn tiers(d: &mut Draw) -> [u8; 3] {
 fn try_one(seed: u64, most: &mut usize) -> Result<String, String> {
     let mut d = Draw(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut names = test_data::names();
-    let mut g = test_data::game();
+    // (Every other one with the Tower Fusion mod's hand-made fusions on top.)
+    let mut g = if seed % 2 == 0 { test_data::game() } else { test_data::game_with(&super::fusion_mod_tests::fusions()) };
     let merges = 1 + d.next(4) as usize;
     let mut label = String::new();
     let mut base = 0;
@@ -225,7 +226,8 @@ fn try_one(seed: u64, most: &mut usize) -> Result<String, String> {
         }
     }
     let i = g.fusion_find(base).ok_or("gone")?;
-    let armed = crate::fusion::main_weapon(g.tier(i).unwrap()).is_some();
+    // (A glue tower that only slows does no damage by design.)
+    let armed = crate::fusion::main_weapon(g.tier(i).unwrap()).is_some_and(|(a, w)| crate::fusion::worth(&g.tier(i).unwrap().attacks[a].weapons[w].projectile) > 0.0);
     if armed && g.towers[i].damage == 0 {
         return Err(format!("{seed}: {label}: hurt nothing ({} shots)", g.towers[i].shots));
     }

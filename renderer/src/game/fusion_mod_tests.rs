@@ -14,7 +14,7 @@ const ESCAPE: u8 = 64;
 const A: [f32; 2] = [-34.0, -10.0];
 const B: [f32; 2] = [15.0, 25.0];
 
-fn fusions() -> Value {
+pub(super) fn fusions() -> Value {
     serde_json::from_str(FUSIONS).unwrap()
 }
 /// The made-up data with the mod's fusions, plus the bloons its late rounds send.
