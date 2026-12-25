@@ -941,43 +941,22 @@
                 "const": "fusion"
               },
               "shots_per_second": {
-                "description": "Shots a second one fused tower may make (120 when not given); past it fewer, stronger shots with the same damage in all.",
-                "oneOf": [
-                  {
-                    "type": "number",
-                    "minimum": 10,
-                    "maximum": 1000
-                  },
-                  {
-                    "$ref": "#/$defs/settingRef"
-                  }
-                ]
+                "type": "number",
+                "minimum": 10,
+                "maximum": 1000,
+                "description": "Shots a second one fused tower may make (120 when not given); past it fewer, stronger shots with the same damage in all."
               },
               "absorb_frames": {
-                "description": "Steps the absorb takes (96 when not given; 60 a second).",
-                "oneOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 600
-                  },
-                  {
-                    "$ref": "#/$defs/settingRef"
-                  }
-                ]
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600,
+                "description": "Steps the absorb takes (96 when not given; 60 a second)."
               },
               "fly_tier": {
-                "description": "An absorbed plane or helicopter carries the base from this tier on any path (3 when not given).",
-                "oneOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 20
-                  },
-                  {
-                    "$ref": "#/$defs/settingRef"
-                  }
-                ]
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20,
+                "description": "An absorbed plane or helicopter carries the base from this tier on any path (3 when not given)."
               },
               "fly": {
                 "type": "array",
@@ -1064,108 +1043,52 @@
                       "additionalProperties": false,
                       "properties": {
                         "rate": {
-                          "description": "Time between shots times this.",
-                          "oneOf": [
-                            {
-                              "type": "number",
-                              "minimum": 0.05,
-                              "maximum": 100
-                            },
-                            {
-                              "$ref": "#/$defs/settingRef"
-                            }
-                          ]
+                          "type": "number",
+                          "minimum": 0.05,
+                          "maximum": 100,
+                          "description": "Time between shots times this."
                         },
                         "damage": {
-                          "description": "Damage added.",
-                          "oneOf": [
-                            {
-                              "type": "number",
-                              "minimum": 0,
-                              "maximum": 1000000
-                            },
-                            {
-                              "$ref": "#/$defs/settingRef"
-                            }
-                          ]
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000,
+                          "description": "Damage added."
                         },
                         "pierce": {
-                          "description": "Pierce added.",
-                          "oneOf": [
-                            {
-                              "type": "number",
-                              "minimum": 0,
-                              "maximum": 1000000
-                            },
-                            {
-                              "$ref": "#/$defs/settingRef"
-                            }
-                          ]
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000,
+                          "description": "Pierce added."
                         },
                         "range": {
-                          "description": "Range times this.",
-                          "oneOf": [
-                            {
-                              "type": "number",
-                              "minimum": 0.05,
-                              "maximum": 100
-                            },
-                            {
-                              "$ref": "#/$defs/settingRef"
-                            }
-                          ]
+                          "type": "number",
+                          "minimum": 0.05,
+                          "maximum": 100,
+                          "description": "Range times this."
                         },
                         "size": {
-                          "description": "Shot size times this.",
-                          "oneOf": [
-                            {
-                              "type": "number",
-                              "minimum": 0.05,
-                              "maximum": 100
-                            },
-                            {
-                              "$ref": "#/$defs/settingRef"
-                            }
-                          ]
+                          "type": "number",
+                          "minimum": 0.05,
+                          "maximum": 100,
+                          "description": "Shot size times this."
                         },
                         "speed": {
-                          "description": "Shot speed times this.",
-                          "oneOf": [
-                            {
-                              "type": "number",
-                              "minimum": 0.05,
-                              "maximum": 100
-                            },
-                            {
-                              "$ref": "#/$defs/settingRef"
-                            }
-                          ]
+                          "type": "number",
+                          "minimum": 0.05,
+                          "maximum": 100,
+                          "description": "Shot speed times this."
                         },
                         "life": {
-                          "description": "Shot lifespan times this.",
-                          "oneOf": [
-                            {
-                              "type": "number",
-                              "minimum": 0.05,
-                              "maximum": 100
-                            },
-                            {
-                              "$ref": "#/$defs/settingRef"
-                            }
-                          ]
+                          "type": "number",
+                          "minimum": 0.05,
+                          "maximum": 100,
+                          "description": "Shot lifespan times this."
                         },
                         "power": {
-                          "description": "All damage times this.",
-                          "oneOf": [
-                            {
-                              "type": "number",
-                              "minimum": 0.05,
-                              "maximum": 100
-                            },
-                            {
-                              "$ref": "#/$defs/settingRef"
-                            }
-                          ]
+                          "type": "number",
+                          "minimum": 0.05,
+                          "maximum": 100,
+                          "description": "All damage times this."
                         },
                         "global": {
                           "type": "boolean"
@@ -1177,17 +1100,10 @@
                           "type": "boolean"
                         },
                         "shots": {
-                          "description": "More shots a throw.",
-                          "oneOf": [
-                            {
-                              "type": "integer",
-                              "minimum": 0,
-                              "maximum": 100
-                            },
-                            {
-                              "$ref": "#/$defs/settingRef"
-                            }
-                          ]
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "description": "More shots a throw."
                         },
                         "around": {
                           "type": "boolean",
@@ -1222,30 +1138,16 @@
                                 }
                               },
                               "every": {
-                                "description": "Seconds between two of them (0: with every shot).",
-                                "oneOf": [
-                                  {
-                                    "type": "number",
-                                    "minimum": 0,
-                                    "maximum": 600
-                                  },
-                                  {
-                                    "$ref": "#/$defs/settingRef"
-                                  }
-                                ]
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 600,
+                                "description": "Seconds between two of them (0: with every shot)."
                               },
                               "count": {
-                                "description": "How many at once, all round.",
-                                "oneOf": [
-                                  {
-                                    "type": "integer",
-                                    "minimum": 0,
-                                    "maximum": 64
-                                  },
-                                  {
-                                    "$ref": "#/$defs/settingRef"
-                                  }
-                                ]
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 64,
+                                "description": "How many at once, all round."
                               }
                             }
                           },
