@@ -152,6 +152,7 @@ mod det_minmax;
 mod mod_api;
 mod mod_event_api;
 mod projectile_list;
+pub mod squads;
 pub mod world;
 pub(crate) use projectile_list::{End, Projectiles};
 
@@ -179,6 +180,8 @@ mod mod_first_person_tests;
 mod mod_example_tests;
 #[cfg(test)]
 mod mod_bench;
+#[cfg(test)]
+mod army_tests;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;
@@ -5553,6 +5556,10 @@ pub struct Game {
     has_grid_rank: bool,
     /// CollisionGrid.orderedNeighborOffsets, and the game's bloon grid built from it.
     grid_offsets: Shared<Vec<i32>>,
+    /// A mod's squads (game/squads.rs).
+    squads: squads::Book,
+    /// `process_bloons_before`: whether a tower shoves MOABs, as of (step, tower count).
+    shove_seen: ((u64, usize), bool),
     /// GameData.effect_type_bonus (IncreaseDamageFromType on a bloon's mutator).
     type_bonus: Shared<HashMap<String, crate::data::TypeBonus>>,
     /// Monkey Knowledge's ComeOnEverybody (rateMultiplier, discountMultiplier).
@@ -9668,6 +9675,8 @@ impl Game {
             last_destroyed: 0,
             has_grid_rank: !grid_offs.is_empty(),
             grid_offsets: (grid_offs.clone()).into(),
+            squads: squads::Book::of(&tower_tiers),
+            shove_seen: ((u64::MAX, 0), false),
             type_bonus: (d.effect_type_bonus.clone()).into(),
             cross_streams: d.mk_sim.iter().find(|x| x["type"] == "CrossTheStreamsModModel").and_then(|x| {
                 let proj: crate::data::Proj = serde_json::from_value(x["projectile"].clone()).ok()?;
@@ -11530,7 +11539,7 @@ impl Game {
         // (Whether Map.CanPlace also tests a water tower's circle against the areas above the
         // water, as land's, is OPEN: P-WATERCLEAR, from a harness-only sale, refused valid Logs
         // river spots (beast_tests::favored_trades_buff_icon) and was removed.)
-        let water = areas.contains(&1) && self.water_at(p);
+        let water = areas.contains(&1) && self.water_at(p) && self.squad_afloat(def, p);
         let land_tower = areas.is_empty() || areas.contains(&AREA_LAND);
         let land_kinds: Vec<i32> = if areas.contains(&3) { vec![AREA_LAND, 3] } else { vec![AREA_LAND] };
         let land = land_tower && (self.area_clear_kinds(p, r, &land_kinds) || (self.water_at(p) && self.frozen_water_at(p)));
@@ -13200,10 +13209,7 @@ impl Game {
 
     /// A tower's Position.z from where it stands: its fixed z, else the terrain height there.
     pub(crate) fn stand_z(&self, p: [f32; 2]) -> f32 {
-        if let Some(z) = self.towers.iter().find(|t| t.pos == p && t.sub.is_none()).and_then(|t| t.z_fixed) {
-            return z;
-        }
-        if let Some(z) = self.towers.iter().find(|t| t.pos == p && t.sub.is_none()).and_then(|t| t.z_area) {
+        if let Some(z) = self.towers.iter().find(|t| t.pos == p && t.sub.is_none()).and_then(|t| t.z_fixed.or(t.z_area)) {
             return z;
         }
         self.terrain_z(p)
@@ -20209,6 +20215,9 @@ impl Game {
     }
 
     pub fn target_modes(&self, t: usize) -> Vec<TargetMode> {
+        if self.squad_of(t).is_some() {
+            return self.squad_modes(t);
+        }
         let mut out = Vec::new();
         if let Some(tr) = self.tier(t).filter(|tr| tr.air.is_some()) {
             return tr.air_modes.iter().filter_map(|s| TargetMode::parse(s)).collect();
@@ -22004,7 +22013,7 @@ impl Game {
             for o in 0..self.towers.len() {
                 let x = &self.towers[o];
                 let name = self.tower_defs[x.def].0.as_str();
-                if o == t || x.sub.is_some() || x.paragon.is_some() || x.biohacked > 0.0 || self.power_tower_defs.values().any(|&d| d == x.def) {
+                if o == t || !self.real_tower(o) || x.paragon.is_some() || x.biohacked > 0.0 || self.power_tower_defs.values().any(|&d| d == x.def) {
                     continue;
                 }
                 if bh.filter.iter().any(|f| f == name) && !(name == "MonkeyVillage" && x.tiers[0] >= 5) {
@@ -22301,7 +22310,7 @@ impl Game {
                 }
                 let x = &self.towers[o];
                 let tiers_ok = x.tiers[0] as u32 <= fc.max_tier as u32 && x.tiers[1] <= 4 && x.tiers[2] as u32 <= fc.max_tier as u32;
-                if x.def != def || x.sub.is_some() || !tiers_ok || x.morph.is_some() {
+                if x.def != def || x.sub.as_ref().is_some_and(|b| !b.spec.squad) || !tiers_ok || x.morph.is_some() {
                     continue;
                 }
                 if !plasma(fc) && x.fan.as_ref().is_some_and(|(f, _)| plasma(f)) {
@@ -22361,7 +22370,7 @@ impl Game {
                     break;
                 }
                 let x = &self.towers[o];
-                if o == t || self.hero_def(x.def).is_some() || x.paragon.is_some() || x.sub.is_some() || (x.morph.is_some() && !again) {
+                if o == t || self.hero_def(x.def).is_some() || x.paragon.is_some() || !self.real_tower(o) || (x.morph.is_some() && !again) {
                     continue;
                 }
                 if x.tiers.iter().any(|&n| n > m.max_tier) || x.invested as f32 > m.max_cost {
@@ -23096,7 +23105,8 @@ impl Game {
             // recording village_005_std, one farm on Hard: 5000.)
             return Some((name, round_cost((n as f64 * mc.per_farm as f64) as f32, d)));
         }
-        tt.upgrades.iter().find(|u| u.path == path && u.tier == cur).map(|u| (u.name.clone(), upgrade_cost_mk(u.cost, &u.mk_cost, self.cost_mult, d)))
+        let squad = self.squad_cost(t, path);
+        tt.upgrades.iter().find(|u| u.path == path && u.tier == cur).map(|u| (u.name.clone(), upgrade_cost_mk(squad.unwrap_or(u.cost), &u.mk_cost, self.cost_mult, d)))
     }
 
     /// A Paragon's display level, 1-based (research: ParagonTower.GetDisplayDegreeIndex):
@@ -24171,6 +24181,16 @@ impl Game {
     /// ninja_paragon_r40: the 0-5-0's Shinobi Tactics has the 0-0-5's Caltrops at 215 frames on
     /// rt 1, one point list; ninja_032: its own after its first throw, a second list at rt 2).
     fn supports_at_ex(&self, def: usize, p: [f32; 2], skip: Option<usize>, first: bool) -> Vec<(crate::data::Support, u32)> {
+        self.supports_from(&self.support_sources(), def, p, skip, first)
+    }
+
+    /// The towers that give any support, in tower order (looked up once a pass over the towers).
+    fn support_sources(&self) -> Vec<usize> {
+        (0..self.towers.len()).filter(|&s| !self.towers[s].temp_supports.is_empty() || self.tier(s).is_some_and(|x| !x.supports.is_empty())).collect()
+    }
+
+    /// `supports_at_ex` with this pass's `support_sources`.
+    fn supports_from(&self, sources: &[usize], def: usize, p: [f32; 2], skip: Option<usize>, first: bool) -> Vec<(crate::data::Support, u32)> {
         let name = &self.tower_defs[def].0;
         let set = self.tower_tiers[def].as_ref().and_then(|tt| tt.tiers.get("000")).map_or(0, |t| t.set);
         // Support.IsInZone (VERIFIED-DECOMP @0x180d9e020): the tower's Position within the zone's
@@ -24186,7 +24206,7 @@ impl Game {
         // maps, so two copies of the game applied the same buffs in different orders and their
         // float products could differ in the last bit, found by the co-op soak test.)
         let mut by: Vec<(String, Vec<crate::data::Support>)> = Vec::new();
-        for (s, src) in self.towers.iter().enumerate() {
+        for (s, src) in sources.iter().map(|&s| (s, &self.towers[s])) {
             let Some(tier) = self.tier(s) else { continue };
             if first {
                 if skip.is_none_or(|t| s >= t) {
@@ -24682,6 +24702,8 @@ impl Game {
     fn compute_buffs_native(&self) -> Vec<Buff> {
         let trade_empire = self.trade_empire_mutators();
         let flagship = (0..self.towers.len()).filter_map(|t| self.tier(t).and_then(|tr| tr.flagship)).reduce(f32::min);
+        let sources = self.support_sources();
+        let index: HashMap<u64, usize> = self.towers.iter().enumerate().rev().map(|(i, x)| (x.id, i)).collect();
         (0..self.towers.len())
             .map(|t| {
                 let mut b = Buff::default();
@@ -24757,14 +24779,14 @@ impl Game {
                 // OverrideCamoDetection (VERIFIED-DISASM @0xd4fbd0): a camo-detection mutator on the
                 // tower and its sub-towers (recording wizard_052: Monkey Sense's Phoenix takes a
                 // Rainbow Camo at rt 3316).
-                let parent = self.towers[t].sub.as_ref().and_then(|s| self.towers.iter().position(|o| o.id == s.parent));
+                let parent = self.towers[t].sub.as_ref().and_then(|s| index.get(&s.parent).copied());
                 if std::iter::once(t).chain(parent).any(|o| self.tier(o).is_some_and(|tr| tr.detect_camo)) {
                     b.camo = true;
                 }
                 // (HYPOTHESIS P-SUBTOWERBUFF: a TowerModel.isSubTower tower takes no support of its own,
                 // only its parent's through AddMutatorIncludeSubTowers; recording etienne_l10_r40 rt 59,
                 // Etienne's range buff doesn't stretch his drones' darts.)
-                let mut sups = self.supports_at_ex(self.towers[t].def, self.towers[t].pos, Some(t), self.towers[t].placed_step + 1 >= self.steps as u64);
+                let mut sups = self.supports_from(&sources, self.towers[t].def, self.towers[t].pos, Some(t), self.towers[t].placed_step + 1 >= self.steps as u64);
                 // DroneSupport.SyncMutators (VERIFIED-DECOMP @0x180d20050), at each spawn and upgrade:
                 // a drone's mutator the parent doesn't have goes. HYPOTHESIS P-DRONESYNC: the parent's
                 // own support stays on the drone only while the drone's model hasn't changed since the
@@ -24772,7 +24794,7 @@ impl Game {
                 // from level 2, the drone model the same to 3; etienne_l10_r40 / l20_r80: 29, the
                 // drone model changes at 4, 5, ...).
                 if let (Some(pt), Some(sync)) = (parent, self.towers[t].sub.as_ref().filter(|s| s.spec.drone.is_some()).and_then(|_| self.towers[t].air.as_ref()).map(|a| a.drone.sync_level)) {
-                    let ps = self.supports_at_ex(self.towers[pt].def, self.towers[pt].pos, Some(pt), self.towers[pt].placed_step + 1 >= self.steps as u64);
+                    let ps = self.supports_from(&sources, self.towers[pt].def, self.towers[pt].pos, Some(pt), self.towers[pt].placed_step + 1 >= self.steps as u64);
                     let def = self.towers[pt].def;
                     let intro = |id: &str| -> Option<u8> {
                         let tt = self.tower_tiers[def].as_ref()?;
@@ -24830,7 +24852,7 @@ impl Game {
                 // wherever they stand (recording engineer_502_village_r102 rt 642: a sentry 48 from
                 // a Radar Scanner village, its Engineer inside, shoots a camo DDT). One per id.
                 if let Some(pt) = parent {
-                    let ps = self.supports_at_ex(self.towers[pt].def, self.towers[pt].pos, Some(pt), self.towers[pt].placed_step + 1 >= self.steps as u64);
+                    let ps = self.supports_from(&sources, self.towers[pt].def, self.towers[pt].pos, Some(pt), self.towers[pt].placed_step + 1 >= self.steps as u64);
                     for (sp, n) in ps {
                         if !sups.iter().any(|(x, _)| x.id == sp.id) {
                             sups.push((sp, n));
@@ -27091,7 +27113,7 @@ impl Game {
             }
             let ot = &self.towers[o];
             let name = self.tower_defs[ot.def].0.as_str();
-            if ot.sub.is_some() || ot.paragon.is_some() {
+            if !self.real_tower(o) || ot.paragon.is_some() {
                 continue;
             }
             if brew.target_ignore.iter().any(|x| x == name) && !(name == "MonkeyVillage" && ot.tiers[2] <= 4) {
@@ -34830,7 +34852,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // map_rake_heli_204_r40 rt 875, the 2-0-4's Comanche helis, newer than the MOAB, made it
         // move early while the shove step waited for the end of the tower phase, so it was
         // shoved 29 frames for the game's 30. INFERRED: the shoving heli is older than the bloons.)
-        if self.towers.iter().any(|tw| tw.sub.is_none()) && (0..self.towers.len()).any(|t| self.tier(t).is_some_and(|tr| tr.moab_shove.is_some())) {
+        // (Asked before every tower: whether any shoves is looked up again when the towers change.)
+        let towers = (self.steps as u64, self.towers.len());
+        if self.shove_seen.0 != towers {
+            self.shove_seen = (towers, self.towers.iter().any(|tw| tw.sub.is_none()) && (0..self.towers.len()).any(|t| self.tier(t).is_some_and(|tr| tr.moab_shove.is_some())));
+        }
+        if self.shove_seen.1 {
             self.moab_shove_step();
         }
         let mut j = 0;
@@ -39325,7 +39352,7 @@ impl Game {
         keys.into_iter().map(|(_, o)| o).find(|&o| {
             let ot = &self.towers[o];
             let name = self.tower_defs[ot.def].0.as_str();
-            if ot.sub.is_some() || ot.paragon.is_some() {
+            if !self.real_tower(o) || ot.paragon.is_some() {
                 return false;
             }
             // On the ignore list: out, except (for the acid brews) a MonkeyVillage with bottom path
@@ -39363,7 +39390,7 @@ impl Game {
                     let c = if tb.tower_pos { own.map_or(pr.pos, |o| self.towers[o].pos) } else { pr.pos };
                     let r = pr.spec.radius;
                     let hit: Vec<u64> = (0..self.towers.len())
-                        .filter(|&o| Some(o) != own && self.towers[o].sub.is_none())
+                        .filter(|&o| Some(o) != own && self.real_tower(o))
                         .filter(|&o| { let q = self.towers[o].pos; (q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2) < r * r })
                         .map(|o| self.towers[o].id)
                         .collect();
@@ -41383,6 +41410,7 @@ impl Game {
     }
 
     pub fn step(&mut self) {
+        self.sync_squads();
         self.prespawn_from = u64::MAX;
         // (A mod ended the match: everything stops, as for the end screens.)
         if self.match_result.is_some() {
@@ -42002,8 +42030,9 @@ impl Game {
         self.move_air();
         self.buffs = self.compute_buffs();
         self.orbit_step(false);
+        let under = self.towers.iter().any(|tw| tw.submerged);
         let cd_speed: Vec<f32> = (0..self.towers.len())
-            .map(|t| self.submerged_scale(self.towers[t].pos, |s| (s.cooldown_scale, s.cooldown_scale_global)))
+            .map(|t| if !under { 1.0 } else { self.submerged_scale(self.towers[t].pos, |s| (s.cooldown_scale, s.cooldown_scale_global)) })
             .collect();
         // (GetRate runs as the weapon fires: bloons popped in this frame's collisions are gone;
         // recording sniper_005 rt 202.)

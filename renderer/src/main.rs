@@ -3853,7 +3853,7 @@ const VINE_END_FRAMES: i32 = 23;
                         extra_models.insert(name.clone(), prefetch.load(&extra_dir));
                     }
                 }
-                if let Some(s) = &t.sub {
+                if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
                     for m in [&s.spec.base, &s.spec.model].into_iter().flatten() {
                         if !sub_models.contains_key(m) {
                             sub_models.insert(m.clone(), prefetch.load(&root.join("models").join("subtowers").join(m)));
@@ -3883,10 +3883,17 @@ const VINE_END_FRAMES: i32 = 23;
             // Tier/skin art above is the real display. Load base fallback art only
             // when that display is unavailable, preserving the original fallback.
             for i in 0..game.towers.len(){
-                let t=&game.towers[i];if t.sub.is_some(){continue;}
+                let t=&game.towers[i];if t.sub.as_ref().is_some_and(|s|!s.spec.squad){continue;}
                 let ready=tier_index[t.def].get(&model_keys(&game,t,&tier_index[t.def]).0)
                     .and_then(|dir|tier_anims.get(&(t.def,dir.clone()))).is_some_and(|m|m.is_some());
                 if keep_fallback_models||!ready{ensure_tower!(game.towers[i].def);}
+            }
+            if let Some(d)=placing.filter(|&d|game.tower_tiers[d].as_ref().is_some_and(|t|t.squad.is_some())){
+                for (o,tiers,_) in game.in_hand(d,[0.0;2]){
+                    if let Some(dir)=tier_index[o].get(&tiers)&&!tier_anims.contains_key(&(o,dir.clone())){
+                        tier_anims.insert((o,dir.clone()),prefetch.load(&mod_assets::tier(&root,game.tower_model(o),dir)));
+                    }
+                }
             }
             if let Some(d)=placing{
                 let ready=tier_index[d].get("000").or(tier_index[d].get("100"))
@@ -4062,7 +4069,7 @@ const VINE_END_FRAMES: i32 = 23;
                     });
                 }
             }
-            let hidden = |t: &game::Tower| (t.paragon.is_some() && game.sim_elapsed < t.paragon_active_at) || t.leap_paused;
+            let hidden = |t: &game::Tower| game.tower_tiers[t.def].as_ref().is_some_and(|tt| tt.squad.is_some()) || (t.paragon.is_some() && game.sim_elapsed < t.paragon_active_at) || t.leap_paused;
             // (Only the tower and attack displays wait: the shadow is its own display.)
             let revealing = |t: &game::Tower| reveal_left.get(&(t.id, t.def)).is_some_and(|&left| left > 0.0);
             // Tower ground shadows, under the range circles.
@@ -4083,7 +4090,7 @@ const VINE_END_FRAMES: i32 = 23;
                         m.draw_shadow([pos[0], 0.0, pos[1]], std::f32::consts::PI - heading.to_radians());
                     }
                 }
-                if let Some(s) = &t.sub {
+                if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
                     if let Some(m) = s.spec.base.as_ref().and_then(|b| sub_models.get(b)).and_then(|m| m.as_ref()) {
                         m.draw_shadow([t.pos[0], 0.0, t.pos[1]], std::f32::consts::PI);
                     }
@@ -4119,12 +4126,14 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
             }
-            if let (Some(def), true) = (placing, in_map || place_mode != 0) {
-                let in_hand=tier_index[def].get("000").or(tier_index[def].get("100"));
+            let in_hand_now = placing.filter(|_| in_map || place_mode != 0).map(|def| game.in_hand(def, place_at)).unwrap_or_default();
+            let snap_one = snap_ghost.filter(|_| in_hand_now.len() == 1);
+            for (def, tiers, place_at) in in_hand_now.iter().cloned() {
+                let in_hand=tier_index[def].get(&tiers).or(tier_index[def].get("100"));
                 let model=in_hand.and_then(|dir|tier_anims.get(&(def,dir.clone()))).and_then(|m|m.as_ref());
                 if let Some(m) = model.or(tower_anims[def].as_ref()) {
                     m.draw_shadow([place_at[0], 0.0, place_at[1]], std::f32::consts::PI);
-                    if let Some(g) = snap_ghost {
+                    if let Some(g) = snap_one {
                         m.draw_shadow([g[0], 0.0, g[1]], std::f32::consts::PI);
                     }
                 }
@@ -4290,7 +4299,7 @@ const VINE_END_FRAMES: i32 = 23;
                         None => draw_cube(render3d::gl(ap[0], ap[1], ap[2]), vec3(8.0, 4.0, 8.0), None, GRAY),
                     }
                 }
-                if let Some(s) = &t.sub {
+                if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
                     // The stand keeps its placement facing; the turret turns to aim.
                     // (A circling sub-tower, the Wizard Lord Phoenix: its rotation is its flight
                     // direction, game.rs circle_subs; the display follows the tower's rotation.)
@@ -5434,21 +5443,21 @@ const VINE_END_FRAMES: i32 = 23;
                 let (mx, mz) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 - 10.0 * tilt);
                 render3d::flat_sprite(t, mx, 12.0, mz, *w, dist, [0.5, 0.5], [dx / dist, dy / dist]);
             }
-            if let (Some(def), true) = (placing, in_map || place_mode != 0) {
-                let in_hand = tier_index[def].get("000").or(tier_index[def].get("100")).cloned();
+            for (def, tiers, place_at) in in_hand_now {
+                let in_hand = tier_index[def].get(&tiers).or(tier_index[def].get("100")).cloned();
                 if let Some(m) = in_hand.and_then(|dir| tier_anims.get_mut(&(def, dir))).and_then(|m| m.as_mut()).or(tower_anims[def].as_mut()) {
                     let idle = m.idle_clip();
                     // InputManager.CreateTowerGraphicsAsync scales the tower in hand by the same
                     // Big / Small Monkeys factor (ProfileModel reads there too).
                     anim::set_display_scale(adv.tower_scale);
                     m.draw(&shaders, idle, get_time() as f32, [place_at[0], 0.0, place_at[1]], std::f32::consts::PI, outline_scale, false, None);
-                    if let Some(g) = snap_ghost {
+                    if let Some(g) = snap_one {
                         m.draw(&shaders, idle, get_time() as f32, [g[0], 0.0, g[1]], std::f32::consts::PI, outline_scale, false, None);
                     }
                     anim::set_display_scale(1.0);
                 } else if let Some(m) = &tower_models[def] {
                     m.draw_at([place_at[0], 0.0, place_at[1]], std::f32::consts::PI, &mut scratch);
-                    if let Some(g) = snap_ghost {
+                    if let Some(g) = snap_one {
                         m.draw_at([g[0], 0.0, g[1]], std::f32::consts::PI, &mut scratch);
                     }
                 }
@@ -5942,7 +5951,8 @@ const VINE_END_FRAMES: i32 = 23;
                     alive.insert(t.id);
                     let key = model_keys(&game, t, &tier_index[t.def]).0;
                     let mut want: Vec<String> = Vec::new();
-                    if t.sub.is_none() && t.paragon.is_none() {
+                    // (Of a squad's members only the officers and leaders: a hundred glowing darts is too much.)
+                    if t.sub.as_ref().is_none_or(|s| s.spec.squad && t.tiers.iter().any(|&n| n >= 4)) && t.paragon.is_none() {
                         // (A model exported with its joints' matrices carries its effects below.)
                         let dirs = tier_index[t.def].get(&key).into_iter().chain(attack_index[t.def].get(&key).into_iter().flatten().map(|(d, _, _)| d));
                         let attached = |d: &String| tier_anims.get(&(t.def, d.clone())).and_then(|m| m.as_ref()).is_some_and(|m| m.has_attach());

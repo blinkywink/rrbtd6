@@ -10,6 +10,8 @@ pub mod content;
 pub mod rules;
 #[path="mod_tiers.rs"]
 pub mod tiers;
+#[path="mod_squads.rs"]
+pub mod squads;
 #[path="mod_world.rs"]
 pub mod world;
 

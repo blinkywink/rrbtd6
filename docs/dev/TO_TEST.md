@@ -2,6 +2,15 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Squads and crowds for mods (Claude, 2026-12-25)
+
+Tested in the cloud on made-up towers only. With a mod that has `mod.squad`, `mod.crowd` and `mod.shop_only`:
+
+- [ ] A squad's members look, aim and shoot like the real towers they are, and the place where the squad was clicked shows no tower of its own.
+- [ ] Buying, upgrading, retargeting and selling treat it as one tower. Its panel shows the squad's pops.
+- [ ] Co-op: a squad placed by each player, a few upgrades and sales, no desync for ten rounds.
+- [ ] Without such a mod nothing in the shop, the towers' panels or the rounds has changed.
+
 ## Larger worlds for mods (Claude, 2026-12-25)
 
 Tested in the cloud on a made-up map only. With a mod that has `mod.world(4)` (the Army War example does):

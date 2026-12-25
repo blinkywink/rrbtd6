@@ -275,7 +275,7 @@ into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it
 
 ## Squads, crowds and big worlds
 
-For large battles.
+Four operations for large battles. They work together or alone; each does nothing to a game without it.
 
 - `world`: `{op,scale,lanes?,gap?}` makes every map `scale` times larger (1 to 5): tracks, land, water,
   heights and the map's picture. Towers, bloons, ranges and speeds keep their real size and speed, so a map
@@ -283,8 +283,36 @@ For large battles.
   into that many side by side, `gap` world units apart, and groups take them in turn, so a crowd fills the
   road. The player zooms with the mouse wheel over the map and drags it with the middle button. Moving map
   parts and events (removables, gates) are left out of a larger world.
+- `crowd`: `{op,count,gap?,moab_gap?}` turns each bloon a round sends into `count` (to 50). Together they pay
+  what the one paid; lives are `count` times as many, so a leaked crowd costs the same share. A group is made
+  longer where its bloons would come closer than `gap` seconds (`moab_gap` for MOAB-class). Bosses stay single.
+- `squad`: `{op,id,base,set?,radius,share,price?,roster,upgrades,crosspath?}` adds a shop tower that is a whole group
+  of the game's towers: bought, aimed, upgraded and sold as one. Every member is a real tower that aims, fires,
+  buffs and uses its abilities as if it had been placed; its pops are the squad's. Each `roster` entry is
+  `{tower,count,tiers,count_by,tiers_by,reach?}`: six counts and six tier states (`"302"`), taken by the squad's
+  own tier on path `count_by` and `tiers_by`. `upgrades` names up to five upgrades a path (`text` gives what the
+  player reads; a name with one dash shows the icon of the game's upgrade after it, like `"Camp3-Crossbow"`).
+  A squad has at most 200 members.
+- `shop_only`: `{op,towers,heroes?}` leaves only these towers (and the hero) in the shop.
 
-In the SDK: `mod.world(4, lanes=5, gap=11)`. `scale` may be a setting of the mod's.
+A squad has no price of its own: it costs what its members cost, base price and every upgrade, added up from
+the player's own game data, divided by `share`, times `price` per cent (100 if left out). An upgrade costs what
+it changes. With `share` and `count` the same, a squad costs as much against a crowd as one tower does against one
+bloon, and does better: every shot has more bloons behind the first. `scale`, `count`, `share` and `price` may each
+be a setting of the mod's.
+
+```python
+guard = mod.squad("guard", "DartMonkey", title="Guard", description="Twelve darts and a leader.", share=20, radius=22,
+    roster=[mod.member("DartMonkey", [0, 1], "205", count_by=2),           # path 3: the leader joins
+            mod.member("DartMonkey", [12, 20, 40], ["000", "002", "022"])],  # path 1: how many, path 2: their tiers
+    upgrades=([("More", "Twenty of them.", "Sharp Shots"), ("Many more", "Forty.", "Razor Sharp Shots")],
+              [("Keen eyes", "They see camo.", "Enhanced Eyesight"), ("Quick", "They throw faster.", "Quick Shots")],
+              [("A leader", "A Crossbow Master.", "Crossbow Master")]),
+    crosspath=(3, 1, 2))
+mod.shop_only([guard])
+mod.crowd(20, gap=0.03)
+mod.world(4, lanes=5, gap=11)
+```
 
 ## Python authoring helpers
 
