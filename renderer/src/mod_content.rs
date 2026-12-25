@@ -43,14 +43,14 @@ pub enum Edit {
     Remove {path:String,index:usize},
     AllModes {patch:Value},
     Menu {page:String,path:String,#[serde(default)] text:Option<String>,#[serde(default)] visible:Option<bool>},
+    /// Tower fusion's rules and hand-made results (crate::fusion).
+    Fusion(crate::fusion::rules::Rules),
     /// Which tier states towers may be upgraded to (mod_rules.rs), in place of BTD6's 5-2-0 rule.
     /// At most one enabled mod may set them.
     UpgradeRules(super::rules::Spec),
     /// Builds the tier states towers lack from the ones they have (mod_tiers.rs), so upgrade rules
     /// can reach them. Existing states are never replaced.
     GenerateTiers(super::tiers::Generate),
-    /// Tower fusion's rules and hand-made results (crate::fusion).
-    Fusion(crate::fusion::rules::Rules),
 }
 pub(crate) fn identifier(id:&str)->bool {
     !id.is_empty()&&id.len()<=96&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
@@ -215,10 +215,10 @@ impl Edit {
                 }
             },
             Self::Menu{page,path,text,..}=>{if !identifier(page)||path.is_empty()||path.len()>512||text.as_ref().is_some_and(|t|t.len()>1024){return Err("Invalid menu edit".into());}},
+            Self::Fusion(rules)=>rules.check()?,
             Self::AllModes{patch}=>{if !patch.is_object(){return Err("all_modes needs an object patch".into());}},
             Self::UpgradeRules(spec)=>spec.validate()?,
             Self::GenerateTiers(spec)=>spec.validate()?,
-            Self::Fusion(rules)=>rules.check()?,
         }
         Ok(())
     }
@@ -226,13 +226,13 @@ impl Edit {
         self.validate()?;
         match self {
             Self::Menu{..}=>{},
+            Self::Fusion(rules)=>{let old=game["fusion"].take();game["fusion"]=rules.onto(old)?;},
             Self::UpgradeRules(spec)=>{
                 if !game["upgrade_rules"].is_null(){return Err("upgrade rules are already set by another enabled mod; only one mod at a time can set them".into());}
                 if let Some(id)=spec.towers.keys().find(|id|game["towers"].get(id.as_str()).is_none()){return Err(format!("upgrade_rules: unknown tower {id}"));}
                 game["upgrade_rules"]=serde_json::to_value(spec.resolve()?).map_err(|e|e.to_string())?;
             },
             Self::GenerateTiers(spec)=>{spec.apply(game)?;},
-            Self::Fusion(rules)=>{let old=game["fusion"].take();game["fusion"]=rules.onto(old)?;},
             Self::Crosspath{tower,paths,high,above,states}=>{
                 let tt=game["tower_tiers"].get_mut(tower).ok_or("Unknown crosspath tower")?;
                 if tt["hero"].is_object(){return Err("A hero has one path".into());}
