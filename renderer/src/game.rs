@@ -169,6 +169,8 @@ mod fusion_tests;
 #[path = "game/fusion_mod_tests.rs"]
 mod fusion_mod_tests;
 #[cfg(test)]
+mod limits_off_tests;
+#[cfg(test)]
 mod mod_entity_tests;
 #[cfg(test)]
 mod mod_event_tests;
@@ -178,8 +180,6 @@ mod mod_status_tests;
 mod mod_spawn_tests;
 #[cfg(test)]
 mod mod_input_tests;
-#[cfg(test)]
-mod limits_off_tests;
 #[cfg(test)]
 mod mod_versus_tests;
 #[cfg(test)]
