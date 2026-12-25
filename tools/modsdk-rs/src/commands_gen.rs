@@ -323,6 +323,18 @@ impl UpgradeTower {
     pub fn send(self) -> bool { self.0.send() }
 }
 
+///Fuses tower `absorb` into tower `base` (needs a `fusion` content edit; `fusion_preview` says whether they can be); `player`: only that player's own towers.
+pub fn fuse_towers(base: u64, absorb: u64) -> FuseTowers { FuseTowers(Op::new(40).int(1, base as i64).int(2, absorb as i64)) }
+/// The `fuse_towers` command (id 40); `send` it.
+#[must_use]
+pub struct FuseTowers(Op);
+impl FuseTowers {
+    /// Sets `player` (optional; it has a default).
+    pub fn player(self, v: u8) -> Self { FuseTowers(self.0.int(3, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
 /// Spec ids (`query`, `visual_show`): the record's, then each field's.
 pub mod spec {
     /// The `query` spec's id.

@@ -935,6 +935,335 @@
             "required": [
               "op"
             ],
+            "description": "Lets towers be fused (the fuse_towers command) and says what is made by hand. Several mods' edits add up.",
+            "properties": {
+              "op": {
+                "const": "fusion"
+              },
+              "shots_per_second": {
+                "description": "Shots a second one fused tower may make (120 when not given); past it fewer, stronger shots with the same damage in all.",
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 1000
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "absorb_frames": {
+                "description": "Steps the absorb takes (96 when not given; 60 a second).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 600
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "fly_tier": {
+                "description": "An absorbed plane or helicopter carries the base from this tier on any path (3 when not given).",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "fly": {
+                "type": "array",
+                "maxItems": 500,
+                "description": "Upgrades that carry the base earlier: [tower, path 1-3, tier].",
+                "items": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 3
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 20
+                    }
+                  ]
+                }
+              },
+              "colors": {
+                "type": "object",
+                "maxProperties": 500,
+                "description": "The colour an absorbed tower gives, by tower ID: [red, green, blue], 0-1.",
+                "additionalProperties": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              },
+              "recipes": {
+                "type": "array",
+                "maxItems": 500,
+                "description": "Hand-made results for one upgrade of an absorbed tower, on top of (or with instead, in place of) the general merge.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "absorb",
+                    "path",
+                    "tier"
+                  ],
+                  "properties": {
+                    "base": {
+                      "type": "string",
+                      "description": "The base it is for (every one when not given)."
+                    },
+                    "absorb": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3,
+                      "description": "1 top, 2 middle, 3 bottom; 0 with tier 0 for the tower itself."
+                    },
+                    "tier": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 20
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "description": "What the fused tower is called from here on."
+                    },
+                    "instead": {
+                      "type": "boolean",
+                      "description": "Leaves out what the general merge makes of this upgrade."
+                    },
+                    "add": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "rate": {
+                          "description": "Time between shots times this.",
+                          "oneOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0.05,
+                              "maximum": 100
+                            },
+                            {
+                              "$ref": "#/$defs/settingRef"
+                            }
+                          ]
+                        },
+                        "damage": {
+                          "description": "Damage added.",
+                          "oneOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000
+                            },
+                            {
+                              "$ref": "#/$defs/settingRef"
+                            }
+                          ]
+                        },
+                        "pierce": {
+                          "description": "Pierce added.",
+                          "oneOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000
+                            },
+                            {
+                              "$ref": "#/$defs/settingRef"
+                            }
+                          ]
+                        },
+                        "range": {
+                          "description": "Range times this.",
+                          "oneOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0.05,
+                              "maximum": 100
+                            },
+                            {
+                              "$ref": "#/$defs/settingRef"
+                            }
+                          ]
+                        },
+                        "size": {
+                          "description": "Shot size times this.",
+                          "oneOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0.05,
+                              "maximum": 100
+                            },
+                            {
+                              "$ref": "#/$defs/settingRef"
+                            }
+                          ]
+                        },
+                        "speed": {
+                          "description": "Shot speed times this.",
+                          "oneOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0.05,
+                              "maximum": 100
+                            },
+                            {
+                              "$ref": "#/$defs/settingRef"
+                            }
+                          ]
+                        },
+                        "life": {
+                          "description": "Shot lifespan times this.",
+                          "oneOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0.05,
+                              "maximum": 100
+                            },
+                            {
+                              "$ref": "#/$defs/settingRef"
+                            }
+                          ]
+                        },
+                        "power": {
+                          "description": "All damage times this.",
+                          "oneOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0.05,
+                              "maximum": 100
+                            },
+                            {
+                              "$ref": "#/$defs/settingRef"
+                            }
+                          ]
+                        },
+                        "global": {
+                          "type": "boolean"
+                        },
+                        "camo": {
+                          "type": "boolean"
+                        },
+                        "walls": {
+                          "type": "boolean"
+                        },
+                        "shots": {
+                          "description": "More shots a throw.",
+                          "oneOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            {
+                              "$ref": "#/$defs/settingRef"
+                            }
+                          ]
+                        },
+                        "around": {
+                          "type": "boolean",
+                          "description": "The added shots go all round."
+                        },
+                        "shot": {
+                          "type": "object",
+                          "description": "Any fields of a projectile (effects, seek, retarget, on_contact...): what they do is added to the base's shots."
+                        },
+                        "carry": {
+                          "type": "array",
+                          "maxItems": 16,
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "tower",
+                              "tiers"
+                            ],
+                            "properties": {
+                              "tower": {
+                                "type": "string"
+                              },
+                              "tiers": {
+                                "type": "array",
+                                "minItems": 3,
+                                "maxItems": 3,
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 20
+                                }
+                              },
+                              "every": {
+                                "description": "Seconds between two of them (0: with every shot).",
+                                "oneOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 600
+                                  },
+                                  {
+                                    "$ref": "#/$defs/settingRef"
+                                  }
+                                ]
+                              },
+                              "count": {
+                                "description": "How many at once, all round.",
+                                "oneOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 64
+                                  },
+                                  {
+                                    "$ref": "#/$defs/settingRef"
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          "description": "The main shot of a tower at these tiers, let go where the base's shots hit."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op"
+            ],
             "description": "Builds the tier states towers lack (4-3-0, 5-5-5...) from the ones they have. Existing states are never replaced.",
             "properties": {
               "op": {

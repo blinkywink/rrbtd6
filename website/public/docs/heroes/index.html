@@ -195,9 +195,21 @@ path can reach tier 5 at once (up to 5-5-5), with a Max Tiers <a href="/docs/man
 copy that folder into your Mods folder (Mods → Open Mods Folder), press Reload Mods and switch it on.</p>
 <div class="callout note"><strong>Note</strong><p>Neither operation has a Python SDK helper yet: add them to the manifest's content list as JSON.</p></div>
 
+<h2 id="fusion">Tower fusion</h2>
+<div class="code-wrap"><pre class="code" data-lang="python"><code>mod.fusion(recipes=[{<span class="tok-s">&quot;absorb&quot;</span>: <span class="tok-s">&quot;MonkeyAce&quot;</span>, <span class="tok-s">&quot;path&quot;</span>: <span class="tok-n">3</span>, <span class="tok-s">&quot;tier&quot;</span>: <span class="tok-n">4</span>, <span class="tok-s">&quot;name&quot;</span>: <span class="tok-s">&quot;Spectre Rider&quot;</span>, <span class="tok-s">&quot;add&quot;</span>: {<span class="tok-s">&quot;shots&quot;</span>: <span class="tok-n">2</span>}}])</code></pre></div>
+<div class="code-wrap" data-doc-lang="rhai"><pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>#{op: <span class="tok-s">&quot;fuse_towers&quot;</span>, base: a, absorb: b}   <span class="tok-c">// a absorbs b: still one tower, with one attack</span></code></pre></div>
+<p>A <code>fusion</code> edit lets a script fuse towers. Each upgrade of the absorbed tower is compared with the tier before
+it, and what it changed is worked into the base's own attack. Custom and changed towers fuse too.</p>
+<ul>
+  <li><code>fusion_preview(base, absorb)</code> says whether two towers can be fused, why not, and what the base would gain.</li>
+  <li><code>fusion_of(tower)</code> lists what a tower has absorbed.</li>
+  <li><code>recipes</code> are your own results for single upgrades, and <code>shots_per_second</code> is the limit that keeps
+  the frame rate up. The <a href="https://github.com/blinkywink/rrbtd6/blob/main/mods/README.md#tower-fusion-api_version-2">format reference</a> lists every field.</li>
+</ul>
+
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/upgrades/"><span>Previous</span>Upgrades</a><a class="next" href="/docs/bloons-rounds-modes/"><span>Next</span>Bloons, rounds & modes</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#levels">Levels and the xp curve</a></li><li><a href="#abilities">Abilities</a></li><li><a href="#read">Reading a hero</a></li><li><a href="#commands">Commands</a></li><li><a href="#crosspaths">Crosspath rules</a></li><li><a href="#upgrade-rules">Upgrade rules for every tower</a></li><li><a href="#generate-tiers">Generated crosspath states</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#levels">Levels and the xp curve</a></li><li><a href="#abilities">Abilities</a></li><li><a href="#read">Reading a hero</a></li><li><a href="#commands">Commands</a></li><li><a href="#crosspaths">Crosspath rules</a></li><li><a href="#upgrade-rules">Upgrade rules for every tower</a></li><li><a href="#generate-tiers">Generated crosspath states</a></li><li><a href="#fusion">Tower fusion</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

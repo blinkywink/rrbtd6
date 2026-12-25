@@ -192,3 +192,21 @@ fn fusion_report() {
     assert!(totals.whole > totals.not, "{totals:?}");
     let _ = Fit::Whole;
 }
+
+/// Two mods' `fusion` edits add up, and a bad one is refused in words.
+#[test]
+fn fusion_edits_add_up_and_are_checked() {
+    let edit = |v: serde_json::Value| serde_json::from_value::<Rules>(v).unwrap();
+    let one = edit(serde_json::json!({"shots_per_second": 80, "recipes": [{"absorb": "IceMonkey", "path": 1, "tier": 1}], "fly": [["MonkeyAce", 3, 2]]}));
+    let two = edit(serde_json::json!({"recipes": [{"absorb": "IceMonkey", "path": 2, "tier": 1}], "colors": {"IceMonkey": [0, 1, 1]}}));
+    let both = edit(two.onto(one.onto(serde_json::Value::Null).unwrap()).unwrap());
+    assert_eq!((both.recipes.len(), both.fly.len(), both.colors.len()), (2, 1, 1));
+    assert!(both.flies("MonkeyAce", 2, 2) && !both.flies("MonkeyAce", 1, 2) && both.flies("MonkeyAce", 1, 3));
+    for (bad, why) in [
+        (serde_json::json!({"shots_per_second": 5}), "shots_per_second"),
+        (serde_json::json!({"recipes": [{"absorb": "A", "path": 1, "tier": 0}]}), "path is 1 to 3"),
+        (serde_json::json!({"recipes": [{"absorb": "A", "path": 1, "tier": 1, "add": {"shot": {"damage": "lots"}}}]}), "shot"),
+    ] {
+        assert!(edit(bad).check().unwrap_err().contains(why));
+    }
+}

@@ -17,7 +17,7 @@ pub enum Change {
     /// The whole map, or as good as.
     Global,
     /// More shots a throw; `around`: in every direction.
-    Shots { extra: u32, around: bool, shot: Box<Proj>, emission: Box<Emission> },
+    Shots { extra: u32, around: bool, shot: Box<Proj> },
     /// The shot's (or its burst's) size times this.
     Size(f32),
     Speed(f32),
@@ -346,7 +346,7 @@ fn weapon_diff(prev: &Weapon, next: &Weapon, out: &mut Found) {
     }
     let (a, b) = (throws(prev), throws(next));
     if b > a {
-        out.rest.push(Change::Shots { extra: b - a, around: next.emission.angle >= 360.0, shot: Box::new(next.projectile.clone()), emission: Box::new(next.emission.clone()) });
+        out.rest.push(Change::Shots { extra: b - a, around: next.emission.angle >= 360.0, shot: Box::new(next.projectile.clone()) });
     }
     if let Some(c) = &next.crit {
         if prev.crit.as_ref().is_none_or(|o| c.damage > o.damage || c.upper < o.upper) {
@@ -493,7 +493,7 @@ pub fn essence(t: &Tier) -> Vec<Change> {
             out.rest.push(Change::Tag(m.clone()));
         }
         if throws(w) > 1 {
-            out.rest.push(Change::Shots { extra: throws(w) - 1, around: w.emission.angle >= 360.0, shot: Box::new(w.projectile.clone()), emission: Box::new(w.emission.clone()) });
+            out.rest.push(Change::Shots { extra: throws(w) - 1, around: w.emission.angle >= 360.0, shot: Box::new(w.projectile.clone()) });
         }
         // A trap or pile stays where the shot lands.
         if a.track_target.is_some() && still(&w.projectile) || w.projectile.round_time {
@@ -637,14 +637,4 @@ fn words_of(list: &[(&str, &str)], names: &[&'static str]) -> String {
     let mut v: Vec<&str> = names.iter().filter_map(|n| list.iter().find(|(k, _)| k == n).map(|(_, w)| *w)).collect();
     v.dedup();
     v.join(", ")
-}
-/// Words for a whole step.
-pub fn hits_words(v: &[Change]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for w in v.iter().map(Change::words).filter(|w| !w.is_empty()) {
-        if !out.contains(&w) {
-            out.push(w);
-        }
-    }
-    out
 }

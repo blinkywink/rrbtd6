@@ -186,7 +186,7 @@ impl Hand {
             }
         }
         if self.shots > 0 {
-            v.push(Change::Shots { extra: self.shots, around: self.around, shot: Box::new(plain_shot()), emission: Box::new(super::single()) });
+            v.push(Change::Shots { extra: self.shots, around: self.around, shot: Box::new(plain_shot()) });
         }
         if let Some(p) = self.shot.as_ref().and_then(|s| shot_of(s).ok()) {
             v.extend(changes::shot_adds(&p));

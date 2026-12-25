@@ -20,8 +20,21 @@ pub struct State {
     /// What a recipe calls it.
     pub name: Option<String>,
     pub did: Arc<Vec<apply::Did>>,
+    /// The colour of each absorbed tower, and what circles the tower for it (a projectile
+    /// display and its colour): looks only.
+    pub colors: Vec<[f32; 3]>,
+    pub ring: Vec<(Option<String>, [f32; 3])>,
+    /// The step the last merge ended (0: loaded from a save).
+    pub merged_at: u64,
     /// The share of its shots it still makes (the lag limit; its damage is the same).
     pub lag: f32,
+}
+
+impl State {
+    /// It flies only because of what it absorbed.
+    pub fn rides(&self) -> bool {
+        self.model.air.is_some() && self.native.air.is_none()
+    }
 }
 
 /// Two towers becoming one.
@@ -38,6 +51,34 @@ pub struct Merging {
 pub struct Mode {
     pub rules: Option<rules::Shared>,
     pub merging: Vec<Merging>,
+}
+
+/// A tower id in words: "TackShooter" is "Tack Shooter".
+fn title(id: &str) -> String {
+    let mut out = String::new();
+    let mut was = ' ';
+    for c in id.chars() {
+        if c.is_uppercase() && was.is_lowercase() {
+            out.push(' ');
+        }
+        out.push(c);
+        was = c;
+    }
+    out
+}
+
+/// What upgrades did, for a glance: each thing once, the highest tiers' first (they are what the
+/// player bought the tower for).
+fn gains(did: &[apply::Did]) -> Vec<String> {
+    let mut did: Vec<_> = did.iter().collect();
+    did.sort_by_key(|d| std::cmp::Reverse(d.tier));
+    let mut out: Vec<String> = Vec::new();
+    for w in did.iter().flat_map(|d| &d.words) {
+        if !out.contains(w) && out.len() < 12 {
+            out.push(w.clone());
+        }
+    }
+    out
 }
 
 /// Why two towers can't be fused, in the player's words.
@@ -131,23 +172,14 @@ impl Game {
     }
 
     /// The `fusion_preview` script helper: whether the two can be fused, else why not, and what it
-    /// would give (an upgrade's words are only its first few: a preview is read at a glance).
+    /// would give.
     pub(crate) fn mod_fusion_preview(&self, base: u64, absorb: u64) -> serde_json::Value {
         let name = |t: usize| self.tower_defs[self.towers[t].def].0.clone();
         match self.fusion_check(base, absorb, None) {
             Err(why) => serde_json::json!({"ok": false, "why": why}),
             Ok((b, a)) => {
                 let Some(m) = self.fusion_preview(base, absorb) else { return serde_json::json!({"ok": false, "why": "That one can't be fused"}) };
-                let mut lines: Vec<String> = Vec::new();
-                // (The highest tiers first: they are what the player bought it for.)
-                let mut did: Vec<_> = m.did.iter().collect();
-                did.sort_by_key(|d| std::cmp::Reverse(d.tier));
-                for w in did.iter().flat_map(|d| &d.words) {
-                    if !lines.contains(w) && lines.len() < 12 {
-                        lines.push(w.clone());
-                    }
-                }
-                serde_json::json!({"ok": true, "base": name(b), "absorb": name(a), "name": m.name, "gains": lines,
+                serde_json::json!({"ok": true, "base": title(&name(b)), "absorb": title(&name(a)), "name": m.name, "gains": gains(&m.did),
                     "merges": self.towers[b].fusion.as_ref().map_or(0, |f| f.parts.len()) + self.fusion_parts(a).len()})
             }
         }
@@ -162,7 +194,9 @@ impl Game {
             return None;
         }
         Some(serde_json::json!({"merging": merging, "name": f.and_then(|f| f.name.clone()),
-            "parts": f.map(|f| f.parts.iter().map(|p| serde_json::json!({"tower": p.tower, "tiers": p.tiers, "degree": p.degree})).collect::<Vec<_>>()).unwrap_or_default()}))
+            "tower": title(&self.tower_defs[self.towers[t].def].0),
+            "parts": f.map(|f| f.parts.iter().map(|p| serde_json::json!({"tower": p.tower, "title": title(&p.tower), "tiers": p.tiers, "degree": p.degree})).collect::<Vec<_>>()).unwrap_or_default(),
+            "gains": f.map(|f| gains(&f.did)).unwrap_or_default(), "shots": f.map_or(1.0, |f| f.lag)}))
     }
 
     /// Starts fusing `absorb` into `base` (the mod command `fuse_tower`).
@@ -222,18 +256,27 @@ impl Game {
         let mut parts = tw.fusion.take().map(|f| f.parts).unwrap_or_default();
         parts.extend(add);
         self.fusion_set(b, parts);
+        if let Some(f) = &mut self.towers[b].fusion {
+            f.merged_at = self.sim_elapsed;
+        }
         let pos = self.towers[b].pos;
         self.place_fx.push((pos, "UpgradeEffectTier5".into(), 1.5));
     }
 
     /// Makes tower `t` one that has absorbed `parts` (a merge that ended, a loaded game).
     pub fn fusion_set(&mut self, t: usize, parts: Vec<Part>) {
-        self.towers[t].fusion = None;
+        let merged_at = self.towers[t].fusion.take().map_or(0, |f| f.merged_at);
         if parts.is_empty() {
             return;
         }
         let Some((native, m)) = self.fusion_build(t, &parts) else { return };
-        self.towers[t].fusion = Some(Box::new(State { parts, native, model: Arc::new(m.tier), name: m.name, did: Arc::new(m.did), lag: m.lag }));
+        let rules = self.fusion.rules.clone().unwrap_or_default();
+        let colors: Vec<_> = parts.iter().map(|p| rules::color_of(&rules, &p.tower)).collect();
+        let ring = {
+            let get = self.fusion_lookup();
+            parts.iter().zip(&colors).map(|(p, c)| (apply::own_model(p, &get).and_then(|t| crate::fusion::main_display(&t)), *c)).collect()
+        };
+        self.towers[t].fusion = Some(Box::new(State { parts, native, model: Arc::new(m.tier), name: m.name, did: Arc::new(m.did), colors, ring, merged_at, lag: m.lag }));
         self.fusion_changed(t);
     }
 

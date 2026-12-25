@@ -1119,3 +1119,10 @@ Unit tests and RRBTD6_AUTOTEST screenshots only; not clicked through in the game
 - [ ] An old settings.json with "rusttd6-utility" in mods and mod_switches loads; both are gone after the start, and the
       mods folder's rusttd6-utility is removed; no infinite cash or lives in any game.
 - [ ] Welcome popup (RRBTD6_WELCOME=1): three cards, three pips; Let's Go! on What's different.
+
+## Tower fusion: the engine side (2026-12-25)
+Simulated on made-up towers only (15 kinds, 15 upgrades each); never run on the game's data or seen on a screen.
+The mode itself is the `fusion` example mod, with its own list:
+- [ ] A match with no mods looks and plays as before (nothing of this runs without a mod's `fusion` edit).
+- [ ] `RRBTD6_FUSION_REPORT=fusion.md cargo test -p btd6-game fusion_report` on the PC with the game's data (PowerShell:
+      `$env:RRBTD6_FUSION_REPORT="fusion.md"`): read which upgrades are handled, partly and not.

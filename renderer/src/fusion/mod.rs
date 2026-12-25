@@ -13,6 +13,7 @@
 pub mod apply;
 pub mod changes;
 pub mod lag;
+#[cfg(test)]
 pub mod report;
 pub mod rules;
 #[cfg(test)]
@@ -137,6 +138,13 @@ pub fn acts(p: &Proj) -> bool {
 /// The attack and weapon a tower is known by: the first that hurts bloons.
 pub fn main_weapon(t: &Tier) -> Option<(usize, usize)> {
     t.attacks.iter().enumerate().filter(|(_, a)| usable(a)).find_map(|(i, a)| a.weapons.iter().position(fires).map(|w| (i, w)))
+}
+
+/// The picture of what a tower throws.
+pub fn main_display(t: &Tier) -> Option<String> {
+    let (a, w) = main_weapon(t)?;
+    let p = &t.attacks[a].weapons[w].projectile;
+    p.display.clone().or_else(|| hitter(p).display.clone())
 }
 
 /// The shot of a weapon that does the hitting: itself, or for a carrier (a mortar shell, a plain

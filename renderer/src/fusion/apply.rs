@@ -43,6 +43,7 @@ pub enum Fit {
 }
 
 /// What one absorbed upgrade did.
+#[cfg_attr(not(test), allow(dead_code))] // `path` and `fit`: the coverage report's
 #[derive(Clone, Debug)]
 pub struct Did {
     pub part: usize,
