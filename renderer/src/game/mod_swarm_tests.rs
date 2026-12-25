@@ -223,3 +223,28 @@ fn off_goes_back_to_the_track() {
     assert_eq!((mod_swarm::middle(), g.track.pts[0]), ([0.0; 2], start));
     for (b, d) in g.bloons.iter().zip(d) { assert!(b.dist > d); }
 }
+
+/// A Spike Factory throws at spots on the track near it: near where it is now, not where it was put down.
+#[test]
+fn a_tower_that_throws_at_the_track_keeps_doing_it_as_it_walks() {
+    let mut d = data();
+    let p = serde_json::json!({"pierce": 5, "radius": 3, "damage": 1, "immune": 0, "speed": 200, "lifespan": 3.0});
+    let spikes = serde_json::json!({"range": 40, "attacks": [{"range": 40, "camo": false, "track_target": 0.0, "model_name": "Spikes",
+        "weapons": [{"rate": 0.5, "emission": {"kind": "Single"}, "projectile": p, "crit": null}]}]});
+    let t = d.tower_tiers.get_mut("Dart").unwrap();
+    t.tiers.insert("000".into(), serde_json::from_value(spikes).unwrap());
+    let mut g = Game::new(d);
+    g.freeplay_seed = 7;
+    let script = Definition { present: Default::default(), api: 2, id: "m:s".into(), source: WALK.replace("SPEED", "0.6"), module: String::new(), digest: String::new(), bytes: Default::default(), tick_interval: 1 };
+    g.mod_runtime = Runtime::new(vec![script]);
+    let (mut seen, mut thrown) = (0, 0);
+    for _ in 0..1200 {
+        g.step();
+        for p in g.projectiles.iter().filter(|p| p.uid > seen) {
+            thrown += 1;
+            assert!(from_lead(&g, p.pos) < 60.0, "made {} away after {thrown}", from_lead(&g, p.pos));
+        }
+        seen = g.projectiles.iter().map(|p| p.uid).max().unwrap_or(seen).max(seen);
+    }
+    assert!(g.towers[0].pos[0] > 600.0 && thrown > 20, "{thrown} thrown by {:?}", g.towers[0].pos);
+}
