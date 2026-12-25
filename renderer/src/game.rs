@@ -150,6 +150,14 @@ mod crt_powf;
 use crt_powf::crt_powf;
 mod det_minmax;
 mod mod_api;
+#[path = "game/fusion.rs"]
+pub(crate) mod fusion;
+#[cfg(test)]
+#[path = "game/fusion_tests.rs"]
+mod fusion_tests;
+#[cfg(test)]
+#[path = "game/fusion_mod_tests.rs"]
+mod fusion_mod_tests;
 pub mod mod_swarm;
 mod mod_event_api;
 mod projectile_list;
@@ -2959,6 +2967,8 @@ pub struct Tower {
     pub mod_xp_rate: f32,
     /// A Paragon: its degree and its tier with the degree's stat changes applied.
     pub paragon: Option<(u32, std::sync::Arc<Tier>)>,
+    /// What it has absorbed and the model that makes (game/fusion.rs; only with a mod's `fusion` edit).
+    pub fusion: Option<Box<fusion::State>>,
     /// ParagonTower.activeAt (Simulation.time): its attacks stay paused until after it.
     pub paragon_active_at: u64,
     /// TowerCreateParagonTower.towerAdded.
@@ -6285,6 +6295,8 @@ pub struct Game {
     pub sandbox: bool,
     /// A content mod's upgrade rules (modding/mod_rules.rs); None: BTD6's 5-2-0 rule.
     pub upgrade_rules: Option<crate::modding::rules::UpgradeRules>,
+    /// Tower fusion (game/fusion.rs): a mod's rules and the merges under way.
+    pub fusion: fusion::Mode,
     /// Simulation.sandBoxResetHealthTimer: frames until sandbox health refills (-1 off).
     /// OnSandboxHealthChanged starts it at 300 when health reaches 0.
     pub sandbox_health_timer: i32,
@@ -7123,8 +7135,8 @@ macro_rules! collide_pass {
                     // (A bloon in the grid is in the bucket it was filed in.)
                     let in_grid = $s.ggrid.place_of(i as usize).0 != EMPTY;
                     let bc = grid_cell(if direct && !in_grid { b.pos } else { b.cell_pos });
-                    let (dx, dy) = (bc.0 - pc.0, bc.1 - pc.1);
-                    let r = if dx.abs() <= 64 && dy.abs() <= 64 { rank[((dx + 64) * 129 + (dy + 64)) as usize] } else { u16::MAX };
+                    let (dx, dy) = (bc.0.saturating_sub(pc.0), bc.1.saturating_sub(pc.1));
+                    let r = if dx.unsigned_abs() <= 64 && dy.unsigned_abs() <= 64 { rank[((dx + 64) * 129 + (dy + 64)) as usize] } else { u16::MAX };
                     // (Within a cell, the bucket's order: its place as the grid was filled, in
                     // path-list order; recording mortar_025 rt 2329, a White listed before the
                     // older Black in its cell is hit first.)
@@ -7831,7 +7843,7 @@ macro_rules! collide_pass {
                 // one for a shot's two hits that frame).
                 let clock = $s.sim_elapsed as f32;
                 let (last, made) = pr.exhaust_made;
-                let gated = |c: &crate::data::Contact| c.gap > 0.0 && (made >= c.max_count || clock - last < c.gap);
+                let gated = |c: &crate::data::Contact| (c.gap > 0.0 && (made >= c.max_count || clock - last < c.gap)) || (c.share > 0 && pr.hit.len() > c.share as usize);
                 let now: Vec<_> = pr
                     .spec
                     .on_contact
@@ -10118,6 +10130,7 @@ impl Game {
             fast_track_injected: 0,
             sandbox: mode.sandbox,
             upgrade_rules: d.upgrade_rules.take(),
+            fusion: fusion::Mode { rules: d.fusion.take().map(std::sync::Arc::new), merging: Vec::new() },
             sandbox_health_timer: -1,
             instant_hits: Vec::new(),
             last_set_health: mode.lives,
@@ -14349,6 +14362,7 @@ impl Game {
             weapon_born: HashMap::new(),
             orbit: None,
             temple: None,
+            fusion: None,
             // MonkeyAnimationController.placementConfigs: the monkey drops in (anim.rs).
             show: Some((crate::anim::PLACE_CLIP.into(), 0.0)),
             attacking_fx: false,
@@ -18658,6 +18672,7 @@ impl Game {
             weapon_born: HashMap::new(),
             orbit: None,
             temple: None,
+            fusion: None,
             show: None,
             attacking_fx: false,
             had_target: HashMap::new(),
@@ -22832,6 +22847,7 @@ impl Game {
     }
 
     pub fn tier_of<'a>(&'a self, tw: &'a Tower) -> Option<&'a Tier> {
+        if let Some(f) = &tw.fusion { return Some(&f.model); }
         if let Some(s) = &tw.sub {
             return Some(&s.spec.tier);
         }
@@ -22852,6 +22868,7 @@ impl Game {
     /// its own tier's model (sub-towers, paragons, morphs and temples are copied).
     pub fn tier_arc(&self, t: usize) -> Option<std::sync::Arc<Tier>> {
         let tw = &self.towers[t];
+        if let Some(f) = &tw.fusion { return Some(f.model.clone()); }
         if tw.sub.is_none() && tw.paragon.is_none() && tw.morph.is_none() && tw.temple.is_none() {
             #[cfg(test)] if self.reference_targeting { return self.tower_tiers[tw.def].as_ref()?.tiers.get(&tw.tier_key()).cloned(); }
             return self.tower_tiers[tw.def].as_ref()?.by_tiers(tw.tiers).cloned();
@@ -23464,6 +23481,8 @@ impl Game {
         let tw = &mut self.towers[t];
         tw.tiers[path] += 1;
         tw.invested += cost;
+        self.fusion_refresh(t);
+        let tw = &mut self.towers[t];
         tw.xp = 0.0; // a bought hero level spends the XP towards it
         // The new model's upgrade state (AnimationBakerStateConfig.isUpgradeAnimation), if any.
         tw.show = Some((crate::anim::UPGRADE_CLIP.into(), 0.0));
@@ -41413,6 +41432,7 @@ impl Game {
         if env_flag!("RRBTD6_NO_SPIRITBODYEND") {
             self.body_late_tick();
         }
+        self.fusion_step();
         self.swarm_window();
         if !self.mod_runtime.active()&&!self.mod_runtime.pending_entities(){self.step_native();return;}
         if self.swarm_frozen() { return; }

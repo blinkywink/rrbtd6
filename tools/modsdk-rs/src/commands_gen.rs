@@ -323,6 +323,18 @@ impl UpgradeTower {
     pub fn send(self) -> bool { self.0.send() }
 }
 
+///Fuses tower `absorb` into tower `base` (needs a `fusion` content edit; `fusion_preview` says whether they can be); `player`: only that player's own towers.
+pub fn fuse_towers(base: u64, absorb: u64) -> FuseTowers { FuseTowers(Op::new(40).int(1, base as i64).int(2, absorb as i64)) }
+/// The `fuse_towers` command (id 40); `send` it.
+#[must_use]
+pub struct FuseTowers(Op);
+impl FuseTowers {
+    /// Sets `player` (optional; it has a default).
+    pub fn player(self, v: u8) -> Self { FuseTowers(self.0.int(3, v as i64)) }
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
 ///Bloons leave the track and walk to the nearest of `towers` (ids, the leader first), keeping apart; the screen in play and the stock camera follow the leader. A bloon that touches a tower leaks (`before_leak`); a MOAB-class one rams: it costs what `before_leak` says, bounces `push` back and stays. `touch` is added to the radii, `speed` and `spacing` multiply theirs (then at least `slowest` and at most `fastest` units a second, before slows; 0: no limit), and one further than `wrap` from the leader comes in again on the other side (0: never). `on: false` ends it.
 pub fn swarm() -> Swarm { Swarm(Op::new(50)) }
 /// The `swarm` command (id 50); `send` it.

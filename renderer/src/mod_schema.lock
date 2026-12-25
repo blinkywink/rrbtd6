@@ -248,6 +248,10 @@ command 25 upgrade_tower
 command 25.1 upgrade_tower.tower u64
 command 25.2 upgrade_tower.path u8
 command 25.3 upgrade_tower.player Option<u8>
+command 40 fuse_towers
+command 40.1 fuse_towers.base u64
+command 40.2 fuse_towers.absorb u64
+command 40.3 fuse_towers.player Option<u8>
 command 50 swarm
 command 50.1 swarm.towers Vec<u64>
 command 50.2 swarm.on bool

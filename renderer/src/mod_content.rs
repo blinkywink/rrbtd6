@@ -46,6 +46,8 @@ pub enum Edit {
     /// Builds the tier states towers lack from the ones they have (mod_tiers.rs), so upgrade rules
     /// can reach them. Existing states are never replaced.
     GenerateTiers(super::tiers::Generate),
+    /// Tower fusion's rules and hand-made results (crate::fusion).
+    Fusion(crate::fusion::rules::Rules),
 }
 pub(crate) fn identifier(id:&str)->bool {
     !id.is_empty()&&id.len()<=96&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
@@ -193,6 +195,7 @@ impl Edit {
             Self::AllModes{patch}=>{if !patch.is_object(){return Err("all_modes needs an object patch".into());}},
             Self::UpgradeRules(spec)=>spec.validate()?,
             Self::GenerateTiers(spec)=>spec.validate()?,
+            Self::Fusion(rules)=>rules.check()?,
         }
         Ok(())
     }
@@ -206,6 +209,7 @@ impl Edit {
                 game["upgrade_rules"]=serde_json::to_value(spec.resolve()?).map_err(|e|e.to_string())?;
             },
             Self::GenerateTiers(spec)=>{spec.apply(game)?;},
+            Self::Fusion(rules)=>{let old=game["fusion"].take();game["fusion"]=rules.onto(old)?;},
             Self::Crosspath{tower,paths,high,above,states}=>{
                 let tt=game["tower_tiers"].get_mut(tower).ok_or("Unknown crosspath tower")?;
                 if tt["hero"].is_object(){return Err("A hero has one path".into());}

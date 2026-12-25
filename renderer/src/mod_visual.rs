@@ -234,7 +234,7 @@ impl Game {
 
 /// Whether anything of a mod's can be on screen; without it the renderer does nothing more.
 pub fn active(g: &Game) -> bool {
-    !g.mod_runtime.visuals.is_empty() || g.mod_statuses.iter().any(|d| d.visual.is_some())
+    !g.mod_runtime.visuals.is_empty() || g.mod_statuses.iter().any(|d| d.visual.is_some()) || crate::fusion_look::active(g)
 }
 
 /// Everything shown on one entity: its statuses' declared visuals, then scripts' looks.
@@ -307,7 +307,15 @@ pub fn projectile_tints(g: &Game) -> HashMap<u64, [u8; 3]> {
         for k in 0..3 { s.0[k] += t[k] as u32; }
         s.1 += 1;
     }
-    sums.into_iter().map(|(uid, (s, n))| (uid, std::array::from_fn(|k| (s[k] / n) as u8))).collect()
+    let mut out: HashMap<u64, [u8; 3]> = sums.into_iter().map(|(uid, (s, n))| (uid, std::array::from_fn(|k| (s[k] / n) as u8))).collect();
+    // (A fused tower's shots, in the colours of what it absorbed.)
+    let fused = crate::fusion_look::shot_colors(g);
+    if !fused.is_empty() {
+        for p in &g.projectiles {
+            if let Some((_, c)) = fused.iter().find(|(id, _)| *id == p.owner) { out.entry(p.uid).or_insert(*c); }
+        }
+    }
+    out
 }
 /// A vertex colour multiplied by a tint (alpha kept).
 pub fn multiply(c: [u8; 4], tint: Option<[u8; 3]>) -> [u8; 4] {

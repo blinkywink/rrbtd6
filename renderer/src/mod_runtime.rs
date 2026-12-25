@@ -552,6 +552,8 @@ fn helper(g:&Game,name:&str,args:&[Value])->Value{
             let [cooldown_left,cooldown,ready,uses]=g.mod_ability(u64::try_from(int(0)?).ok()?,usize::try_from(int(1)?).ok()?)?;
             json!({"cooldown_left":cooldown_left,"cooldown":cooldown,"ready":ready!=0.0,"uses":uses})
         },
+        "fusion_preview"=>g.mod_fusion_preview(u64::try_from(int(0)?).ok()?,u64::try_from(int(1)?).ok()?),
+        "fusion_of"=>g.mod_fusion_of(u64::try_from(int(0)?).ok()?)?,
         "next_upgrade"=>json!(g.mod_next_upgrade(u64::try_from(int(0)?).ok()?,usize::try_from(int(1)?).ok()?)?),
         "hero_level_xp"=>json!(g.mod_hero_level_xp(u64::try_from(int(0)?).ok()?,u8::try_from(int(1)?).ok()?)?),
         "track_info"=>{
@@ -601,6 +603,8 @@ pub(crate) fn scoped_helpers(e:&mut Engine){
     e.register_fn("track_info",|path:i64|run("track_info",&[json!(path)]));
     e.register_fn("ability",|tower:i64,index:i64|run("ability",&[json!(tower),json!(index)]));
     e.register_fn("next_upgrade",|tower:i64,path:i64|run("next_upgrade",&[json!(tower),json!(path)]));
+    e.register_fn("fusion_preview",|base:i64,absorb:i64|run("fusion_preview",&[json!(base),json!(absorb)]));
+    e.register_fn("fusion_of",|tower:i64|run("fusion_of",&[json!(tower)]));
     e.register_fn("hero_level_xp",|tower:i64,level:i64|run("hero_level_xp",&[json!(tower),json!(level)]));
     e.register_fn("point_at",|path:i64,distance:f64|run("point_at",&[json!(path),json!(distance)]));
     e.register_fn("closest_point",|x:f64,y:f64|run("closest_point",&[json!(x),json!(y)]));
@@ -769,6 +773,7 @@ impl Command {
             Self::Lives{value}=>value.is_finite()&&(0.0..=1e9).contains(value),
             Self::Spawn{name,count,spacing,path,..}=>*count<=256&&spacing.is_finite()&&(0.0..=60.0).contains(spacing)&&g.mod_has_bloon(name)
                 &&path.is_none_or(|p|(p as usize)<g.tracks.len()),
+            Self::FuseTowers{player,..}=>g.fusion.rules.is_some()&&valid_player(*player),
             Self::PlaceTower{tower,pos,player}=>pos.iter().all(|v|v.is_finite()&&v.abs()<=2000.0)&&g.tower_defs.iter().any(|(id,_)|id==tower)&&valid_player(*player),
             Self::EndMatch{winner,winners,losers}=>[winner.is_some(),winners.is_some(),losers.is_some()].iter().filter(|b|**b).count()<=1
                 &&valid_player(*winner)&&[winners,losers].iter().all(|l|l.as_ref().is_none_or(|l|l.len()<=rrbtd6_coop::MAX_PLAYERS&&l.iter().all(|&p|valid_player(Some(p))))),
@@ -1173,6 +1178,7 @@ impl Runtime {
                 Command::UpgradeTower{tower,path,player}=>{
                     if let Some((cost,by))=g.mod_upgrade_tower(tower,path,player){self.upgraded.push((tower,path,cost,by));}
                 },
+                Command::FuseTowers{base,absorb,player}=>{g.fuse_towers(base,absorb,player);},
                 Command::PlaceTower{tower,pos,player}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){g.mod_place_tower(def,pos,player);}},
                 Command::EndMatch{winner,winners,losers}=>{
                     let one=winner.map(|w|vec![w]);
