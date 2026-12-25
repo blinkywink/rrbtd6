@@ -51,6 +51,8 @@ pub struct Totals {
     pub whole: usize,
     pub partly: usize,
     pub not: usize,
+    /// Of the first two: with something from the mod's own list.
+    pub listed: usize,
 }
 
 /// `game`: the raw game.json; `base`: the tower every upgrade is tried on.
@@ -81,6 +83,7 @@ pub fn markdown(game: &Value, get: Lookup, rules: &Rules, base: &str) -> (String
                 let mut fields = BTreeSet::new();
                 changed(raw.get(key(was)), next, "", &mut fields);
                 let left: Vec<String> = fields.into_iter().filter(|k| !k.is_empty() && !known(k)).collect();
+                t.listed += usize::from(did.listed && did.fit != Fit::Bonus);
                 let state = match did.fit {
                     Fit::Bonus => {
                         t.not += 1;
@@ -99,9 +102,9 @@ pub fn markdown(game: &Value, get: Lookup, rules: &Rules, base: &str) -> (String
                         "partly"
                     }
                 };
-                body.push_str(&format!("- {}{}: {state}: {}{}\n", key(tiers), if label.is_empty() { String::new() } else { format!(" {label}") }, did.words.join("; "), if left.is_empty() { String::new() } else { format!(" (also changes: {})", left.join(", ")) }));
+                body.push_str(&format!("- {}{}: {state}{}: {}{}\n", key(tiers), if label.is_empty() { String::new() } else { format!(" {label}") }, if did.listed { " (with the mod's list)" } else { "" }, did.words.join("; "), if left.is_empty() { String::new() } else { format!(" (also changes: {})", left.join(", ")) }));
             }
         }
     }
-    (format!("# Fusion: what happens to each upgrade\n\nTried on {base}. {} handled, {} partly, {} not.\n{body}", t.whole, t.partly, t.not), t)
+    (format!("# Fusion: what happens to each upgrade\n\nTried on {base}. {} handled, {} partly, {} not; {} with something from the mod's own list.\n{body}", t.whole, t.partly, t.not, t.listed), t)
 }

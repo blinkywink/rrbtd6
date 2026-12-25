@@ -12,6 +12,7 @@
 //! `renderer/src/game/fusion.rs` is the only user: it keeps the merged model on the tower.
 pub mod apply;
 pub mod changes;
+pub mod does;
 pub mod lag;
 #[cfg(test)]
 pub mod report;
