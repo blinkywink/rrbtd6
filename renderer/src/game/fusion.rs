@@ -1,0 +1,295 @@
+//! Tower fusion in a match (crate::fusion has the merge itself): which towers have been absorbed
+//! into which, the absorb animation's clock, and the merged model each fused tower runs on.
+//!
+//! Only a mod with a `fusion` content edit turns it on; without one nothing here runs, no tower
+//! has a `fusion` state and the game is the same as before.
+//!
+//! The merged model is worked out once per change (an upgrade, a hero level, another merge) from
+//! the tower's own model and the list of what it absorbed, so only that list is saved and hashed.
+use super::*;
+use crate::fusion::{apply, rules, Part};
+use std::sync::Arc;
+
+/// A fused tower.
+#[derive(Clone)]
+pub struct State {
+    pub parts: Vec<Part>,
+    /// The base's own model the merged one was made from.
+    native: Arc<Tier>,
+    pub model: Arc<Tier>,
+    /// What a recipe calls it.
+    pub name: Option<String>,
+    pub did: Arc<Vec<apply::Did>>,
+    /// The share of its shots it still makes (the lag limit; its damage is the same).
+    pub lag: f32,
+}
+
+/// Two towers becoming one.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Merging {
+    pub base: u64,
+    pub absorb: u64,
+    pub left: u32,
+    pub total: u32,
+}
+
+/// The match's fusions.
+#[derive(Clone, Default)]
+pub struct Mode {
+    pub rules: Option<rules::Shared>,
+    pub merging: Vec<Merging>,
+}
+
+/// Why two towers can't be fused, in the player's words.
+pub const NOT_TOWERS: &str = "Pick two of your towers";
+
+impl Game {
+    pub(crate) fn fusion_find(&self, id: u64) -> Option<usize> {
+        self.towers.iter().position(|t| t.id == id && t.sub.is_none())
+    }
+
+    fn fusion_lookup(&self) -> impl Fn(&str, [u8; 3]) -> Option<Arc<Tier>> + '_ {
+        |name, tiers| {
+            let d = self.tower_defs.iter().position(|(n, _)| n == name)?;
+            self.tower_tiers.get(d)?.as_ref()?.by_tiers(tiers).cloned()
+        }
+    }
+
+    /// The tower's model without what it absorbed.
+    fn fusion_native(&self, t: usize) -> Option<Arc<Tier>> {
+        let tw = &self.towers[t];
+        if let Some((_, m)) = &tw.paragon {
+            return Some(m.clone());
+        }
+        if let Some((m, _, _)) = &tw.morph {
+            return Some(m.clone());
+        }
+        if let Some((_, m)) = &tw.temple {
+            return Some(m.clone());
+        }
+        self.tower_tiers[tw.def].as_ref()?.by_tiers(tw.tiers).cloned()
+    }
+
+    /// What tower `t` brings when it is absorbed: all it had absorbed, and itself.
+    fn fusion_parts(&self, t: usize) -> Vec<Part> {
+        let tw = &self.towers[t];
+        let me = Part { tower: self.tower_defs[tw.def].0.clone(), tiers: tw.tiers, degree: tw.paragon.as_ref().map_or(0, |(d, _)| (*d).max(1)) };
+        std::iter::once(me).chain(tw.fusion.iter().flat_map(|f| f.parts.iter().cloned())).collect()
+    }
+
+    /// Whether `absorb` can go into `base` now; the reason when not.
+    pub fn fusion_check(&self, base: u64, absorb: u64, player: Option<u8>) -> Result<(usize, usize), &'static str> {
+        if self.fusion.rules.is_none() {
+            return Err("Fusion is off");
+        }
+        let (Some(b), Some(a)) = (self.fusion_find(base), self.fusion_find(absorb)) else { return Err(NOT_TOWERS) };
+        if a == b {
+            return Err("Pick a different tower to absorb");
+        }
+        for t in [a, b] {
+            let tw = &self.towers[t];
+            let known = self.tower_tiers[tw.def].as_ref().is_some_and(|tt| !tt.upgrades.is_empty() || tt.hero.is_some());
+            if !known || self.fusion_native(t).is_none() {
+                return Err("That one can't be fused");
+            }
+            if tw.redeploying || tw.hover_carry.is_some() || tw.rd_carry.is_some() {
+                return Err("That tower is being moved");
+            }
+            if self.fusion.merging.iter().any(|m| m.base == tw.id || m.absorb == tw.id) {
+                return Err("That tower is already merging");
+            }
+            if player.is_some_and(|p| self.mod_tower_player(tw.id) != p as i64) {
+                return Err("That tower isn't yours");
+            }
+        }
+        if self.towers.iter().any(|t| t.deck.is_some_and(|(s, _)| s == absorb)) {
+            return Err("Towers are standing on that one");
+        }
+        if self.fusion_parts(a).len() + self.towers[b].fusion.as_ref().map_or(0, |f| f.parts.len()) > 64 {
+            return Err("That tower can't absorb any more");
+        }
+        Ok((b, a))
+    }
+
+    fn fusion_build(&self, t: usize, parts: &[Part]) -> Option<(Arc<Tier>, apply::Merged)> {
+        let rules = self.fusion.rules.clone().unwrap_or_default();
+        let native = self.fusion_native(t)?;
+        let name = &self.tower_defs[self.towers[t].def].0;
+        let merged = apply::build(name, &native, parts, &self.fusion_lookup(), &rules);
+        Some((native, merged))
+    }
+
+    /// What fusing the two would give: the name and what each absorbed upgrade does.
+    pub fn fusion_preview(&self, base: u64, absorb: u64) -> Option<apply::Merged> {
+        let (b, a) = (self.fusion_find(base)?, self.fusion_find(absorb)?);
+        let mut parts = self.towers[b].fusion.as_ref().map(|f| f.parts.clone()).unwrap_or_default();
+        let old = parts.len();
+        parts.extend(self.fusion_parts(a));
+        let (_, mut m) = self.fusion_build(b, &parts)?;
+        m.did.retain(|d| d.part >= old);
+        Some(m)
+    }
+
+    /// The `fusion_preview` script helper: whether the two can be fused, else why not, and what it
+    /// would give (an upgrade's words are only its first few: a preview is read at a glance).
+    pub(crate) fn mod_fusion_preview(&self, base: u64, absorb: u64) -> serde_json::Value {
+        let name = |t: usize| self.tower_defs[self.towers[t].def].0.clone();
+        match self.fusion_check(base, absorb, None) {
+            Err(why) => serde_json::json!({"ok": false, "why": why}),
+            Ok((b, a)) => {
+                let Some(m) = self.fusion_preview(base, absorb) else { return serde_json::json!({"ok": false, "why": "That one can't be fused"}) };
+                let mut lines: Vec<String> = Vec::new();
+                // (The highest tiers first: they are what the player bought it for.)
+                let mut did: Vec<_> = m.did.iter().collect();
+                did.sort_by_key(|d| std::cmp::Reverse(d.tier));
+                for w in did.iter().flat_map(|d| &d.words) {
+                    if !lines.contains(w) && lines.len() < 12 {
+                        lines.push(w.clone());
+                    }
+                }
+                serde_json::json!({"ok": true, "base": name(b), "absorb": name(a), "name": m.name, "gains": lines,
+                    "merges": self.towers[b].fusion.as_ref().map_or(0, |f| f.parts.len()) + self.fusion_parts(a).len()})
+            }
+        }
+    }
+
+    /// The `fusion_of` script helper: what a tower has absorbed; null when nothing.
+    pub(crate) fn mod_fusion_of(&self, id: u64) -> Option<serde_json::Value> {
+        let t = self.fusion_find(id)?;
+        let merging = self.fusion.merging.iter().any(|m| m.base == id || m.absorb == id);
+        let f = self.towers[t].fusion.as_ref();
+        if f.is_none() && !merging {
+            return None;
+        }
+        Some(serde_json::json!({"merging": merging, "name": f.and_then(|f| f.name.clone()),
+            "parts": f.map(|f| f.parts.iter().map(|p| serde_json::json!({"tower": p.tower, "tiers": p.tiers, "degree": p.degree})).collect::<Vec<_>>()).unwrap_or_default()}))
+    }
+
+    /// Starts fusing `absorb` into `base` (the mod command `fuse_tower`).
+    pub fn fuse_towers(&mut self, base: u64, absorb: u64, player: Option<u8>) -> bool {
+        let Ok((b, a)) = self.fusion_check(base, absorb, player) else { return false };
+        let total = self.fusion.rules.as_ref().map_or(1, |r| r.absorb_frames).max(1);
+        self.fusion.merging.push(Merging { base, absorb, left: total, total });
+        for t in [a, b] {
+            self.towers[t].mute = self.towers[t].mute.dmax(2.0);
+        }
+        true
+    }
+
+    /// One step of every merge under way; the towers in one don't fire.
+    pub(crate) fn fusion_step(&mut self) {
+        if self.fusion.rules.is_none() {
+            return;
+        }
+        for t in 0..self.towers.len() {
+            self.fusion_refresh(t);
+        }
+        if self.fusion.merging.is_empty() {
+            return;
+        }
+        let mut done = Vec::new();
+        let mut merging = std::mem::take(&mut self.fusion.merging);
+        merging.retain_mut(|m| {
+            let (Some(b), Some(a)) = (self.fusion_find(m.base), self.fusion_find(m.absorb)) else { return false };
+            for t in [a, b] {
+                self.towers[t].mute = self.towers[t].mute.dmax(2.0);
+            }
+            m.left -= 1;
+            if m.left == 0 {
+                done.push(*m);
+            }
+            m.left > 0
+        });
+        self.fusion.merging = merging;
+        for m in done {
+            self.fusion_finish(m);
+        }
+    }
+
+    fn fusion_finish(&mut self, m: Merging) {
+        let Some(a) = self.fusion_find(m.absorb) else { return };
+        let add = self.fusion_parts(a);
+        let gone = &self.towers[a];
+        let (pops, damage, earned, invested, lives) = (gone.pops, gone.damage, gone.cash_earned, gone.invested, gone.lives_gained);
+        self.sell_or_destroy(a, false);
+        let Some(b) = self.fusion_find(m.base) else { return };
+        let tw = &mut self.towers[b];
+        tw.pops += pops;
+        tw.damage += damage;
+        tw.cash_earned += earned;
+        tw.invested += invested;
+        tw.lives_gained += lives;
+        let mut parts = tw.fusion.take().map(|f| f.parts).unwrap_or_default();
+        parts.extend(add);
+        self.fusion_set(b, parts);
+        let pos = self.towers[b].pos;
+        self.place_fx.push((pos, "UpgradeEffectTier5".into(), 1.5));
+    }
+
+    /// Makes tower `t` one that has absorbed `parts` (a merge that ended, a loaded game).
+    pub fn fusion_set(&mut self, t: usize, parts: Vec<Part>) {
+        self.towers[t].fusion = None;
+        if parts.is_empty() {
+            return;
+        }
+        let Some((native, m)) = self.fusion_build(t, &parts) else { return };
+        self.towers[t].fusion = Some(Box::new(State { parts, native, model: Arc::new(m.tier), name: m.name, did: Arc::new(m.did), lag: m.lag }));
+        self.fusion_changed(t);
+    }
+
+    /// The tower's own model changed (an upgrade, a hero level, a Paragon): merges again.
+    pub(crate) fn fusion_refresh(&mut self, t: usize) {
+        let Some(f) = self.towers[t].fusion.as_ref() else { return };
+        if self.fusion_native(t).is_some_and(|n| Arc::ptr_eq(&n, &f.native)) {
+            return;
+        }
+        let parts = f.parts.clone();
+        self.fusion_set(t, parts);
+    }
+
+    /// What a new model needs, as after an upgrade.
+    fn fusion_changed(&mut self, t: usize) {
+        self.towers[t].model_clock = Some((self.sim_elapsed as i64, self.round_clock));
+        self.towers[t].upgraded = true;
+        self.sync_abilities(t);
+        self.init_point(t);
+        self.random_pos_init(t);
+        self.spirit_init(t);
+        if self.tier(t).is_some_and(|x| x.air.is_some()) {
+            if self.towers[t].air.is_none() {
+                self.init_air(t);
+            } else if let Some(a) = self.towers[t].air.as_mut() {
+                a.pm_cur = PM_NONE;
+            }
+        } else {
+            self.towers[t].air = None;
+        }
+    }
+
+    /// The state a match with fusions adds to the co-op checksum (nothing when there are none).
+    pub(crate) fn fusion_hash(&self, h: &mut impl FnMut(u64)) {
+        for t in &self.towers {
+            let Some(f) = &t.fusion else { continue };
+            h(t.id);
+            for p in &f.parts {
+                p.tower.bytes().for_each(|b| h(b as u64));
+                h(u64::from_le_bytes([p.tiers[0], p.tiers[1], p.tiers[2], 1, 0, 0, 0, 0]));
+                h(p.degree as u64);
+            }
+        }
+        for m in &self.fusion.merging {
+            h(m.base);
+            h(m.absorb);
+            h(m.left as u64);
+        }
+    }
+
+    /// How far along tower `id`'s merge is, 0 to 1, whether it is the base, and the other tower's
+    /// place (display).
+    pub fn fusion_pose(&self, id: u64) -> Option<(f32, bool, [f32; 2])> {
+        let m = self.fusion.merging.iter().find(|m| m.base == id || m.absorb == id)?;
+        let base = m.base == id;
+        let other = self.fusion_find(if base { m.absorb } else { m.base })?;
+        Some((1.0 - m.left as f32 / m.total.max(1) as f32, base, self.towers[other].pos))
+    }
+}

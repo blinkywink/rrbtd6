@@ -50,6 +50,7 @@ mod mod_assets;
 mod mod_runtime;
 mod mod_wasm;
 mod mod_log;
+mod fusion;
 mod mod_present;
 mod mod_refs;
 mod mod_schema;
