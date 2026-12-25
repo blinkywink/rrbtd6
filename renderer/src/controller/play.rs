@@ -50,6 +50,8 @@ pub trait Field {
     fn around(&self, tower: u64, off: Vec2) -> Option<Vec2>;
     /// Whether the tower in hand could stand at this point of the screen.
     fn fits(&self, at: Vec2) -> bool;
+    /// The keys the left stick holds in this match (a mod's `stick_keys`: up, left, down, right).
+    fn stick_keys(&self) -> Option<[KeyCode; 4]> { None }
 }
 
 /// Radians the right stick may be off a tower's direction and still mean it, and how much being off
@@ -181,6 +183,7 @@ impl Core {
         let game = field.state(now.pointer);
         if !game.modal { self.screen = Some((super::core::Place::Match, now.time)); }
         self.shift(false, out);
+        self.steer(field.stick_keys().filter(|_| !game.modal), out);
         if self.unplugged(!game.coop && !game.modal, out) { return; }
         self.no_hold = settings.no_hold;
         // A popup or a text field: as in a menu.

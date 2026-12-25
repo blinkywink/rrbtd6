@@ -136,6 +136,17 @@ impl Game{
         if let Some(w)=&mut self.coop_wallets{for id in made{w.owners.insert(id,p);}}
         true
     }
+    /// Mod API `summon`: a tower for nothing, `player`'s (none: the acting player's, else the first one's).
+    pub(crate) fn mod_summon(&mut self,def:usize,pos:[f32;2],player:Option<u8>)->Vec<u64>{
+        let before=self.towers.len();
+        if !self.swarm_summon(def,pos){return Vec::new();}
+        let made:Vec<u64>=self.towers[before..].iter().filter(|t|t.sub.is_none()).map(|t|t.id).collect();
+        if let Some(w)=&mut self.coop_wallets{
+            let Some(p)=player.filter(|p|w.players.contains(p)).or(w.actor).or(w.players.first().copied())else{return made};
+            for &id in &made{w.owners.insert(id,p);}
+        }
+        made
+    }
     /// Mod API `end_match`: the first one ends the match; later ones are ignored. `winners`
     /// (slots) win and every other player in the match loses; `losers` lose and the others win;
     /// neither: everyone loses. Slots not in the match are left out.

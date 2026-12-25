@@ -216,7 +216,7 @@ fn spike_drop(script: Option<Definition>) {
                 panic!("spike-drop is not built: sh tools/mod_examples/build_all.sh spike-drop");
             };
             let m = crate::modding::Manifest::parse(&manifest).unwrap();
-            assert_eq!(m.input, Some(crate::mod_input::Decl { claim_keys: vec!["B".into()], claim_mouse: vec![], mouse_move: true }));
+            assert_eq!(m.input, Some(crate::mod_input::Decl { claim_keys: vec!["B".into()], claim_mouse: vec![], mouse_move: true, stick_keys: None }));
             let json = crate::modding::content::compile(&original(), &[&m]).unwrap();
             let mut d: crate::data::GameData = serde_json::from_str(&json).unwrap();
             let mut s = d.mod_scripts.remove(0);

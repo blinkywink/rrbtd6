@@ -8,6 +8,14 @@ game::double_cash::tests::double_cash_doubles_start_and_doubled_income_only
 game::double_cash::tests::double_cash_is_refused_in_chimps_and_by_a_challenge
 game::double_cash::tests::fast_track_skips_a_quarter_of_the_rounds_and_pays_them_in_500s
 game::map_logic::tests::gated_click_opens_with_click_active
+# (These seven read the built monkey-squad example.)
+game::mod_squad_tests::a_mortar_is_aimed
+game::mod_squad_tests::a_weak_squad_loses
+game::mod_squad_tests::a_whole_squad_follows
+game::mod_squad_tests::other_maps_are_left_alone
+game::mod_squad_tests::the_boss_and_victory
+game::mod_squad_tests::the_first_minutes
+game::mod_squad_tests::two_copies_agree
 game::mod_versus_tests::twin_lanes_registers_validates_and_needs_its_model
 game::mod_versus_tests::versus_lanes_extras_on_stand_in_data
 game::mod_versus_tests::versus_lanes_late_waves_on_stand_in_data

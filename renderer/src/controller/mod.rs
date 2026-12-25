@@ -28,6 +28,7 @@ mod raw;
 pub mod rows;
 mod settings;
 mod shape;
+mod steer;
 mod targets;
 #[cfg(test)]
 pub(crate) mod tests;

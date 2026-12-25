@@ -177,7 +177,7 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
 
 <h2 id="more-commands">More commands</h2>
 <p>The rest of the command list:</p>
-<div class="table"><table><thead><tr><th>Command</th><th>Fields</th><th>Does</th></tr></thead><tbody><tr><td><code>transform_bloon</code> (Rust <code>cmd::transform_bloon(id, bloon).layer(l)</code>)</td><td><code>id</code>, optional <code>layer</code>, <code>bloon</code>: a bloon type name</td><td>Turns that bloon into the named type, keeping its share of health (scaled by the two types' maximum, rounded, at least 1). A missing bloon, or a layer that doesn't match, is ignored; an unknown type name makes the batch invalid</td></tr><tr><td><code>pick_map</code> (<code>cmd::pick_map(tag).prompt(p).player(n)</code>)</td><td><code>tag</code> (1 to 128 characters of letters, digits and <code>._-:</code>), optional <code>prompt</code> (up to 160 characters), optional <code>player</code></td><td>Asks a player to click a spot on the map. The answer comes to <code>on_map_pick</code> with <code>ctx.event</code> of <code>tag</code>, <code>x</code>, <code>y</code>, <code>player</code>. Without <code>player</code> it is asked of everyone and the first answer counts; Escape dismisses it on that computer. See <a href='/docs/versus/#own'>Players &amp; versus</a></td></tr><tr><td><code>cancel_pick</code> (<code>cmd::cancel_pick()</code>)</td><td>optional <code>player</code></td><td>Cancels the pending pick (with <code>player</code>, only that player's)</td></tr><tr><td><code>prop</code>, <code>remove_prop</code>, <code>spawn_effect</code></td><td></td><td>3D props and particle effects: <a href='/docs/visuals/#effects'>Visuals</a>; this machine only, from the presentation module: <a href='/docs/presentation-effects/#effects'>Presentation</a></td></tr><tr><td><code>place_tower</code>, <code>end_match</code>, <code>cash</code> with <code>player</code></td><td></td><td><a href='/docs/versus/'>Players &amp; versus</a></td></tr><tr><td><code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code></td><td></td><td><a href='/docs/camera/'>Camera</a></td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Command</th><th>Fields</th><th>Does</th></tr></thead><tbody><tr><td><code>transform_bloon</code> (Rust <code>cmd::transform_bloon(id, bloon).layer(l)</code>)</td><td><code>id</code>, optional <code>layer</code>, <code>bloon</code>: a bloon type name</td><td>Turns that bloon into the named type, keeping its share of health (scaled by the two types' maximum, rounded, at least 1). A missing bloon, or a layer that doesn't match, is ignored; an unknown type name makes the batch invalid</td></tr><tr><td><code>pick_map</code> (<code>cmd::pick_map(tag).prompt(p).player(n)</code>)</td><td><code>tag</code> (1 to 128 characters of letters, digits and <code>._-:</code>), optional <code>prompt</code> (up to 160 characters), optional <code>player</code></td><td>Asks a player to click a spot on the map. The answer comes to <code>on_map_pick</code> with <code>ctx.event</code> of <code>tag</code>, <code>x</code>, <code>y</code>, <code>player</code>. Without <code>player</code> it is asked of everyone and the first answer counts; Escape dismisses it on that computer. See <a href='/docs/versus/#own'>Players &amp; versus</a></td></tr><tr><td><code>cancel_pick</code> (<code>cmd::cancel_pick()</code>)</td><td>optional <code>player</code></td><td>Cancels the pending pick (with <code>player</code>, only that player's)</td></tr><tr><td><code>prop</code>, <code>remove_prop</code>, <code>spawn_effect</code></td><td></td><td>3D props and particle effects: <a href='/docs/visuals/#effects'>Visuals</a>; this machine only, from the presentation module: <a href='/docs/presentation-effects/#effects'>Presentation</a></td></tr><tr><td><code>place_tower</code>, <code>end_match</code>, <code>cash</code> with <code>player</code></td><td></td><td><a href='/docs/versus/'>Players &amp; versus</a></td></tr><tr><td><code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code></td><td></td><td><a href='/docs/camera/'>Camera</a></td></tr><tr><td><code>swarm</code>, <code>spawn_at</code>, <code>summon</code>, <code>move_tower</code>, <code>use_abilities</code>, <code>start_round</code>, <code>freeze</code></td><td></td><td>Towers that walk and bloons that come after them: <a href='#roaming'>Roaming matches</a></td></tr></tbody></table></div>
 <div class="code-wrap" data-doc-lang="rhai"><pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>#{op: <span class="tok-s">&quot;transform_bloon&quot;</span>, id: b.id, layer: b.layer, bloon: <span class="tok-s">&quot;Red&quot;</span>}
 #{op: <span class="tok-s">&quot;pick_map&quot;</span>, tag: <span class="tok-s">&quot;place_portal&quot;</span>, prompt: <span class="tok-s">&quot;Click on a track&quot;</span>}
 <span class="tok-c">// the answer, later:</span>
@@ -187,6 +187,23 @@ that script for the match.</p>
 <p>To see what a script is doing, say it: <code>print("cash " + ctx.cash)</code> in Rhai or <code>log(...)</code> in Rust
 writes a line for you and changes nothing in the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
 lines show.</p>
+
+<h2 id="roaming">Roaming matches</h2>
+<div class="code-wrap" data-doc-lang="rhai"><pre class="code" data-lang="rhai" data-doc-lang="rhai"><code>#{op: <span class="tok-s">&quot;swarm&quot;</span>, towers: [leader, friend], touch: <span class="tok-n">1.0</span>, spacing: <span class="tok-n">0.9</span>, wrap: <span class="tok-n">238.0</span>}
+#{op: <span class="tok-s">&quot;spawn_at&quot;</span>, name: <span class="tok-s">&quot;Blue&quot;</span>, pos: [<span class="tok-n">150.0</span>, <span class="tok-n">40.0</span>]}
+#{op: <span class="tok-s">&quot;move_tower&quot;</span>, tower: leader, pos: [x, y]}</code></pre></div>
+<p>With a <code>swarm</code> on, bloons leave the track and walk to the nearest of your towers, and one that touches a tower leaks
+there. The screen goes along with the first tower, so a match can take place on ground much bigger than one screen.</p>
+<ul>
+  <li><code>move_tower</code> a little every step makes a tower walk; a look with <code>lift</code> and <code>squash</code>
+  (Rust <code>Look::new().hop(lift, squash)</code>) makes it hop.</li>
+  <li><code>spawn_at</code> sends a bloon from anywhere and <code>summon</code> adds a tower for nothing.</li>
+  <li><code>freeze</code> stops the match while the player chooses something; <code>use_abilities</code> and
+  <code>start_round</code> press those buttons.</li>
+  <li><code>stick_keys</code> in the manifest's <code>input</code> gives a controller's left stick to four of your keys.</li>
+  <li>The track still has to wind over the whole screen, for towers to find bloons by. The
+  <a href="https://github.com/blinkywink/rrbtd6/blob/main/mods/README.md#roaming-matches-api_version-2">format reference</a> has every field and limit.</li>
+</ul>
 
 <h2 id="math">Math</h2>
 <p>Rhai's trig, log and power functions are replaced by ones that give the same bits on every player, so co-op
@@ -200,7 +217,7 @@ stays in step. Angles are in radians; <code>PI()</code>, <code>sqrt</code>, <cod
 
     <nav class="pager" aria-label="Previous and next"><a class="prev" href="/docs/models/"><span>Previous</span>Custom models</a><a class="next" href="/docs/ui/"><span>Next</span>Custom UI</a></nav>
   </main>
-  <aside class="toc"><p>On this page</p><ul><li><a href="#first">Your first script</a></li><li><a href="#hooks">Hooks</a></li><li><a href="#ctx">The ctx snapshot</a></li><li><a href="#commands">Commands</a></li><li><a href="#more-commands">More commands</a></li><li><a href="#math">Math</a></li><li><a href="#limits">Limits</a></li></ul></aside>
+  <aside class="toc"><p>On this page</p><ul><li><a href="#first">Your first script</a></li><li><a href="#hooks">Hooks</a></li><li><a href="#ctx">The ctx snapshot</a></li><li><a href="#commands">Commands</a></li><li><a href="#more-commands">More commands</a></li><li><a href="#roaming">Roaming matches</a></li><li><a href="#math">Math</a></li><li><a href="#limits">Limits</a></li></ul></aside>
 </div>
 <footer class="site-foot">
   <div class="site-foot-inner">

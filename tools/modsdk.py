@@ -517,11 +517,12 @@ class Mod:
         templates.append(entry)
         return self
 
-    def input(self, *, claim_keys=(), claim_mouse=(), mouse_move=False):
+    def input(self, *, claim_keys=(), claim_mouse=(), mouse_move=False, stick_keys=()):
         """Key and mouse events (api_version 2; mods/README.md, "Input"): scripts export on_key /
         on_mouse. `claim_keys` (names such as "B", "Space", "Num5") and `claim_mouse` ("right",
         "middle") are left alone by the game during a match (mouse: over the map) and their events
-        go to this mod only; `mouse_move` also delivers moves to on_mouse."""
+        go to this mod only; `mouse_move` also delivers moves to on_mouse. `stick_keys`: four of
+        the claimed keys, up, left, down and right, that a controller's left stick holds."""
         if self.manifest["api_version"] < 2: raise ValueError("input needs api_version=2")
         keys, mouse = list(claim_keys), list(claim_mouse)
         for k in keys:
@@ -530,10 +531,13 @@ class Mod:
         for b in mouse:
             if b not in ("right", "middle"): raise ValueError(f"claim_mouse takes right or middle, not {b!r}")
         if len(keys) > 16 or len(set(keys)) != len(keys) or len(set(mouse)) != len(mouse): raise ValueError("At most 16 keys, each once")
+        stick = list(stick_keys)
+        if stick and (len(stick) != 4 or any(k not in keys for k in stick)): raise ValueError("stick_keys are four of claim_keys: up, left, down and right")
         entry = {}
         if keys: entry["claim_keys"] = keys
         if mouse: entry["claim_mouse"] = mouse
         if mouse_move: entry["mouse_move"] = True
+        if stick: entry["stick_keys"] = stick
         self.manifest["input"] = entry
         return self
 

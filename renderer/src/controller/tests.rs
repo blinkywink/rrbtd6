@@ -45,6 +45,8 @@ pub struct Board {
     /// The panel that lies over the map while a tower is selected.
     pub panel: Option<Rect>,
     pub lock_drop: bool,
+    /// A mod's keys for the left stick.
+    pub stick: Option<[KeyCode; 4]>,
     locked: Option<Vec2>,
     pressed: bool,
     /// Times the tower in hand was let go where it doesn't fit: it stays lying there.
@@ -141,6 +143,7 @@ impl Board {
 }
 
 impl Field for Board {
+    fn stick_keys(&self) -> Option<[KeyCode; 4]> { self.stick }
     fn state(&self, pointer: Vec2) -> MatchView {
         MatchView {
             can_cancel: self.view.can_cancel || self.view.in_hand() || self.view.selected.is_some(),
