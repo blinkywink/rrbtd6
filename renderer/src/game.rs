@@ -182,6 +182,8 @@ mod mod_example_tests;
 mod mod_bench;
 #[cfg(test)]
 mod army_tests;
+#[cfg(test)]
+mod army_war_tests;
 pub(crate) use det_minmax::DetMinMax;
 
 pub const FPS: f32 = 60.0;

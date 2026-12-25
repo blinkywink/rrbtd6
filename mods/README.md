@@ -314,6 +314,10 @@ mod.crowd(20, gap=0.03)
 mod.world(4, lanes=5, gap=11)
 ```
 
+[`tools/mod_examples/army-war`](../tools/mod_examples/army-war/mod.py) is the full example: six mixed squads
+in place of the shop, crowds of twenty and maps four times larger. Its built `mod.json` is beside it: copy the
+folder into your Mods folder (Mods > Open Mods Folder), press Reload Mods and switch it on.
+
 ## Python authoring helpers
 
 The SDK runner supplies `Mod` to the author script; leave your instance named `mod`.

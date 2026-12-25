@@ -8,6 +8,8 @@ Goal: RustTD6 exact to BTD6 **58.0** (57.4 is no longer a target). Every recordi
 game must match the clone frame for frame; UI, visuals and setup must match the game except the
 intended differences in `docs/DEVIATIONS.md`.
 
+- Army War (`tools/mod_examples/army-war`) is an example mod of squads, crowds and maps four times larger; the engine side is `game/squads.rs`, `game/world.rs` and `wide_view.rs`, the content edits are in mods/README.md. Never played with BTD6's data: see TO_TEST.md.
+
 - Content Browser share codes open a mod preview before installation. Like counts are read-only and card clicks on them never start play.
 
 - Mod manifests can declare required mod IDs. Local and room content apply dependencies first and report missing or circular requirements. Optional load_after and explicit conflicts work in local and room mod sets.
