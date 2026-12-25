@@ -223,3 +223,4 @@ fields can be left out (each has a default).
 | 42 | `summon` | 1 `tower`: String<br>2 `pos`: [f32;2]<br>3 `player`: Option<u8> (optional) | Puts a tower down for nothing, wherever that is (water, another tower, past the map's edge). |
 | 43 | `move_tower` | 1 `tower`: u64<br>2 `pos`: [f32;2]<br>3 `face`: bool (optional) | Moves a tower: at once, so a little each step makes it walk. `face`: it turns the way it goes, unless it attacked in the last half second. |
 | 44 | `freeze` | 1 `on`: bool | Stops everything in the match (`on`), or lets it go on. Scripts still get buttons, keys and map picks, but no `on_tick`: whatever froze it has to end it from one of those. |
+| 45 | `use_abilities` | 1 `tower`: u64 | Uses every ability of a tower that is ready and needs no target picked. |

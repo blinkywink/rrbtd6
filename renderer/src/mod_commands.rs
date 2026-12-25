@@ -137,6 +137,8 @@ records! { Command, COMMANDS, build;
     /// Stops everything in the match (`on`), or lets it go on. Scripts still get buttons, keys and map
     /// picks, but no `on_tick`: whatever froze it has to end it from one of those.
     44 Freeze { 1 on: bool }
+    /// Uses every ability of a tower that is ready and needs no target picked.
+    45 UseAbilities { 1 tower: u64 }
 }
 
 records! { Spec, SPECS, build_spec;

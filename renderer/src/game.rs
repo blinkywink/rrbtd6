@@ -22627,7 +22627,8 @@ impl Game {
     /// 0.25) (recording helipilot_040_ab_mk rt 424: the Support Chinook's crates fly to the resting
     /// cursor at -22.14, 15.66, z 250 x 0.75 a frame).
     fn pickup_cursor_step(&mut self) {
-        let cursor = self.cursor;
+        // (A swarm: the first tower picks up what it walks past.)
+        let cursor = self.swarm_view().or(self.cursor);
         let now = self.sim_elapsed;
         let mut i = 0;
         while i < self.projectiles.len() {

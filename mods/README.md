@@ -1093,6 +1093,8 @@ For modes where the towers walk about and the bloons come after them. `tools/mod
 - **`move_tower {tower, pos, face}`**: at once, so a little every step makes it walk. `face`: it turns
   the way it goes, unless it attacked in the last half second. A hop is two looks: `show(r, #{lift: 6.0,
   squash: 1.15, seconds: 0.1})` lifts a tower off its shadow and stretches it (`squash` under 1: flat).
+- **`use_abilities {tower}`**: every ability of the tower that's ready and needs no target picked.
+- With a swarm on, bananas and crates go to the leader as it walks past, as they do to the mouse.
 - **`freeze {on}`**: nothing in the match moves, for a choice the player should take their time over.
   Scripts still get buttons (`actions`), keys, the mouse and map picks, but no `on_tick`, so end it
   from one of those.

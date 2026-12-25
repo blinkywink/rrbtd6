@@ -376,6 +376,18 @@ impl Game {
         for q in t.point.iter_mut().chain(&mut t.patrol) { q[0] += by[0]; q[1] += by[1]; }
     }
 
+    /// The `use_abilities` command.
+    pub(crate) fn mod_use_abilities(&mut self, id: u64) {
+        let Some(t) = self.towers.iter().position(|t| t.id == id && t.sub.is_none()) else { return };
+        let names: Vec<String> = self.tier(t).map(|x| x.abilities.iter().map(|a| a.name.clone()).collect()).unwrap_or_default();
+        for name in names {
+            if self.ability_targets_tower(&name) || self.ability_targets_point(&name) || self.ability_is_redeploy(&name) { continue; }
+            // (One of them may have taken the tower away.)
+            let Some(t) = self.towers.iter().position(|t| t.id == id) else { return };
+            self.ability_on_tower_plain(t, &name);
+        }
+    }
+
     /// For drawing: where the camera looks while a swarm is on.
     pub fn swarm_view(&self) -> Option<[f32; 2]> {
         let s = self.mod_swarm.as_ref().filter(|s| s.on)?;

@@ -1182,6 +1182,7 @@ impl Runtime {
                 Command::Summon{tower,pos,player}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){self.summoned.extend(g.mod_summon(def,pos,player));}},
                 Command::MoveTower{tower,pos,face}=>g.swarm_move_tower(tower,pos,face),
                 Command::Freeze{on}=>g.swarm_freeze(on),
+                Command::UseAbilities{tower}=>g.mod_use_abilities(tower),
                 Command::ClearBloons{}=>{
                     // (`clear_bloons` notes nothing while the runtime is out of the game.)
                     if self.notify&crate::mod_events::BLOON_EVENTS!=0{for i in 0..g.bloons.len(){g.mod_note_removed(i,crate::mod_events::REMOVED);}}

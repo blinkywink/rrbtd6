@@ -397,6 +397,16 @@ impl Freeze {
     pub fn send(self) -> bool { self.0.send() }
 }
 
+///Uses every ability of a tower that is ready and needs no target picked.
+pub fn use_abilities(tower: u64) -> UseAbilities { UseAbilities(Op::new(45).int(1, tower as i64)) }
+/// The `use_abilities` command (id 45); `send` it.
+#[must_use]
+pub struct UseAbilities(Op);
+impl UseAbilities {
+    /// Queues it; false (nothing queued) if the command buffer is full.
+    pub fn send(self) -> bool { self.0.send() }
+}
+
 /// Spec ids (`query`, `visual_show`): the record's, then each field's.
 pub mod spec {
     /// The `query` spec's id.

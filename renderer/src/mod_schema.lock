@@ -272,3 +272,5 @@ command 43.2 move_tower.pos [f32;2]
 command 43.3 move_tower.face bool
 command 44 freeze
 command 44.1 freeze.on bool
+command 45 use_abilities
+command 45.1 use_abilities.tower u64
