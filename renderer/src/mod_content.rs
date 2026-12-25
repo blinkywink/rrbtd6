@@ -51,6 +51,14 @@ pub enum Edit {
     /// Builds the tier states towers lack from the ones they have (mod_tiers.rs), so upgrade rules
     /// can reach them. Existing states are never replaced.
     GenerateTiers(super::tiers::Generate),
+    /// A shop tower that is a group of the game's towers, one roster for every tier state (mod_squads.rs).
+    Squad(super::squads::SquadSpec),
+    /// The shop holds only these towers and the hero (mod_squads.rs).
+    ShopOnly(super::squads::ShopOnly),
+    /// Each bloon a round sends becomes many, paying the same together (mod_squads.rs).
+    Crowd(super::squads::Crowd),
+    /// A larger world: the map scaled up around towers and bloons of their real size (game/world.rs).
+    World(super::world::World),
 }
 pub(crate) fn identifier(id:&str)->bool {
     !id.is_empty()&&id.len()<=96&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
@@ -219,6 +227,10 @@ impl Edit {
             Self::AllModes{patch}=>{if !patch.is_object(){return Err("all_modes needs an object patch".into());}},
             Self::UpgradeRules(spec)=>spec.validate()?,
             Self::GenerateTiers(spec)=>spec.validate()?,
+            Self::Squad(spec)=>spec.validate()?,
+            Self::ShopOnly(spec)=>spec.validate()?,
+            Self::Crowd(spec)=>spec.validate()?,
+            Self::World(size)=>size.validate()?,
         }
         Ok(())
     }
@@ -233,6 +245,10 @@ impl Edit {
                 game["upgrade_rules"]=serde_json::to_value(spec.resolve()?).map_err(|e|e.to_string())?;
             },
             Self::GenerateTiers(spec)=>{spec.apply(game)?;},
+            Self::Squad(spec)=>spec.apply(game)?,
+            Self::ShopOnly(spec)=>spec.apply(game)?,
+            Self::Crowd(spec)=>spec.apply(game)?,
+            Self::World(size)=>size.apply(game)?,
             Self::Crosspath{tower,paths,high,above,states}=>{
                 let tt=game["tower_tiers"].get_mut(tower).ok_or("Unknown crosspath tower")?;
                 if tt["hero"].is_object(){return Err("A hero has one path".into());}

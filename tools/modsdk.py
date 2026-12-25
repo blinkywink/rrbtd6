@@ -560,6 +560,67 @@ class Mod:
         self.manifest["content"].append(dict(op="tower", id=identifier, base=base, patch=patch))
         return Tower(self, identifier)
 
+    @staticmethod
+    def member(tower, count, tiers="000", *, count_by=0, tiers_by=1, reach=None):
+        """One line of a squad's roster: `count` of the game's `tower` at `tiers`. Each is one value, or a list
+        by the squad's tier (0 to 5) on path `count_by` / `tiers_by`; a short list's last value goes on.
+        `reach` times its range and its buffs' radius."""
+        def six(v):
+            v = list(v) if isinstance(v, (list, tuple)) else [v]
+            if not 1 <= len(v) <= 6: raise ValueError("count and tiers take 1 to 6 values")
+            return v + [v[-1]] * (6 - len(v))
+        entry = dict(tower=tower.id if isinstance(tower, Tower) else tower, count=six(count), tiers=six(tiers), count_by=count_by, tiers_by=tiers_by)
+        if reach is not None: entry["reach"] = reach
+        return entry
+
+    def squad(self, name, base, roster, *, title=None, description=None, radius=24, share=20, price=100, category=None, upgrades=((), (), ()), crosspath=None):
+        """A shop tower that is a whole group of the game's towers, placed, aimed, upgraded and sold as one.
+        `base` lends the shop entry its art, `roster` is a list of `Mod.member(...)` (leaders first: they
+        stand in the middle), `radius` the ground it takes. It costs what its members cost in the player's
+        own game data, divided by `share`, times `price` per cent. `upgrades` has three paths of up to five
+        (title, description, icon) each, `icon` an upgrade of the game's whose icon it shows;
+        `crosspath` is (paths, high, above) as in `Tower.crosspath`."""
+        identifier = f"{self.id}-{name}"
+        if len(upgrades) != 3: raise ValueError("A squad has three upgrade paths (empty ones are fine)")
+        names, texts = [], {}
+        for p, path in enumerate(upgrades):
+            names.append([])
+            for t, (label, about, icon) in enumerate(path):
+                key = f"{name}{p + 1}{t + 1}-{icon}"
+                names[-1].append(key)
+                texts[key] = label
+                texts[f"{key} Description"] = about
+        if title: texts[identifier] = title
+        if description: texts[f"{identifier} Description"] = description
+        edit = dict(op="squad", id=identifier, base=base, radius=radius, share=share, price=price, roster=roster, upgrades=names)
+        if category is not None:
+            edit["set"] = {"primary": 1, "military": 2, "magic": 4, "support": 8}[category] if isinstance(category, str) else category
+        if crosspath is not None: edit["crosspath"] = list(crosspath)
+        self.manifest["content"].append(edit)
+        if texts: self.text(texts)
+        return Tower(self, identifier)
+
+    def shop_only(self, towers, *, heroes=True, hero_share=None, hero_price=None):
+        """Leaves only `towers` (and the hero, unless heroes=False) in the shop, in this order. With
+        `hero_share` and `hero_price` (per cent) the hero and its levels cost as a squad's member does."""
+        edit = dict(op="shop_only", towers=[t.id if isinstance(t, Tower) else t for t in towers], heroes=heroes)
+        if hero_share is not None: edit["hero_share"] = hero_share
+        if hero_price is not None: edit["hero_price"] = hero_price
+        self.manifest["content"].append(edit)
+        return self
+
+    def crowd(self, count, *, gap=0.0, moab_gap=0.0):
+        """Each bloon a round sends becomes `count`, which pay together what it paid alone; lives grow as
+        much. A group is made longer where its bloons would come closer than `gap` seconds."""
+        self.manifest["content"].append(dict(op="crowd", count=count, gap=gap, moab_gap=moab_gap))
+        return self
+
+    def world(self, scale, *, lanes=1, gap=0.0):
+        """Makes every map `scale` times larger (1 to 5) while towers and bloons keep their size, and splits
+        each track into `lanes` side by side, `gap` apart."""
+        self.manifest["content"].append(dict(op="world", scale=scale, lanes=lanes, gap=gap))
+        return self
+
     def bloon(self, name, base="Red", **patch):
         identifier = f"{self.id}-{name}"
         self.manifest["content"].append(dict(op="bloon", id=identifier, base=base, patch=patch))
