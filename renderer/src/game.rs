@@ -150,11 +150,6 @@ mod crt_powf;
 use crt_powf::crt_powf;
 mod det_minmax;
 mod mod_api;
-#[path = "game/fusion.rs"]
-pub(crate) mod fusion;
-#[cfg(test)]
-#[path = "game/fusion_tests.rs"]
-mod fusion_tests;
 mod mod_event_api;
 mod projectile_list;
 pub(crate) use projectile_list::{End, Projectiles};
@@ -165,6 +160,11 @@ pub(crate) use projectile_list::{End, Projectiles};
 pub(crate) enum Birth { New, FirstChild }
 mod mod_status_api;
 use crate::mod_status::SpeedMult as _;
+#[path = "game/fusion.rs"]
+pub(crate) mod fusion;
+#[cfg(test)]
+#[path = "game/fusion_tests.rs"]
+mod fusion_tests;
 #[cfg(test)]
 mod mod_entity_tests;
 #[cfg(test)]
@@ -41408,11 +41408,11 @@ impl Game {
             self.mod_events.born.clear();
             self.projectiles.ends.clear();
         }
+        self.fusion_step();
         // (P-SPIRITBODYLATE: an old Spirit body's removal, due as this step starts.)
         if env_flag!("RRBTD6_NO_SPIRITBODYEND") {
             self.body_late_tick();
         }
-        self.fusion_step();
         if !self.mod_runtime.active()&&!self.mod_runtime.pending_entities(){self.step_native();return;}
         let (round,active,towers,popped)=(self.round,self.round_active,self.mod_runtime.last_towers,self.popped);
         self.mod_prune_tags(); self.mod_entity_commands(); self.mod_fire_timers(); self.mod_status_step();
