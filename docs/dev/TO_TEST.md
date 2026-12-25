@@ -9,7 +9,7 @@ Played in the cloud only on made-up towers and rounds, never with BTD6's data, a
 
 - [ ] The map fills the screen as always, with small monkeys on it. Mouse wheel over the map goes in and out where you point; the
       middle button drags. Does the map's art line up with the road the bloons walk and the land you can build on?
-- [ ] The shop holds six squads and nothing else. Do their names, prices, icons and upgrade texts all show? Any upgrade with a wrong or
+- [ ] The shop holds your hero and six squads, nothing else. The hero costs a tenth of its price: is it worth buying, and not too good? Do their names, prices, icons and upgrade texts all show? Any upgrade with a wrong or
       missing icon?
 - [ ] With a squad in hand the whole formation shows. Place, upgrade each path to the top, retarget, sell: always one thing.
 - [ ] Infantry's Special 4 and 5: does the ability turn darts of the squad into super monkeys?

@@ -9,7 +9,7 @@
 mod = Mod("army-war", "Army War", api_version=2,
           description="Normal rounds as a zoomed out war. You buy squads, not towers: six mixed armies, each placed, "
                       "aimed, upgraded and sold as one. Every bloon is a crowd of twenty and every map is four times "
-                      "larger. Mouse wheel zooms, middle mouse button drags. On while this mod is enabled.")
+                      "larger. Your hero comes along at a soldier's price. Mouse wheel zooms, middle mouse button drags. On while this mod is enabled.")
 
 # On the Mods screen, for finding the balance by playing: each bloon comes as CROWD that pay together what
 # the one paid, a squad costs its members' prices divided by the same number, and the map is SCALE times larger.
@@ -188,7 +188,8 @@ base_camp = mod.squad("base-camp", "MonkeyVillage", title="Base Camp", radius=30
          ("Homeland", "Ability: every squad on the map does.", "Homeland Defense")],
     ))
 
-# (No hero: one body at a full price against twenty times the bloons is a trap.)
-mod.shop_only([infantry, artillery, air_force, navy, mages, base_camp], heroes=False)
+# The hero comes too, alone, so it and its levels cost what a squad's member would: small change for one
+# body that pops like one, with abilities and buffs that help the squads around it.
+mod.shop_only([infantry, artillery, air_force, navy, mages, base_camp], hero_share=CROWD, hero_price=PRICE)
 mod.crowd(CROWD, gap=0.03, moab_gap=0.25)
 mod.world(SCALE, lanes=5, gap=11)

@@ -297,16 +297,21 @@ fn a_saved_army_falls_in_again() {
     assert_eq!(was.len(), 24);
 }
 
+/// A made-up hero, "Quincy", with twenty levels.
+pub(super) fn add_hero(d: &mut Value) {
+    tower(d, "Quincy", 540, "straight", 1);
+    let level = d["tower_tiers"]["Quincy"]["tiers"]["000"].clone();
+    d["tower_tiers"]["Quincy"] = json!({"tiers": (1..=20).map(|l| (format!("{l}00"), level.clone())).chain([("000".to_string(), level.clone())]).collect::<serde_json::Map<_, _>>(), "upgrades": [],
+        "hero": {"xp_scale": 1.0, "cost_per_xp": 1.0, "levels": (2..=20).map(|l| json!({"level": l, "name": format!("Quincy {l}"), "xp": 1000 * (l - 1)})).collect::<Vec<_>>()}});
+    d["shop"].as_array_mut().unwrap().push(json!({"id": "Quincy", "cost": 540, "set": 1, "hero": true, "icon": null}));
+}
+
 /// With `shop_only`'s hero_share the hero and its levels cost a share of the game's, and it still
 /// levels up beside the squads.
 #[test]
 fn a_hero_can_cost_a_share() {
     let mut d = data();
-    tower(&mut d, "Quincy", 540, "straight", 1);
-    let level = d["tower_tiers"]["Quincy"]["tiers"]["000"].clone();
-    d["tower_tiers"]["Quincy"] = json!({"tiers": (1..=20).map(|l| (format!("{l}00"), level.clone())).chain([("000".to_string(), level.clone())]).collect::<serde_json::Map<_, _>>(), "upgrades": [],
-        "hero": {"xp_scale": 1.0, "cost_per_xp": 1.0, "levels": (2..=20).map(|l| json!({"level": l, "name": format!("Quincy {l}"), "xp": 1000 * (l - 1)})).collect::<Vec<_>>()}});
-    d["shop"].as_array_mut().unwrap().push(json!({"id": "Quincy", "cost": 540, "set": 1, "hero": true, "icon": null}));
+    add_hero(&mut d);
     let mut plain = d.clone();
     edit(&mut plain, json!({"op": "shop_only", "towers": ["DartMonkey"]}));
     edit(&mut d, json!({"op": "shop_only", "towers": ["DartMonkey"], "hero_share": 20, "hero_price": 200}));

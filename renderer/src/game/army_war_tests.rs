@@ -1,6 +1,6 @@
 //! The army-war example mod (tools/mod_examples/army-war) on made-up data: it loads, every squad stands,
 //! upgrades and sells, and the balance run measures how far simple strategies get with it.
-use super::army_tests::{data, def, game_of, tower};
+use super::army_tests::{add_hero, data, def, game_of, tower};
 use super::*;
 use serde_json::{Value, json};
 
@@ -23,6 +23,7 @@ fn made_up() -> Value {
     }
     d["map"]["areas"] = json!([{"type": 1, "id": 1, "points": [[-150, 78], [-20, 78], [-20, 114], [-150, 114]]}]);
     d["shop"] = d["towers"].as_object().unwrap().iter().map(|(k, v)| json!({"id": k, "cost": v["cost"], "set": 1, "hero": false, "icon": null})).collect();
+    add_hero(&mut d);
     d
 }
 /// That with the example mod (tools/mod_examples/army-war) on.
@@ -43,8 +44,17 @@ fn with_army_war(game: &str, settings: &str) -> String {
 fn the_army_war_example_plays() {
     let mut g = game_of(army_war());
     assert_eq!(world::scale(), 4.0);
-    assert_eq!(g.shop.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), SQUADS.map(|s| s.0));
+    assert_eq!(g.shop.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [&["Quincy"], &SQUADS.map(|s| s.0)[..]].concat());
     g.cash = 1e9;
+    // (The hero, at a tenth of its price: two hundred per cent, shared by twenty.)
+    let hero = def(&g, "Quincy");
+    assert_eq!(g.tower_defs[hero].1.cost as f64, 55.0);
+    assert!(g.place(hero, [560.0, 420.0]));
+    let hero = g.towers[0].id;
+    g.step();
+    assert!(g.upgrade(0, 0));
+    g.sell(g.towers.iter().position(|t| t.id == hero).unwrap());
+    g.step();
     let mut names = Vec::new();
     for (k, (id, crowd)) in SQUADS.iter().enumerate() {
         let i = def(&g, id);
