@@ -193,3 +193,6 @@ base_camp = mod.squad("base-camp", "MonkeyVillage", title="Base Camp", radius=30
 mod.shop_only([infantry, artillery, air_force, navy, mages, base_camp], hero_share=CROWD, hero_price=PRICE)
 mod.crowd(CROWD, gap=0.03, moab_gap=0.25)
 mod.world(SCALE, lanes=5, gap=11)
+# (A squad is no single tower to fuse, and the survivors map has its own crowd and size.)
+mod.conflict_with("fusion")
+mod.conflict_with("monkey-squad")
