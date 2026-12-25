@@ -51,6 +51,9 @@ pub struct GameData {
     pub mod_text: HashMap<String, String>,
     #[serde(default)]
     pub mod_maps: HashMap<String,crate::mod_maps::Definition>,
+    /// A mod's world size (`world`, game/world.rs); the game's arena when none.
+    #[serde(default)]
+    pub world: Option<crate::game::world::WorldSize>,
     /// A mod's upgrade rules (`upgrade_rules`); BTD6's 5-2-0 rule when none.
     #[serde(default)]
     pub upgrade_rules: Option<crate::modding::rules::UpgradeRules>,
@@ -821,6 +824,9 @@ pub struct TowerTiers {
     /// one shows.
     #[serde(default)]
     pub model_from: HashMap<String, String>,
+    /// A mod's squad (the `squad` edit): the towers that stand in it at each tier state.
+    #[serde(default)]
+    pub squad: Option<crate::game::squads::Squad>,
 }
 
 /// Which tier combinations may be bought: at most `paths` paths used, at most `high` of them above
@@ -4155,6 +4161,9 @@ pub struct SubTowerSpec {
     /// TestPlacementTowerBuff give it no buff icon.
     #[serde(default)]
     pub is_sub: bool,
+    /// A member of a mod's squad (game/squads.rs): drawn as the tower its def and tiers name.
+    #[serde(default)]
+    pub squad: bool,
     /// TowerModel name ("ShootyTurretTower").
     #[serde(default)]
     pub name: String,

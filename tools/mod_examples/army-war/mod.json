@@ -1,0 +1,1532 @@
+{
+  "api_version": 2,
+  "id": "army-war",
+  "name": "Army War",
+  "version": "1.0.0",
+  "description": "Normal rounds as a zoomed out war. You buy squads, not towers: six mixed armies, each placed, aimed, upgraded and sold as one. Every bloon is a crowd of twenty and every map is four times larger. Your hero comes along at a soldier's price. Mouse wheel zooms, middle mouse button drags. On while this mod is enabled.",
+  "content": [
+    {
+      "op": "squad",
+      "id": "army-war-infantry",
+      "base": "DartMonkey",
+      "radius": 30,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "DartMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "040",
+            "050"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "SuperMonkey",
+          "count": [
+            0,
+            1,
+            3,
+            3,
+            3,
+            3
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "002",
+            "002",
+            "002"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "BoomerangMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "BoomerangMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            2,
+            2
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            4,
+            4
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "BoomerangMonkey",
+          "count": [
+            8,
+            9,
+            11,
+            14,
+            17,
+            20
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        },
+        {
+          "tower": "DartMonkey",
+          "count": [
+            12,
+            16,
+            24,
+            40,
+            60,
+            80
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "022",
+            "023",
+            "023",
+            "023"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        }
+      ],
+      "upgrades": [
+        [
+          "infantry11-Sharp Shots",
+          "infantry12-Razor Sharp Shots",
+          "infantry13-Spike-o-pult",
+          "infantry14-Juggernaut",
+          "infantry15-Ultra-Juggernaut"
+        ],
+        [
+          "infantry21-Enhanced Eyesight",
+          "infantry22-Triple Shot",
+          "infantry23-Crossbow",
+          "infantry24-Sharp Shooter",
+          "infantry25-Crossbow Master"
+        ],
+        [
+          "infantry31-Laser Blasts",
+          "infantry32-Plasma Blasts",
+          "infantry33-Ultravision",
+          "infantry34-Super Monkey Fan Club",
+          "infantry35-Plasma Monkey Fan Club"
+        ]
+      ],
+      "set": 1
+    },
+    {
+      "op": "text",
+      "entries": {
+        "infantry11-Sharp Shots": "Reinforcements",
+        "infantry11-Sharp Shots Description": "The squad grows to 25.",
+        "infantry12-Razor Sharp Shots": "Company",
+        "infantry12-Razor Sharp Shots Description": "The squad grows to 35.",
+        "infantry13-Spike-o-pult": "Battalion",
+        "infantry13-Spike-o-pult Description": "The squad grows to 54.",
+        "infantry14-Juggernaut": "Brigade",
+        "infantry14-Juggernaut Description": "The squad grows to 77.",
+        "infantry15-Ultra-Juggernaut": "The whole jungle",
+        "infantry15-Ultra-Juggernaut Description": "The squad grows to 100.",
+        "infantry21-Enhanced Eyesight": "Keen eyes",
+        "infantry21-Enhanced Eyesight Description": "Everyone sees further and hits camo bloons.",
+        "infantry22-Triple Shot": "Drilled",
+        "infantry22-Triple Shot Description": "Darts fly in threes and boomerangs cut deeper.",
+        "infantry23-Crossbow": "Crossbows and glaives",
+        "infantry23-Crossbow Description": "The whole crowd at tier 3.",
+        "infantry24-Sharp Shooter": "Officers",
+        "infantry24-Sharp Shooter Description": "Four sharp shooters and two glaive throwers join.",
+        "infantry25-Crossbow Master": "War heroes",
+        "infantry25-Crossbow Master Description": "A Crossbow Master and a Glaive Lord lead them.",
+        "infantry31-Laser Blasts": "Super recruit",
+        "infantry31-Laser Blasts Description": "A Super Monkey joins the squad.",
+        "infantry32-Plasma Blasts": "Super trio",
+        "infantry32-Plasma Blasts Description": "Three Super Monkeys.",
+        "infantry33-Ultravision": "Night vision trio",
+        "infantry33-Ultravision Description": "Their range grows and they see camo bloons.",
+        "infantry34-Super Monkey Fan Club": "Fan club",
+        "infantry34-Super Monkey Fan Club Description": "Ability: ten darts near the club's leader turn super for a while.",
+        "infantry35-Plasma Monkey Fan Club": "Plasma fan club",
+        "infantry35-Plasma Monkey Fan Club Description": "Ability: twenty of them, with plasma.",
+        "army-war-infantry": "Infantry",
+        "army-war-infantry Description": "Twenty dart and boomerang monkeys. Cheap, quick to place, good at everything small."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-artillery",
+      "base": "BombShooter",
+      "radius": 30,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "MortarMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "042",
+            "052"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            0,
+            1,
+            3,
+            6,
+            6,
+            6
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "032",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MortarMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MortarMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            2,
+            2
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            3,
+            3
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "BombShooter",
+          "count": [
+            8,
+            10,
+            14,
+            22,
+            32,
+            42
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MortarMonkey",
+          "count": [
+            4,
+            5,
+            7,
+            11,
+            16,
+            21
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        }
+      ],
+      "upgrades": [
+        [
+          "artillery11-Bigger Bombs",
+          "artillery12-Heavy Bombs",
+          "artillery13-Really Big Bombs",
+          "artillery14-Bloon Impact",
+          "artillery15-Bloon Crush"
+        ],
+        [
+          "artillery21-Frag Bombs",
+          "artillery22-Heavy Bombs",
+          "artillery23-Cluster Bombs",
+          "artillery24-Recursive Cluster",
+          "artillery25-Bomb Blitz"
+        ],
+        [
+          "artillery31-MOAB Mauler",
+          "artillery32-MOAB Assassin",
+          "artillery33-MOAB Eliminator",
+          "artillery34-Artillery Battery",
+          "artillery35-Pop and Awe"
+        ]
+      ],
+      "set": 1
+    },
+    {
+      "op": "text",
+      "entries": {
+        "artillery11-Bigger Bombs": "Second battery",
+        "artillery11-Bigger Bombs Description": "The squad grows to 15.",
+        "artillery12-Heavy Bombs": "Gun line",
+        "artillery12-Heavy Bombs Description": "The squad grows to 21.",
+        "artillery13-Really Big Bombs": "Grand battery",
+        "artillery13-Really Big Bombs Description": "The squad grows to 33.",
+        "artillery14-Bloon Impact": "Siege",
+        "artillery14-Bloon Impact Description": "The squad grows to 48.",
+        "artillery15-Bloon Crush": "Every gun we have",
+        "artillery15-Bloon Crush Description": "The squad grows to 63.",
+        "artillery21-Frag Bombs": "Frag and fire",
+        "artillery21-Frag Bombs Description": "Shells throw fragments and set bloons alight.",
+        "artillery22-Heavy Bombs": "Heavy shells",
+        "artillery22-Heavy Bombs Description": "Bigger, stronger blasts.",
+        "artillery23-Cluster Bombs": "Clusters",
+        "artillery23-Cluster Bombs Description": "Cluster bombs and shell shock: the whole crowd at tier 3.",
+        "artillery24-Recursive Cluster": "Officers",
+        "artillery24-Recursive Cluster Description": "Three recursive clusters and two big ones join.",
+        "artillery25-Bomb Blitz": "The big ones",
+        "artillery25-Bomb Blitz Description": "A Bomb Blitz and The Biggest One lead them.",
+        "artillery31-MOAB Mauler": "MOAB gun",
+        "artillery31-MOAB Mauler Description": "One gun made for blimps.",
+        "artillery32-MOAB Assassin": "MOAB battery",
+        "artillery32-MOAB Assassin Description": "Three of them.",
+        "artillery33-MOAB Eliminator": "MOAB line",
+        "artillery33-MOAB Eliminator Description": "Six, with fragments.",
+        "artillery34-Artillery Battery": "Barrage",
+        "artillery34-Artillery Battery Description": "Ability: a mortar battery fires without a pause.",
+        "artillery35-Pop and Awe": "Pop and awe",
+        "artillery35-Pop and Awe Description": "Ability: the whole map shakes.",
+        "army-war-artillery": "Artillery",
+        "army-war-artillery Description": "Bomb shooters and mortars. Slow, but every shell lands in a crowd. Mortars find their own targets."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-air-force",
+      "base": "MonkeyAce",
+      "radius": 32,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "MonkeyAce",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "042",
+            "052"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "MonkeyAce",
+          "count": [
+            0,
+            1,
+            3,
+            6,
+            6,
+            6
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "032",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "MonkeyAce",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "HeliPilot",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "520",
+            "520",
+            "520",
+            "520",
+            "520",
+            "520"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "HeliPilot",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "420",
+            "420",
+            "420",
+            "420",
+            "420",
+            "420"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MonkeyAce",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            2,
+            2
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MonkeyAce",
+          "count": [
+            4,
+            5,
+            7,
+            11,
+            16,
+            21
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        },
+        {
+          "tower": "HeliPilot",
+          "count": [
+            3,
+            4,
+            5,
+            8,
+            11,
+            14
+          ],
+          "tiers": [
+            "000",
+            "020",
+            "220",
+            "320",
+            "320",
+            "320"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        }
+      ],
+      "upgrades": [
+        [
+          "air-force11-Rapid Fire",
+          "air-force12-Lots More Darts",
+          "air-force13-Fighter Plane",
+          "air-force14-Operation: Dart Storm",
+          "air-force15-Sky Shredder"
+        ],
+        [
+          "air-force21-Sharper Darts",
+          "air-force22-Lots More Darts",
+          "air-force23-Neva-Miss Targeting",
+          "air-force24-Spectre",
+          "air-force25-Flying Fortress"
+        ],
+        [
+          "air-force31-Bomber Ace",
+          "air-force32-Exploding Pineapple",
+          "air-force33-Bomber Ace",
+          "air-force34-Ground Zero",
+          "air-force35-Tsar Bomba"
+        ]
+      ],
+      "set": 2
+    },
+    {
+      "op": "text",
+      "entries": {
+        "air-force11-Rapid Fire": "Wingmen",
+        "air-force11-Rapid Fire Description": "The squad grows to 9.",
+        "air-force12-Lots More Darts": "Squadron",
+        "air-force12-Lots More Darts Description": "The squad grows to 12.",
+        "air-force13-Fighter Plane": "Wing",
+        "air-force13-Fighter Plane Description": "The squad grows to 19.",
+        "air-force14-Operation: Dart Storm": "Air fleet",
+        "air-force14-Operation: Dart Storm Description": "The squad grows to 27.",
+        "air-force15-Sky Shredder": "Black sky",
+        "air-force15-Sky Shredder Description": "The squad grows to 35.",
+        "air-force21-Sharper Darts": "Flight school",
+        "air-force21-Sharper Darts Description": "Tighter flying, faster engines, camo bloons seen from the helicopters.",
+        "air-force22-Lots More Darts": "More darts",
+        "air-force22-Lots More Darts Description": "Every plane fires faster and more.",
+        "air-force23-Neva-Miss Targeting": "Never miss",
+        "air-force23-Neva-Miss Targeting Description": "Seeking darts and razor rotors: the whole crowd at tier 3.",
+        "air-force24-Spectre": "Officers",
+        "air-force24-Spectre Description": "Two Spectres and an Apache Dartship join.",
+        "air-force25-Flying Fortress": "Sky fortress",
+        "air-force25-Flying Fortress Description": "A Flying Fortress and an Apache Prime lead them.",
+        "air-force31-Bomber Ace": "Bomber",
+        "air-force31-Bomber Ace Description": "A bomber ace joins.",
+        "air-force32-Exploding Pineapple": "Bomber flight",
+        "air-force32-Exploding Pineapple Description": "Three of them.",
+        "air-force33-Bomber Ace": "Bomber wing",
+        "air-force33-Bomber Ace Description": "Six, with better aim.",
+        "air-force34-Ground Zero": "Ground zero",
+        "air-force34-Ground Zero Description": "Ability: one very large bomb.",
+        "air-force35-Tsar Bomba": "Tsar bomba",
+        "air-force35-Tsar Bomba Description": "Ability: a much larger one.",
+        "army-war-air-force": "Air Force",
+        "army-war-air-force Description": "Aces and helicopters. They fly over everything, so where the airfield is hardly matters."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-navy",
+      "base": "MonkeySub",
+      "radius": 30,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "MonkeySub",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "042",
+            "052"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "MonkeySub",
+          "count": [
+            0,
+            1,
+            3,
+            6,
+            6,
+            6
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "032",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "MonkeySub",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MonkeyBuccaneer",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MonkeyBuccaneer",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MonkeySub",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            3,
+            3
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MonkeyBuccaneer",
+          "count": [
+            4,
+            5,
+            7,
+            10,
+            14,
+            18
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        },
+        {
+          "tower": "MonkeySub",
+          "count": [
+            8,
+            10,
+            14,
+            24,
+            34,
+            44
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        }
+      ],
+      "upgrades": [
+        [
+          "navy11-Faster Shooting",
+          "navy12-Double Shot",
+          "navy13-Destroyer",
+          "navy14-Aircraft Carrier",
+          "navy15-Carrier Flagship"
+        ],
+        [
+          "navy21-Crow's Nest",
+          "navy22-Twin Guns",
+          "navy23-Triple Guns",
+          "navy24-Armor Piercing Darts",
+          "navy25-Sub Commander"
+        ],
+        [
+          "navy31-Ballistic Missile",
+          "navy32-Heat-tipped Darts",
+          "navy33-Ballistic Missile",
+          "navy34-First Strike Capability",
+          "navy35-Pre-Emptive Strike"
+        ]
+      ],
+      "set": 2
+    },
+    {
+      "op": "text",
+      "entries": {
+        "navy11-Faster Shooting": "Patrol",
+        "navy11-Faster Shooting Description": "The squad grows to 15.",
+        "navy12-Double Shot": "Flotilla",
+        "navy12-Double Shot Description": "The squad grows to 21.",
+        "navy13-Destroyer": "Fleet",
+        "navy13-Destroyer Description": "The squad grows to 34.",
+        "navy14-Aircraft Carrier": "Grand fleet",
+        "navy14-Aircraft Carrier Description": "The squad grows to 48.",
+        "navy15-Carrier Flagship": "Armada",
+        "navy15-Carrier Flagship Description": "The squad grows to 62.",
+        "navy21-Crow's Nest": "Lookouts",
+        "navy21-Crow's Nest Description": "Longer range, and the boats see camo bloons.",
+        "navy22-Twin Guns": "Twin guns",
+        "navy22-Twin Guns Description": "Two shots where there was one.",
+        "navy23-Triple Guns": "Triple guns",
+        "navy23-Triple Guns Description": "Triple guns and destroyers: the whole crowd at tier 3.",
+        "navy24-Armor Piercing Darts": "Officers",
+        "navy24-Armor Piercing Darts Description": "Three armor piercing subs and an aircraft carrier join.",
+        "navy25-Sub Commander": "Flagships",
+        "navy25-Sub Commander Description": "A Sub Commander and a Carrier Flagship lead them.",
+        "navy31-Ballistic Missile": "Missile sub",
+        "navy31-Ballistic Missile Description": "A ballistic missile sub joins.",
+        "navy32-Heat-tipped Darts": "Missile trio",
+        "navy32-Heat-tipped Darts Description": "Three of them.",
+        "navy33-Ballistic Missile": "Missile pack",
+        "navy33-Ballistic Missile Description": "Six, with airburst darts.",
+        "navy34-First Strike Capability": "First strike",
+        "navy34-First Strike Capability Description": "Ability: one missile that breaks the strongest blimp.",
+        "navy35-Pre-Emptive Strike": "Pre-emptive strike",
+        "navy35-Pre-Emptive Strike Description": "Every blimp is met by a missile as it comes in.",
+        "army-war-navy": "Navy",
+        "army-war-navy Description": "Subs and buccaneers. Strong for the money, but only on water."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-mages",
+      "base": "WizardMonkey",
+      "radius": 30,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "IceMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "000",
+            "000",
+            "000",
+            "042",
+            "052"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            0,
+            1,
+            3,
+            6,
+            6,
+            6
+          ],
+          "tiers": [
+            "000",
+            "030",
+            "030",
+            "032",
+            "032",
+            "032"
+          ],
+          "count_by": 2,
+          "tiers_by": 2
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "502",
+            "502",
+            "502",
+            "502",
+            "502",
+            "502"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "Druid",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "Druid",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            2,
+            2
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            3,
+            3
+          ],
+          "tiers": [
+            "402",
+            "402",
+            "402",
+            "402",
+            "402",
+            "402"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "IceMonkey",
+          "count": [
+            2,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        },
+        {
+          "tower": "Druid",
+          "count": [
+            6,
+            8,
+            11,
+            17,
+            24,
+            32
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        },
+        {
+          "tower": "WizardMonkey",
+          "count": [
+            8,
+            10,
+            14,
+            23,
+            33,
+            43
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "302",
+            "302",
+            "302"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        }
+      ],
+      "upgrades": [
+        [
+          "mages11-Guided Magic",
+          "mages12-Arcane Blast",
+          "mages13-Arcane Mastery",
+          "mages14-Arcane Spike",
+          "mages15-Archmage"
+        ],
+        [
+          "mages21-Monkey Sense",
+          "mages22-Arcane Blast",
+          "mages23-Arcane Mastery",
+          "mages24-Arcane Spike",
+          "mages25-Archmage"
+        ],
+        [
+          "mages31-Dragon's Breath",
+          "mages32-Wall of Fire",
+          "mages33-Dragon's Breath",
+          "mages34-Snowstorm",
+          "mages35-Absolute Zero"
+        ]
+      ],
+      "set": 4
+    },
+    {
+      "op": "text",
+      "entries": {
+        "mages11-Guided Magic": "Apprentices",
+        "mages11-Guided Magic Description": "The squad grows to 20.",
+        "mages12-Arcane Blast": "Coven",
+        "mages12-Arcane Blast Description": "The squad grows to 28.",
+        "mages13-Arcane Mastery": "Academy",
+        "mages13-Arcane Mastery Description": "The squad grows to 44.",
+        "mages14-Arcane Spike": "Conclave",
+        "mages14-Arcane Spike Description": "The squad grows to 62.",
+        "mages15-Archmage": "Every mage there is",
+        "mages15-Archmage Description": "The squad grows to 81.",
+        "mages21-Monkey Sense": "Second sight",
+        "mages21-Monkey Sense Description": "The wizards see camo bloons and the druids crack lead ones.",
+        "mages22-Arcane Blast": "Deeper magic",
+        "mages22-Arcane Blast Description": "Stronger bolts and thorns.",
+        "mages23-Arcane Mastery": "Mastery",
+        "mages23-Arcane Mastery Description": "Arcane mastery, wrath and ice shards: the whole crowd at tier 3.",
+        "mages24-Arcane Spike": "Elders",
+        "mages24-Arcane Spike Description": "Three Arcane Spikes and two Poplust druids join.",
+        "mages25-Archmage": "Archmage",
+        "mages25-Archmage Description": "An Archmage and an Avatar of Wrath lead them.",
+        "mages31-Dragon's Breath": "Dragon",
+        "mages31-Dragon's Breath Description": "A wizard with Dragon's Breath joins.",
+        "mages32-Wall of Fire": "Dragon trio",
+        "mages32-Wall of Fire Description": "Three of them.",
+        "mages33-Dragon's Breath": "Dragon pack",
+        "mages33-Dragon's Breath Description": "Six, that see camo bloons.",
+        "mages34-Snowstorm": "Snowstorm",
+        "mages34-Snowstorm Description": "Ability: everything on the screen freezes.",
+        "mages35-Absolute Zero": "Absolute zero",
+        "mages35-Absolute Zero Description": "Ability: longer, and it speeds up every ice monkey.",
+        "army-war-mages": "Mages",
+        "army-war-mages Description": "Wizards, druids and a few ice monkeys. Dear, but they pop what darts can't."
+      }
+    },
+    {
+      "op": "squad",
+      "id": "army-war-base-camp",
+      "base": "MonkeyVillage",
+      "radius": 30,
+      "share": {
+        "$setting": "crowd"
+      },
+      "price": {
+        "$setting": "squad_price"
+      },
+      "roster": [
+        {
+          "tower": "MonkeyVillage",
+          "count": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "tiers": [
+            "000",
+            "020",
+            "220",
+            "230",
+            "240",
+            "250"
+          ],
+          "count_by": 2,
+          "tiers_by": 2,
+          "reach": 2.0
+        },
+        {
+          "tower": "BananaFarm",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "205",
+            "205",
+            "205",
+            "205",
+            "205",
+            "205"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "Alchemist",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "tiers": [
+            "520",
+            "520",
+            "520",
+            "520",
+            "520",
+            "520"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "Alchemist",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "tiers": [
+            "420",
+            "420",
+            "420",
+            "420",
+            "420",
+            "420"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "BananaFarm",
+          "count": [
+            0,
+            0,
+            0,
+            0,
+            2,
+            2
+          ],
+          "tiers": [
+            "204",
+            "204",
+            "204",
+            "204",
+            "204",
+            "204"
+          ],
+          "count_by": 1,
+          "tiers_by": 1
+        },
+        {
+          "tower": "Alchemist",
+          "count": [
+            3,
+            4,
+            5,
+            7,
+            9,
+            12
+          ],
+          "tiers": [
+            "000",
+            "200",
+            "220",
+            "320",
+            "320",
+            "320"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        },
+        {
+          "tower": "BananaFarm",
+          "count": [
+            6,
+            8,
+            11,
+            17,
+            24,
+            32
+          ],
+          "tiers": [
+            "000",
+            "002",
+            "202",
+            "203",
+            "203",
+            "203"
+          ],
+          "count_by": 0,
+          "tiers_by": 1
+        }
+      ],
+      "upgrades": [
+        [
+          "base-camp11-Increased Production",
+          "base-camp12-Greater Production",
+          "base-camp13-Banana Plantation",
+          "base-camp14-Banana Research Facility",
+          "base-camp15-Banana Central"
+        ],
+        [
+          "base-camp21-Banana Salvage",
+          "base-camp22-Greater Production",
+          "base-camp23-Marketplace",
+          "base-camp24-Central Market",
+          "base-camp25-Monkey Wall Street"
+        ],
+        [
+          "base-camp31-Radar Scanner",
+          "base-camp32-Jungle Drums",
+          "base-camp33-Monkey Intelligence Bureau",
+          "base-camp34-Call to Arms",
+          "base-camp35-Homeland Defense"
+        ]
+      ],
+      "set": 8
+    },
+    {
+      "op": "text",
+      "entries": {
+        "base-camp11-Increased Production": "More huts",
+        "base-camp11-Increased Production Description": "The squad grows to 13.",
+        "base-camp12-Greater Production": "Farmland",
+        "base-camp12-Greater Production Description": "The squad grows to 17.",
+        "base-camp13-Banana Plantation": "Plantation",
+        "base-camp13-Banana Plantation Description": "The squad grows to 25.",
+        "base-camp14-Banana Research Facility": "Market town",
+        "base-camp14-Banana Research Facility Description": "The squad grows to 34.",
+        "base-camp15-Banana Central": "Banana republic",
+        "base-camp15-Banana Central Description": "The squad grows to 45.",
+        "base-camp21-Banana Salvage": "Salvage",
+        "base-camp21-Banana Salvage Description": "Bananas nobody picks up pay more, and alchemists throw further.",
+        "base-camp22-Greater Production": "Good harvest",
+        "base-camp22-Greater Production Description": "Bigger harvests, stronger acid.",
+        "base-camp23-Marketplace": "Markets",
+        "base-camp23-Marketplace Description": "Farms pay by themselves, and alchemists brew for the squads near them.",
+        "base-camp24-Central Market": "Traders",
+        "base-camp24-Central Market Description": "Two central markets and a Stronger Stimulant join.",
+        "base-camp25-Monkey Wall Street": "Wall Street",
+        "base-camp25-Monkey Wall Street Description": "Monkey Wall Street and a Permanent Brew lead them.",
+        "base-camp31-Radar Scanner": "Radar",
+        "base-camp31-Radar Scanner Description": "Every squad in reach sees camo bloons.",
+        "base-camp32-Jungle Drums": "War drums",
+        "base-camp32-Jungle Drums Description": "Every squad in reach attacks faster.",
+        "base-camp33-Monkey Intelligence Bureau": "Intelligence",
+        "base-camp33-Monkey Intelligence Bureau Description": "Every squad in reach pops every bloon type.",
+        "base-camp34-Call to Arms": "Call to arms",
+        "base-camp34-Call to Arms Description": "Ability: every squad in reach attacks much faster.",
+        "base-camp35-Homeland Defense": "Homeland",
+        "base-camp35-Homeland Defense Description": "Ability: every squad on the map does.",
+        "army-war-base-camp": "Base Camp",
+        "army-war-base-camp Description": "A village, alchemists and banana farms: money, and help for the squads around it."
+      }
+    },
+    {
+      "op": "shop_only",
+      "towers": [
+        "army-war-infantry",
+        "army-war-artillery",
+        "army-war-air-force",
+        "army-war-navy",
+        "army-war-mages",
+        "army-war-base-camp"
+      ],
+      "heroes": true,
+      "hero_share": {
+        "$setting": "crowd"
+      },
+      "hero_price": {
+        "$setting": "squad_price"
+      }
+    },
+    {
+      "op": "crowd",
+      "count": {
+        "$setting": "crowd"
+      },
+      "gap": 0.03,
+      "moab_gap": 0.25
+    },
+    {
+      "op": "world",
+      "scale": {
+        "$setting": "map_size"
+      },
+      "lanes": 5,
+      "gap": 11
+    }
+  ],
+  "settings": {
+    "crowd": {
+      "min": 1,
+      "max": 40,
+      "step": 1,
+      "default": 20,
+      "label": "Bloons for each one",
+      "description": "A squad's price goes with it: at 10 there are half as many bloons and squads cost twice as much."
+    },
+    "map_size": {
+      "min": 1,
+      "max": 5,
+      "step": 1,
+      "default": 4,
+      "label": "Map size",
+      "description": "How many times larger the map is than the monkeys on it."
+    },
+    "squad_price": {
+      "min": 25,
+      "max": 400,
+      "step": 25,
+      "default": 200,
+      "label": "Squad prices (%)",
+      "description": "100: what its monkeys would cost one by one, shared out over the crowd. Higher is harder."
+    }
+  },
+  "conflicts": [
+    "fusion",
+    "monkey-squad"
+  ]
+}

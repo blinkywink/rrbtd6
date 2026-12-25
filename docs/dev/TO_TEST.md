@@ -2,6 +2,46 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Army War, the example mod (Claude, 2026-12-25)
+
+Played in the cloud only on made-up towers and rounds, never with BTD6's data, art or on a real screen. Copy
+`tools/mod_examples/army-war` into the Mods folder (Mods > Open Mods Folder), press Reload Mods, switch it on, start any map:
+
+- [ ] The map fills the screen as always, with small monkeys on it. Mouse wheel over the map goes in and out where you point; the
+      middle button drags. Does the map's art line up with the road the bloons walk and the land you can build on?
+- [ ] The shop holds your hero and six squads, nothing else. The hero costs a tenth of its price: is it worth buying, and not too good? Do their names, prices, icons and upgrade texts all show? Any upgrade with a wrong or
+      missing icon?
+- [ ] With a squad in hand the whole formation shows. Place, upgrade each path to the top, retarget, sell: always one thing.
+- [ ] Infantry's Special 4 and 5: does the ability turn darts of the squad into super monkeys?
+- [ ] Air Force: do the planes fly and land with the squad when it's sold? Navy: only on water, with all of it afloat?
+- [ ] Base Camp: do the farms pay without clicking? Do its drums, radar and Call to Arms reach the squads beside it?
+- [ ] Mortars pick their own targets. Does pointing the squad somewhere (its target button) send all of them there?
+- [ ] Balance: which round do you get to with one kind of squad? Too easy or too hard: the mod's settings have squad prices, how many
+      bloons come for one, and the map's size. Write down what felt right.
+- [ ] Frame rate at round 40 and 60, at 1x and 3x (F3 or the performance overlay).
+- [ ] `cargo test --profile game -p btd6-game army_balance -- --ignored --nocapture`: with your game's data it prints how far simple
+      strategies get in the normal game and in the army war.
+- [ ] Save in the middle of a match and go on: the squads are back in the same places.
+- [ ] Switch the mod off: the next match is the ordinary game, camera included.
+
+## Squads and crowds for mods (Claude, 2026-12-25)
+
+Tested in the cloud on made-up towers only. With a mod that has `mod.squad`, `mod.crowd` and `mod.shop_only`:
+
+- [ ] A squad's members look, aim and shoot like the real towers they are, and the place where the squad was clicked shows no tower of its own.
+- [ ] Buying, upgrading, retargeting and selling treat it as one tower. Its panel shows the squad's pops.
+- [ ] Co-op: a squad placed by each player, a few upgrades and sales, no desync for ten rounds.
+- [ ] Without such a mod nothing in the shop, the towers' panels or the rounds has changed.
+
+## Larger worlds for mods (Claude, 2026-12-25)
+
+Tested in the cloud on a made-up map only. With a mod that has `mod.world(4)` (the Army War example does):
+
+- [ ] The map's art lines up with the road the bloons walk and with the land you can build on, at both ends and in the corners.
+- [ ] Mouse wheel over the map: in and out where you point. Middle button: drags it. The wheel over the shop still scrolls the shop.
+- [ ] Projectiles, range circles, shadows and effects are where the towers are, zoomed in and out.
+- [ ] Without such a mod the wheel does nothing over the map and the picture is as it always was.
+
 ## Controller 10: the right stick with a tower in hand (Claude, 2026-12-24)
 
 Tested in the cloud on made-up maps and towers:

@@ -67,6 +67,23 @@ class ModSdkTests(unittest.TestCase):
             self.assertEqual(manifest["content"][1]["path"], "/tower_tiers/quickstart-dart/tiers/000/attacks/0/weapons/0/projectile/damage")
             self.assertNotIn("script", manifest)
 
+    def test_squads_crowds_and_worlds(self):
+        mod = sdk.Mod("m", "M", api_version=2)
+        size = mod.setting("crowd", "Crowd", default=20, min=1, max=40)
+        squad = mod.squad("guard", "DartMonkey", title="Guard", radius=20, share=size, category="military", crosspath=(3, 1, 2),
+            roster=[mod.member("SuperMonkey", [0, 1], "100", count_by=2), mod.member("DartMonkey", 12, ["000", "002"], reach=2.0)],
+            upgrades=([("More", "Twelve more.", "Sharp Shots")], [], []))
+        mod.shop_only([squad], heroes=False).crowd(size, gap=0.03).world(4, lanes=5, gap=11)
+        edit, text, shop, crowd, world = mod.manifest["content"]
+        self.assertEqual((edit["id"], edit["set"], edit["crosspath"], edit["share"]), ("m-guard", 2, [3, 1, 2], {"$setting": "crowd"}))
+        self.assertEqual(edit["roster"][0], {"tower": "SuperMonkey", "count": [0, 1, 1, 1, 1, 1], "tiers": ["100"] * 6, "count_by": 2, "tiers_by": 1})
+        self.assertEqual((edit["roster"][1]["tiers"], edit["roster"][1]["reach"]), (["000"] + ["002"] * 5, 2.0))
+        self.assertEqual(edit["upgrades"], [["guard11-Sharp Shots"], [], []])
+        self.assertEqual(text["entries"], {"guard11-Sharp Shots": "More", "guard11-Sharp Shots Description": "Twelve more.", "m-guard": "Guard"})
+        self.assertEqual(shop, {"op": "shop_only", "towers": ["m-guard"], "heroes": False})
+        self.assertEqual((crowd["count"], world), ({"$setting": "crowd"}, {"op": "world", "scale": 4, "lanes": 5, "gap": 11}))
+        with self.assertRaises(ValueError): mod.member("DartMonkey", [1] * 7)
+
     def test_settings_upgrade_rules_and_generated_tiers(self):
         mod = sdk.Mod("test", "Test")
         tiers = mod.setting("max_tiers", "Max Tiers", default=15, min=7, max=15, description="Upgrades in all")
