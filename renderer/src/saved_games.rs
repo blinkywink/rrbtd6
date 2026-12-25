@@ -437,7 +437,8 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
             .towers
             .iter()
             .filter_map(|t| {
-                let s = t.sub.as_ref()?;
+                // (A squad's members aren't kept: they fall in again as the squad is loaded.)
+                let s = t.sub.as_ref().filter(|s| !s.spec.squad)?;
                 let mut cooldowns: Vec<(String, f32)> = t.ability_cd.iter().map(|(k, v)| (k.clone(), *v)).collect();
                 cooldowns.sort_by(|a, b| a.0.cmp(&b.0));
                 Some(SubSave {

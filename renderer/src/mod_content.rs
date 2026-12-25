@@ -48,6 +48,14 @@ pub enum Edit {
     GenerateTiers(super::tiers::Generate),
     /// Tower fusion's rules and hand-made results (crate::fusion).
     Fusion(crate::fusion::rules::Rules),
+    /// A shop tower that is a group of the game's towers, one roster for every tier state (mod_squads.rs).
+    Squad(super::squads::SquadSpec),
+    /// The shop holds only these towers and the hero (mod_squads.rs).
+    ShopOnly(super::squads::ShopOnly),
+    /// Each bloon a round sends becomes many, paying the same together (mod_squads.rs).
+    Crowd(super::squads::Crowd),
+    /// A larger world: the map scaled up around towers and bloons of their real size (game/world.rs).
+    World(super::world::World),
 }
 pub(crate) fn identifier(id:&str)->bool {
     !id.is_empty()&&id.len()<=96&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
@@ -196,6 +204,10 @@ impl Edit {
             Self::UpgradeRules(spec)=>spec.validate()?,
             Self::GenerateTiers(spec)=>spec.validate()?,
             Self::Fusion(rules)=>rules.check()?,
+            Self::Squad(spec)=>spec.validate()?,
+            Self::ShopOnly(spec)=>spec.validate()?,
+            Self::Crowd(spec)=>spec.validate()?,
+            Self::World(size)=>size.validate()?,
         }
         Ok(())
     }
@@ -210,6 +222,10 @@ impl Edit {
             },
             Self::GenerateTiers(spec)=>{spec.apply(game)?;},
             Self::Fusion(rules)=>{let old=game["fusion"].take();game["fusion"]=rules.onto(old)?;},
+            Self::Squad(spec)=>spec.apply(game)?,
+            Self::ShopOnly(spec)=>spec.apply(game)?,
+            Self::Crowd(spec)=>spec.apply(game)?,
+            Self::World(size)=>size.apply(game)?,
             Self::Crosspath{tower,paths,high,above,states}=>{
                 let tt=game["tower_tiers"].get_mut(tower).ok_or("Unknown crosspath tower")?;
                 if tt["hero"].is_object(){return Err("A hero has one path".into());}

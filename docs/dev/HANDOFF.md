@@ -9,6 +9,7 @@ game must match the clone frame for frame; UI, visuals and setup must match the 
 intended differences in `docs/DEVIATIONS.md`.
 
 - Tower fusion (`fusion` content edit, `fuse_towers`): one tower absorbs another's upgrades into its own attack; tested on made-up towers only. `renderer/src/fusion/`, mods/README.md "Tower fusion".
+- Army War (`tools/mod_examples/army-war`) is an example mod of squads, crowds and maps four times larger; the engine side is `game/squads.rs`, `game/world.rs` and `wide_view.rs`, the content edits are in mods/README.md. Never played with BTD6's data: see TO_TEST.md.
 
 - Content Browser share codes open a mod preview before installation. Like counts are read-only and card clicks on them never start play.
 

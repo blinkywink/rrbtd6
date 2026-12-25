@@ -140,6 +140,7 @@ mod continue_popup;
 mod coop_defeat;
 mod tower_xp;
 mod perf_overlay;
+mod wide_view;
 
 use game::{FPS, Game};
 use hud::Hud;
@@ -1679,6 +1680,7 @@ const VINE_END_FRAMES: i32 = 23;
     let mut mod_capture=mod_input::Capture::default();
     // Mods' camera, look and pointer lock, as this player sees them (`mod_camera`).
     let mut mod_view=mod_camera::View::default();
+    let mut wide=wide_view::WideView::new();
     // SPIKE: the mod presentation layer (`mod_present`).
     let mut mod_present=mod_present::Layer::default();
     let mut present_from: Option<u32> = None;
@@ -2975,7 +2977,14 @@ const VINE_END_FRAMES: i32 = 23;
             let (a, b) = v.split_once(',')?;
             Some([a.parse().ok()?, b.parse().ok()?])
         });
-        let cam = render3d::camera(look.or_else(|| game.swarm_view()).unwrap_or([0.0, 0.0]), vw, vh);
+        if game::world::scale() != 1.0 {
+            // A larger world (a mod's `world` edit): the wheel and the middle button move over it.
+            let (mx, my) = mouse_position();
+            let spot = mod_spot(hud.as_ref(), &view, &wide.camera(vw, vh), view3d, vw, vh, mx, my);
+            wide.update(spot.over_map.then_some(spot.at), hud::wheel_notches());
+        }
+        let stock_cam = |team: Option<[f32; 2]>| if game::world::scale() != 1.0 { wide.camera(vw, vh) } else { render3d::camera(look.or(team).unwrap_or([0.0, 0.0]), vw, vh) };
+        let cam = stock_cam(game.swarm_view());
         // A mod camera (`mod_camera`): this player's, as last frame showed it (the input below
         // picks what was seen); re-posed after the steps for drawing. Without one, the stock
         // camera as before.
@@ -3433,8 +3442,8 @@ const VINE_END_FRAMES: i32 = 23;
                 0 if !on_place_btn && mouse_world[0] < 1e8 => place_at = cursor,
                 1 => {
                     // Constants.worldXMin/Max, worldZMin/Max.
-                    place_at[0] = (place_at[0] + (cursor[0] - last[0]) * 0.33).clamp(-150.0, 150.0);
-                    place_at[1] = (place_at[1] + (cursor[1] - last[1]) * 0.33).clamp(-116.0, 116.0);
+                    place_at[0] = (place_at[0] + (cursor[0] - last[0]) * 0.33).clamp(-game::world::x(), game::world::x());
+                    place_at[1] = (place_at[1] + (cursor[1] - last[1]) * 0.33).clamp(-game::world::z(), game::world::z());
                 }
                 _ => {}
             }
@@ -3804,7 +3813,7 @@ const VINE_END_FRAMES: i32 = 23;
                         game.mod_runtime.camera.cameras.get(mod_slot).and_then(Option::as_ref).map(|s| (s.seq, s.request.eye))); }
                     if let Some(e) = present_eye { p.eye = vec3(e[0], e[1], e[2]); } p })
         } else { None };
-        let cam = match mod_pose { Some(p) => p.camera(&render3d::camera(look.or_else(|| game.swarm_view()).unwrap_or([0.0, 0.0]), vw, vh)), None => cam };
+        let cam = match mod_pose { Some(p) => p.camera(&stock_cam(game.swarm_view())), None => cam };
         if mod_cams || mod_pose.is_some() {
             fx::set_camera(&cam);
             shaders.forward = (cam.target - cam.position).normalize();
@@ -3847,7 +3856,7 @@ const VINE_END_FRAMES: i32 = 23;
                         extra_models.insert(name.clone(), prefetch.load(&extra_dir));
                     }
                 }
-                if let Some(s) = &t.sub {
+                if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
                     for m in [&s.spec.base, &s.spec.model].into_iter().flatten() {
                         if !sub_models.contains_key(m) {
                             sub_models.insert(m.clone(), prefetch.load(&root.join("models").join("subtowers").join(m)));
@@ -3877,10 +3886,17 @@ const VINE_END_FRAMES: i32 = 23;
             // Tier/skin art above is the real display. Load base fallback art only
             // when that display is unavailable, preserving the original fallback.
             for i in 0..game.towers.len(){
-                let t=&game.towers[i];if t.sub.is_some(){continue;}
+                let t=&game.towers[i];if t.sub.as_ref().is_some_and(|s|!s.spec.squad){continue;}
                 let ready=tier_index[t.def].get(&model_keys(&game,t,&tier_index[t.def]).0)
                     .and_then(|dir|tier_anims.get(&(t.def,dir.clone()))).is_some_and(|m|m.is_some());
                 if keep_fallback_models||!ready{ensure_tower!(game.towers[i].def);}
+            }
+            if let Some(d)=placing.filter(|&d|game.tower_tiers[d].as_ref().is_some_and(|t|t.squad.is_some())){
+                for (o,tiers,_) in game.in_hand(d,[0.0;2]){
+                    if let Some(dir)=tier_index[o].get(&tiers)&&!tier_anims.contains_key(&(o,dir.clone())){
+                        tier_anims.insert((o,dir.clone()),prefetch.load(&mod_assets::tier(&root,game.tower_model(o),dir)));
+                    }
+                }
             }
             if let Some(d)=placing{
                 let ready=tier_index[d].get("000").or(tier_index[d].get("100"))
@@ -4020,7 +4036,13 @@ const VINE_END_FRAMES: i32 = 23;
             }
             macroquad::set_draw_tag("map");
             if let Some(m) = &map_model {
+                // (A larger world: the map's model, made at the game's size, through a camera as much
+                // smaller.)
+                let big = game::world::scale();
+                let through = |by: f32| wide_view::shrunk(&cam, by, view_rt.as_ref().filter(|_| scaled).map(|r| r.0.clone()), world_viewport);
+                if big != 1.0 { set_camera(&through(big)); }
                 m.draw_map(world_viewport);
+                if big != 1.0 { set_camera(&through(1.0)); }
             }
             if let Some(p) = custom_props.as_mut() {
                 p.draw(&shaders, outline_scale);
@@ -4050,7 +4072,7 @@ const VINE_END_FRAMES: i32 = 23;
                     });
                 }
             }
-            let hidden = |t: &game::Tower| (t.paragon.is_some() && game.sim_elapsed < t.paragon_active_at) || t.leap_paused;
+            let hidden = |t: &game::Tower| game.tower_tiers[t.def].as_ref().is_some_and(|tt| tt.squad.is_some()) || (t.paragon.is_some() && game.sim_elapsed < t.paragon_active_at) || t.leap_paused;
             // (Only the tower and attack displays wait: the shadow is its own display.)
             let revealing = |t: &game::Tower| reveal_left.get(&(t.id, t.def)).is_some_and(|&left| left > 0.0);
             // Tower ground shadows, under the range circles.
@@ -4071,7 +4093,7 @@ const VINE_END_FRAMES: i32 = 23;
                         m.draw_shadow([pos[0], 0.0, pos[1]], std::f32::consts::PI - heading.to_radians());
                     }
                 }
-                if let Some(s) = &t.sub {
+                if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
                     if let Some(m) = s.spec.base.as_ref().and_then(|b| sub_models.get(b)).and_then(|m| m.as_ref()) {
                         m.draw_shadow([t.pos[0], 0.0, t.pos[1]], std::f32::consts::PI);
                     }
@@ -4107,12 +4129,14 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
             }
-            if let (Some(def), true) = (placing, in_map || place_mode != 0) {
-                let in_hand=tier_index[def].get("000").or(tier_index[def].get("100"));
+            let in_hand_now = placing.filter(|_| in_map || place_mode != 0).map(|def| game.in_hand(def, place_at)).unwrap_or_default();
+            let snap_one = snap_ghost.filter(|_| in_hand_now.len() == 1);
+            for (def, tiers, place_at) in in_hand_now.iter().cloned() {
+                let in_hand=tier_index[def].get(&tiers).or(tier_index[def].get("100"));
                 let model=in_hand.and_then(|dir|tier_anims.get(&(def,dir.clone()))).and_then(|m|m.as_ref());
                 if let Some(m) = model.or(tower_anims[def].as_ref()) {
                     m.draw_shadow([place_at[0], 0.0, place_at[1]], std::f32::consts::PI);
-                    if let Some(g) = snap_ghost {
+                    if let Some(g) = snap_one {
                         m.draw_shadow([g[0], 0.0, g[1]], std::f32::consts::PI);
                     }
                 }
@@ -4287,7 +4311,7 @@ const VINE_END_FRAMES: i32 = 23;
                         None => draw_cube(render3d::gl(ap[0], ap[1], ap[2]), vec3(8.0, 4.0, 8.0), None, GRAY),
                     }
                 }
-                if let Some(s) = &t.sub {
+                if let Some(s) = t.sub.as_ref().filter(|s| !s.spec.squad) {
                     // The stand keeps its placement facing; the turret turns to aim.
                     // (A circling sub-tower, the Wizard Lord Phoenix: its rotation is its flight
                     // direction, game.rs circle_subs; the display follows the tower's rotation.)
@@ -5433,21 +5457,21 @@ const VINE_END_FRAMES: i32 = 23;
                 let (mx, mz) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 - 10.0 * tilt);
                 render3d::flat_sprite(t, mx, 12.0, mz, *w, dist, [0.5, 0.5], [dx / dist, dy / dist]);
             }
-            if let (Some(def), true) = (placing, in_map || place_mode != 0) {
-                let in_hand = tier_index[def].get("000").or(tier_index[def].get("100")).cloned();
+            for (def, tiers, place_at) in in_hand_now {
+                let in_hand = tier_index[def].get(&tiers).or(tier_index[def].get("100")).cloned();
                 if let Some(m) = in_hand.and_then(|dir| tier_anims.get_mut(&(def, dir))).and_then(|m| m.as_mut()).or(tower_anims[def].as_mut()) {
                     let idle = m.idle_clip();
                     // InputManager.CreateTowerGraphicsAsync scales the tower in hand by the same
                     // Big / Small Monkeys factor (ProfileModel reads there too).
                     anim::set_display_scale(adv.tower_scale);
                     m.draw(&shaders, idle, get_time() as f32, [place_at[0], 0.0, place_at[1]], std::f32::consts::PI, outline_scale, false, None);
-                    if let Some(g) = snap_ghost {
+                    if let Some(g) = snap_one {
                         m.draw(&shaders, idle, get_time() as f32, [g[0], 0.0, g[1]], std::f32::consts::PI, outline_scale, false, None);
                     }
                     anim::set_display_scale(1.0);
                 } else if let Some(m) = &tower_models[def] {
                     m.draw_at([place_at[0], 0.0, place_at[1]], std::f32::consts::PI, &mut scratch);
-                    if let Some(g) = snap_ghost {
+                    if let Some(g) = snap_one {
                         m.draw_at([g[0], 0.0, g[1]], std::f32::consts::PI, &mut scratch);
                     }
                 }
@@ -5915,7 +5939,7 @@ const VINE_END_FRAMES: i32 = 23;
                     // (game y; the clone's y is flipped).
                     if let Some((name, life)) = &fx.degree_text {
                         fx_tag += 1;
-                        let at = [s.at[0].clamp(-150.0 + 20.0, 150.0 - 20.0), s.at[1].min(116.0 - 50.0)];
+                        let at = [s.at[0].clamp(20.0 - game::world::x(), game::world::x() - 20.0), s.at[1].min(game::world::z() - 50.0)];
                         // (Scene.PresentText: a sprite display too.)
                         if particles.spawn_display(name, [at[0], 0.0, at[1]], 1.0, 0.0, true, Some(fx_tag)) {
                             particles.set_text(fx_tag, &s.degree.to_string());
@@ -5941,7 +5965,8 @@ const VINE_END_FRAMES: i32 = 23;
                     alive.insert(t.id);
                     let key = model_keys(&game, t, &tier_index[t.def]).0;
                     let mut want: Vec<String> = Vec::new();
-                    if t.sub.is_none() && t.paragon.is_none() {
+                    // (Of a squad's members only the officers and leaders: a hundred glowing darts is too much.)
+                    if t.sub.as_ref().is_none_or(|s| s.spec.squad && t.tiers.iter().any(|&n| n >= 4)) && t.paragon.is_none() {
                         // (A model exported with its joints' matrices carries its effects below.)
                         let dirs = tier_index[t.def].get(&key).into_iter().chain(attack_index[t.def].get(&key).into_iter().flatten().map(|(d, _, _)| d));
                         let attached = |d: &String| tier_anims.get(&(t.def, d.clone())).and_then(|m| m.as_ref()).is_some_and(|m| m.has_attach());
