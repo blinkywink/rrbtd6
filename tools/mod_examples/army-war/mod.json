@@ -1524,5 +1524,9 @@
       "label": "Squad prices (%)",
       "description": "100: what its monkeys would cost one by one, shared out over the crowd. Higher is harder."
     }
-  }
+  },
+  "conflicts": [
+    "fusion",
+    "monkey-squad"
+  ]
 }
