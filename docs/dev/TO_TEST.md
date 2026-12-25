@@ -1127,3 +1127,19 @@ is the `monkey-squad` example mod, with its own list:
       camera, the dark bars beside the map.
 - [ ] Versus Lanes and First Person still play as before (the shared mod drawing and keys were touched).
 - [ ] Controller, no mods: left stick and D-pad as before.
+
+## Monkey Squad, the survivors example mod (Claude, 2026-12-25)
+A bot played it on made-up towers and bloons, and it was looked at on Linux with stand-in art; never with the game's data.
+Build and install: `tools/mod_examples/monkey-squad/README.md`. Map Monkey Squad, mode Squad:
+- [ ] Every tower on the first screen has its picture and name; the cards show the right upgrade, picture and text, nothing cut off.
+- [ ] Walking looks right for a Dart Monkey (hop, squash, dust), Bomb Shooter (low hop), Ace and Heli (fly), Village and Farm
+      (shuffle), Sub and Buccaneer (cart). Which look bad from some angle?
+- [ ] The camera follows without stutter; no flicker on the ground, no dark bars, the coast stops you.
+- [ ] Towers shoot while they walk, buffs (Village, Alchemist) reach teammates, abilities go off by themselves, a Farm's bananas
+      come to the leader, a Mortar, Dartling and Heli hit what's near.
+- [ ] Bloons pop, freeze, get glued and blown back as on a track; a MOAB faces where it goes, rams, bounces and leaves a crate.
+- [ ] A tier 5, a Sun Temple and a Paragon from the cards; the rest of the squad is still there afterwards.
+- [ ] Too easy or too hard? At which minute does it end? (`src/kinds.rs` WAVES, `need` in `src/lib.rs`.)
+- [ ] The boss, the Victory screen, Defeat and Restart. Frame rate with 200 bloons.
+- [ ] Controller: left stick walks, the cards with stick or D-pad and A.
+- [ ] Another map with the mod on plays as always.

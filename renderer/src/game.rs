@@ -172,6 +172,8 @@ mod mod_spawn_tests;
 #[cfg(test)]
 mod mod_input_tests;
 #[cfg(test)]
+mod mod_squad_tests;
+#[cfg(test)]
 mod mod_swarm_tests;
 #[cfg(test)]
 mod mod_versus_tests;
