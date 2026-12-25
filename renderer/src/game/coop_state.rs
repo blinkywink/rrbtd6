@@ -113,7 +113,6 @@ impl Game{
             for t in &self.towers{crate::mod_refs::hash_slots(&t.mod_data,h);}
             for p in &self.projectiles{crate::mod_refs::hash_slots(&p.mod_data,h);}
             self.mod_runtime.hash_state(h);
-            self.fusion_hash(&mut |x: u64| x.feed(h));
             // (Stage C's events and sources, and the leak state `before_leak` can change: only
             // with an api 2 script.)
             if self.mod_runtime.has_v2(){
@@ -129,6 +128,8 @@ impl Game{
                 for b in &self.bloons{b.effects.len().feed(h);for e in &b.effects{e.src.feed(h);}}
             }
         }
+        // (Whatever set the rules: a mod without a script can still load fused towers from a save.)
+        if self.fusion.rules.is_some(){self.fusion_hash(&mut |x: u64| x.feed(h));}
         *hasher.finalize().as_bytes()
     }
 }
