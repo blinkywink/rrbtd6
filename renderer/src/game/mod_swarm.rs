@@ -214,10 +214,11 @@ impl Game {
         self.spirit_segs.iter_mut().flat_map(|s| &mut s.0).for_each(go);
         go(&mut self.bounds.0);
         go(&mut self.bounds.1);
-        // (Track points towers have picked to throw at: picked again.)
+        // (Track points and spots around them that towers have picked to throw at: picked again.)
         for t in &mut self.towers {
             t.track_sets.clear();
             t.acid_pts = None;
+            t.randpos.iter_mut().for_each(|r| r.1.dirty = true);
         }
     }
 
