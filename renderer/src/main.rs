@@ -4178,9 +4178,13 @@ const VINE_END_FRAMES: i32 = 23;
                     continue;
                 }
                 if mod_visuals {
-                    anim::set_tint(mod_visual::tint(&game, mod_refs::TOWER, t.id, &t.mod_data).or_else(|| fusion_look::tint(&game, t)));
+                    anim::set_tint(mod_visual::tint(&game, mod_refs::TOWER, t.id, &t.mod_data));
                 }
                 let (key,top_key)=model_keys(&game,t,&tier_index[t.def]);
+                // (A fused tower's own colours, unless a mod's script has given it one.)
+                if t.fusion.is_some() && mod_visual::tint(&game, mod_refs::TOWER, t.id, &t.mod_data).is_none() {
+                    anim::set_tint(fusion_look::tint(&game, t));
+                }
                 // A Heli's pad keeps its placement facing; the Heli itself turns.
                 // A base under turning attack models (Sun Temple, True Sun God, Dartling pads)
                 // whose attacks never turn the tower keeps the placement facing, whatever an
@@ -4201,13 +4205,13 @@ const VINE_END_FRAMES: i32 = 23;
                 };
                 // Towers on a ship's deck stand at the deck's height.
                 let pos = [t.pos[0], t.deck.map_or(0.0, |d| d.1) - sink, t.pos[1]];
+                let sel_outline = (selected == Some(ti)).then_some([255u8; 4]);
                 // A fused tower's (or one merging: fusion_look): its place, its turn and its size.
                 let fusion_look::Pose { pos, yaw, scale } = fusion_look::pose(&game, t, pos, yaw, 1.0 / tan60);
                 anim::set_display_scale(adv.tower_scale * scale);
                 if scale <= 0.0 {
                     continue;
                 }
-                let sel_outline = (selected == Some(ti)).then_some([255u8; 4]);
                 if let Some(a) = &t.air {
                     // STAND-IN P-HELIHEIGHT: the Heli hovers at height 40, moved back along the
                     // camera tilt like the MOABs so it shows over its sim position.
