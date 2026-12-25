@@ -1111,6 +1111,13 @@ Built and link-checked in the cloud; the page was not opened in a browser:
 - [ ] Home page: "See the mods" sits under "Read the Mod API docs" in Make it yours, and the footer has a Mods link.
 - [ ] After this merges, the website workflow's "Mods gallery from the catalogue" step passes, and its daily run deploys.
 
+## Tower fusion: the engine side (2026-12-25)
+Simulated on made-up towers only (15 kinds, 15 upgrades each); never run on the game's data; its look was drawn once on Linux with stand-in shapes.
+The mode itself is the `fusion` example mod, with its own list:
+- [ ] A match with no mods looks and plays as before (nothing of this runs without a mod's `fusion` edit).
+- [ ] `RRBTD6_FUSION_REPORT=fusion.md cargo test -p btd6-game fusion_report` on the PC with the game's data (PowerShell:
+      `$env:RRBTD6_FUSION_REPORT="fusion.md"`): read which upgrades are handled, partly and not.
+
 ## RustTD6 Utility baked in (2026-12-18)
 Unit tests and RRBTD6_AUTOTEST screenshots only; not clicked through in the game:
 - [ ] Knowledge screen: every item learned, points 0, no Assign button; the tick switches one off (struck through) and on.

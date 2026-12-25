@@ -50,6 +50,8 @@ mod mod_assets;
 mod mod_runtime;
 mod mod_wasm;
 mod mod_log;
+mod fusion;
+mod fusion_look;
 mod mod_present;
 mod mod_refs;
 mod mod_schema;
@@ -4179,6 +4181,10 @@ const VINE_END_FRAMES: i32 = 23;
                     anim::set_tint(mod_visual::tint(&game, mod_refs::TOWER, t.id, &t.mod_data));
                 }
                 let (key,top_key)=model_keys(&game,t,&tier_index[t.def]);
+                // (A fused tower's own colours, unless a mod's script has given it one.)
+                if t.fusion.is_some() && mod_visual::tint(&game, mod_refs::TOWER, t.id, &t.mod_data).is_none() {
+                    anim::set_tint(fusion_look::tint(&game, t));
+                }
                 // A Heli's pad keeps its placement facing; the Heli itself turns.
                 // A base under turning attack models (Sun Temple, True Sun God, Dartling pads)
                 // whose attacks never turn the tower keeps the placement facing, whatever an
@@ -4200,6 +4206,12 @@ const VINE_END_FRAMES: i32 = 23;
                 // Towers on a ship's deck stand at the deck's height.
                 let pos = [t.pos[0], t.deck.map_or(0.0, |d| d.1) - sink, t.pos[1]];
                 let sel_outline = (selected == Some(ti)).then_some([255u8; 4]);
+                // A fused tower's (or one merging: fusion_look): its place, its turn and its size.
+                let fusion_look::Pose { pos, yaw, scale } = fusion_look::pose(&game, t, pos, yaw, 1.0 / tan60);
+                anim::set_display_scale(adv.tower_scale * scale);
+                if scale <= 0.0 {
+                    continue;
+                }
                 if let Some(a) = &t.air {
                     // STAND-IN P-HELIHEIGHT: the Heli hovers at height 40, moved back along the
                     // camera tilt like the MOABs so it shows over its sim position.
@@ -4963,6 +4975,7 @@ const VINE_END_FRAMES: i32 = 23;
                 .iter()
                 .flat_map(|p| p.spec.pierce_sprites.iter().chain(p.spec.display.iter()).chain(proj_look.get(&p.uid).into_iter().flatten()))
                 .chain((0..game.towers.len()).filter_map(|t| game.tier(t).and_then(|tr| tr.orbit.as_ref()).and_then(|o| o.display.as_ref())))
+                .chain(fusion_look::displays(&game))
                 .filter_map(|g| proj_index.get(g))
                 .filter(|n| !proj_tried.contains(*n))
                 .cloned()
@@ -6197,6 +6210,16 @@ const VINE_END_FRAMES: i32 = 23;
                     }
                 }
             }
+            // What circles the fused towers, one for each tower they absorbed.
+            for i in fusion_look::ring(&game, 1.0 / tan60) {
+                let Some(disp) = i.display.and_then(|g| proj_index.get(g)).and_then(|n| proj_displays.get(n)) else { continue };
+                let [x, y, z] = i.pos;
+                match disp {
+                    ProjDisplay::Sprite { tex, w, h, pivot } => render3d::flat_sprite(tex, x, y, z, *w, *h, *pivot, [i.spin.cos(), i.spin.sin()]),
+                    ProjDisplay::Mesh(m) => m.draw_at([x, y, z], std::f32::consts::FRAC_PI_2 - i.spin, &mut scratch),
+                    ProjDisplay::Layers(ls) => draw_layers(ls, x, y, z, i.spin, game.sim_elapsed as f32 / FPS, None),
+                }
+            }
             }
             set_default_camera();
             // (Sprites drawn later, such as the HUD's previews, face the stock way.)
@@ -6261,6 +6284,7 @@ const VINE_END_FRAMES: i32 = 23;
             }
             // Mods' icons, bars, effects and floating texts (mod_visual).
             if mod_visual::active(&game) {
+                fusion_look::draw_overlay(&game, &cam, vw, vh, |i| i.display.and_then(|g| proj_index.get(g)).is_some_and(|n| proj_displays.contains_key(n)));
                 mod_visual::draw_overlay(&game, &cam, vw, vh, hud.as_ref(), &mut mod_icon_cache, &root);
             }
             // SPIKE: presentation modules' screen texts this frame (`mod_present`).
