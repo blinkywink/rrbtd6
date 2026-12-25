@@ -107,7 +107,7 @@ pub struct Made {
 #[derive(Clone, Debug, Default)]
 pub struct Book {
     /// The game data has squads (nothing below runs otherwise).
-    on: bool,
+    pub(super) on: bool,
     /// What each squad's members were last made for, by anchor id.
     made: BTreeMap<u64, Made>,
     /// The members' sub-tower models by tower def and tiers.

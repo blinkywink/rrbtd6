@@ -5560,7 +5560,7 @@ pub struct Game {
     grid_offsets: Shared<Vec<i32>>,
     /// A mod's squads (game/squads.rs).
     squads: squads::Book,
-    /// `process_bloons_before`: whether a tower shoves MOABs, as of (step, tower count).
+    /// `process_bloons_before`: whether a tower shoves MOABs, as of (step, tower count), asked once a step with squads.
     shove_seen: ((u64, usize), bool),
     /// GameData.effect_type_bonus (IncreaseDamageFromType on a bloon's mutator).
     type_bonus: Shared<HashMap<String, crate::data::TypeBonus>>,
@@ -34854,10 +34854,11 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         // map_rake_heli_204_r40 rt 875, the 2-0-4's Comanche helis, newer than the MOAB, made it
         // move early while the shove step waited for the end of the tower phase, so it was
         // shoved 29 frames for the game's 30. INFERRED: the shoving heli is older than the bloons.)
-        // (Asked before every tower: whether any shoves is looked up again when the towers change.)
+        // (With a mod's squads, hundreds of towers: asked once a step, not before every tower.)
+        let shoves_moabs = || self.towers.iter().any(|tw| tw.sub.is_none()) && (0..self.towers.len()).any(|t| self.tier(t).is_some_and(|tr| tr.moab_shove.is_some()));
         let towers = (self.steps as u64, self.towers.len());
-        if self.shove_seen.0 != towers {
-            self.shove_seen = (towers, self.towers.iter().any(|tw| tw.sub.is_none()) && (0..self.towers.len()).any(|t| self.tier(t).is_some_and(|tr| tr.moab_shove.is_some())));
+        if !self.squads.on || self.shove_seen.0 != towers {
+            self.shove_seen = (towers, shoves_moabs());
         }
         if self.shove_seen.1 {
             self.moab_shove_step();

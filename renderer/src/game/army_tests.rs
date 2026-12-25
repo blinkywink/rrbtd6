@@ -296,3 +296,31 @@ fn a_saved_army_falls_in_again() {
     assert_eq!(back.squad_members(back.towers[0].id).map(|m| (back.tower_defs[back.towers[m].def].0.clone(), back.towers[m].tiers, back.towers[m].pos)).collect::<Vec<_>>(), was);
     assert_eq!(was.len(), 24);
 }
+
+/// With `shop_only`'s hero_share the hero and its levels cost a share of the game's, and it still
+/// levels up beside the squads.
+#[test]
+fn a_hero_can_cost_a_share() {
+    let mut d = data();
+    tower(&mut d, "Quincy", 540, "straight", 1);
+    let level = d["tower_tiers"]["Quincy"]["tiers"]["000"].clone();
+    d["tower_tiers"]["Quincy"] = json!({"tiers": (1..=20).map(|l| (format!("{l}00"), level.clone())).chain([("000".to_string(), level.clone())]).collect::<serde_json::Map<_, _>>(), "upgrades": [],
+        "hero": {"xp_scale": 1.0, "cost_per_xp": 1.0, "levels": (2..=20).map(|l| json!({"level": l, "name": format!("Quincy {l}"), "xp": 1000 * (l - 1)})).collect::<Vec<_>>()}});
+    d["shop"].as_array_mut().unwrap().push(json!({"id": "Quincy", "cost": 540, "set": 1, "hero": true, "icon": null}));
+    let mut plain = d.clone();
+    edit(&mut plain, json!({"op": "shop_only", "towers": ["DartMonkey"]}));
+    edit(&mut d, json!({"op": "shop_only", "towers": ["DartMonkey"], "hero_share": 20, "hero_price": 200}));
+    let price = |d: Value| {
+        let mut g = game_of(d);
+        g.cash = 1e6;
+        let hero = g.tower_defs.iter().position(|d| d.0 == "Quincy").unwrap();
+        assert!(g.shop.iter().any(|s| s.id == "Quincy"));
+        assert!(g.place(hero, [0.0, 0.0]));
+        g.step();
+        let (_, level) = g.next_upgrade(0, 0).unwrap();
+        assert!(g.upgrade(0, 0));
+        (g.tower_defs[hero].1.cost as f64, level, 1e6 - g.cash)
+    };
+    assert_eq!(price(plain), (540.0, 1000.0, 1540.0));
+    assert_eq!(price(d), (55.0, 100.0, 155.0));
+}
