@@ -23,6 +23,12 @@ fn data() -> crate::data::GameData {
     let rules: crate::fusion::rules::Rules = serde_json::from_value(fusions()).expect("fusions.json");
     rules.check().expect("fusions.json");
     d["fusion"] = fusions();
+    for name in fusions()["upgrades"].as_object().unwrap().keys() {
+        if d["tower_tiers"].get(name).is_none() {
+            d["towers"][name] = d["towers"]["DartMonkey"].clone();
+            d["tower_tiers"][name] = d["tower_tiers"]["DartMonkey"].clone();
+        }
+    }
     for name in ["Moab", "Bfb", "Zomg", "Bad"] {
         d["bloons"][name] = json!({"speed":25,"maxHealth":200,"radius":16.0,"leakDamage":1,"children":["Ceramic"],"sprite":null,"moab":true});
     }
@@ -172,42 +178,82 @@ fn late_rounds_answer_the_fusions() {
     assert_eq!(count(20, true), 0, "not early");
 }
 
-/// Each hand-made fusion on every made-up tower it can be on: it applies, and nothing breaks.
+/// Every upgrade of every tower on the mod's list, on made-up towers. Towers with no made-up version
+/// stand in as a Dart Monkey, so for those only the list itself is tried.
 #[test]
-fn every_hand_made_fusion_works() {
+fn every_upgrade_on_the_list_does_something_of_its_own() {
     let known = test_data::names();
-    let mut missing = std::collections::BTreeSet::new();
-    let mut done = 0;
-    for r in fusions()["recipes"].as_array().unwrap() {
-        let absorb = r["absorb"].as_str().unwrap().to_string();
-        let (path, tier) = (r["path"].as_u64().unwrap() as usize, r["tier"].as_u64().unwrap() as u8);
-        let bases: Vec<String> = match r.get("base") { Some(b) => vec![b.as_str().unwrap().into()], None => ["DartMonkey", "TackShooter", "SniperMonkey", "BananaFarm"].map(String::from).into() };
-        for base in bases {
-            if !known.contains(&base) || !known.contains(&absorb) {
-                missing.insert(if known.contains(&base) { absorb.clone() } else { base });
-                continue;
+    let g = game();
+    let tiers = |n: &str, t: [u8; 3]| {
+        let n = if known.iter().any(|k| k == n) { n } else { "DartMonkey" };
+        let d = g.tower_defs.iter().position(|(x, _)| x == n)?;
+        g.tower_tiers[d].as_ref()?.by_tiers(t).cloned()
+    };
+    let rules = g.fusion.rules.clone().unwrap();
+    let list = fusions()["upgrades"].as_object().unwrap().clone();
+    let mut seen = std::collections::HashMap::new();
+    for (tower, paths) in &list {
+        for (p, path) in paths.as_array().unwrap().iter().enumerate() {
+            assert_eq!(path.as_array().unwrap().len(), 5, "{tower} path {}", p + 1);
+            for (k, add) in path.as_array().unwrap().iter().enumerate() {
+                let at = format!("{tower} path {} tier {}", p + 1, k + 1);
+                if let Some(other) = seen.insert(add.to_string(), at.clone()) {
+                    panic!("{at} is the same as {other}");
+                }
+                let mut t = [0; 3];
+                t[p] = k as u8 + 1;
+                let part = crate::fusion::Part { tower: tower.clone(), tiers: t, degree: 0 };
+                for base in ["DartMonkey", "TackShooter", "BombShooter", "SniperMonkey", "MonkeyAce", "BananaFarm"] {
+                    let own = tiers(base, [0; 3]).unwrap();
+                    let m = crate::fusion::apply::build(base, &own, std::slice::from_ref(&part), &tiers, &rules);
+                    crate::fusion::tests::check(&m.tier, &format!("{base} + {at}"));
+                    let did = m.did.iter().find(|d| d.path == p && d.tier == k as u8 + 1).unwrap();
+                    assert!(did.fit != crate::fusion::apply::Fit::Bonus && !did.words.is_empty(), "{base} + {at}: {did:?}");
+                }
             }
-            let mut g = game();
-            let a = put(&mut g, &base, A);
-            let b = put(&mut g, &absorb, B);
-            for _ in 0..tier {
-                let i = g.fusion_find(b).unwrap();
-                assert!(g.upgrade(i, path - 1), "{absorb} {path} {tier}");
-            }
-            if !g.fuse_towers(a, b, None) {
-                continue; // (two heroes)
-            }
-            run(&mut g, 100);
-            g.sandbox_spawn_on("Ceramic", false, false, false, 5, 0.1, None);
-            run(&mut g, 120);
-            let t = &g.towers[g.fusion_find(a).unwrap()];
-            let name = t.fusion.as_ref().unwrap().name.clone();
-            assert!(name.is_some(), "{base} + {absorb} {path}/{tier} has a name");
-            done += 1;
         }
     }
-    assert!(done > 100, "{done}");
-    println!("fusions run: {done}; no made-up tower for {missing:?}");
+    assert_eq!(seen.len(), 405, "27 towers, 15 upgrades each");
+}
+
+/// The big upgrades of every tower on the list, fused and fought with; then all 27 in one tower.
+#[test]
+fn the_big_upgrades_fight_and_one_tower_takes_them_all() {
+    let list = fusions()["upgrades"].as_object().unwrap().clone();
+    let towers: Vec<&String> = list.keys().collect();
+    let fight = |parts: Vec<crate::fusion::Part>, base: &str| {
+        let mut g = game();
+        let a = put(&mut g, base, A);
+        let i = g.fusion_find(a).unwrap();
+        g.fusion_set(i, parts.clone());
+        assert_eq!(g.towers[i].fusion.as_ref().unwrap().parts.len(), parts.len());
+        let mut most = 0;
+        for s in 0..200 {
+            if s % 60 == 0 { for d in 0..6 { g.spawn(g.by_name["Ceramic"], 170.0 + d as f32 * 8.0); } }
+            g.step();
+            most = most.max(g.projectiles.len());
+            g.pops.clear();
+            g.sfx.clear();
+            assert!(g.projectiles.iter().all(|p| p.pos.iter().all(|x| x.is_finite()) && p.pierce.is_finite()), "{parts:?}");
+        }
+        assert!(g.towers[g.fusion_find(a).unwrap()].damage > 0, "{base} with {parts:?} hurt nothing");
+        most
+    };
+    let part = |t: &str, p: usize, k: u8| { let mut x = [0; 3]; x[p] = k; crate::fusion::Part { tower: t.into(), tiers: x, degree: 0 } };
+    let mut most = 0;
+    for (n, t) in towers.iter().enumerate() {
+        for p in 0..3 {
+            let base = ["DartMonkey", "TackShooter", "BombShooter", "SniperMonkey"][(n + p) % 4];
+            most = most.max(fight(vec![part(t, p, 5)], base));
+        }
+    }
+    for base in ["TackShooter", "SniperMonkey"] {
+        let all = fight(towers.iter().enumerate().map(|(n, t)| part(t, n % 3, 5)).collect(), base);
+        println!("one tower with all 27: {all} shots at once at most");
+        most = most.max(all);
+    }
+    println!("{most} shots at once at most");
+    assert!(most < 6000, "{most}");
 }
 
 /// Co-op: two peers given the same frames, the second player fusing two towers of their own, agree

@@ -184,7 +184,10 @@ fn fusion_report() {
     };
     let d: crate::data::GameData = serde_json::from_value(json.clone()).expect("game data");
     let get = |n: &str, t: [u8; 3]| d.tower_tiers.get(n)?.by_tiers(t).cloned();
-    let (text, totals) = report::markdown(&json, &get, &Rules::default(), "DartMonkey");
+    // With the Tower Fusion mod's list, where the example is there.
+    let list = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/mod_examples/fusion/fusions.json");
+    let rules = std::fs::read(list).ok().map_or_else(Rules::default, |b| serde_json::from_slice(&b).expect("fusions.json"));
+    let (text, totals) = report::markdown(&json, &get, &rules, "DartMonkey");
     println!("{totals:?}");
     if let Some(f) = std::env::var_os("RRBTD6_FUSION_REPORT") {
         std::fs::write(&f, &text).expect("write the report");
