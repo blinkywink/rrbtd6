@@ -10,6 +10,8 @@ pub mod content;
 pub mod rules;
 #[path="mod_tiers.rs"]
 pub mod tiers;
+#[path="mod_world.rs"]
+pub mod world;
 
 /// The newest mod API; every one from 1 loads.
 pub const API_VERSION:u32=2;

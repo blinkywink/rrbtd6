@@ -2,6 +2,15 @@
 
 Added without a hands-on check. Tick them off (or note what's wrong) when you play. Newest at the top.
 
+## Larger worlds for mods (Claude, 2026-12-25)
+
+Tested in the cloud on a made-up map only. With a mod that has `mod.world(4)` (the Army War example does):
+
+- [ ] The map's art lines up with the road the bloons walk and with the land you can build on, at both ends and in the corners.
+- [ ] Mouse wheel over the map: in and out where you point. Middle button: drags it. The wheel over the shop still scrolls the shop.
+- [ ] Projectiles, range circles, shadows and effects are where the towers are, zoomed in and out.
+- [ ] Without such a mod the wheel does nothing over the map and the picture is as it always was.
+
 ## Controller 10: the right stick with a tower in hand (Claude, 2026-12-24)
 
 Tested in the cloud on made-up maps and towers:
