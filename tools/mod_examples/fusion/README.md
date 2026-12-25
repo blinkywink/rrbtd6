@@ -12,9 +12,17 @@ upgrade the absorbed tower had changes that attack. A fused tower can absorb mor
 
 | File | What it is |
 | --- | --- |
-| `fusions.json` | The hand-made fusions, one to a line: a name and what it adds. Change these. |
+| `fusions.json` | `upgrades`: what each of the 405 upgrades gives at the least, by tower, path and tier. `recipes`: the fusions with a name of their own. `colors`: each tower's. Change these. |
 | `fusion.rhai` | The button, the two picks, the wait, the harder rounds. |
 | `mod.py` | Puts the two into `out/mod.json`. |
+
+Every upgrade counts, tiers 1 and 2 too. Where the game's own numbers say what one does to an attack,
+the fused tower gets exactly that; the list in `fusions.json` only fills in what they don't say (an
+ability, an aura, a boat's planes), so nothing counts twice. Its numbers are this mod's own. A fused
+tower is named after the newest big upgrade it took in ("Juggernaut Tack Shooter").
+
+Written from the names and notes in this repository, not from play, so check these first: Desperado,
+Skywarden and Mermonkey, and the upgrades that are only an ability or an income in the game.
 
 How the game merges upgrades it has no line for, and every field of a line: `mods/README.md`,
 "Tower fusion". Build (no Rust needed): `sh tools/mod_examples/build_all.sh fusion`, or in PowerShell
