@@ -1156,6 +1156,7 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.all_modes(**patch)</code>", "Patches every mode so far"],
     ["<code>mod.set(path, value)</code>", "Raw JSON Pointer write"],
     ["<code>mod.insert(path, index, value)</code> / <code>mod.remove(path, index)</code>", "Array edits"],
+    ["<code>mod.raise_limit(tower, field, to, has=None, when=None)</code>", "Lifts a limit (<code>raise</code>): <code>field</code> becomes at least <code>to</code> in every state of the tower, wherever <code>has</code> is found; <code>when</code> takes a 0 to 1 setting as a switch"],
     ["<code>mod.menu(page, path, text=…, visible=…)</code>", "Menu node edit"],
     ["<code>mod.setting(name, label, default=, min=, max=, step=1, description=None, section=None)</code>", "A <a href='#settings'>number setting</a> of your own on the Mods screen; returns the reference to use where content takes a number"],
     ["<code>mod.upgrade_rules(max_paths=, above_tier=, max_above=, max_total=, power_pro=, towers=)</code>", "<a href='/docs/heroes/#upgrade-rules'>Which upgrade combinations</a> every non-hero tower may buy"],

@@ -439,6 +439,7 @@ impl Game {
                             replaces: Vec::new(),
                             shots: cap,
                             max_count: s.count,
+            stack: 0,
                             target_ignore: Vec::new(),
                             lifespan: 0.0,
                             damage: 0.0,

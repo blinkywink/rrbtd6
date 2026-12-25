@@ -51,7 +51,7 @@ fn every_example_mod_has_a_test_here() {
         .filter_map(|e| e.ok()).filter(|e| e.path().join("mod.json").is_file())
         .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     ids.sort();
-    assert_eq!(ids, ["night-theme", "sharp-darts", "short-rounds"], "a new example gets a test in mod_json_examples_tests.rs");
+    assert_eq!(ids, ["limits-off", "night-theme", "sharp-darts", "short-rounds"], "a new example gets a test in mod_json_examples_tests.rs");
 }
 
 /// A tower variant: a copy of the Dart Monkey with its own cost and pierce, in the shop after it.
@@ -87,6 +87,45 @@ fn short_rounds_adds_a_round_set_and_a_mode_that_plays_it() {
         g.step();
     }
     assert!(g.bloons.iter().any(|b| g.bloon_name(b.kind) == Some("Blue")), "Blues from the short set's first round");
+}
+
+/// Caps lifted in every state of five towers, however deep; a switch at 0 leaves its own alone.
+#[test]
+fn limits_off_raises_what_is_switched_on() {
+    let m = Manifest::parse(&std::fs::read(folder("limits-off").join("mod.json")).unwrap()).unwrap();
+    let mut d = stand_in();
+    // (Beside a plain tower's own fields, under names the game doesn't read.)
+    let plain = d["tower_tiers"]["DartMonkey"]["tiers"]["000"].clone();
+    let state = |inner: Value| {
+        let mut tiers = json!({"000":plain.clone(),"500":plain.clone()});
+        tiers["000"]["test"] = inner.clone();
+        tiers["500"]["test"] = json!([{"deep":inner}]);
+        json!({"tiers":tiers,"upgrades":[]})
+    };
+    d["tower_tiers"]["EngineerMonkey"] = state(json!({"permanent":{"rate":0.9,"village_range":1.0,"max_stacks":10,"buff_max":10}}));
+    d["tower_tiers"]["Alchemist"] = state(json!({"brew":{"id":"B","replaces":[],"shots":25}}));
+    d["tower_tiers"]["BeastHandler"] = state(json!({"leash_power":{"Piranha":{"max":12,"stun_div":0.0}}}));
+    d["tower_tiers"]["WizardMonkey"] = state(json!({"necro":{"roundsBeforeDecay":2,"maxRbeStored":500.0,"maxRbeSpawnedPerSecond":200,"maxPiercePerBloon":10,"damageStackMax":3,"rateStackMax":5}}));
+    d["tower_tiers"]["MonkeyVillage"] = state(json!({"supports":[{"id":"Drums","stacks":1},{"id":"Many","stacks":200}]}));
+    let mut values = m.default_values();
+    assert_eq!(values.len(), 5);
+    values.insert("villages".into(), 0.0);
+    let m = m.with_settings(&values).unwrap();
+    let out: Value = serde_json::from_str(&content::compile(&d.to_string(), &[&m]).unwrap()).unwrap();
+    let at = |t: &str, p: &str| [out["tower_tiers"][t]["tiers"]["000"]["test"].pointer(p).cloned(), out["tower_tiers"][t]["tiers"]["500"]["test"][0]["deep"].pointer(p).cloned()];
+    let both = |v: Value| [Some(v.clone()), Some(v)];
+    assert_eq!(at("EngineerMonkey", "/permanent/max_stacks"), both(json!(100)));
+    assert_eq!(at("EngineerMonkey", "/permanent/buff_max"), both(json!(100)));
+    assert_eq!(at("Alchemist", "/brew/stack"), both(json!(100)));
+    assert_eq!(at("BeastHandler", "/leash_power/Piranha/limit"), both(json!(100_000)));
+    assert_eq!(at("WizardMonkey", "/necro/maxRbeStored"), both(json!(1_000_000.0)), "a float stays one");
+    assert_eq!(at("WizardMonkey", "/necro/damageStackMax"), both(json!(1000)));
+    assert_eq!(at("WizardMonkey", "/necro/rateStackMax"), both(json!(5)), "not lifted: ten stacks would leave no wait at all");
+    assert_eq!(at("MonkeyVillage", "/supports"), both(json!([{"id":"Drums","stacks":1},{"id":"Many","stacks":200}])), "switched off");
+    let m = Manifest::parse(&std::fs::read(folder("limits-off").join("mod.json")).unwrap()).unwrap();
+    let on = m.with_settings(&m.default_values()).unwrap();
+    let out: Value = serde_json::from_str(&content::compile(&d.to_string(), &[&on]).unwrap()).unwrap();
+    assert_eq!(out["tower_tiers"]["MonkeyVillage"]["tiers"]["000"]["test"]["supports"], json!([{"id":"Drums","stacks":100},{"id":"Many","stacks":200}]), "lifted, never lowered");
 }
 
 /// A look-and-feel mod: its page's accent and shader hooks on the map and sprites.

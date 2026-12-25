@@ -171,6 +171,8 @@ mod mod_spawn_tests;
 #[cfg(test)]
 mod mod_input_tests;
 #[cfg(test)]
+mod limits_off_tests;
+#[cfg(test)]
 mod mod_versus_tests;
 #[cfg(test)]
 mod mod_first_person_tests;
@@ -19268,7 +19270,7 @@ impl Game {
         if self.matching_pet(dst, &pet.id).is_none() && !self.beast_lost(did, &pet.id) {
             return false;
         }
-        if dp.tier < pp.tier || dp.max < 2 || dp.max <= self.beast_power(did, &pet.id) || self.beast_lost(did, &pet.id) {
+        if dp.tier < pp.tier || dp.max < 2 || dp.cap() <= self.beast_power(did, &pet.id) || self.beast_lost(did, &pet.id) {
             return false;
         }
         !self.in_merge_chain(self.towers[src].id, did, &pet.id)
@@ -19367,7 +19369,7 @@ impl Game {
             if let Some(fx) = &tr.merged_fx {
                 self.text_fx.push((at, fx.clone(), "Merged".into(), 2.0, z));
             }
-            let max = self.towers[pi].sub.as_ref().and_then(|s| s.spec.power.as_ref()).map_or(i32::MAX, |p| p.max);
+            let max = self.towers[pi].sub.as_ref().and_then(|s| s.spec.power.as_ref()).map_or(i32::MAX, |p| p.cap());
             let power = self.beast_power(did, &beast).dmin(max);
             if let Some(fx) = &tr.power_fx {
                 self.text_fx.push((at, fx.clone(), crate::tower_xp::format_n0(power as f64), 2.0, z));
@@ -19456,7 +19458,7 @@ impl Game {
                 }
                 let Some(pi) = self.matching_pet(t, &base.id) else { continue };
                 let Some(pp) = self.tier(t).and_then(|x| x.leash_power.get(&base.id)).cloned() else { continue };
-                let power = self.beast_power(id, &base.id).dmin(pp.max);
+                let power = self.beast_power(id, &base.id).dmin(pp.cap());
                 if self.towers[pi].sub.as_ref().is_some_and(|s| s.power == power || (s.power == 0 && power == pp.base)) {
                     continue;
                 }
@@ -19502,7 +19504,7 @@ impl Game {
         let pierce = pp.pierce as f32 * r;
         let damage = (pp.damage as f32 * r) as i32;
         let beast = base.id.as_str();
-        let at_max = power == pp.max;
+        let at_max = power >= pp.max;
         let layer = |name: &str| self.names.iter().position(|n| n == name).map(|k| self.defs[k].layer_number);
         fn walk(p: &mut crate::data::Proj, f: &mut dyn FnMut(&mut crate::data::Proj)) {
             f(p);
@@ -19543,7 +19545,7 @@ impl Game {
         let t = std::sync::Arc::make_mut(&mut spec.tier);
         match beast {
             "Piranha" => {
-                let s = 1.0 - r * pp.destroy;
+                let s = if r > 1.0 { (1.0 - r * pp.destroy).dmax(0.05) } else { 1.0 - r * pp.destroy };
                 let max_layer = if at_max && pp.tier == 3 { layer("Moab") } else if at_max && pp.tier == 4 { layer("Zomg") } else { None };
                 each(t, &mut |p| {
                     if let Some(gw) = p.great_white.as_mut() {
@@ -19586,7 +19588,7 @@ impl Game {
         }
         if beast == "Gyrfalcon" {
             if let Some(g) = t.grapple.as_mut() {
-                g.cooldown -= cd;
+                g.cooldown = if r > 1.0 { (g.cooldown - cd).dmax(g.cooldown * 0.1) } else { g.cooldown - cd };
                 g.initial += damage as f32;
                 g.grapple += ((pp.grapple as f32 * r) as i32) as f32;
                 let old = g.speed;
@@ -19616,7 +19618,7 @@ impl Game {
         let mut ratio = 0.0f32;
         let mut rate = |w: &mut crate::data::Weapon| {
             let old = w.rate;
-            w.rate = old - cd;
+            w.rate = if r > 1.0 { (old - cd).dmax(old * 0.1) } else { old - cd };
             if ratio == 0.0 {
                 ratio = old / w.rate - 1.0;
             }
@@ -39270,6 +39272,13 @@ impl Game {
         let now = self.sim_elapsed;
         let first = brew.max_count.dmax(1);
         let ot = &mut self.towers[o];
+        if brew.stack > 0 {
+            // (A mod's stacking brew: each adds up and none runs out.)
+            if ot.brews.iter().filter(|a| a.brew.id == brew.id).count() < brew.stack as usize {
+                ot.brews.push(ActiveBrew { brew: brew.clone(), shots_left: u32::MAX, frames_left: f32::INFINITY, added: now });
+            }
+            return;
+        }
         if let Some(ab) = ot.brews.iter_mut().find(|a| a.brew.id == brew.id) {
             ab.shots_left = (ab.shots_left + first).dmin(brew.shots.dmax(1));
             if brew.lifespan > 0.0 {

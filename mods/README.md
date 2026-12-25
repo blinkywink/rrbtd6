@@ -149,6 +149,12 @@ the pair so players can choose which one to disable.
   changes select a new file. A missing or damaged file rebuilds automatically.
   Matches in the same session reuse immutable tier models unless cosmetic swaps need
   the full JSON. Other content edits and room packages use the regular compiler.
+- `raise`: `{op,tower,field,has?,to,when?}` lifts a limit in every state of a tower: `field` becomes at least `to`
+  in every object that has `has` (left out: `field` itself), however deep, and nothing found changes nothing.
+  `to` and `when` may be settings; `when` 0 leaves it all alone, so a 0 to 1 setting is a switch
+  (`mod.raise_limit`). Two fields exist only for this: `stack` on an Alchemist's brew (brews add up to that many
+  and never run out) and `limit` on a Beast Handler pet's power (merging goes on past `max`, up to it). Example:
+  `mods/examples/limits-off/`.
 - `generate_tiers`: `{op,towers?,max_total?,path_priority?,attack_displays?,merge?,fixes?}` builds the upgrade states a
   game doesn't have (such as `553`) by merging the states it does. See below.
 

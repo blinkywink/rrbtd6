@@ -1119,3 +1119,13 @@ Unit tests and RRBTD6_AUTOTEST screenshots only; not clicked through in the game
 - [ ] An old settings.json with "rusttd6-utility" in mods and mod_switches loads; both are gone after the start, and the
       mods folder's rusttd6-utility is removed; no infinite cash or lives in any game.
 - [ ] Welcome popup (RRBTD6_WELCOME=1): three cards, three pips; Let's Go! on What's different.
+
+## Limits Off, an example mod (2026-12-25)
+Tested on made-up data only (the edits reach the fields; brews add up and stay; beast power grows past full); never on
+the game's data. Copy `mods/examples/limits-off` to `mods/limits-off`, Reload Mods, switch it on, start a new match:
+- [ ] The mod loads, and its five switches show on its page (1 on, 0 off).
+- [ ] Ultraboost on one tower goes past x10. Several Alchemists make a tower stronger with every brew, and none runs out.
+- [ ] A Beast Handler takes a merge past full power, and its beast keeps getting stronger.
+- [ ] A Necromancer's graveyard goes past its usual maximum and sends more undead.
+- [ ] Two Monkey Villages with the same upgrade buff a tower twice.
+- [ ] The frame rate holds with about 20 of each.

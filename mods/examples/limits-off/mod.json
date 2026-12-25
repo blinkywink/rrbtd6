@@ -1,0 +1,60 @@
+{
+  "api_version": 1,
+  "id": "limits-off",
+  "name": "Limits Off",
+  "version": "1.0.0",
+  "description": "Ultraboost, Alchemist brews, Beast Handler merging, the Necromancer's graveyard and Village buffs stack far past the game's limits. Each has its own switch.",
+  "settings": {
+    "ultraboost": {
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "default": 1,
+      "label": "Ultraboost",
+      "description": "An Engineer's Ultraboost stacks up to 100 times on a tower, not 10. 1 is on, 0 is off."
+    },
+    "brews": {
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "default": 1,
+      "label": "Alchemist brews",
+      "description": "Every brew thrown at a tower stays for good and adds to the ones before, up to 100. 1 is on, 0 is off."
+    },
+    "beasts": {
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "default": 1,
+      "label": "Beast merging",
+      "description": "Beast Handlers can go on merging their beasts past full power, and it keeps counting. 1 is on, 0 is off."
+    },
+    "graveyard": {
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "default": 1,
+      "label": "Graveyard",
+      "description": "A Necromancer's graveyard holds and sends out as much as you fill it with, and its damage keeps growing. 1 is on, 0 is off."
+    },
+    "villages": {
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "default": 1,
+      "label": "Village buffs",
+      "description": "The same buff from several Monkey Villages adds up. 1 is on, 0 is off."
+    }
+  },
+  "content": [
+    {"op": "raise", "tower": "EngineerMonkey", "field": "max_stacks", "to": 100, "has": "village_range", "when": {"$setting": "ultraboost"}},
+    {"op": "raise", "tower": "EngineerMonkey", "field": "buff_max", "to": 100, "has": "max_stacks", "when": {"$setting": "ultraboost"}},
+    {"op": "raise", "tower": "Alchemist", "field": "stack", "to": 100, "has": "replaces", "when": {"$setting": "brews"}},
+    {"op": "raise", "tower": "BeastHandler", "field": "limit", "to": 100000, "has": "stun_div", "when": {"$setting": "beasts"}},
+    {"op": "raise", "tower": "WizardMonkey", "field": "maxRbeStored", "to": 1000000, "has": "roundsBeforeDecay", "when": {"$setting": "graveyard"}},
+    {"op": "raise", "tower": "WizardMonkey", "field": "maxRbeSpawnedPerSecond", "to": 100000, "has": "roundsBeforeDecay", "when": {"$setting": "graveyard"}},
+    {"op": "raise", "tower": "WizardMonkey", "field": "maxPiercePerBloon", "to": 5000, "has": "roundsBeforeDecay", "when": {"$setting": "graveyard"}},
+    {"op": "raise", "tower": "WizardMonkey", "field": "damageStackMax", "to": 1000, "has": "roundsBeforeDecay", "when": {"$setting": "graveyard"}},
+    {"op": "raise", "tower": "MonkeyVillage", "field": "stacks", "to": 100, "when": {"$setting": "villages"}}
+  ]
+}

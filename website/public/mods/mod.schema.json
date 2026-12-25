@@ -933,6 +933,60 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
+              "op",
+              "tower",
+              "field",
+              "to"
+            ],
+            "description": "Raises a limit in every state of a tower: a field to at least a number, wherever it is found. A higher one stays, and nothing found changes nothing.",
+            "properties": {
+              "op": {
+                "const": "raise"
+              },
+              "tower": {
+                "type": "string",
+                "description": "The tower (EngineerMonkey)."
+              },
+              "field": {
+                "type": "string",
+                "description": "The field to raise (max_stacks)."
+              },
+              "has": {
+                "type": "string",
+                "description": "Raise it in every object that has this field, also where `field` itself is missing; `field` when not given."
+              },
+              "to": {
+                "description": "At least this.",
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "when": {
+                "description": "0 leaves everything as it is: put a setting here for a switch.",
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
               "op"
             ],
             "description": "Builds the tier states towers lack (4-3-0, 5-5-5...) from the ones they have. Existing states are never replaced.",
