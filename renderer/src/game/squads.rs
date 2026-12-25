@@ -62,33 +62,58 @@ struct Member<'a> {
 }
 
 impl Squad {
-    /// The line-up in tier state `t`: rows of a hexagonal formation, filled from the middle out in
-    /// roster order. More members stand closer together on the same ground.
+    /// The line-up in tier state `t`: staggered rows in a circle, the same left and right, filled from the
+    /// middle out in roster order. More members stand closer together on the same ground.
     fn line_up(&self, t: [u8; 3]) -> Vec<Member<'_>> {
         let who: Vec<(&Entry, &str)> = self.roster.iter().flat_map(|e| {
             let (n, tiers) = e.at(t);
             std::iter::repeat_n((e, tiers), n)
         }).collect();
-        let within = self.radius - 4.0;
-        // (A hexagonal grid of step s has 2 / (sqrt 3 s^2) points a unit area.)
-        let mut step = (within * (3.6276 / who.len().max(1) as f32).sqrt()).min(17.0);
-        let spots = loop {
-            let mut v: Vec<(i32, [f32; 2])> = Vec::new();
-            for row in -20i32..=20 {
-                for col in -20i32..=20 {
-                    let p = [(col as f32 + (row & 1) as f32 * 0.5) * step, row as f32 * step * 0.866_025_4];
-                    let r2 = p[0] * p[0] + p[1] * p[1];
-                    if r2 <= within * within { v.push(((r2 * 16.0) as i32, p)); }
-                }
-            }
-            if v.len() >= who.len() || step < 1.0 { break v; }
-            step *= 0.97;
-        };
-        let mut spots = spots;
+        let mut spots = ranks(who.len(), self.radius - 4.0);
         // (Nearest the middle first; at one distance from the top left, so the order is the same everywhere.)
-        spots.sort_by(|a, b| a.0.cmp(&b.0).then(a.1[1].total_cmp(&b.1[1])).then(a.1[0].total_cmp(&b.1[0])));
-        who.into_iter().zip(spots).map(|((e, tiers), (_, at))| Member { tower: &e.tower, tiers, reach: e.reach, at }).collect()
+        let far = |p: &[f32; 2]| ((p[0] * p[0] + p[1] * p[1]) * 16.0) as i32;
+        spots.sort_by(|a, b| far(a).cmp(&far(b)).then(a[1].total_cmp(&b[1])).then(a[0].total_cmp(&b[0])));
+        who.into_iter().zip(spots).map(|((e, tiers), at)| Member { tower: &e.tower, tiers, reach: e.reach, at }).collect()
     }
+}
+
+/// `n` places in rows within `within` of the middle, as far apart as they go (at most 17): each row
+/// centred, its neighbours one more or fewer, and the ends of the rows left out in pairs where there is
+/// room for more.
+fn ranks(n: usize, within: f32) -> Vec<[f32; 2]> {
+    let mut step = 17.0f32;
+    while n > 0 && step > 0.5 {
+        let height = |row: usize, rows: usize| (row as f32 - (rows - 1) as f32 * 0.5) * step * 0.866_025_4;
+        let mut best: Option<(usize, Vec<usize>)> = None;
+        for rows in 1..=24usize {
+            if height(rows - 1, rows) > within { break; }
+            for odd in 0..2usize {
+                // The most that fit in each row, odd and even in turn.
+                let fit: Vec<usize> = (0..rows).map(|r| {
+                    let y = height(r, rows);
+                    let most = ((within * within - y * y).sqrt() * 2.0 / step) as usize + 1;
+                    if most % 2 == (r + odd) % 2 { most } else { most - 1 }
+                }).collect();
+                let room: usize = fit.iter().sum();
+                if room >= n && (room - n) % 2 == 0 && best.as_ref().is_none_or(|b| room < b.0) { best = Some((room, fit)); }
+            }
+        }
+        if let Some((mut room, mut fit)) = best {
+            let rows = fit.len();
+            let end = |r: usize, k: usize| { let (x, y) = ((k - 1) as f32 * 0.5 * step, height(r, rows)); x * x + y * y };
+            while room > n {
+                // (The furthest pair of ends goes; the first of equals.)
+                let Some(r) = (0..rows).filter(|&r| fit[r] > 1).reduce(|a, b| if end(b, fit[b]) > end(a, fit[a]) { b } else { a }) else { break };
+                fit[r] -= 2;
+                room -= 2;
+            }
+            if room == n {
+                return fit.iter().enumerate().flat_map(|(r, &k)| (0..k).map(move |c| [(c as f32 - (k - 1) as f32 * 0.5) * step, height(r, rows)])).collect();
+            }
+        }
+        step *= 0.98;
+    }
+    vec![[0.0; 2]; n]
 }
 
 /// Members reload a touch faster or slower in turn (1 on average), so a crowd doesn't fire as one: it
@@ -365,5 +390,19 @@ impl Game {
         let spec = Arc::new(spec);
         self.squads.specs.0.insert(key, spec.clone());
         Some(spec)
+    }
+}
+
+/// Every size of squad stands in rows that are the same left and right, inside its circle.
+#[test]
+fn ranks_are_even() {
+    for n in 1..=200 {
+        let v = ranks(n, 26.0);
+        assert_eq!(v.len(), n);
+        for p in &v {
+            assert!(p[0] * p[0] + p[1] * p[1] < 26.1 * 26.1, "{n}: {p:?}");
+            assert!(v.iter().any(|q| (q[0] + p[0]).abs() < 0.01 && (q[1] - p[1]).abs() < 0.01), "{n}: {p:?} has no twin");
+            assert_eq!(v.iter().filter(|q| (q[0] - p[0]).abs() < 0.3 && (q[1] - p[1]).abs() < 0.3).count(), 1, "{n}: two on one spot");
+        }
     }
 }

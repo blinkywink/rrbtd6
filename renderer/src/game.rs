@@ -1250,9 +1250,8 @@ type FastSet<K> = std::collections::HashSet<K, std::hash::BuildHasherDefault<FxH
 struct TargetIndex {
     /// [path][segment (distance / 7)] -> bloon indices, ascending.
     segs: Vec<Vec<Vec<u32>>>,
-    /// Each bloon's segment numbered across paths (`base[path] + segment`; u32::MAX: none).
-    seg_of: Vec<u32>,
-    base: Vec<usize>,
+    /// The (path, segment)s with a bloon on them.
+    filled: Vec<(usize, usize)>,
     /// (last, camo, no MOABs) -> `Game::path_leads`.
     lead: HashMap<(bool, bool, bool), Vec<Option<(usize, f32, u32)>>>,
     /// (camo, no MOABs) -> `Game::strong_leads`.
@@ -5562,6 +5561,8 @@ pub struct Game {
     squads: squads::Book,
     /// `process_bloons_before`: whether a tower shoves MOABs, as of (step, tower count), asked once a step with squads.
     shove_seen: ((u64, usize), bool),
+    /// Its last walk over the bloons: the step, and the oldest one it left for later.
+    walked: (u64, u64),
     /// GameData.effect_type_bonus (IncreaseDamageFromType on a bloon's mutator).
     type_bonus: Shared<HashMap<String, crate::data::TypeBonus>>,
     /// Monkey Knowledge's ComeOnEverybody (rateMultiplier, discountMultiplier).
@@ -9679,6 +9680,7 @@ impl Game {
             grid_offsets: (grid_offs.clone()).into(),
             squads: squads::Book::of(&tower_tiers),
             shove_seen: ((u64::MAX, 0), false),
+            walked: (u64::MAX, 0),
             type_bonus: (d.effect_type_bonus.clone()).into(),
             cross_streams: d.mk_sim.iter().find(|x| x["type"] == "CrossTheStreamsModModel").and_then(|x| {
                 let proj: crate::data::Proj = serde_json::from_value(x["projectile"].clone()).ok()?;
@@ -22920,7 +22922,8 @@ impl Game {
         if self.tier(t).is_some_and(|tr| tr.magus.is_some()) {
             return Some(t);
         }
-        let p = self.towers[t].sub.as_ref()?.parent;
+        // (A squad's anchor is no wizard.)
+        let p = self.towers[t].sub.as_ref().filter(|s| !s.spec.squad)?.parent;
         let o = self.towers.iter().position(|x| x.id == p)?;
         self.tier(o).is_some_and(|tr| tr.magus.is_some()).then_some(o)
     }
@@ -24692,8 +24695,13 @@ impl Game {
 
     /// The supports' buffs, then (Mod API 2) the tower statuses' multipliers.
     fn compute_buffs_raw(&self) -> Vec<Buff> {
-        let mut v = self.compute_buffs_native();
-        for (b, t) in v.iter_mut().zip(&self.towers) {
+        self.compute_buffs_for(0..self.towers.len())
+    }
+
+    /// `compute_buffs_raw` of the towers `which` alone.
+    fn compute_buffs_for(&self, which: std::ops::Range<usize>) -> Vec<Buff> {
+        let mut v = self.compute_buffs_native(which.clone());
+        for (b, t) in v.iter_mut().zip(&self.towers[which]) {
             if t.mod_data.is_some() {
                 b.mod_status = crate::mod_status::tower(&t.mod_data);
             }
@@ -24701,12 +24709,12 @@ impl Game {
         v
     }
 
-    fn compute_buffs_native(&self) -> Vec<Buff> {
+    fn compute_buffs_native(&self, which: std::ops::Range<usize>) -> Vec<Buff> {
         let trade_empire = self.trade_empire_mutators();
         let flagship = (0..self.towers.len()).filter_map(|t| self.tier(t).and_then(|tr| tr.flagship)).reduce(f32::min);
         let sources = self.support_sources();
         let index: HashMap<u64, usize> = self.towers.iter().enumerate().rev().map(|(i, x)| (x.id, i)).collect();
-        (0..self.towers.len())
+        which
             .map(|t| {
                 let mut b = Buff::default();
                 // VigilanteMutator.Mutate (VERIFIED-DISASM @0x126e830): every weapon's rate x
@@ -29935,7 +29943,7 @@ impl Game {
                     inited.push(self.towers[t].id);
                 }
                 if std::mem::take(&mut buffs_stale) {
-                    let nb = self.compute_buffs_raw()[t].clone();
+                    let nb = self.compute_buffs_for(t..t + 1).remove(0);
                     // HYPOTHESIS P-BREWATTACK: the later attacks' shots are made from the remade model
                     // too, without the gone brew's damage (recording mk_combo/combo_abilities_mk rt 242:
                     // the acid's last shot from the 0-4-0 Super Monkey's main attack, 774 at 3; the
@@ -30364,20 +30372,18 @@ impl Game {
                 let order: Vec<usize> = if use_segment_cache && !shared_any && !supplier {
                     let index = self.target_index.as_ref().expect("target index");
                     // The segments that can hold targets, then the bloons on them in storage order.
-                    let mut wanted = vec![false; index.base.last().map_or(0, |&b| b + index.segs.last().map_or(0, Vec::len))];
-                    for (pi, segs) in index.segs.iter().enumerate() {
-                        for (k, ids) in segs.iter().enumerate() {
-                            if ids.is_empty() {
-                                continue;
-                            }
-                            let r = match segment_cache.get_mut(pi).and_then(|sg| sg.get_mut(k)) {
-                                Some(slot) => *slot.get_or_insert_with(|| seg_check(pi, k)),
-                                None => seg_check(pi, k),
-                            };
-                            wanted[index.base[pi] + k] = r.0 || r.2;
+                    let mut wanted = Vec::new();
+                    for &(pi, k) in &index.filled {
+                        let r = match segment_cache.get_mut(pi).and_then(|sg| sg.get_mut(k)) {
+                            Some(slot) => *slot.get_or_insert_with(|| seg_check(pi, k)),
+                            None => seg_check(pi, k),
+                        };
+                        if r.0 || r.2 {
+                            wanted.extend(index.segs[pi][k].iter().map(|&i| i as usize));
                         }
                     }
-                    index.seg_of.iter().enumerate().filter(|&(_, &k)| k != u32::MAX && wanted[k as usize]).map(|(i, _)| i).collect()
+                    wanted.sort_unstable();
+                    wanted
                 } else {
                     (0..self.bloons.len()).collect()
                 };
@@ -31425,7 +31431,7 @@ impl Game {
                 let attack_w0 = wi;
                 for weapon in &attack.weapons {
                     if std::mem::take(&mut brew_dropped) {
-                        let nb = &self.compute_buffs_raw()[t];
+                        let nb = &self.compute_buffs_for(t..t + 1)[0];
                         brew_rate = Some((nb.status_rate(nb.rate_mult * start_mult), nb.brew_up.clone()));
                     }
                     if let Some((br, bu)) = brew_rate.as_ref() {
@@ -34748,21 +34754,8 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 }
                 path[k].push(bi as u32);
             }
-            let mut base = Vec::with_capacity(segs.len());
-            let mut total = 0;
-            for path in &segs {
-                base.push(total);
-                total += path.len();
-            }
-            let mut seg_of = vec![u32::MAX; self.bloons.len()];
-            for (pi, path) in segs.iter().enumerate() {
-                for (k, ids) in path.iter().enumerate() {
-                    for &i in ids {
-                        seg_of[i as usize] = (base[pi] + k) as u32;
-                    }
-                }
-            }
-            self.target_index = Some(TargetIndex { segs, seg_of, base, ..Default::default() });
+            let filled = segs.iter().enumerate().flat_map(|(pi, path)| path.iter().enumerate().filter(|(_, ids)| !ids.is_empty()).map(move |(k, _)| (pi, k))).collect();
+            self.target_index = Some(TargetIndex { segs, filled, ..Default::default() });
         }
         self.target_index.as_mut().expect("target index")
     }
@@ -34863,6 +34856,12 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
         if self.shove_seen.1 {
             self.moab_shove_step();
         }
+        // (With squads a walk that left only bloons newer than this tower needn't be made again this step:
+        // hundreds of towers over thousands of bloons. One made since is newer still.)
+        if self.squads.on && self.walked.0 == self.steps as u64 && stamp <= self.walked.1 {
+            return;
+        }
+        let mut oldest = u64::MAX;
         let mut j = 0;
         while j < self.bloons.len() {
             let b = &self.bloons[j];
@@ -34872,6 +34871,9 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
             // heli_052 rt 199: the Marine, made at 120, aims (-5.05) at a Downdraft-carried Ceramic
             // where it was as the frame began). RRBTD6_NO_WINDLATE.
             if b.born >= stamp || b.fresh || early.contains(&b.id) || (b.wind.is_some() && b.wind_since >= stamp && !env_flag!("RRBTD6_NO_WINDLATE")) {
+                if self.squads.on && !b.fresh && !early.contains(&b.id) {
+                    oldest = oldest.dmin(if b.born >= stamp { b.born } else { b.wind_since });
+                }
                 j += 1;
                 continue;
             }
@@ -34887,6 +34889,7 @@ Some(self.first_target_from(pos, r, &ok).and_then(|id| bloon_idx(&self.bloons, &
                 j += 1;
             }
         }
+        self.walked = (self.steps as u64, oldest);
         #[cfg(test)] {self.perf_detail[1]+=schedule_start.elapsed().as_secs_f64();}
     }
 
