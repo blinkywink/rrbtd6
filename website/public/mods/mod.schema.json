@@ -1446,6 +1446,224 @@
                 }
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "scale"
+            ],
+            "properties": {
+              "op": {
+                "const": "world"
+              },
+              "scale": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 5 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "lanes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "gap": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 40
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "count"
+            ],
+            "properties": {
+              "op": {
+                "const": "crowd"
+              },
+              "count": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 50 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "gap": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "moab_gap": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 5
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "towers"
+            ],
+            "properties": {
+              "op": {
+                "const": "shop_only"
+              },
+              "towers": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "heroes": {
+                "type": "boolean"
+              },
+              "hero_share": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 1000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "hero_price": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 1000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op",
+              "id",
+              "base",
+              "radius",
+              "share",
+              "roster",
+              "upgrades"
+            ],
+            "properties": {
+              "op": {
+                "const": "squad"
+              },
+              "id": {
+                "type": "string"
+              },
+              "base": {
+                "type": "string"
+              },
+              "set": {
+                "enum": [
+                  1,
+                  2,
+                  4,
+                  8
+                ]
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 6,
+                "maximum": 80
+              },
+              "share": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 1000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "price": {
+                "anyOf": [
+                  { "type": "number", "minimum": 1, "maximum": 1000 },
+                  { "$ref": "#/$defs/settingRef" }
+                ]
+              },
+              "roster": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "tower",
+                    "count",
+                    "tiers"
+                  ],
+                  "properties": {
+                    "tower": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "array",
+                      "minItems": 6,
+                      "maxItems": 6,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 200
+                      }
+                    },
+                    "count_by": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2
+                    },
+                    "tiers": {
+                      "type": "array",
+                      "minItems": 6,
+                      "maxItems": 6,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-5]{3}$"
+                      }
+                    },
+                    "tiers_by": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2
+                    },
+                    "reach": {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 10
+                    }
+                  }
+                }
+              },
+              "upgrades": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "crosspath": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                }
+              }
+            }
           }
         ]
       }
