@@ -154,6 +154,8 @@ spec 2.4 look.bar Option<f64>
 spec 2.5 look.effect Option<String>
 spec 2.6 look.seconds Option<f64>
 spec 2.7 look.slot Option<u64>
+spec 2.20 look.lift Option<f64>
+spec 2.21 look.squash Option<f64>
 command 1 listen
 command 1.1 listen.event String
 command 1.2 listen.enabled bool
@@ -250,3 +252,32 @@ command 25 upgrade_tower
 command 25.1 upgrade_tower.tower u64
 command 25.2 upgrade_tower.path u8
 command 25.3 upgrade_tower.player Option<u8>
+command 50 swarm
+command 50.1 swarm.towers Vec<u64>
+command 50.2 swarm.on bool
+command 50.3 swarm.touch f32
+command 50.4 swarm.speed f32
+command 50.5 swarm.spacing f32
+command 50.6 swarm.push f32
+command 50.7 swarm.wrap f32
+command 50.8 swarm.slowest f32
+command 50.9 swarm.fastest f32
+command 51 spawn_at
+command 51.1 spawn_at.name String
+command 51.2 spawn_at.pos [f32;2]
+command 51.3 spawn_at.camo bool
+command 51.4 spawn_at.regrow bool
+command 51.5 spawn_at.fortified bool
+command 52 summon
+command 52.1 summon.tower String
+command 52.2 summon.pos [f32;2]
+command 52.3 summon.player Option<u8>
+command 53 move_tower
+command 53.1 move_tower.tower u64
+command 53.2 move_tower.pos [f32;2]
+command 53.3 move_tower.face bool
+command 54 freeze
+command 54.1 freeze.on bool
+command 55 use_abilities
+command 55.1 use_abilities.tower u64
+command 56 start_round

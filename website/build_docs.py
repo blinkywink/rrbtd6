@@ -1615,6 +1615,8 @@ as their bytes (a whole number also fills an integer field); <code>map</code> / 
     ["<code>prop</code>, <code>remove_prop</code>, <code>spawn_effect</code>", "", "3D props and particle effects: <a href='/docs/visuals/#effects'>Visuals</a>; this machine only, from the presentation module: <a href='/docs/presentation-effects/#effects'>Presentation</a>"],
     ["<code>place_tower</code>, <code>end_match</code>, <code>cash</code> with <code>player</code>", "", "<a href='/docs/versus/'>Players &amp; versus</a>"],
     ["<code>camera</code>, <code>camera_reset</code>, <code>pointer_lock</code>", "", "<a href='/docs/camera/'>Camera</a>"],
+    ["<code>swarm</code>, <code>spawn_at</code>, <code>summon</code>, <code>move_tower</code>, <code>use_abilities</code>, <code>start_round</code>, <code>freeze</code>", "",
+     "Towers that walk and bloons that come after them: <a href='#roaming'>Roaming matches</a>"],
 ])}
 {code('''#{op: "transform_bloon", id: b.id, layer: b.layer, bloon: "Red"}
 #{op: "pick_map", tag: "place_portal", prompt: "Click on a track"}
@@ -1625,6 +1627,23 @@ that script for the match.</p>
 <p>To see what a script is doing, say it: <code>print("cash " + ctx.cash)</code> in Rhai or <code>log(...)</code> in Rust
 writes a line for you and changes nothing in the match. <a href="/docs/wasm/#debugging">Debugging</a> says where the
 lines show.</p>
+
+<h2 id="roaming">Roaming matches</h2>
+{code('''#{op: "swarm", towers: [leader, friend], touch: 1.0, spacing: 0.9, wrap: 238.0}
+#{op: "spawn_at", name: "Blue", pos: [150.0, 40.0]}
+#{op: "move_tower", tower: leader, pos: [x, y]}''', "rhai")}
+<p>With a <code>swarm</code> on, bloons leave the track and walk to the nearest of your towers, and one that touches a tower leaks
+there. The screen goes along with the first tower, so a match can take place on ground much bigger than one screen.</p>
+<ul>
+  <li><code>move_tower</code> a little every step makes a tower walk; a look with <code>lift</code> and <code>squash</code>
+  (Rust <code>Look::new().hop(lift, squash)</code>) makes it hop.</li>
+  <li><code>spawn_at</code> sends a bloon from anywhere and <code>summon</code> adds a tower for nothing.</li>
+  <li><code>freeze</code> stops the match while the player chooses something; <code>use_abilities</code> and
+  <code>start_round</code> press those buttons.</li>
+  <li><code>stick_keys</code> in the manifest's <code>input</code> gives a controller's left stick to four of your keys.</li>
+  <li>The track still has to wind over the whole screen, for towers to find bloons by. The
+  <a href="{GH}/blob/main/mods/README.md#roaming-matches-api_version-2">format reference</a> has every field and limit.</li>
+</ul>
 
 <h2 id="math">Math</h2>
 <p>Rhai's trig, log and power functions are replaced by ones that give the same bits on every player, so co-op
@@ -3151,6 +3170,33 @@ def fields_body():
 # ---------------------------------------------------------------- Rust SDK reference
 
 SDK_EXAMPLES = [
+("A tower that hops along", "swarm, spawn_at, move_tower, Look::hop", r'''
+use rtd6_mod::{cmd, ctx, entity, fields::id, num, visual::Look};
+
+// The first tower placed walks to the right, and a Red comes after it every two seconds.
+static mut LEADER: (u64, f64) = (0, 0.0);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_tower_placed() {
+    if ctx::tower_count() > 1.0 { return; }
+    let tower = num(id::EVENT_ID) as u64;
+    unsafe { LEADER = (tower, 0.0) };
+    cmd::swarm().towers(&[tower]).touch(1.0).wrap(238.0).send();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_tick() {
+    let (tower, x) = unsafe { LEADER };
+    if tower == 0 { return; }
+    unsafe { LEADER.1 = x + 0.5 };
+    cmd::move_tower(tower, [x, 0.0]).send();
+    // Up and down again every 20 steps, taller in the air than on the ground.
+    let t = (ctx::tick() as u64 % 20) as f64 / 20.0;
+    let up = 4.0 * t * (1.0 - t);
+    let _ = Look::new().hop(7.0 * up, 0.85 + 0.3 * up).seconds(0.1).show(entity::tower(tower));
+    if ctx::tick() as u64 % 120 == 0 { cmd::spawn_at("Red", [x + 160.0, 60.0]).send(); }
+}
+'''),
 ("The match, the hit bloon and the shot", "ctx, bloon, event, decide, root functions", r'''
 use rtd6_mod::{bloon, bloon_has_tag, ctx, decide, entity, event, log, sqrt, text};
 
@@ -3495,6 +3541,7 @@ and a mod's <a href="/docs/manifest/#settings">own settings</a>. Copy the folder
     [f"<a href='{GH}/tree/main/tools/mod_examples/orbit-camera'>orbit-camera</a>", "Press C: an orbit around the map, then a mouse look with the pointer locked; each co-op player has their own view", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/spike-drop'>spike-drop</a>", "Press B over the map to drop road spikes: claimed keys, mouse moves and a projectile template", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/versus-lanes'>versus-lanes</a>", "A whole two-player versus match on its own map, Twin Lanes: a lane each, 16 waves then endless ones, income, 12 sends that unlock, a no-leak bonus and lives to buy (with a Rhai twin; <a href='/docs/versus-examples/#versus-lanes'>the rules</a>)", "2"],
+    [f"<a href='{GH}/tree/main/tools/mod_examples/monkey-squad'>monkey-squad</a>", "A whole survivors mode on a big island: towers that hop, bloons from every side, level up cards with real upgrades, a boss", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/predict-walk'>predict-walk</a>", f"A presentation module predicts a walk every frame and sends it to the sim module as messages (with a Rhai twin, <a href='{GH}/tree/main/tools/mod_examples/predict-walk-rhai'>predict-walk-rhai</a>: Rhai sim and presentation)", "2"],
     [f"<a href='{GH}/tree/main/tools/mod_examples/first-person'>first-person</a> and <a href='{GH}/tree/main/tools/mod_examples/first-person-rhai'>first-person-rhai</a>", "Bloons from the player's eye, Minecraft style (blocks, hotbar, road spikes): the sim owns the blocks, the presentation module the eye, the players' bodies, hotbar text and glass shader (Wasm, and with a Rhai presentation module)", "2"],
 ])}

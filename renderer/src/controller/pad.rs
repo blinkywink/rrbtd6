@@ -79,6 +79,8 @@ pub struct Pads {
     pub used: bool,
     /// The last pad went away this frame.
     pub lost: bool,
+    /// The left stick is a mod's this frame (steer.rs).
+    pub steers: bool,
     /// What has arrived and waits for a frame of its own, in order.
     waiting: VecDeque<Event>,
     /// Down in the last frame: a button has to be seen up before it's pressed again.
@@ -211,7 +213,9 @@ impl Pads {
     }
 
     /// The stick pushed furthest over all pads, y up.
-    pub fn left(&self) -> Vec2 { self.furthest(|p| p.left) }
+    pub fn left(&self) -> Vec2 { if self.steers { Vec2::ZERO } else { self.stick() } }
+    /// The left stick, a mod's or not.
+    pub fn stick(&self) -> Vec2 { self.furthest(|p| p.left) }
     pub fn right(&self) -> Vec2 { self.furthest(|p| p.right) }
     fn furthest(&self, stick: impl Fn(&Pad) -> Vec2) -> Vec2 {
         self.pads.iter().map(stick).fold(vec2(0.0, 0.0), |a, b| if b.length_squared() > a.length_squared() { b } else { a })

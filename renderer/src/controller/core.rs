@@ -164,6 +164,8 @@ pub struct Core {
     /// The pointer, this frame's moves included.
     pub(super) here: Vec2,
     pub match_play: Play,
+    /// The left stick as a mod's keys (steer.rs).
+    pub(super) steers: super::steer::Steer,
     /// The buttons on the screen.
     pub targets: Vec<Target>,
     /// More of them, out of sight in a list.
@@ -181,6 +183,7 @@ impl Core {
     /// that was held counts as done (a tower in hand stays in hand).
     pub fn let_go(&mut self, out: &mut impl Out) {
         self.pads.release();
+        self.let_stick_go(out);
         self.unpress(out);
         self.match_play.stop(out);
         for key in self.tapped.drain(..) { out.key(key, false); }

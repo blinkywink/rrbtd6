@@ -110,13 +110,15 @@ pub struct Look {
     /// The entity's texel in this mod's shader data (0-4095), drawn as `rtd6_slot` by the mod's
     /// `sprites` hook (`mod_shaders`). Presentation only.
     pub slot: Option<u16>,
+    /// Towers: how far off the ground, and how tall (1: as it is). A hop's two halves.
+    pub hop: Option<(f32, f32)>,
 }
 impl Look {
     /// `show`'s map and its `seconds` (0 or none: until `hide`); None if malformed. `icons` are
     /// the compiled keys (`Game::mod_icons`), `owner` the calling mod.
     /// A `Spec::Look` checked: the look and its seconds (0: until hidden), or None if any field is bad.
     pub fn of(spec: crate::mod_commands::Spec, owner: &str, icons: &[String]) -> Option<(Look, f64)> {
-        let crate::mod_commands::Spec::Look { tint, color: c, icon, bar, effect, seconds, slot } = spec else { return None };
+        let crate::mod_commands::Spec::Look { tint, color: c, icon, bar, effect, seconds, slot, lift, squash } = spec else { return None };
         let mut look = Look::default();
         if let Some(t) = tint { look.tint = Some(color(&t)?); }
         if let Some(c) = c { look.color = Some(color(&c)?); }
@@ -129,6 +131,10 @@ impl Look {
         if let Some(e) = effect { look.effect = Some(EFFECTS.iter().position(|x| *x == e)?); }
         let secs = match seconds { Some(s) => Some(s).filter(|s| (0.0..=3600.0).contains(s))?, None => 0.0 };
         if let Some(n) = slot { look.slot = Some(Some(n).filter(|n| *n < 4096)? as u16); }
+        if lift.is_some() || squash.is_some() {
+            let (l, s) = (lift.unwrap_or(0.0), squash.unwrap_or(1.0));
+            look.hop = Some(Some((l as f32, s as f32)).filter(|_| (0.0..=60.0).contains(&l) && (0.4..=1.6).contains(&s))?);
+        }
         Some((look, secs))
     }
 }
@@ -276,6 +282,13 @@ pub fn drawn(g: &Game, r: i64, slots: &m::ModSlots) -> Option<Drawn> {
 pub fn tint(g: &Game, kind: u8, id: u64, slots: &m::ModSlots) -> Option<[u8; 3]> {
     if slots.is_none() && g.mod_runtime.visuals.shown.is_empty() { return None; }
     drawn(g, m::make(kind, id), slots).and_then(|d| d.tint)
+}
+
+/// A tower's hop while it lasts: the mods' lifts added up, and the last one's squash.
+pub fn hop(g: &Game, id: u64) -> (f32, f32) {
+    let r = m::make(m::TOWER, id);
+    g.mod_runtime.visuals.shown.range((r, String::new())..).take_while(|((x, _), _)| *x == r).filter(|(_, (_, until))| g.sim_elapsed < *until)
+        .filter_map(|(_, (l, _))| l.hop).fold((0.0, 1.0), |a, h| (a.0 + h.0, h.1))
 }
 
 /// The `slot` of mod `owner`'s look on an entity (a mod shader's texel), while it lasts.

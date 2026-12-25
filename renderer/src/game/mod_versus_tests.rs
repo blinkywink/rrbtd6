@@ -714,15 +714,15 @@ fn versus_lanes_on(script: Definition, arena: impl Fn(Vec<Definition>) -> (Game,
     assert_eq!(ids(0),["sends","send0"]);
     assert_eq!(ids(1),["sends","send1"]);
     let mut ui = crate::mod_ui::ModUi::load(std::path::Path::new("missing-test-prefabs"));
-    ui.sync(&ga,None,0);
+    ui.sync(&ga,None,0,&crate::mod_names::NONE);
     assert!(ui.uses_tray());
     assert_eq!(ui.hidden_readouts(&ga),(true,true));
     ui.set_tray_open(true);
-    ui.sync(&ga,None,0);
+    ui.sync(&ga,None,0,&crate::mod_names::NONE);
     assert!(!ui.modal());
     assert_eq!(ui.hidden_readouts(&ga),(true,true));
     ui.set_tray_open(false);
-    ui.sync(&ga,None,0);
+    ui.sync(&ga,None,0,&crate::mod_names::NONE);
     assert!(ui.uses_tray() && !ui.modal());
     let grid = &ga.mod_runtime.widgets[0].widget.tree["children"];
     assert_eq!(grid.as_array().unwrap().len(), 8);
