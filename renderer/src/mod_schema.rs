@@ -329,6 +329,7 @@ fn sdk_arg(ty: &str) -> (String, String) {
         "[f32;2]" => ("[f64; 2]", "nums({id}, &{v})"),
         "[f32;3]" => ("[f64; 3]", "nums({id}, &{v})"),
         "Vec<u8>" => ("&[u8]", "u8s({id}, {v})"),
+        "Vec<u64>" => ("&[u64]", "ids({id}, {v})"),
         _ => ("impl FnOnce(Value) -> Value", "value({id}, {v})"),
     };
     (arg.to_string(), call.to_string())

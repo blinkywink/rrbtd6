@@ -779,9 +779,10 @@ impl Command {
             Self::CameraReset{player}|Self::PointerLock{player,..}=>player.is_none_or(|p|(p as usize)<crate::mod_camera::SLOTS),
             // (Past this the scaled xp overflows to infinity, and infinity times a zero rate is a NaN.)
             Self::HeroXp{amount,..}=>hero_xp_ok(*amount),
-            Self::Swarm{towers,touch,speed,spacing,push,wrap,..}=>towers.len()<=64&&[(touch,-50.0,50.0),(speed,0.0,20.0),(spacing,0.0,5.0),(push,0.0,200.0),(wrap,0.0,2000.0)].iter().all(|(v,lo,hi)|(*lo..=*hi).contains(*v)),
+            Self::Swarm{towers,touch,speed,spacing,push,wrap,slowest,fastest,..}=>towers.len()<=64&&[(touch,-50.0,50.0),(speed,0.0,20.0),(spacing,0.0,5.0),(push,0.0,200.0),(wrap,0.0,2000.0),(slowest,0.0,500.0),(fastest,0.0,500.0)].iter().all(|(v,lo,hi)|(*lo..=*hi).contains(*v)),
             Self::SpawnAt{name,pos,..}=>valid_spot(pos)&&g.mod_has_bloon(name),
-            Self::Summon{tower,pos,player}=>valid_spot(pos)&&g.tower_defs.iter().any(|(id,_)|id==tower)&&valid_player(*player),
+            // (A tower this game doesn't have isn't put down; a script can't ask for the list.)
+            Self::Summon{tower,pos,player}=>valid_spot(pos)&&(1..=64).contains(&tower.len())&&valid_player(*player),
             Self::MoveTower{pos,..}=>valid_spot(pos),
             _=>true,
         };
@@ -1177,11 +1178,12 @@ impl Runtime {
                     let one=winner.map(|w|vec![w]);
                     g.mod_end_match(one.as_deref().or(winners.as_deref()),losers.as_deref());
                 },
-                Command::Swarm{towers,on,touch,speed,spacing,push,wrap}=>g.swarm_set(on,towers,crate::game::mod_swarm::Rules{touch,speed,spacing,push,wrap}),
+                Command::Swarm{towers,on,touch,speed,spacing,push,wrap,slowest,fastest}=>g.swarm_set(on,towers,crate::game::mod_swarm::Rules{touch,speed,spacing,push,wrap,slowest,fastest}),
                 Command::SpawnAt{name,pos,camo,regrow,fortified}=>{g.swarm_spawn(&crate::game::mod_swarm::Sent{name:&name,at:pos,camo,regrow,fortified});},
                 Command::Summon{tower,pos,player}=>{if let Some(def)=g.tower_defs.iter().position(|(id,_)|*id==tower){self.summoned.extend(g.mod_summon(def,pos,player));}},
                 Command::MoveTower{tower,pos,face}=>g.swarm_move_tower(tower,pos,face),
                 Command::Freeze{on}=>g.swarm_freeze(on),
+                Command::StartRound{}=>g.start_round(),
                 Command::UseAbilities{tower}=>g.mod_use_abilities(tower),
                 Command::ClearBloons{}=>{
                     // (`clear_bloons` notes nothing while the runtime is out of the game.)

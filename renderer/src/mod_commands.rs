@@ -123,22 +123,27 @@ records! { Command, COMMANDS, build;
     /// Bloons leave the track and walk to the nearest of `towers` (ids, the leader first), keeping apart; the
     /// screen in play and the stock camera follow the leader. A bloon that touches a tower leaks
     /// (`before_leak`); a MOAB-class one rams: it costs what `before_leak` says, bounces `push` back and
-    /// stays. `touch` is added to the radii, `speed` and `spacing` multiply theirs, and one further than
+    /// stays. `touch` is added to the radii, `speed` and `spacing` multiply theirs (then at least `slowest` and at most
+    /// `fastest` units a second, before slows; 0: no limit), and one further than
     /// `wrap` from the leader comes in again on the other side (0: never). `on: false` ends it.
-    40 Swarm { 1 towers: Vec<u64> = Vec::new(), 2 on: bool = true, 3 touch: f32 = 0.0, 4 speed: f32 = 1.0, 5 spacing: f32 = 1.0,
-        6 push: f32 = 30.0, 7 wrap: f32 = 0.0 }
-    /// Sends one bloon at a map point, now.
-    41 SpawnAt { 1 name: String, 2 pos: [f32; 2], 3 camo: bool = false, 4 regrow: bool = false, 5 fortified: bool = false }
-    /// Puts a tower down for nothing, wherever that is (water, another tower, past the map's edge).
-    42 Summon { 1 tower: String, 2 pos: [f32; 2], 3 player: Option<u8> = None }
+    50 Swarm { 1 towers: Vec<u64> = Vec::new(), 2 on: bool = true, 3 touch: f32 = 0.0, 4 speed: f32 = 1.0, 5 spacing: f32 = 1.0,
+        6 push: f32 = 30.0, 7 wrap: f32 = 0.0, 8 slowest: f32 = 0.0, 9 fastest: f32 = 0.0 }
+    /// Sends one bloon at a map point, now. It doesn't keep the round from ending.
+    51 SpawnAt { 1 name: String, 2 pos: [f32; 2], 3 camo: bool = false, 4 regrow: bool = false, 5 fortified: bool = false }
+    /// Puts a tower down for nothing, wherever that is (water, another tower, past the map's edge);
+    /// nothing if the game has no such tower.
+    52 Summon { 1 tower: String, 2 pos: [f32; 2], 3 player: Option<u8> = None }
     /// Moves a tower: at once, so a little each step makes it walk. `face`: it turns the way it goes, unless it
     /// attacked in the last half second.
-    43 MoveTower { 1 tower: u64, 2 pos: [f32; 2], 3 face: bool = false }
+    53 MoveTower { 1 tower: u64, 2 pos: [f32; 2], 3 face: bool = false }
     /// Stops everything in the match (`on`), or lets it go on. Scripts still get buttons, keys and map
     /// picks, but no `on_tick`: whatever froze it has to end it from one of those.
-    44 Freeze { 1 on: bool }
+    54 Freeze { 1 on: bool }
     /// Uses every ability of a tower that is ready and needs no target picked.
-    45 UseAbilities { 1 tower: u64 }
+    55 UseAbilities { 1 tower: u64 }
+    /// Starts the next round as the play button does (`before_round_start` isn't asked of the mod itself); nothing
+    /// while one is on.
+    56 StartRound {}
 }
 
 records! { Spec, SPECS, build_spec;

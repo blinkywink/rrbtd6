@@ -217,7 +217,7 @@ fn off_goes_back_to_the_track() {
     let start = game("").track.pts[0];
     assert_ne!(g.track.pts[0], start);
     g.mod_runtime = Runtime::new(vec![]);
-    g.swarm_set(false, vec![], mod_swarm::Rules { touch: 0.0, speed: 1.0, spacing: 1.0, push: 0.0, wrap: 0.0 });
+    g.swarm_set(false, vec![], mod_swarm::Rules { touch: 0.0, speed: 1.0, spacing: 1.0, push: 0.0, wrap: 0.0, slowest: 0.0, fastest: 0.0 });
     let d: Vec<f32> = g.bloons.iter().map(|b| b.dist).collect();
     for _ in 0..5 { g.step(); }
     assert_eq!((mod_swarm::middle(), g.track.pts[0]), ([0.0; 2], start));

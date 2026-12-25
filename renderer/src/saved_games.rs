@@ -360,8 +360,9 @@ pub fn saves_now(g: &Game) -> bool {
     saves_now_as(g, false)
 }
 /// `saves_now`, or for a Custom match (RustTD6's own: its rules are a challenge's, yet it saves).
+/// (Not a roaming match: what its script knows isn't in a save, so it couldn't go on.)
 pub fn saves_now_as(g: &Game, custom: bool) -> bool {
-    !g.sandbox && !g.game_over && g.lives > 0.0 && !(g.won && !g.freeplay) && g.match_result.is_none() && (custom || g.challenge.is_none())
+    g.mod_swarm.as_ref().is_none_or(|s| !s.on) && !g.sandbox && !g.game_over && g.lives > 0.0 && !(g.won && !g.freeplay) && g.match_result.is_none() && (custom || g.challenge.is_none())
 }
 
 /// MapSaveLoader.CreateMapSaveData: the snapshot as the round ended.

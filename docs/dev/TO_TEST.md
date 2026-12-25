@@ -1119,3 +1119,11 @@ Unit tests and RRBTD6_AUTOTEST screenshots only; not clicked through in the game
 - [ ] An old settings.json with "rusttd6-utility" in mods and mod_switches loads; both are gone after the start, and the
       mods folder's rusttd6-utility is removed; no infinite cash or lives in any game.
 - [ ] Welcome popup (RRBTD6_WELCOME=1): three cards, three pips; Let's Go! on What's different.
+
+## Roaming matches: the engine side (Claude, 2026-12-25)
+Tested on made-up towers and bloons, and looked at on Linux with stand-in art; never with the game's data. The mode that uses it
+is the `monkey-squad` example mod, with its own list:
+- [ ] A match with no mods looks and plays as before: collisions, planes and helicopters at the map's edges, bananas to the cursor,
+      camera, the dark bars beside the map.
+- [ ] Versus Lanes and First Person still play as before (the shared mod drawing and keys were touched).
+- [ ] Controller, no mods: left stick and D-pad as before.

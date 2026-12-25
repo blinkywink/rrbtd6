@@ -1071,13 +1071,14 @@ use them for a camera shared by every player (`player` left out):
 
 For modes where the towers walk about and the bloons come after them. `tools/mod_examples/` has one.
 
-- **`swarm {towers, on, touch, speed, spacing, push, wrap}`**: from now on bloons leave the track and
+- **`swarm {towers, on, touch, speed, spacing, push, wrap, slowest, fastest}`**: from now on bloons leave the track and
   walk to the nearest of `towers` (ids, the leader first; at most 64), keeping apart (`spacing` times
   their radii). One that touches a tower (`touch` more units than the two radii) leaks there and then:
   `before_leak` decides what it costs. A MOAB-class one rams instead: it costs what `before_leak` says,
   bounces `push` units back and stays, at most every 45 steps. Slows, stuns, freezes, wind and
   knockback work as on a track (back means away from the towers). A bloon further than `wrap` units
-  from the leader comes in again on the other side (0: never). Send it again whenever the team changes.
+  from the leader comes in again on the other side (0: never). `speed` multiplies how fast they are, and
+  `slowest` and `fastest` (units a second, before slows; 0: no limit) keep it within reach of who walks. Send it again whenever the team changes.
   `on: false` ends it: bloons go on along the track from where they are.
 - **The world is as big as you like.** The game plays on one screen, 300 x 232 units, and with a swarm
   on that screen goes along with the leader, in steps of 10 units: collisions, "on the map" and plane
@@ -1088,13 +1089,17 @@ For modes where the towers walk about and the bloons come after them. `tools/mod
   them: rows 12 units apart from (-150, -114) to (150, 114), entered from about 300 units outside
   so that a push back has room. The track goes along with the screen too. Nobody sees it.
 - **`spawn_at {name, pos, camo, regrow, fortified}`**: one bloon at a map point, now. A variant the
-  bloon doesn't have is left out, as in the sandbox.
+  bloon doesn't have is left out, as in the sandbox. The round ends without it, so rounds go on
+  while bloons roam: give a mode a round set whose rounds are one bloon after 40 seconds, say, and
+  send **`start_round {}`** (the play button; nothing while a round is on). Farms, end of round
+  effects and the last round's Victory then work as ever.
 - **`summon {tower, pos, player}`**: a tower for nothing, wherever that is. `on_tower_placed` follows.
 - **`move_tower {tower, pos, face}`**: at once, so a little every step makes it walk. `face`: it turns
   the way it goes, unless it attacked in the last half second. A hop is two looks: `show(r, #{lift: 6.0,
   squash: 1.15, seconds: 0.1})` lifts a tower off its shadow and stretches it (`squash` under 1: flat).
 - **`use_abilities {tower}`**: every ability of the tower that's ready and needs no target picked.
 - With a swarm on, bananas and crates go to the leader as it walks past, as they do to the mouse.
+- With a swarm on, the match isn't saved as rounds end: a save doesn't hold what a script knows.
 - **`freeze {on}`**: nothing in the match moves, for a choice the player should take their time over.
   Scripts still get buttons (`actions`), keys, the mouse and map picks, but no `on_tick`, so end it
   from one of those.

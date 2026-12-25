@@ -47,6 +47,9 @@ pub struct Rules {
     pub push: f32,
     /// A bloon further than this from the first tower comes back in on the other side (0: never).
     pub wrap: f32,
+    /// Units a second, before slows; 0: no limit.
+    pub slowest: f32,
+    pub fastest: f32,
 }
 
 /// Where a swarming bloon really is.
@@ -78,7 +81,7 @@ pub struct Swarm {
 }
 impl Default for Swarm {
     fn default() -> Self {
-        Self { on: false, frozen: false, towers: Vec::new(), rules: Rules { touch: 0.0, speed: 1.0, spacing: 1.0, push: 30.0, wrap: 0.0 },
+        Self { on: false, frozen: false, towers: Vec::new(), rules: Rules { touch: 0.0, speed: 1.0, spacing: 1.0, push: 30.0, wrap: 0.0, slowest: 0.0, fastest: 0.0 },
             middle: [0.0; 2], seats: Default::default(), aims: Vec::new(), near: Vec::new() }
     }
 }
@@ -93,7 +96,7 @@ impl Swarm {
         let r = &self.rules;
         h.update(&[self.on as u8, self.frozen as u8]);
         for t in &self.towers { h.update(&t.to_le_bytes()); }
-        for v in [r.touch, r.speed, r.spacing, r.push, r.wrap, self.middle[0], self.middle[1]] { h.update(&v.to_bits().to_le_bytes()); }
+        for v in [r.touch, r.speed, r.spacing, r.push, r.wrap, r.slowest, r.fastest, self.middle[0], self.middle[1]] { h.update(&v.to_bits().to_le_bytes()); }
         let mut seats: Vec<_> = self.seats.iter().collect();
         seats.sort_unstable_by_key(|s| *s.0);
         for (id, s) in seats {
@@ -237,7 +240,11 @@ impl Game {
         let s = self.mod_swarm.as_ref()?;
         let (moab, radius) = (d.is_moab, d.radius);
         let mut seat = s.seats.get(&id).copied().unwrap_or(Seat { pos: b.pos, dist: b.dist, back: 0.0, face: [0.0, 1.0], ram: 0 });
-        let step = speed_frames(b.model_speed(d, b.frozen_speed(d, b.def_speed(d))) * mult) * self.map_speed * s.rules.speed;
+        let mut pace = b.model_speed(d, b.frozen_speed(d, b.def_speed(d))) * s.rules.speed;
+        // (Standing still stays that.)
+        if pace > 0.0 { pace = pace.max(s.rules.slowest); }
+        if s.rules.fastest > 0.0 { pace = pace.min(s.rules.fastest); }
+        let step = speed_frames(pace * mult) * self.map_speed;
         if b.dist < seat.dist - 0.01 { seat.back = (seat.back + seat.dist - b.dist).min(400.0); }
         let (way, far, reach) = s.aim(seat.pos)?;
         let wind_over;
@@ -340,6 +347,8 @@ impl Game {
             (new.pos, new.prev, new.cell_pos) = (b.at, b.at, b.at);
             (new.seg_dist, new.prev_dist) = (dist, dist);
             new.height = height;
+            // (As a boss: the round ends without it.)
+            new.spawn_round = u32::MAX;
         }
         if let Some(s) = self.mod_swarm.as_mut().filter(|s| s.on) {
             s.seats.insert(id, Seat { pos: b.at, dist, back: 0.0, face: [0.0, 1.0], ram: 0 });

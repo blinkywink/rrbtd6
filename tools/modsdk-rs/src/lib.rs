@@ -799,6 +799,14 @@ impl Op {
         for &x in v { self.c.raw(&[3]); self.c.raw(&(x as i64).to_le_bytes()); }
         self
     }
+    /// Field `id`: a list of entity ids.
+    pub(crate) fn ids(mut self, id: u16, v: &[u64]) -> Self {
+        self.key(id);
+        self.c.raw(&[6]);
+        self.c.raw(&(v.len() as u32).to_le_bytes());
+        for &x in v { self.c.raw(&[3]); self.c.raw(&(x as i64).to_le_bytes()); }
+        self
+    }
     /// A nested value (a widget, an entity query): a map built in `f`, with its own keys.
     pub fn value(mut self, id: u16, f: impl FnOnce(Value) -> Value) -> Self {
         self.key(id);
