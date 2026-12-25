@@ -409,8 +409,8 @@ class Mod:
     def fusion(self, **rules):
         """Lets towers be fused (the `fuse_towers` command; api_version 2 scripts decide who and when).
         Fields as in mods/README.md, "Tower fusion": `shots_per_second`, `absorb_frames`, `fly_tier`,
-        `fly`, `colors` and `recipes`."""
-        known = {"shots_per_second", "absorb_frames", "fly_tier", "fly", "colors", "recipes"}
+        `fly`, `colors`, `upgrades` and `recipes`."""
+        known = {"shots_per_second", "absorb_frames", "fly_tier", "fly", "colors", "recipes", "upgrades"}
         if set(rules) - known: raise ValueError(f"fusion: no field {', '.join(sorted(set(rules) - known))}")
         self.manifest["content"].append(dict(op="fusion", **rules))
         return self

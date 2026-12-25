@@ -1315,13 +1315,22 @@ bonus. The base can still be upgraded, can absorb again, and can be absorbed wit
 - `fly_tier` (3), `fly`: an absorbed plane or helicopter carries the base from this tier on any path;
   `fly` lists upgrades that do it earlier, `["MonkeyAce", 3, 2]`.
 - `colors`: `{"IceMonkey": [0.6, 0.9, 1]}`, the glow and shot colour a tower gives.
+- `upgrades`: what each upgrade of an absorbed tower gives at the least: `{"IceMonkey": [[...], [...], [...]]}`, a list
+  for each path, tier 1 first. Only what the general merge did not find in the game's data is added, so the real
+  numbers win and nothing counts twice.
 - `recipes`: hand-made results for one upgrade of an absorbed tower (`absorb`, `path` 1-3, `tier`;
   path 0 and tier 0: the tower itself), for one `base` or every one. `add` is on top of the general
-  merge, or replaces it with `instead: true`: `rate`, `damage`, `pierce`, `range`, `size`, `speed`,
-  `life`, `power`, `global`, `camo`, `walls`, `shots` (`around`), `shot` (any projectile fields, such
-  as `effects` or `seek`) and `carry` (`{tower, tiers, every, count}`: that tower's main shot, let go
-  where the base's shots hit). `name` is what the tower is called.
-- Several mods' edits add up: recipes, colours and flights of all, numbers of the last.
+  merge, or replaces it with `instead: true`. `name` is what the tower is called; without one, a tier 3 or
+  higher names it ("Juggernaut Tack Shooter").
+- Both take the same fields. Numbers on the base's shots: `rate`, `damage`, `pierce`, `range`, `size`, `speed`, `life`,
+  `power`, `global`, `camo`, `walls`, `shots` (`around`). Building blocks, which fit any base:
+  `homing`, `chain` (bloons it jumps to), `burn` `[damage a second, seconds]`, `freeze`, `stun` (seconds; `holds_moabs`),
+  `slow` `[speed left, seconds]`, `brittle` `[damage, seconds]`, `knock`, `strip` `["camo", "regrow", "fortified", "lead"]`,
+  `extra` `{"Moabs": 10}`, `crit` `[every, times]`, `percent`, `pops_all`, `cash` (a round), and what comes out of a hit:
+  `blast`, `wave`, `field` (`{damage, radius, pierce, every, seconds}`), `shards`, `leave`, `hunters`, `bolt`
+  (`{count, damage, pierce, every, seconds}`). `every` is in seconds, 0 for every shot. For the rest: `shot` (any projectile
+  fields, such as `effects`) and `carry` (`{tower, tiers, every, count}`: that tower's main shot).
+- Several mods' edits add up: upgrades, recipes, colours and flights of all, numbers of the last.
 - `fuse_towers {base, absorb, player}` starts one. Rhai reads `fusion_preview(base, absorb)`
   (`#{ok, why, base, absorb, name, gains, merges}`: tower ids in, `gains` a few plain words each) and
   `fusion_of(tower)` (`#{tower, name, merging, parts, gains, shots}`, or nothing; `shots`: the share

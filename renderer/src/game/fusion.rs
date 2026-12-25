@@ -156,7 +156,13 @@ impl Game {
         let rules = self.fusion.rules.clone().unwrap_or_default();
         let native = self.fusion_native(t)?;
         let name = &self.tower_defs[self.towers[t].def].0;
-        let merged = apply::build(name, &native, parts, &self.fusion_lookup(), &rules);
+        let mut merged = apply::build(name, &native, parts, &self.fusion_lookup(), &rules);
+        if let (None, Some((from, path, tier))) = (&merged.name, &merged.after) {
+            // The newest big upgrade gives the name: "Juggernaut Tack Shooter".
+            let up = self.tower_defs.iter().position(|(n, _)| n == from).and_then(|d| self.tower_tiers[d].as_ref());
+            let up = up.and_then(|tt| tt.upgrades.iter().find(|u| u.path as usize == *path && u.tier as u8 + 1 == *tier));
+            merged.name = up.filter(|u| !u.name.is_empty()).map(|u| format!("{} {}", title(&u.name), title(name)));
+        }
         Some((native, merged))
     }
 
@@ -199,7 +205,7 @@ impl Game {
             "gains": f.map(|f| gains(&f.did)).unwrap_or_default(), "shots": f.map_or(1.0, |f| f.lag)}))
     }
 
-    /// Starts fusing `absorb` into `base` (the mod command `fuse_tower`).
+    /// Starts fusing `absorb` into `base` (the mod command `fuse_towers`).
     pub fn fuse_towers(&mut self, base: u64, absorb: u64, player: Option<u8>) -> bool {
         let Ok((b, a)) = self.fusion_check(base, absorb, player) else { return false };
         let total = self.fusion.rules.as_ref().map_or(1, |r| r.absorb_frames).max(1);

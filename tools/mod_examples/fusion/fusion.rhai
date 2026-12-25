@@ -115,7 +115,9 @@ fn preview(p, base, other) {
     let f = fusion_preview(base, other);
     if f == () || !f.ok { return panel(p, if f == () { "Pick the tower to absorb" } else { f.why }, []); }
     let lines = [`It becomes: ${if f.name == () { f.base + " + " + f.absorb } else { f.name }}`];
-    for g in f.gains { if lines.len() < 8 { lines.push(g); } }
+    let n = f.gains.len();
+    for g in f.gains { if lines.len() < 8 || n == 8 { lines.push(g); } }
+    if n > 8 { lines.push(`and ${n - 7} more`); }
     panel(p, `${f.base} absorbs ${f.absorb}`, lines)
 }
 fn on_mouse(ctx) {

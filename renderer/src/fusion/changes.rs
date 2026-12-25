@@ -33,6 +33,8 @@ pub enum Change {
     State(StateMod),
     Kind(TypeMod),
     Crit(Box<Crit>),
+    /// A hand-made one: every this many shots, this many times the damage.
+    Crits(u32, f32),
     /// Shot behaviours copied by name from the shot that has them (`FEATURES`).
     Feature { from: Arc<Proj>, names: Vec<&'static str> },
     /// Comes out of the base's shot where it hits, every `every` seconds at the absorbed
@@ -618,7 +620,7 @@ impl Change {
             Change::Tag(m) => format!("extra damage to {}", m.tag),
             Change::State(m) => format!("extra damage to {} bloons", if m.state.is_empty() { "affected" } else { &m.state }),
             Change::Kind(m) => format!("extra damage to {}", m.id),
-            Change::Crit(_) => "critical hits".into(),
+            Change::Crit(_) | Change::Crits(..) => "critical hits".into(),
             Change::Feature { names, .. } => words_of(FEATURES, names),
             Change::Trait { names, .. } => words_of(TRAITS, names),
             Change::Payload { every, .. } if *every <= 0.0 => "shots burst on hit".into(),
