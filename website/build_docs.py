@@ -1378,6 +1378,18 @@ states it does have:</p>
 path can reach tier 5 at once (up to 5-5-5), with a Max Tiers <a href="/docs/manifest/#settings">setting</a>. To install it,
 copy that folder into your Mods folder (Mods → Open Mods Folder), press Reload Mods and switch it on.</p>
 {note("Neither operation has a Python SDK helper yet: add them to the manifest's content list as JSON.")}
+
+<h2 id="fusion">Tower fusion</h2>
+{code('''mod.fusion(recipes=[{"absorb": "MonkeyAce", "path": 3, "tier": 4, "name": "Spectre Rider", "add": {"shots": 2}}])''', "python")}
+{code('''#{op: "fuse_towers", base: a, absorb: b}   // a absorbs b: still one tower, with one attack''', "rhai")}
+<p>A <code>fusion</code> edit lets a script fuse towers. Each upgrade of the absorbed tower is compared with the tier before
+it, and what it changed is worked into the base's own attack. Custom and changed towers fuse too.</p>
+<ul>
+  <li><code>fusion_preview(base, absorb)</code> says whether two towers can be fused, why not, and what the base would gain.</li>
+  <li><code>fusion_of(tower)</code> lists what a tower has absorbed.</li>
+  <li><code>recipes</code> are your own results for single upgrades, and <code>shots_per_second</code> is the limit that keeps
+  the frame rate up. The <a href="{GH}/blob/main/mods/README.md#tower-fusion-api_version-2">format reference</a> lists every field.</li>
+</ul>
 """)
 
 page("bloons-rounds-modes", "Content API", "Bloons, rounds & modes",
@@ -3051,6 +3063,7 @@ Read the match with <code>ctx::…</code> and <code>num</code>, and decide with 
     ["<code>entity_patch</code> / <code>damage_bloon</code>", "Edits a live tower, bloon or projectile"],
     ["<code>listen</code>", "Turns a behaviour interceptor on or off"],
     ["<code>hero_xp</code> / <code>upgrade_tower</code>", "Gives a hero xp; buys a tower's next upgrade (<a href='/docs/heroes/#commands'>details</a>)"],
+    ["<code>fuse_towers</code>", "One tower <a href='/docs/heroes/#fusion'>absorbs</a> another"],
 ], ())}
 
 [[api2]]

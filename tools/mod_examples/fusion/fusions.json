@@ -1,0 +1,675 @@
+{
+  "shots_per_second": 120,
+  "absorb_frames": 96,
+  "fly_tier": 3,
+  "fly": [["MonkeyAce", 3, 2]],
+  "upgrades": {
+    "DartMonkey": [
+      [
+        {"pierce": 1},
+        {"pierce": 3, "size": 1.05},
+        {"size": 1.4, "pierce": 8, "knock": 0.5},
+        {"size": 1.7, "pierce": 20, "extra": {"Ceramic": 3, "Fortified": 2}, "knock": 1, "strip": ["lead"]},
+        {"size": 2.2, "pierce": 60, "shards": {"count": 6, "damage": 4, "pierce": 20}, "extra": {"Ceramic": 12, "Fortified": 8}, "knock": 1.5}
+      ],
+      [
+        {"rate": 0.9},
+        {"rate": 0.8},
+        {"shots": 2},
+        {"shots": 2, "rate": 0.6, "hunters": {"count": 2, "damage": 1, "pierce": 4, "every": 1.5}},
+        {"shots": 3, "rate": 0.4, "hunters": {"count": 4, "damage": 3, "pierce": 8, "every": 1}, "pops_all": true}
+      ],
+      [
+        {"range": 1.1},
+        {"range": 1.15, "camo": true},
+        {"speed": 1.4, "damage": 2, "pierce": 2, "crit": [10, 3]},
+        {"speed": 1.6, "damage": 3, "crit": [8, 6]},
+        {"speed": 2, "damage": 6, "pierce": 5, "range": 1.2, "crit": [4, 10], "pops_all": true}
+      ]
+    ],
+    "BoomerangMonkey": [
+      [
+        {"pierce": 2},
+        {"pierce": 4, "size": 1.1},
+        {"pierce": 3, "chain": 3},
+        {"pierce": 8, "chain": 6, "extra": {"Moabs": 3}},
+        {"pierce": 20, "chain": 12, "field": {"damage": 6, "radius": 22, "every": 1, "seconds": 1.5}}
+      ],
+      [
+        {"rate": 0.88},
+        {"rate": 0.8, "speed": 1.2},
+        {"rate": 0.6, "extra": {"Moabs": 1}},
+        {"rate": 0.4, "burn": [4, 3]},
+        {"rate": 0.2, "damage": 3, "burn": [20, 4], "blast": {"damage": 4, "radius": 14}}
+      ],
+      [
+        {"range": 1.12, "life": 1.2},
+        {"damage": 1, "strip": ["lead"], "burn": [1, 2]},
+        {"pierce": 10, "size": 1.3, "wave": {"damage": 1, "radius": 10, "pierce": 20, "every": 2}},
+        {"damage": 1, "hunters": {"count": 1, "damage": 4, "pierce": 30, "every": 2}, "extra": {"Moabs": 4}},
+        {"damage": 3, "hunters": {"count": 2, "damage": 20, "pierce": 60, "every": 1.5, "seconds": 4}, "extra": {"Moabs": 20}, "knock": 2}
+      ]
+    ],
+    "BombShooter": [
+      [
+        {"size": 1.12},
+        {"pierce": 4, "blast": {"damage": 1, "radius": 12}},
+        {"size": 1.3, "blast": {"damage": 3, "radius": 24}},
+        {"damage": 1, "blast": {"damage": 5, "radius": 26}, "stun": 1},
+        {"damage": 4, "blast": {"damage": 14, "radius": 30}, "stun": 2, "holds_moabs": true}
+      ],
+      [
+        {"rate": 0.85},
+        {"speed": 1.4, "range": 1.06, "blast": {"damage": 1, "radius": 14}},
+        {"blast": {"damage": 2, "radius": 15}, "extra": {"Moabs": 15}},
+        {"speed": 1.6, "blast": {"damage": 3, "radius": 16}, "extra": {"Moabs": 30}, "hunters": {"count": 1, "damage": 250, "pierce": 1, "every": 8}},
+        {"speed": 2, "blast": {"damage": 5, "radius": 18}, "extra": {"Moabs": 80}, "hunters": {"count": 1, "damage": 1500, "pierce": 1, "every": 4}}
+      ],
+      [
+        {"range": 1.14},
+        {"shards": {"count": 8, "damage": 1, "pierce": 1}},
+        {"blast": {"damage": 1, "radius": 14}, "shards": {"count": 8, "damage": 1}},
+        {"blast": {"damage": 2, "radius": 18}, "shards": {"count": 12, "damage": 3, "pierce": 5}},
+        {"blast": {"damage": 6, "radius": 24}, "shards": {"count": 16, "damage": 8, "pierce": 10}, "field": {"damage": 6, "radius": 30, "pierce": 40, "every": 3, "seconds": 4}}
+      ]
+    ],
+    "TackShooter": [
+      [
+        {"rate": 0.82},
+        {"rate": 0.72},
+        {"damage": 1, "burn": [2, 2]},
+        {"range": 1.1, "field": {"damage": 2, "radius": 18, "pierce": 20, "every": 0.6, "seconds": 0.6}, "burn": [3, 2]},
+        {"range": 1.3, "rate": 0.7, "field": {"damage": 6, "radius": 26, "pierce": 60, "every": 0.4, "seconds": 1}, "burn": [12, 4], "blast": {"damage": 10, "radius": 20, "pierce": 20, "every": 2}}
+      ],
+      [
+        {"range": 1.08, "pierce": 1},
+        {"range": 1.18},
+        {"pierce": 5, "size": 1.3, "shards": {"count": 2, "damage": 1, "pierce": 4}},
+        {"pierce": 8, "shards": {"count": 4, "damage": 2, "pierce": 8, "every": 0.5}},
+        {"pierce": 12, "shards": {"count": 8, "damage": 4, "pierce": 20, "every": 0.3}}
+      ],
+      [
+        {"shots": 2, "around": true},
+        {"shots": 4, "around": true},
+        {"shots": 8, "around": true},
+        {"shots": 8, "around": true, "rate": 0.5},
+        {"shots": 24, "around": true, "rate": 0.35, "pierce": 5}
+      ]
+    ],
+    "IceMonkey": [
+      [
+        {"slow": [0.75, 1.5]},
+        {"freeze": 0.5, "strip": ["lead"]},
+        {"freeze": 0.8, "shards": {"count": 6, "damage": 2}},
+        {"damage": 2, "brittle": [1, 3], "strip": ["camo", "regrow"]},
+        {"damage": 3, "brittle": [6, 6], "slow": [0.5, 4], "strip": ["camo", "regrow", "fortified"]}
+      ],
+      [
+        {"rate": 0.9, "freeze": 0.6},
+        {"freeze": 1.2},
+        {"range": 1.15, "field": {"damage": 0, "radius": 30, "pierce": 60, "every": 2, "seconds": 2}, "slow": [0.6, 2]},
+        {"size": 1.2, "freeze": 1.5, "wave": {"damage": 4, "radius": 30, "pierce": 60, "every": 6}, "slow": [0.6, 2.5]},
+        {"rate": 0.6, "size": 1.4, "freeze": 3, "wave": {"damage": 12, "radius": 45, "pierce": 300, "every": 4}, "slow": [0.25, 4]}
+      ],
+      [
+        {"range": 1.12},
+        {"pierce": 3, "freeze": 0.7},
+        {"range": 1.2, "blast": {"damage": 1, "radius": 16}, "freeze": 0.8},
+        {"freeze": 1, "leave": {"count": 3, "damage": 3, "pierce": 4, "every": 1.5, "seconds": 4}},
+        {"damage": 25, "slow": [0.1, 3], "shards": {"count": 6, "damage": 20, "pierce": 4}, "extra": {"Moabs": 40}}
+      ]
+    ],
+    "GlueGunner": [
+      [
+        {"slow": [0.7, 3]},
+        {"slow": [0.65, 3], "burn": [1, 6]},
+        {"slow": [0.6, 4], "burn": [6, 6]},
+        {"slow": [0.55, 5], "burn": [25, 8]},
+        {"slow": [0.5, 8], "burn": [120, 10], "field": {"damage": 10, "radius": 24, "pierce": 40, "every": 3, "seconds": 4}}
+      ],
+      [
+        {"pierce": 2, "slow": [0.72, 2]},
+        {"size": 1.3, "blast": {"damage": 0, "radius": 16}, "slow": [0.7, 2.5]},
+        {"rate": 0.5, "slow": [0.65, 3]},
+        {"rate": 0.6, "range": 1.15, "slow": [0.6, 4], "brittle": [2, 5]},
+        {"rate": 0.5, "slow": [0.5, 6], "brittle": [8, 8], "wave": {"damage": 4, "radius": 40, "pierce": 200, "every": 5}, "global": true}
+      ],
+      [
+        {"slow": [0.65, 5]},
+        {"slow": [0.5, 6]},
+        {"slow": [0.4, 5], "extra": {"Moabs": 2}},
+        {"slow": [0.35, 6], "stun": 0.6},
+        {"damage": 10, "slow": [0.02, 5], "stun": 2, "holds_moabs": true, "extra": {"Moabs": 50}}
+      ]
+    ],
+    "Desperado": [
+      [
+        {"rate": 0.88, "crit": [12, 2]},
+        {"rate": 0.8, "pierce": 1, "crit": [10, 2]},
+        {"shots": 1, "rate": 0.8, "crit": [8, 3]},
+        {"shots": 2, "rate": 0.6, "crit": [6, 4], "stun": 0.3},
+        {"shots": 3, "rate": 0.35, "damage": 3, "crit": [4, 6], "burn": [25, 3], "blast": {"damage": 6, "radius": 16}}
+      ],
+      [
+        {"range": 1.12, "damage": 1},
+        {"range": 1.15, "speed": 1.3, "camo": true},
+        {"damage": 4, "speed": 1.5, "extra": {"Moabs": 6}, "crit": [9, 4]},
+        {"damage": 8, "extra": {"Moabs": 15}, "brittle": [3, 4], "cash": 100},
+        {"damage": 30, "extra": {"Moabs": 80, "Bad": 80}, "brittle": [12, 6], "cash": 400, "global": true}
+      ],
+      [
+        {"knock": 0.6},
+        {"shots": 1, "knock": 0.8},
+        {"shots": 2, "damage": 1, "knock": 1.2},
+        {"shots": 3, "damage": 3, "range": 1.15, "knock": 1.8, "hunters": {"count": 1, "damage": 12, "pierce": 6, "every": 2}},
+        {"shots": 5, "damage": 8, "rate": 0.7, "knock": 3, "hunters": {"count": 2, "damage": 40, "pierce": 12, "every": 1.5}, "extra": {"Moabs": 15}}
+      ]
+    ],
+    "SniperMonkey": [
+      [
+        {"damage": 2, "strip": ["lead"]},
+        {"damage": 4},
+        {"damage": 12, "extra": {"Ceramic": 12}},
+        {"damage": 15, "stun": 2, "holds_moabs": true, "extra": {"Moabs": 10}},
+        {"damage": 50, "stun": 4, "holds_moabs": true, "brittle": [5, 6], "extra": {"Moabs": 40}}
+      ],
+      [
+        {"camo": true, "extra": {"Camo": 2}},
+        {"shards": {"count": 5, "damage": 2, "pierce": 2}},
+        {"chain": 3, "shards": {"count": 5, "damage": 2, "pierce": 2}},
+        {"chain": 4, "cash": 150},
+        {"rate": 0.5, "chain": 7, "crit": [4, 3], "cash": 500}
+      ],
+      [
+        {"rate": 0.75},
+        {"rate": 0.65, "range": 1.1},
+        {"rate": 0.45, "range": 1.15},
+        {"rate": 0.4, "range": 1.2, "extra": {"Moabs": 3}},
+        {"rate": 0.22, "extra": {"Moabs": 8}, "crit": [6, 2], "global": true}
+      ]
+    ],
+    "MonkeySub": [
+      [
+        {"range": 1.2, "life": 1.15},
+        {"range": 1.35, "homing": true},
+        {"range": 1.1, "field": {"damage": 0, "radius": 30, "pierce": 20, "every": 2, "seconds": 1}, "strip": ["camo"]},
+        {"field": {"damage": 5, "radius": 34, "pierce": 60, "every": 0.8, "seconds": 1}, "burn": [4, 4], "strip": ["camo"]},
+        {"rate": 0.7, "power": 1.2, "field": {"damage": 20, "radius": 45, "pierce": 120, "every": 0.6, "seconds": 1.2}, "burn": [30, 5], "strip": ["camo"]}
+      ],
+      [
+        {"pierce": 3, "homing": true},
+        {"burn": [2, 2], "strip": ["lead"], "homing": true},
+        {"homing": true, "blast": {"damage": 6, "radius": 18, "every": 1.4}},
+        {"homing": true, "blast": {"damage": 60, "radius": 40, "pierce": 200, "every": 5}, "extra": {"Moabs": 20}},
+        {"homing": true, "blast": {"damage": 300, "radius": 60, "pierce": 500, "every": 4}, "extra": {"Moabs": 150, "Bad": 300}, "percent": 0.02}
+      ],
+      [
+        {"rate": 0.7},
+        {"shards": {"count": 3, "damage": 1, "pierce": 2}},
+        {"shots": 2, "rate": 0.8},
+        {"damage": 3, "pierce": 4, "extra": {"Moabs": 4, "Fortified": 3}},
+        {"damage": 6, "pierce": 10, "shots": 2, "shards": {"count": 5, "damage": 5, "pierce": 6}, "crit": [8, 4], "extra": {"Moabs": 15}}
+      ]
+    ],
+    "MonkeyBuccaneer": [
+      [
+        {"rate": 0.8, "speed": 1.1},
+        {"shots": 1, "speed": 1.15},
+        {"shots": 2, "rate": 0.45},
+        {"hunters": {"count": 3, "damage": 2, "pierce": 8, "every": 0.9, "seconds": 4}},
+        {"range": 1.2, "hunters": {"count": 6, "damage": 6, "pierce": 16, "every": 0.7, "seconds": 5}, "blast": {"damage": 8, "radius": 20, "every": 1.5}}
+      ],
+      [
+        {"shards": {"count": 5, "damage": 1, "pierce": 2}},
+        {"burn": [2, 3], "shards": {"count": 5, "damage": 2, "pierce": 2}, "strip": ["lead"]},
+        {"blast": {"damage": 4, "radius": 22, "pierce": 40, "every": 0.9}, "shards": {"count": 6, "damage": 2, "pierce": 2}},
+        {"blast": {"damage": 6, "radius": 24, "pierce": 40, "every": 0.8}, "extra": {"Moabs": 12}, "hunters": {"count": 1, "damage": 400, "pierce": 1, "every": 10}, "stun": 0.8},
+        {"blast": {"damage": 15, "radius": 28, "pierce": 60, "every": 0.6}, "extra": {"Moabs": 40}, "hunters": {"count": 3, "damage": 900, "pierce": 1, "every": 6}, "stun": 1, "holds_moabs": true}
+      ],
+      [
+        {"range": 1.12, "pierce": 2},
+        {"camo": true, "range": 1.1, "strip": ["camo"]},
+        {"cash": 200},
+        {"pierce": 5, "cash": 500, "extra": {"Fortified": 4}},
+        {"damage": 3, "cash": 1500, "extra": {"Fortified": 12, "Moabs": 8}}
+      ]
+    ],
+    "MonkeyAce": [
+      [
+        {"rate": 0.75, "life": 1.1},
+        {"shots": 6, "around": true},
+        {"speed": 1.4, "homing": true, "blast": {"damage": 3, "radius": 14, "pierce": 20, "every": 1.2}, "extra": {"Moabs": 12}},
+        {"shots": 4, "around": true, "rate": 0.8, "homing": true, "hunters": {"count": 4, "damage": 3, "pierce": 4, "every": 1.5}},
+        {"rate": 0.4, "damage": 8, "shots": 8, "around": true, "homing": true, "blast": {"damage": 20, "radius": 18}, "extra": {"Moabs": 40}}
+      ],
+      [
+        {"blast": {"damage": 2, "radius": 18, "pierce": 20, "every": 1.8}},
+        {"camo": true, "strip": ["camo"]},
+        {"blast": {"damage": 8, "radius": 24, "pierce": 40, "every": 0.9}, "extra": {"Ceramic": 3}},
+        {"blast": {"damage": 20, "radius": 34, "pierce": 80, "every": 1.2}, "stun": 0.5},
+        {"size": 1.5, "blast": {"damage": 120, "radius": 60, "pierce": 300, "every": 1.5}, "stun": 2, "slow": [0.4, 3]}
+      ],
+      [
+        {"pierce": 2, "damage": 1, "speed": 1.1},
+        {"range": 1.3},
+        {"pierce": 4, "speed": 1.2, "homing": true},
+        {"rate": 0.5, "homing": true, "shards": {"count": 4, "damage": 3}},
+        {"shots": 7, "around": true, "damage": 3, "homing": true, "blast": {"damage": 10, "radius": 26}, "shards": {"count": 6, "damage": 8, "pierce": 6}}
+      ]
+    ],
+    "HeliPilot": [
+      [
+        {"shots": 3},
+        {"speed": 1.2, "homing": true},
+        {"damage": 1, "field": {"damage": 2, "radius": 14, "pierce": 20, "every": 0.5, "seconds": 0.4}},
+        {"shots": 2, "rate": 0.7, "blast": {"damage": 4, "radius": 16, "pierce": 20, "every": 0.8}, "hunters": {"count": 1, "damage": 3, "pierce": 20, "every": 1}},
+        {"shots": 4, "rate": 0.5, "damage": 4, "blast": {"damage": 20, "radius": 20, "pierce": 40, "every": 0.4}, "hunters": {"count": 2, "damage": 20, "pierce": 50, "every": 0.6}, "pops_all": true}
+      ],
+      [
+        {"speed": 1.25},
+        {"camo": true, "speed": 1.1},
+        {"knock": 1.2, "wave": {"damage": 0, "radius": 26, "pierce": 15, "every": 1.5}},
+        {"knock": 1.5, "cash": 250, "hunters": {"count": 1, "damage": 20, "pierce": 10, "every": 3}},
+        {"rate": 0.8, "knock": 2, "cash": 900, "hunters": {"count": 4, "damage": 12, "pierce": 12, "every": 0.8}, "leave": {"count": 4, "damage": 8, "pierce": 10, "every": 3, "seconds": 10}}
+      ],
+      [
+        {"speed": 1.3, "pierce": 1},
+        {"rate": 0.75, "speed": 1.15},
+        {"slow": [0.6, 1.5], "knock": 0.5, "extra": {"Moabs": 3}},
+        {"slow": [0.55, 2], "hunters": {"count": 3, "damage": 3, "pierce": 6, "every": 1.5, "seconds": 4}, "extra": {"Moabs": 6}},
+        {"slow": [0.4, 2.5], "hunters": {"count": 5, "damage": 12, "pierce": 14, "every": 1, "seconds": 5}, "extra": {"Moabs": 20}, "blast": {"damage": 6, "radius": 16, "pierce": 20, "every": 1}}
+      ]
+    ],
+    "MortarMonkey": [
+      [
+        {"blast": {"damage": 1, "radius": 16}},
+        {"blast": {"damage": 2, "radius": 20}},
+        {"blast": {"damage": 3, "radius": 22}, "stun": 0.6},
+        {"damage": 3, "blast": {"damage": 12, "radius": 30, "pierce": 60}, "stun": 0.8, "extra": {"Ceramic": 10}},
+        {"damage": 8, "blast": {"damage": 60, "radius": 48, "pierce": 200}, "stun": 1.5, "extra": {"Ceramic": 60, "Moabs": 40}, "shards": {"count": 8, "damage": 15, "pierce": 5}}
+      ],
+      [
+        {"rate": 0.8, "blast": {"damage": 1, "radius": 10}},
+        {"rate": 0.72, "blast": {"damage": 1, "radius": 12}},
+        {"damage": 2, "blast": {"damage": 3, "radius": 14}, "extra": {"Fortified": 4, "Ceramic": 2}},
+        {"rate": 0.35, "blast": {"damage": 3, "radius": 16}, "extra": {"Moabs": 5}},
+        {"rate": 0.3, "range": 1.3, "blast": {"damage": 8, "radius": 28}, "stun": 1, "extra": {"Moabs": 15}, "wave": {"damage": 20, "radius": 50, "pierce": 300, "every": 8}}
+      ],
+      [
+        {"range": 1.15, "speed": 1.1},
+        {"burn": [1.5, 4]},
+        {"burn": [2, 4], "strip": ["camo"], "blast": {"damage": 0, "radius": 30, "pierce": 60, "every": 1}},
+        {"burn": [5, 5], "strip": ["camo", "fortified"], "blast": {"damage": 2, "radius": 18}},
+        {"burn": [60, 6], "field": {"damage": 20, "radius": 28, "pierce": 60, "every": 1.2, "seconds": 5}, "strip": ["camo", "fortified"]}
+      ]
+    ],
+    "DartlingGunner": [
+      [
+        {"pierce": 1, "speed": 1.15},
+        {"damage": 1, "burn": [1, 1.5]},
+        {"pierce": 4, "damage": 2, "burn": [3, 2], "extra": {"Fortified": 2}},
+        {"pierce": 10, "damage": 4, "rate": 0.8, "field": {"damage": 5, "radius": 8, "pierce": 40, "every": 0.6, "seconds": 0.5}, "burn": [8, 2]},
+        {"pierce": 60, "damage": 20, "rate": 0.4, "wave": {"damage": 30, "radius": 16, "pierce": 500, "every": 0.8}, "burn": [40, 2]}
+      ],
+      [
+        {"camo": true, "rate": 0.93},
+        {"rate": 0.66, "pierce": 1},
+        {"blast": {"damage": 2, "radius": 14, "pierce": 20}},
+        {"shots": 2, "blast": {"damage": 4, "radius": 16, "pierce": 20}, "hunters": {"count": 4, "damage": 10, "every": 2.5}},
+        {"shots": 2, "damage": 8, "blast": {"damage": 40, "radius": 24, "pierce": 40}, "hunters": {"count": 6, "damage": 120, "pierce": 2, "every": 2}, "extra": {"Moabs": 80}}
+      ],
+      [
+        {"speed": 1.2, "pierce": 1, "homing": true},
+        {"damage": 1, "pierce": 2},
+        {"shots": 5, "knock": 0.8},
+        {"shots": 4, "rate": 0.45, "damage": 1, "extra": {"Ceramic": 3}},
+        {"shots": 9, "rate": 0.35, "damage": 3, "extra": {"Ceramic": 12, "Moabs": 8}, "knock": 1}
+      ]
+    ],
+    "WizardMonkey": [
+      [
+        {"range": 1.05, "homing": true},
+        {"damage": 1, "range": 1.05, "homing": true},
+        {"damage": 2, "pierce": 5, "rate": 0.7, "homing": true},
+        {"damage": 6, "rate": 0.6, "homing": true, "extra": {"Moabs": 14}},
+        {"damage": 14, "rate": 0.4, "homing": true, "extra": {"Moabs": 30}, "field": {"damage": 6, "radius": 20, "pierce": 40, "every": 1.2, "seconds": 1.5}, "hunters": {"count": 2, "damage": 10, "pierce": 10, "every": 1}}
+      ],
+      [
+        {"blast": {"damage": 2, "radius": 16, "pierce": 20, "every": 1.8}},
+        {"field": {"damage": 2, "radius": 20, "pierce": 20, "every": 3, "seconds": 5}},
+        {"field": {"damage": 2, "radius": 14, "pierce": 20, "every": 0.35, "seconds": 0.5}, "burn": [2, 3]},
+        {"field": {"damage": 3, "radius": 16, "every": 0.4, "seconds": 0.6}, "burn": [5, 3], "hunters": {"count": 1, "damage": 15, "pierce": 30, "every": 2.5, "seconds": 6}},
+        {"field": {"damage": 10, "radius": 24, "pierce": 60, "every": 0.4, "seconds": 1}, "burn": [40, 4], "hunters": {"count": 2, "damage": 60, "pierce": 100, "every": 1.5, "seconds": 6}, "blast": {"damage": 20, "radius": 28, "pierce": 60, "every": 1.5}}
+      ],
+      [
+        {"pierce": 4, "speed": 1.1},
+        {"camo": true, "range": 1.04},
+        {"camo": true, "strip": ["camo"], "blast": {"damage": 0, "radius": 45, "pierce": 200, "every": 2}},
+        {"hunters": {"count": 3, "damage": 2, "pierce": 5, "every": 1, "seconds": 8}, "strip": ["camo"]},
+        {"hunters": {"count": 6, "damage": 10, "pierce": 12, "every": 0.7, "seconds": 10}, "strip": ["camo"], "extra": {"Moabs": 10}}
+      ]
+    ],
+    "SuperMonkey": [
+      [
+        {"pierce": 1, "damage": 1},
+        {"pierce": 2, "rate": 0.7},
+        {"shots": 2, "pierce": 4, "rate": 0.8},
+        {"damage": 10, "pierce": 10, "size": 1.3, "blast": {"damage": 10, "radius": 20, "pierce": 40, "every": 1}},
+        {"damage": 30, "pierce": 40, "power": 1.5, "size": 1.6, "blast": {"damage": 60, "radius": 34, "pierce": 100, "every": 0.8}, "wave": {"damage": 80, "radius": 30, "pierce": 300, "every": 3}, "pops_all": true}
+      ],
+      [
+        {"range": 1.2},
+        {"range": 1.25, "pierce": 2},
+        {"shots": 1, "rate": 0.7, "crit": [12, 3]},
+        {"shots": 1, "damage": 4, "rate": 0.6, "pops_all": true, "blast": {"damage": 30, "radius": 30, "pierce": 60, "every": 4}},
+        {"shots": 1, "damage": 15, "rate": 0.35, "pops_all": true, "blast": {"damage": 200, "radius": 50, "pierce": 200, "every": 3}, "extra": {"Moabs": 40}, "crit": [10, 4]}
+      ],
+      [
+        {"knock": 0.5},
+        {"camo": true, "range": 1.1, "knock": 0.6},
+        {"damage": 2, "knock": 1.2, "extra": {"Moabs": 4, "Ceramic": 2}},
+        {"damage": 4, "rate": 0.8, "knock": 1.5, "extra": {"Moabs": 12, "Ceramic": 4}, "slow": [0.7, 1]},
+        {"damage": 12, "rate": 0.6, "knock": 3, "extra": {"Moabs": 50, "Bad": 50}, "slow": [0.5, 2], "field": {"damage": 10, "radius": 30, "pierce": 80, "every": 2}}
+      ]
+    ],
+    "NinjaMonkey": [
+      [
+        {"rate": 0.7, "range": 1.1},
+        {"pierce": 2, "speed": 1.15},
+        {"shots": 1, "pierce": 1},
+        {"shots": 3, "speed": 1.15},
+        {"shots": 5, "damage": 3, "rate": 0.6, "homing": true, "crit": [10, 3]}
+      ],
+      [
+        {"knock": 0.4},
+        {"strip": ["camo"]},
+        {"rate": 0.8, "pierce": 3, "strip": ["camo"]},
+        {"rate": 0.8, "slow": [0.5, 2], "strip": ["camo"]},
+        {"rate": 0.7, "damage": 3, "slow": [0.4, 4], "strip": ["camo"], "percent": 0.03}
+      ],
+      [
+        {"homing": true},
+        {"homing": true, "leave": {"count": 1, "damage": 1, "pierce": 6, "every": 2.5, "seconds": 12}},
+        {"homing": true, "blast": {"damage": 1, "radius": 24, "pierce": 60, "every": 1.5}, "stun": 0.8},
+        {"homing": true, "blast": {"damage": 2, "radius": 20, "every": 1.5}, "extra": {"Moabs": 20}, "hunters": {"count": 1, "damage": 300, "pierce": 1, "every": 5}},
+        {"homing": true, "blast": {"damage": 12, "radius": 28, "pierce": 60, "every": 1}, "stun": 1.2, "extra": {"Moabs": 60}, "hunters": {"count": 2, "damage": 1200, "pierce": 1, "every": 4}}
+      ]
+    ],
+    "Alchemist": [
+      [
+        {"size": 1.15, "pierce": 2},
+        {"damage": 1, "extra": {"Ceramic": 1, "Moabs": 1}, "strip": ["lead"]},
+        {"rate": 0.85, "damage": 1, "range": 1.05},
+        {"rate": 0.75, "damage": 1, "pierce": 3, "range": 1.08},
+        {"rate": 0.55, "damage": 3, "pierce": 8, "range": 1.15, "power": 1.25}
+      ],
+      [
+        {"burn": [1.5, 5]},
+        {"burn": [2, 5], "extra": {"Moabs": 6}},
+        {"blast": {"damage": 5, "radius": 28}, "extra": {"Moabs": 8}},
+        {"rate": 0.5, "damage": 3, "pierce": 5, "burn": [8, 3]},
+        {"rate": 0.35, "damage": 6, "pierce": 10, "size": 1.5, "burn": [20, 4], "hunters": {"count": 4, "damage": 6, "pierce": 10, "every": 1, "seconds": 5}}
+      ],
+      [
+        {"rate": 0.85, "burn": [1, 2]},
+        {"field": {"damage": 1, "radius": 16, "pierce": 12, "every": 1.2, "seconds": 5}},
+        {"cash": 120, "extra": {"Lead": 20}, "strip": ["lead"]},
+        {"cash": 600, "brittle": [1, 6]},
+        {"shot": {"morph_to": "Red"}, "cash": 1500, "percent": 0.01}
+      ]
+    ],
+    "Druid": [
+      [
+        {"pierce": 1, "damage": 1, "strip": ["lead"]},
+        {"bolt": {"count": 6, "damage": 1, "every": 2.3}},
+        {"bolt": {"count": 8, "damage": 2, "every": 1.8}, "knock": 1.5, "wave": {"damage": 1, "radius": 20, "every": 2.5}},
+        {"bolt": {"count": 14, "damage": 4, "every": 1.2}, "field": {"damage": 3, "radius": 18, "pierce": 60, "every": 3, "seconds": 4}, "stun": 0.3},
+        {"bolt": {"count": 24, "damage": 20, "every": 0.8}, "wave": {"damage": 20, "radius": 45, "pierce": 300, "every": 3}, "knock": 3, "stun": 0.6}
+      ],
+      [
+        {"shots": 3, "life": 1.1},
+        {"pierce": 2, "strip": ["regrow"]},
+        {"hunters": {"count": 1, "damage": 30, "pierce": 1, "every": 1.4}, "strip": ["regrow"]},
+        {"hunters": {"count": 3, "damage": 80, "pierce": 1, "every": 1.4}, "cash": 350, "strip": ["regrow"]},
+        {"leave": {"count": 5, "damage": 12, "pierce": 30, "every": 0.8, "seconds": 8}, "field": {"damage": 20, "radius": 24, "pierce": 60, "every": 1.5, "seconds": 6}, "cash": 800, "strip": ["regrow"]}
+      ],
+      [
+        {"range": 1.18, "life": 1.1},
+        {"rate": 0.85, "crit": [15, 2]},
+        {"rate": 0.7, "damage": 2},
+        {"rate": 0.65, "damage": 3, "pierce": 2, "crit": [10, 2]},
+        {"rate": 0.5, "damage": 14, "pierce": 6, "extra": {"Moabs": 20}, "crit": [8, 3]}
+      ]
+    ],
+    "Mermonkey": [
+      [
+        {"damage": 1, "speed": 1.1},
+        {"pierce": 3, "damage": 1, "life": 1.1},
+        {"field": {"damage": 3, "radius": 18, "pierce": 20, "every": 1.2, "seconds": 1.5}, "slow": [0.7, 1.5]},
+        {"field": {"damage": 6, "radius": 22, "every": 1, "seconds": 2}, "shards": {"count": 6, "damage": 4, "pierce": 4}, "slow": [0.6, 2]},
+        {"damage": 8, "field": {"damage": 30, "radius": 34, "pierce": 80, "every": 0.8, "seconds": 2.5}, "shards": {"count": 10, "damage": 20, "pierce": 8}, "slow": [0.45, 2.5]}
+      ],
+      [
+        {"range": 1.1, "pierce": 2},
+        {"size": 1.15, "speed": 1.2},
+        {"wave": {"damage": 3, "radius": 16, "every": 1.4}, "knock": 0.8},
+        {"wave": {"damage": 6, "radius": 22, "pierce": 60, "every": 1.2}, "freeze": 1, "extra": {"Ceramic": 4}},
+        {"wave": {"damage": 40, "radius": 40, "pierce": 300, "every": 1}, "freeze": 2, "slow": [0.4, 3], "knock": 1.5}
+      ],
+      [
+        {"range": 1.06, "rate": 0.93},
+        {"range": 1.15, "pierce": 3},
+        {"stun": 0.8, "field": {"damage": 1, "radius": 28, "pierce": 20, "every": 3, "seconds": 2}},
+        {"stun": 1.2, "field": {"damage": 3, "radius": 32, "pierce": 40, "every": 2.5}, "brittle": [1, 3]},
+        {"stun": 2, "field": {"damage": 12, "radius": 40, "pierce": 120, "every": 2}, "brittle": [5, 5], "holds_moabs": true}
+      ]
+    ],
+    "BananaFarm": [
+      [
+        {"cash": 60},
+        {"cash": 140},
+        {"pierce": 3, "cash": 350},
+        {"blast": {"damage": 3, "radius": 16, "pierce": 20, "every": 2}, "cash": 1200},
+        {"blast": {"damage": 20, "radius": 24, "pierce": 40, "every": 1}, "cash": 5000}
+      ],
+      [
+        {"life": 1.3, "cash": 40},
+        {"cash": 100, "extra": {"Ceramic": 1}},
+        {"damage": 1, "cash": 400},
+        {"damage": 2, "cash": 1100, "crit": [12, 3]},
+        {"damage": 6, "cash": 3500, "crit": [8, 5]}
+      ],
+      [
+        {"range": 1.12, "cash": 50},
+        {"rate": 0.95, "cash": 90},
+        {"shots": 1, "cash": 450},
+        {"shots": 2, "cash": 1500},
+        {"shots": 3, "rate": 0.6, "cash": 5500}
+      ]
+    ],
+    "SpikeFactory": [
+      [
+        {"pierce": 2, "leave": {"count": 1, "damage": 1, "pierce": 5, "every": 1.5, "seconds": 10}},
+        {"leave": {"count": 1, "damage": 2, "pierce": 6, "every": 1.4, "seconds": 10}, "strip": ["lead"]},
+        {"leave": {"count": 2, "damage": 3, "pierce": 14, "every": 1.4, "seconds": 12}, "extra": {"Ceramic": 3}},
+        {"leave": {"count": 2, "damage": 6, "pierce": 16, "every": 1.4, "seconds": 14}, "blast": {"damage": 10, "radius": 22, "pierce": 40, "every": 1.5}},
+        {"leave": {"count": 2, "damage": 30, "pierce": 20, "every": 1.2, "seconds": 16}, "blast": {"damage": 60, "radius": 34, "pierce": 80, "every": 1}, "extra": {"Ceramic": 20, "Moabs": 20}}
+      ],
+      [
+        {"rate": 0.9, "leave": {"count": 1, "damage": 1, "pierce": 5, "every": 1, "seconds": 8}},
+        {"rate": 0.85, "leave": {"count": 1, "damage": 1, "pierce": 5, "every": 0.7, "seconds": 8}},
+        {"leave": {"count": 2, "damage": 2, "pierce": 5, "every": 0.8, "seconds": 8}, "extra": {"Moabs": 8}},
+        {"leave": {"count": 4, "damage": 3, "pierce": 8, "every": 0.8, "seconds": 10}, "extra": {"Moabs": 12}},
+        {"rate": 0.7, "leave": {"count": 8, "damage": 8, "pierce": 14, "every": 0.6, "seconds": 12}, "extra": {"Moabs": 30}}
+      ],
+      [
+        {"range": 1.15, "leave": {"count": 1, "damage": 1, "pierce": 5, "every": 1.3, "seconds": 14}},
+        {"speed": 1.2, "leave": {"count": 1, "damage": 1, "pierce": 6, "every": 1.1, "seconds": 18}},
+        {"leave": {"count": 1, "damage": 2, "pierce": 8, "every": 1, "seconds": 30}},
+        {"leave": {"count": 1, "damage": 8, "pierce": 10, "every": 1, "seconds": 40}, "crit": [10, 2]},
+        {"leave": {"count": 1, "damage": 30, "pierce": 60, "every": 1, "seconds": 60}, "extra": {"Moabs": 20}}
+      ]
+    ],
+    "MonkeyVillage": [
+      [
+        {"range": 1.15, "size": 1.05},
+        {"rate": 0.85, "range": 1.05},
+        {"pierce": 2, "range": 1.1, "speed": 1.25},
+        {"pierce": 3, "range": 1.15, "rate": 0.9},
+        {"pierce": 6, "rate": 0.75, "hunters": {"count": 1, "damage": 60, "pierce": 200, "every": 3, "seconds": 2}, "knock": 0.6}
+      ],
+      [
+        {"pierce": 1, "strip": ["regrow"]},
+        {"camo": true, "strip": ["camo", "regrow"]},
+        {"damage": 1, "pops_all": true},
+        {"rate": 0.7, "pierce": 3, "pops_all": true},
+        {"rate": 0.45, "pierce": 6, "pops_all": true, "homing": true}
+      ],
+      [
+        {"cash": 50, "brittle": [0.5, 2]},
+        {"cash": 100, "brittle": [0.5, 3]},
+        {"cash": 400, "brittle": [1, 3]},
+        {"cash": 1000, "brittle": [2, 4]},
+        {"cash": 3000, "brittle": [5, 5]}
+      ]
+    ],
+    "EngineerMonkey": [
+      [
+        {"hunters": {"count": 1, "damage": 1, "every": 1, "seconds": 2}},
+        {"rate": 0.88, "hunters": {"count": 1, "damage": 1, "every": 0.8, "seconds": 2}},
+        {"rate": 0.65, "hunters": {"count": 2, "damage": 1, "pierce": 4, "every": 0.8, "seconds": 2}},
+        {"rate": 0.8, "hunters": {"count": 3, "damage": 4, "pierce": 5, "every": 0.7, "seconds": 2.5}, "blast": {"damage": 3, "radius": 16, "pierce": 20, "every": 1.5}, "freeze": 0.4},
+        {"rate": 0.6, "hunters": {"count": 3, "damage": 30, "pierce": 15, "every": 0.6}, "blast": {"damage": 40, "radius": 30, "pierce": 60, "every": 1.5}, "burn": [10, 3]}
+      ],
+      [
+        {"range": 1.2, "life": 1.1},
+        {"extra": {"Moabs": 1, "Fortified": 1}},
+        {"field": {"damage": 1, "radius": 20, "pierce": 20, "every": 2, "seconds": 4}, "strip": ["camo", "regrow", "lead"]},
+        {"rate": 0.6, "field": {"damage": 1, "radius": 22, "every": 1.8, "seconds": 4}, "strip": ["camo", "regrow", "lead"]},
+        {"rate": 0.35, "power": 1.3, "range": 1.1, "field": {"damage": 4, "radius": 24, "pierce": 40, "every": 1.5, "seconds": 5}, "strip": ["camo", "regrow", "lead", "fortified"]}
+      ],
+      [
+        {"pierce": 5, "size": 1.15},
+        {"stun": 0.5},
+        {"shots": 1, "rate": 0.7, "stun": 0.6},
+        {"stun": 0.8, "hunters": {"count": 1, "damage": 150, "pierce": 1, "every": 3}, "cash": 200},
+        {"damage": 4, "stun": 1.2, "hunters": {"count": 1, "damage": 3000, "pierce": 1, "every": 4}, "cash": 600, "holds_moabs": true}
+      ]
+    ],
+    "BeastHandler": [
+      [
+        {"hunters": {"count": 1, "damage": 2, "pierce": 1, "every": 1.2, "seconds": 2}},
+        {"hunters": {"count": 1, "damage": 5, "pierce": 1, "every": 1, "seconds": 2.5}},
+        {"hunters": {"count": 1, "damage": 30, "pierce": 1, "every": 1}, "stun": 0.4},
+        {"hunters": {"count": 2, "damage": 60, "pierce": 2, "every": 1}, "knock": 1.5, "extra": {"Moabs": 15}},
+        {"hunters": {"count": 2, "damage": 400, "every": 0.9, "seconds": 3.5}, "knock": 2, "stun": 1, "holds_moabs": true}
+      ],
+      [
+        {"hunters": {"count": 1, "damage": 1, "pierce": 5, "every": 0.7, "seconds": 2}},
+        {"hunters": {"count": 1, "damage": 2, "pierce": 8, "every": 0.6, "seconds": 2}, "burn": [1, 2]},
+        {"hunters": {"count": 2, "damage": 5, "pierce": 12, "every": 0.6, "seconds": 2.5}, "crit": [8, 3]},
+        {"hunters": {"count": 1, "damage": 20, "pierce": 30, "every": 0.7}, "stun": 0.6, "extra": {"Ceramic": 8}},
+        {"hunters": {"count": 2, "damage": 100, "pierce": 40, "every": 0.6}, "wave": {"damage": 40, "radius": 36, "pierce": 300, "every": 3}, "stun": 1}
+      ],
+      [
+        {"speed": 1.15, "hunters": {"count": 1, "damage": 1, "pierce": 2, "every": 1, "seconds": 4}},
+        {"camo": true, "hunters": {"count": 1, "damage": 2, "every": 0.9, "seconds": 4}, "strip": ["camo"]},
+        {"hunters": {"count": 1, "damage": 6, "pierce": 8, "every": 0.8, "seconds": 5}, "knock": 1},
+        {"hunters": {"count": 2, "damage": 12, "pierce": 12, "every": 0.8, "seconds": 5}, "knock": 1.6, "extra": {"Moabs": 5}},
+        {"hunters": {"count": 3, "damage": 50, "pierce": 30, "every": 0.7, "seconds": 6}, "knock": 2.5, "extra": {"Moabs": 30}, "global": true}
+      ]
+    ],
+    "Bloonscrapper": [
+      [
+        {"pierce": 1, "range": 1.04, "slow": [0.8, 1]},
+        {"pierce": 3, "slow": [0.7, 1.2]},
+        {"slow": [0.65, 1.5], "shards": {"count": 5, "damage": 3, "pierce": 2}},
+        {"size": 1.4, "slow": [0.5, 2], "field": {"damage": 4, "radius": 26, "pierce": 40, "every": 1, "seconds": 1.5}},
+        {"damage": 5, "slow": [0.35, 2.5], "field": {"damage": 25, "radius": 36, "pierce": 120, "every": 0.8, "seconds": 2}, "percent": 0.02}
+      ],
+      [
+        {"size": 1.25},
+        {"damage": 1, "strip": ["lead"], "extra": {"Lead": 3}},
+        {"shards": {"count": 3, "damage": 4, "pierce": 4}, "cash": 80, "strip": ["lead"]},
+        {"shards": {"count": 6, "damage": 10, "pierce": 6}, "blast": {"damage": 8, "radius": 20, "every": 1.2}, "strip": ["lead", "fortified"]},
+        {"field": {"damage": 20, "radius": 24, "pierce": 60, "every": 1, "seconds": 4}, "burn": [40, 4], "blast": {"damage": 30, "radius": 26, "pierce": 60, "every": 1}, "strip": ["lead", "fortified"]}
+      ],
+      [
+        {"range": 1.2, "knock": 0.3},
+        {"pierce": 6},
+        {"range": 1.15, "speed": 1.3, "homing": true, "knock": 0.8},
+        {"homing": true, "knock": 1, "field": {"damage": 5, "radius": 12, "every": 0.6, "seconds": 0.5}, "extra": {"Ceramic": 5}},
+        {"damage": 6, "rate": 0.6, "homing": true, "knock": 2, "field": {"damage": 40, "radius": 18, "pierce": 80, "every": 0.5, "seconds": 0.8}, "extra": {"Moabs": 30}}
+      ]
+    ],
+    "Skywarden": [
+      [
+        {"speed": 1.2, "knock": 0.4},
+        {"pierce": 2, "range": 1.08, "knock": 0.7},
+        {"knock": 1.2, "wave": {"damage": 2, "radius": 16, "every": 1.6}},
+        {"rate": 0.8, "knock": 1.8, "wave": {"damage": 6, "radius": 26, "pierce": 60, "every": 1.4}, "slow": [0.7, 1.5]},
+        {"rate": 0.6, "knock": 3, "wave": {"damage": 30, "radius": 40, "pierce": 300, "every": 1.2}, "field": {"damage": 10, "radius": 30, "pierce": 80, "every": 2}}
+      ],
+      [
+        {"bolt": {"count": 2, "damage": 1, "every": 2}},
+        {"bolt": {"count": 3, "damage": 1, "every": 1.5}},
+        {"bolt": {"count": 5, "damage": 4, "every": 1.1}, "stun": 0.3},
+        {"bolt": {"count": 9, "damage": 10, "every": 0.9}, "stun": 0.4, "blast": {"damage": 8, "radius": 18, "every": 2}},
+        {"speed": 1.5, "damage": 5, "bolt": {"count": 16, "damage": 50, "every": 0.6}, "stun": 0.7, "chain": 2}
+      ],
+      [
+        {"slow": [0.8, 2]},
+        {"slow": [0.7, 2], "strip": ["regrow"]},
+        {"slow": [0.65, 2.5], "shards": {"count": 4, "damage": 3}, "freeze": 0.4},
+        {"slow": [0.55, 3], "shards": {"count": 6, "damage": 8, "pierce": 4}, "freeze": 0.8, "brittle": [1, 3]},
+        {"slow": [0.35, 4], "shards": {"count": 10, "damage": 40, "pierce": 6}, "freeze": 1.5, "brittle": [6, 5]}
+      ]
+    ]
+  },
+  "recipes": [
+    {"base": "Druid", "absorb": "MonkeyAce", "path": 3, "tier": 2, "name": "Thorn Loop", "add": {"shot": {"on_contact": [{"projectile": {"pierce": 3, "radius": 3, "damage": 2, "immune": 0, "speed": 320, "lifespan": 0.35}, "emission": {"kind": "Arc", "count": 8, "angle": 360.0}, "pass_on_collided": true}]}}},
+    {"base": "Druid", "absorb": "MonkeyAce", "path": 3, "tier": 3, "name": "Thorn Hunter", "add": {"shot": {"on_contact": [{"projectile": {"pierce": 3, "radius": 3, "damage": 3, "immune": 0, "speed": 320, "lifespan": 0.35}, "emission": {"kind": "Arc", "count": 10, "angle": 360.0}, "pass_on_collided": true}]}}},
+    {"base": "Druid", "absorb": "MonkeyAce", "path": 3, "tier": 4, "name": "Seed Bomber", "add": {"shot": {"on_contact": [{"projectile": {"pierce": 3, "radius": 3, "damage": 4, "immune": 0, "speed": 320, "lifespan": 0.35}, "emission": {"kind": "Arc", "count": 12, "angle": 360.0}, "pass_on_collided": true}]}}},
+    {"base": "Druid", "absorb": "MonkeyAce", "path": 3, "tier": 5, "name": "Overgrown Fortress", "add": {"shot": {"on_contact": [{"projectile": {"pierce": 3, "radius": 3, "damage": 5, "immune": 0, "speed": 320, "lifespan": 0.35}, "emission": {"kind": "Arc", "count": 14, "angle": 360.0}, "pass_on_collided": true}]}}},
+    {"base": "TackShooter", "absorb": "IceMonkey", "path": 0, "tier": 0, "name": "Frost Tacks", "add": {"shots": 4, "around": true}},
+    {"base": "IceMonkey", "absorb": "TackShooter", "path": 0, "tier": 0, "name": "Shatter Ring", "add": {"damage": 1}},
+    {"base": "TackShooter", "absorb": "MortarMonkey", "path": 0, "tier": 0, "name": "Tack Grenade", "add": {"shot": {"on_contact": [{"projectile": {"pierce": 30, "radius": 14, "damage": 2, "immune": 0, "speed": 0, "lifespan": 0.05}, "emission": {"kind": "Single"}}]}}},
+    {"base": "DartMonkey", "absorb": "BombShooter", "path": 0, "tier": 0, "name": "Boom Darts", "add": {"shot": {"on_contact": [{"projectile": {"pierce": 30, "radius": 16, "damage": 2, "immune": 0, "speed": 0, "lifespan": 0.05}, "emission": {"kind": "Single"}}]}}},
+    {"base": "SniperMonkey", "absorb": "BoomerangMonkey", "path": 0, "tier": 0, "name": "Trick Shot", "add": {"shot": {"retarget": {"distance": 120, "max_bounces": 4, "delay": 0.0, "expire_if_none": true}}}},
+    {"base": "SniperMonkey", "absorb": "IceMonkey", "path": 0, "tier": 0, "name": "Cold Shot", "add": {"damage": 3}},
+    {"base": "BoomerangMonkey", "absorb": "GlueGunner", "path": 0, "tier": 0, "name": "Sticky Rang", "add": {"pierce": 6}},
+    {"base": "SuperMonkey", "absorb": "WizardMonkey", "path": 0, "tier": 0, "name": "Archmonkey", "add": {"damage": 2, "pierce": 4}},
+    {"base": "Druid", "absorb": "Alchemist", "path": 0, "tier": 0, "name": "Wild Brew", "add": {"shot": {"effects": [{"kind": "dot", "id": "FusionWildBrew", "lifespan": 4.0, "layers": 1, "damage": 4, "interval": 0.5}]}}},
+    {"base": "NinjaMonkey", "absorb": "SpikeFactory", "path": 0, "tier": 0, "name": "Caltrop Master", "add": {"damage": 2, "shots": 2}},
+    {"absorb": "MonkeyAce", "path": 3, "tier": 2, "name": "Loop Rider"}
+  ],
+  "colors": {
+    "DartMonkey": [0.85, 0.6, 0.35],
+    "BoomerangMonkey": [0.95, 0.65, 0.2],
+    "BombShooter": [0.35, 0.35, 0.45],
+    "TackShooter": [1.0, 0.35, 0.5],
+    "IceMonkey": [0.55, 0.9, 1.0],
+    "GlueGunner": [0.95, 0.9, 0.2],
+    "Desperado": [0.8, 0.5, 0.3],
+    "SniperMonkey": [0.45, 0.65, 0.35],
+    "MonkeySub": [0.95, 0.85, 0.25],
+    "MonkeyBuccaneer": [0.75, 0.55, 0.35],
+    "MonkeyAce": [0.5, 0.75, 1.0],
+    "HeliPilot": [0.55, 0.7, 0.55],
+    "MortarMonkey": [0.7, 0.45, 0.25],
+    "DartlingGunner": [1.0, 0.55, 0.2],
+    "WizardMonkey": [0.7, 0.4, 1.0],
+    "SuperMonkey": [0.3, 0.55, 1.0],
+    "NinjaMonkey": [0.95, 0.25, 0.25],
+    "Alchemist": [0.75, 0.3, 0.9],
+    "Druid": [0.35, 0.85, 0.35],
+    "Mermonkey": [0.2, 0.8, 0.85],
+    "BananaFarm": [1.0, 0.95, 0.35],
+    "SpikeFactory": [0.8, 0.8, 0.9],
+    "MonkeyVillage": [1.0, 0.75, 0.55],
+    "EngineerMonkey": [1.0, 0.75, 0.25],
+    "BeastHandler": [0.6, 0.45, 0.3],
+    "Bloonscrapper": [0.75, 0.6, 0.35],
+    "Skywarden": [0.6, 0.95, 0.95]
+  }
+}
