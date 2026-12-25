@@ -128,6 +128,8 @@ impl Game{
                 for b in &self.bloons{b.effects.len().feed(h);for e in &b.effects{e.src.feed(h);}}
             }
         }
+        // (Whatever set the rules: a mod without a script can still load fused towers from a save.)
+        if self.fusion.rules.is_some(){self.fusion_hash(&mut |x: u64| x.feed(h));}
         *hasher.finalize().as_bytes()
     }
 }

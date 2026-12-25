@@ -35,11 +35,16 @@ pub enum Edit {
     RoundSet {id:String,base:String},
     /// Strict JSON-pointer replacement. Includes weapon/projectile/upgrade/round data.
     Set {path:String,value:Value},
+    /// Raises a limit: `field` to at least `to` in every object of `tower`'s states that has `has`
+    /// (left out: `field` itself), however deep. `when` 0 leaves everything as it is (a switch).
+    Raise {tower:String,field:String,#[serde(default,skip_serializing_if="Option::is_none")] has:Option<String>,to:super::rules::Num,#[serde(default,skip_serializing_if="Option::is_none")] when:Option<super::rules::Num>},
     Copy {from:String,path:String},
     Insert {path:String,index:usize,value:Value},
     Remove {path:String,index:usize},
     AllModes {patch:Value},
     Menu {page:String,path:String,#[serde(default)] text:Option<String>,#[serde(default)] visible:Option<bool>},
+    /// Tower fusion's rules and hand-made results (crate::fusion).
+    Fusion(crate::fusion::rules::Rules),
     /// Which tier states towers may be upgraded to (mod_rules.rs), in place of BTD6's 5-2-0 rule.
     /// At most one enabled mod may set them.
     UpgradeRules(super::rules::Spec),
@@ -49,6 +54,20 @@ pub enum Edit {
 }
 pub(crate) fn identifier(id:&str)->bool {
     !id.is_empty()&&id.len()<=96&&id.as_bytes()[0].is_ascii_alphanumeric()&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b))
+}
+/// The `raise` edit under `v`: `field` to at least `to` wherever `has` is (whole numbers stay whole).
+fn raise(v:&mut Value,field:&str,has:&str,to:f64){
+    match v {
+        Value::Array(list)=>list.iter_mut().for_each(|x|raise(x,field,has,to)),
+        Value::Object(map)=>{
+            map.values_mut().for_each(|x|raise(x,field,has,to));
+            if map.contains_key(has)&&map.get(field).is_none_or(|x|x.as_f64().is_some_and(|x|x<to)){
+                let whole=to.fract()==0.0&&!map.get(field).is_some_and(Value::is_f64);
+                map.insert(field.to_owned(),if whole{json!(to as i64)}else{json!(to)});
+            }
+        },
+        _=>{},
+    }
 }
 /// Whether tier state `key` includes upgrade (`path`, `tier`): a hero's `<level>00` at or above the
 /// level; a tower's three-digit key with `path` at or above the tier.
@@ -183,6 +202,12 @@ impl Edit {
                 Self::Set{path:from.clone(),value:Value::Null}.validate()?;
                 Self::Set{path:path.clone(),value:Value::Null}.validate()?;
             },
+            Self::Raise{tower,field,has,to,when}=>{
+                if !identifier(tower)||!identifier(field)||has.as_ref().is_some_and(|h|!identifier(h)){return Err("Invalid raise edit".into());}
+                for n in [Some(to),when.as_ref()].into_iter().flatten(){
+                    if let super::rules::Num::Value(v)=n&&!(v.is_finite()&&(0.0..=1e9).contains(v)){return Err(format!("raise: a number is 0 to 1000000000 (found {v})"));}
+                }
+            },
             Self::Set{path,..}=>{
                 let root=path.split('/').nth(1).unwrap_or("");
                 if path.len()>512||!path.starts_with('/')||!matches!(root,"towers"|"tower_tiers"|"bloons"|"modes"|"start"|"rounds"|"round_sets"|"freeplay"|"heroes"|"power_towers"|"power_projectiles"){
@@ -190,6 +215,7 @@ impl Edit {
                 }
             },
             Self::Menu{page,path,text,..}=>{if !identifier(page)||path.is_empty()||path.len()>512||text.as_ref().is_some_and(|t|t.len()>1024){return Err("Invalid menu edit".into());}},
+            Self::Fusion(rules)=>rules.check()?,
             Self::AllModes{patch}=>{if !patch.is_object(){return Err("all_modes needs an object patch".into());}},
             Self::UpgradeRules(spec)=>spec.validate()?,
             Self::GenerateTiers(spec)=>spec.validate()?,
@@ -200,6 +226,7 @@ impl Edit {
         self.validate()?;
         match self {
             Self::Menu{..}=>{},
+            Self::Fusion(rules)=>{let old=game["fusion"].take();game["fusion"]=rules.onto(old)?;},
             Self::UpgradeRules(spec)=>{
                 if !game["upgrade_rules"].is_null(){return Err("upgrade rules are already set by another enabled mod; only one mod at a time can set them".into());}
                 if let Some(id)=spec.towers.keys().find(|id|game["towers"].get(id.as_str()).is_none()){return Err(format!("upgrade_rules: unknown tower {id}"));}
@@ -374,6 +401,11 @@ impl Edit {
             Self::Copy{from,path}=>{
                 let value=game.pointer(from).ok_or_else(||format!("Copy source does not exist: {from}"))?.clone();
                 *game.pointer_mut(path).ok_or_else(||format!("Copy target does not exist: {path}"))?=value;
+            },
+            Self::Raise{tower,field,has,to,when}=>{
+                if when.as_ref().map_or(Ok(1.0),|w|w.value())?==0.0{return Ok(());}
+                let states=game.pointer_mut(&format!("/tower_tiers/{tower}/tiers")).ok_or_else(||format!("Unknown tower {tower}"))?;
+                raise(states,field,has.as_deref().unwrap_or(field),to.value()?);
             },
             Self::Set{path,value}=>{
                 if let Some(target)=game.pointer_mut(path) {

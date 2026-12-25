@@ -160,6 +160,16 @@ pub(crate) use projectile_list::{End, Projectiles};
 pub(crate) enum Birth { New, FirstChild }
 mod mod_status_api;
 use crate::mod_status::SpeedMult as _;
+#[path = "game/fusion.rs"]
+pub(crate) mod fusion;
+#[cfg(test)]
+#[path = "game/fusion_tests.rs"]
+mod fusion_tests;
+#[cfg(test)]
+#[path = "game/fusion_mod_tests.rs"]
+mod fusion_mod_tests;
+#[cfg(test)]
+mod limits_off_tests;
 #[cfg(test)]
 mod mod_entity_tests;
 #[cfg(test)]
@@ -2947,6 +2957,8 @@ pub struct Tower {
     pub mod_xp_rate: f32,
     /// A Paragon: its degree and its tier with the degree's stat changes applied.
     pub paragon: Option<(u32, std::sync::Arc<Tier>)>,
+    /// What it has absorbed and the model that makes (game/fusion.rs; only with a mod's `fusion` edit).
+    pub fusion: Option<Box<fusion::State>>,
     /// ParagonTower.activeAt (Simulation.time): its attacks stay paused until after it.
     pub paragon_active_at: u64,
     /// TowerCreateParagonTower.towerAdded.
@@ -6271,6 +6283,8 @@ pub struct Game {
     pub sandbox: bool,
     /// A content mod's upgrade rules (modding/mod_rules.rs); None: BTD6's 5-2-0 rule.
     pub upgrade_rules: Option<crate::modding::rules::UpgradeRules>,
+    /// Tower fusion (game/fusion.rs): a mod's rules and the merges under way.
+    pub fusion: fusion::Mode,
     /// Simulation.sandBoxResetHealthTimer: frames until sandbox health refills (-1 off).
     /// OnSandboxHealthChanged starts it at 300 when health reaches 0.
     pub sandbox_health_timer: i32,
@@ -7109,8 +7123,8 @@ macro_rules! collide_pass {
                     // (A bloon in the grid is in the bucket it was filed in.)
                     let in_grid = $s.ggrid.place_of(i as usize).0 != EMPTY;
                     let bc = grid_cell(if direct && !in_grid { b.pos } else { b.cell_pos });
-                    let (dx, dy) = (bc.0 - pc.0, bc.1 - pc.1);
-                    let r = if dx.abs() <= 64 && dy.abs() <= 64 { rank[((dx + 64) * 129 + (dy + 64)) as usize] } else { u16::MAX };
+                    let (dx, dy) = (bc.0.saturating_sub(pc.0), bc.1.saturating_sub(pc.1));
+                    let r = if dx.unsigned_abs() <= 64 && dy.unsigned_abs() <= 64 { rank[((dx + 64) * 129 + (dy + 64)) as usize] } else { u16::MAX };
                     // (Within a cell, the bucket's order: its place as the grid was filled, in
                     // path-list order; recording mortar_025 rt 2329, a White listed before the
                     // older Black in its cell is hit first.)
@@ -7817,7 +7831,7 @@ macro_rules! collide_pass {
                 // one for a shot's two hits that frame).
                 let clock = $s.sim_elapsed as f32;
                 let (last, made) = pr.exhaust_made;
-                let gated = |c: &crate::data::Contact| c.gap > 0.0 && (made >= c.max_count || clock - last < c.gap);
+                let gated = |c: &crate::data::Contact| (c.gap > 0.0 && (made >= c.max_count || clock - last < c.gap)) || (c.share > 0 && pr.hit.len() > c.share as usize);
                 let now: Vec<_> = pr
                     .spec
                     .on_contact
@@ -10103,6 +10117,7 @@ impl Game {
             fast_track_injected: 0,
             sandbox: mode.sandbox,
             upgrade_rules: d.upgrade_rules.take(),
+            fusion: fusion::Mode { rules: d.fusion.take().map(std::sync::Arc::new), merging: Vec::new() },
             sandbox_health_timer: -1,
             instant_hits: Vec::new(),
             last_set_health: mode.lives,
@@ -14338,6 +14353,7 @@ impl Game {
             weapon_born: HashMap::new(),
             orbit: None,
             temple: None,
+            fusion: None,
             // MonkeyAnimationController.placementConfigs: the monkey drops in (anim.rs).
             show: Some((crate::anim::PLACE_CLIP.into(), 0.0)),
             attacking_fx: false,
@@ -18647,6 +18663,7 @@ impl Game {
             weapon_born: HashMap::new(),
             orbit: None,
             temple: None,
+            fusion: None,
             show: None,
             attacking_fx: false,
             had_target: HashMap::new(),
@@ -19268,7 +19285,7 @@ impl Game {
         if self.matching_pet(dst, &pet.id).is_none() && !self.beast_lost(did, &pet.id) {
             return false;
         }
-        if dp.tier < pp.tier || dp.max < 2 || dp.max <= self.beast_power(did, &pet.id) || self.beast_lost(did, &pet.id) {
+        if dp.tier < pp.tier || dp.max < 2 || dp.cap() <= self.beast_power(did, &pet.id) || self.beast_lost(did, &pet.id) {
             return false;
         }
         !self.in_merge_chain(self.towers[src].id, did, &pet.id)
@@ -19367,7 +19384,7 @@ impl Game {
             if let Some(fx) = &tr.merged_fx {
                 self.text_fx.push((at, fx.clone(), "Merged".into(), 2.0, z));
             }
-            let max = self.towers[pi].sub.as_ref().and_then(|s| s.spec.power.as_ref()).map_or(i32::MAX, |p| p.max);
+            let max = self.towers[pi].sub.as_ref().and_then(|s| s.spec.power.as_ref()).map_or(i32::MAX, |p| p.cap());
             let power = self.beast_power(did, &beast).dmin(max);
             if let Some(fx) = &tr.power_fx {
                 self.text_fx.push((at, fx.clone(), crate::tower_xp::format_n0(power as f64), 2.0, z));
@@ -19456,7 +19473,7 @@ impl Game {
                 }
                 let Some(pi) = self.matching_pet(t, &base.id) else { continue };
                 let Some(pp) = self.tier(t).and_then(|x| x.leash_power.get(&base.id)).cloned() else { continue };
-                let power = self.beast_power(id, &base.id).dmin(pp.max);
+                let power = self.beast_power(id, &base.id).dmin(pp.cap());
                 if self.towers[pi].sub.as_ref().is_some_and(|s| s.power == power || (s.power == 0 && power == pp.base)) {
                     continue;
                 }
@@ -19502,7 +19519,7 @@ impl Game {
         let pierce = pp.pierce as f32 * r;
         let damage = (pp.damage as f32 * r) as i32;
         let beast = base.id.as_str();
-        let at_max = power == pp.max;
+        let at_max = power >= pp.max;
         let layer = |name: &str| self.names.iter().position(|n| n == name).map(|k| self.defs[k].layer_number);
         fn walk(p: &mut crate::data::Proj, f: &mut dyn FnMut(&mut crate::data::Proj)) {
             f(p);
@@ -19543,7 +19560,7 @@ impl Game {
         let t = std::sync::Arc::make_mut(&mut spec.tier);
         match beast {
             "Piranha" => {
-                let s = 1.0 - r * pp.destroy;
+                let s = if r > 1.0 { (1.0 - r * pp.destroy).dmax(0.05) } else { 1.0 - r * pp.destroy };
                 let max_layer = if at_max && pp.tier == 3 { layer("Moab") } else if at_max && pp.tier == 4 { layer("Zomg") } else { None };
                 each(t, &mut |p| {
                     if let Some(gw) = p.great_white.as_mut() {
@@ -19586,7 +19603,7 @@ impl Game {
         }
         if beast == "Gyrfalcon" {
             if let Some(g) = t.grapple.as_mut() {
-                g.cooldown -= cd;
+                g.cooldown = if r > 1.0 { (g.cooldown - cd).dmax(g.cooldown * 0.1) } else { g.cooldown - cd };
                 g.initial += damage as f32;
                 g.grapple += ((pp.grapple as f32 * r) as i32) as f32;
                 let old = g.speed;
@@ -19616,7 +19633,7 @@ impl Game {
         let mut ratio = 0.0f32;
         let mut rate = |w: &mut crate::data::Weapon| {
             let old = w.rate;
-            w.rate = old - cd;
+            w.rate = if r > 1.0 { (old - cd).dmax(old * 0.1) } else { old - cd };
             if ratio == 0.0 {
                 ratio = old / w.rate - 1.0;
             }
@@ -22819,6 +22836,7 @@ impl Game {
     }
 
     pub fn tier_of<'a>(&'a self, tw: &'a Tower) -> Option<&'a Tier> {
+        if let Some(f) = &tw.fusion { return Some(&f.model); }
         if let Some(s) = &tw.sub {
             return Some(&s.spec.tier);
         }
@@ -22839,6 +22857,7 @@ impl Game {
     /// its own tier's model (sub-towers, paragons, morphs and temples are copied).
     pub fn tier_arc(&self, t: usize) -> Option<std::sync::Arc<Tier>> {
         let tw = &self.towers[t];
+        if let Some(f) = &tw.fusion { return Some(f.model.clone()); }
         if tw.sub.is_none() && tw.paragon.is_none() && tw.morph.is_none() && tw.temple.is_none() {
             #[cfg(test)] if self.reference_targeting { return self.tower_tiers[tw.def].as_ref()?.tiers.get(&tw.tier_key()).cloned(); }
             return self.tower_tiers[tw.def].as_ref()?.by_tiers(tw.tiers).cloned();
@@ -23451,6 +23470,8 @@ impl Game {
         let tw = &mut self.towers[t];
         tw.tiers[path] += 1;
         tw.invested += cost;
+        self.fusion_refresh(t);
+        let tw = &mut self.towers[t];
         tw.xp = 0.0; // a bought hero level spends the XP towards it
         // The new model's upgrade state (AnimationBakerStateConfig.isUpgradeAnimation), if any.
         tw.show = Some((crate::anim::UPGRADE_CLIP.into(), 0.0));
@@ -39270,6 +39291,13 @@ impl Game {
         let now = self.sim_elapsed;
         let first = brew.max_count.dmax(1);
         let ot = &mut self.towers[o];
+        if brew.stack > 0 {
+            // (A mod's stacking brew: each adds up and none runs out.)
+            if ot.brews.iter().filter(|a| a.brew.id == brew.id).count() < brew.stack as usize {
+                ot.brews.push(ActiveBrew { brew: brew.clone(), shots_left: u32::MAX, frames_left: f32::INFINITY, added: now });
+            }
+            return;
+        }
         if let Some(ab) = ot.brews.iter_mut().find(|a| a.brew.id == brew.id) {
             ab.shots_left = (ab.shots_left + first).dmin(brew.shots.dmax(1));
             if brew.lifespan > 0.0 {
@@ -41392,6 +41420,7 @@ impl Game {
             self.mod_events.born.clear();
             self.projectiles.ends.clear();
         }
+        self.fusion_step();
         // (P-SPIRITBODYLATE: an old Spirit body's removal, due as this step starts.)
         if env_flag!("RRBTD6_NO_SPIRITBODYEND") {
             self.body_late_tick();

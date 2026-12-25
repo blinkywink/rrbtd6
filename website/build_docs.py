@@ -1156,6 +1156,7 @@ emits content operations, so anything here can also be written as raw JSON.</p>
     ["<code>mod.all_modes(**patch)</code>", "Patches every mode so far"],
     ["<code>mod.set(path, value)</code>", "Raw JSON Pointer write"],
     ["<code>mod.insert(path, index, value)</code> / <code>mod.remove(path, index)</code>", "Array edits"],
+    ["<code>mod.raise_limit(tower, field, to, has=None, when=None)</code>", "Lifts a limit (<code>raise</code>): <code>field</code> becomes at least <code>to</code> in every state of the tower, wherever <code>has</code> is found; <code>when</code> takes a 0 to 1 setting as a switch"],
     ["<code>mod.menu(page, path, text=…, visible=…)</code>", "Menu node edit"],
     ["<code>mod.setting(name, label, default=, min=, max=, step=1, description=None, section=None)</code>", "A <a href='#settings'>number setting</a> of your own on the Mods screen; returns the reference to use where content takes a number"],
     ["<code>mod.upgrade_rules(max_paths=, above_tier=, max_above=, max_total=, power_pro=, towers=)</code>", "<a href='/docs/heroes/#upgrade-rules'>Which upgrade combinations</a> every non-hero tower may buy"],
@@ -1378,6 +1379,18 @@ states it does have:</p>
 path can reach tier 5 at once (up to 5-5-5), with a Max Tiers <a href="/docs/manifest/#settings">setting</a>. To install it,
 copy that folder into your Mods folder (Mods → Open Mods Folder), press Reload Mods and switch it on.</p>
 {note("Neither operation has a Python SDK helper yet: add them to the manifest's content list as JSON.")}
+
+<h2 id="fusion">Tower fusion</h2>
+{code('''mod.fusion(recipes=[{"absorb": "MonkeyAce", "path": 3, "tier": 4, "name": "Spectre Rider", "add": {"shots": 2}}])''', "python")}
+{code('''#{op: "fuse_towers", base: a, absorb: b}   // a absorbs b: still one tower, with one attack''', "rhai")}
+<p>A <code>fusion</code> edit lets a script fuse towers. Each upgrade of the absorbed tower is compared with the tier before
+it, and what it changed is worked into the base's own attack. Custom and changed towers fuse too.</p>
+<ul>
+  <li><code>fusion_preview(base, absorb)</code> says whether two towers can be fused, why not, and what the base would gain.</li>
+  <li><code>fusion_of(tower)</code> lists what a tower has absorbed.</li>
+  <li><code>recipes</code> are your own results for single upgrades, and <code>shots_per_second</code> is the limit that keeps
+  the frame rate up. The <a href="{GH}/blob/main/mods/README.md#tower-fusion-api_version-2">format reference</a> lists every field.</li>
+</ul>
 """)
 
 page("bloons-rounds-modes", "Content API", "Bloons, rounds & modes",
@@ -3051,6 +3064,7 @@ Read the match with <code>ctx::…</code> and <code>num</code>, and decide with 
     ["<code>entity_patch</code> / <code>damage_bloon</code>", "Edits a live tower, bloon or projectile"],
     ["<code>listen</code>", "Turns a behaviour interceptor on or off"],
     ["<code>hero_xp</code> / <code>upgrade_tower</code>", "Gives a hero xp; buys a tower's next upgrade (<a href='/docs/heroes/#commands'>details</a>)"],
+    ["<code>fuse_towers</code>", "One tower <a href='/docs/heroes/#fusion'>absorbs</a> another"],
 ], ())}
 
 [[api2]]

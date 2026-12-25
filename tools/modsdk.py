@@ -321,6 +321,15 @@ class Mod:
         self.manifest["content"].append(dict(op="set", path=path, value=value))
         return self
 
+    def raise_limit(self, tower, field, to, *, has=None, when=None):
+        """Raises `field` to at least `to` in every object of the tower's states that has `has` (left
+        out: `field` itself), however deep. `when` 0 leaves it alone: give it a setting for a switch."""
+        edit = dict(op="raise", tower=tower, field=field, to=to)
+        if has is not None: edit["has"] = has
+        if when is not None: edit["when"] = when
+        self.manifest["content"].append(edit)
+        return self
+
     def insert(self, path, index, value):
         """Insert a native attack, weapon, ability, round group, or another array entry."""
         self.manifest["content"].append(dict(op="insert",path=path,index=index,value=value))
@@ -395,6 +404,15 @@ class Mod:
             op["path_priority"] = {tower: list(order) for tower, order in path_priority.items()}
         op.update(fields)
         self.manifest["content"].append(op)
+        return self
+
+    def fusion(self, **rules):
+        """Lets towers be fused (the `fuse_towers` command; api_version 2 scripts decide who and when).
+        Fields as in mods/README.md, "Tower fusion": `shots_per_second`, `absorb_frames`, `fly_tier`,
+        `fly`, `colors`, `upgrades` and `recipes`."""
+        known = {"shots_per_second", "absorb_frames", "fly_tier", "fly", "colors", "recipes", "upgrades"}
+        if set(rules) - known: raise ValueError(f"fusion: no field {', '.join(sorted(set(rules) - known))}")
+        self.manifest["content"].append(dict(op="fusion", **rules))
         return self
 
     def copy(self, source, target):

@@ -54,6 +54,9 @@ pub struct GameData {
     /// A mod's upgrade rules (`upgrade_rules`); BTD6's 5-2-0 rule when none.
     #[serde(default)]
     pub upgrade_rules: Option<crate::modding::rules::UpgradeRules>,
+    /// A mod's `fusion` edit (crate::fusion); none: towers can't be fused.
+    #[serde(default)]
+    pub fusion: Option<crate::fusion::rules::Rules>,
     /// CollisionGrid.orderedNeighborOffsets: (dx, dy) cell offsets in the order a collision
     /// query visits them (from a SimRecorder dump; empty: storage order).
     #[serde(default)]
@@ -2582,6 +2585,9 @@ pub struct Brew {
     /// The Check model's maxCount: shots a new brew gives, and what a re-brew adds (up to `shots`).
     #[serde(default)]
     pub max_count: u32,
+    /// A mod's: brews on one tower add up to this many and never run out (0: the game's one, timed).
+    #[serde(default)]
+    pub stack: u32,
     /// The targeting model's ignore list (TargetFriendlyModel / BrewTargettingModel).
     #[serde(default)]
     pub target_ignore: Vec<String>,
@@ -2740,6 +2746,9 @@ pub struct Contact {
     /// CreateProjectileOnBlockerCollideModel: only when the shot meets a map blocker.
     #[serde(default)]
     pub map_only: bool,
+    /// Made at the shot's first `share` bloons only (0: at every one). Only fused towers set it (crate::fusion).
+    #[serde(default)]
+    pub share: u32,
     /// CreateProjectileOnExhaustPierceModel.minimumTimeDifferenceInFrames / count (0: no gate).
     #[serde(default)]
     pub gap: f32,
@@ -4861,6 +4870,15 @@ pub struct PetPower {
     /// display only.
     #[serde(default)]
     pub steps: Vec<(Option<String>, f32, Option<String>)>,
+    /// A mod's: merging may go on up to this power, past `max` (0: no further).
+    #[serde(default)]
+    pub limit: i32,
+}
+impl PetPower {
+    /// The most power merging gives.
+    pub fn cap(&self) -> i32 {
+        self.limit.max(self.max)
+    }
 }
 
 /// AddBehaviorModifierForTagModel (see `Proj::ab_mods`).

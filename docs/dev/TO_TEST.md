@@ -1111,6 +1111,39 @@ Built and link-checked in the cloud; the page was not opened in a browser:
 - [ ] Home page: "See the mods" sits under "Read the Mod API docs" in Make it yours, and the footer has a Mods link.
 - [ ] After this merges, the website workflow's "Mods gallery from the catalogue" step passes, and its daily run deploys.
 
+## Tower fusion: the engine side (2026-12-25)
+Simulated on made-up towers only (15 kinds, 15 upgrades each); never run on the game's data; its look was drawn once on Linux with stand-in shapes.
+The mode itself is the `fusion` example mod, with its own list:
+- [ ] A match with no mods looks and plays as before (nothing of this runs without a mod's `fusion` edit).
+- [ ] `RRBTD6_FUSION_REPORT=fusion.md cargo test -p btd6-game fusion_report` on the PC with the game's data (PowerShell:
+      `$env:RRBTD6_FUSION_REPORT="fusion.md"`): read which upgrades are handled, partly and not.
+
+## Tower Fusion: the mod (2026-12-25)
+Played only in simulated matches on made-up towers: button, picks, preview, wait, harder rounds, two co-op peers.
+Its look was drawn once on Linux with stand-in shapes, never with the game's art. `python tools\modsdk.py build tools\mod_examples\fusion\mod.py --out mods\fusion\mod.json`,
+then Reload Mods, switch on Tower Fusion and start a new match:
+- [ ] The Fuse button sits over the ability bar at the bottom left and covers nothing, also with abilities showing.
+- [ ] Fuse (or the key left of 1), click a Tack Shooter, hover an Ice Monkey: a ring on each, the panel says what it gains.
+- [ ] Click it: both lift, spin together, flash and slam down as one tower with the other's things floating around it.
+- [ ] The fused tower's shots look and hit like both. Upgrade it, sell it, save and load the match.
+- [ ] Merge five or more towers into one: it grows and glows more, and the frame rate holds.
+- [ ] Each of its shots has the colour of one absorbed tower, and the glow goes through them all.
+- [ ] Absorb a tier 5 of a few towers you know: does the fused attack feel like that upgrade? (`fusions.json`, `upgrades`.)
+- [ ] A Druid that absorbs an Ace 0-0-2 or higher flies the Ace's loop; 0-0-4 rides Spectre.
+- [ ] Right click, Escape and the button again each put the picking away (press Fuse once more: it starts afresh).
+- [ ] Round 31 and later send extra bloons only when something was fused; say if they are too many or too few.
+- [ ] Co-op: each player has their own button and wait, and can't fuse the other's towers.
+
+## Limits Off, an example mod (2026-12-25)
+Tested on made-up data only (the edits reach the fields; brews add up and stay; beast power grows past full); never on
+the game's data. Copy `mods/examples/limits-off` to `mods/limits-off`, Reload Mods, switch it on, start a new match:
+- [ ] The mod loads, and its five switches show on its page (1 on, 0 off).
+- [ ] Ultraboost on one tower goes past x10. Several Alchemists make a tower stronger with every brew, and none runs out.
+- [ ] A Beast Handler takes a merge past full power, and its beast keeps getting stronger.
+- [ ] A Necromancer's graveyard goes past its usual maximum and sends more undead.
+- [ ] Two Monkey Villages with the same upgrade buff a tower twice.
+- [ ] The frame rate holds with about 20 of each.
+
 ## RustTD6 Utility baked in (2026-12-18)
 Unit tests and RRBTD6_AUTOTEST screenshots only; not clicked through in the game:
 - [ ] Knowledge screen: every item learned, points 0, no Assign button; the tick switches one off (struck through) and on.

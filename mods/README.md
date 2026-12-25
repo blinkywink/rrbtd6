@@ -149,6 +149,14 @@ the pair so players can choose which one to disable.
   changes select a new file. A missing or damaged file rebuilds automatically.
   Matches in the same session reuse immutable tier models unless cosmetic swaps need
   the full JSON. Other content edits and room packages use the regular compiler.
+- `fusion`: `{op,shots_per_second?,absorb_frames?,fly_tier?,fly?,colors?,recipes?}` lets towers be fused
+  ("Tower fusion" below).
+- `raise`: `{op,tower,field,has?,to,when?}` lifts a limit in every state of a tower: `field` becomes at least `to`
+  in every object that has `has` (left out: `field` itself), however deep, and nothing found changes nothing.
+  `to` and `when` may be settings; `when` 0 leaves it all alone, so a 0 to 1 setting is a switch
+  (`mod.raise_limit`). Two fields exist only for this: `stack` on an Alchemist's brew (brews add up to that many
+  and never run out) and `limit` on a Beast Handler pet's power (merging goes on past `max`, up to it). Example:
+  `mods/examples/limits-off/`.
 - `generate_tiers`: `{op,towers?,max_total?,path_priority?,attack_displays?,merge?,fixes?}` builds the upgrade states a
   game doesn't have (such as `553`) by merging the states it does. See below.
 
@@ -1037,6 +1045,8 @@ use them for a camera shared by every player (`player` left out):
   acting player's, as a bought upgrade. Refused (nothing happens) when it can't be bought; the
   `next_upgrade(tower, path)` helper gives the cost, or nothing. `before_upgrade` isn't asked
   (the mod chose it); `on_tower_upgraded` comes after the command's batch.
+- `fuse_towers {base, absorb, player}`: `base` absorbs `absorb` ("Tower fusion" below); `player`: only
+  that player's own towers. Refused (nothing happens) when they can't be; `fusion_preview` says so.
 - Crosspath fields (writable, a tower's own rule over its definition's): `tower.crosspath.paths`
   (1-3), `tower.crosspath.high` (0-3), `tower.crosspath.above` (0-5). A combination also needs a
   state, so outside a `crosspath` edit's tower they can only make the rule stricter. A hero keeps
@@ -1284,6 +1294,51 @@ on (`overlay_text`), and sets the glass shader's `Look` uniform to this machine'
 elsewhere than it predicted (a block changed under the player) it rebuilds the eye from the published world. The
 clicks and the wheel stay the sim's input events: a presentation module sees keys, not mouse buttons.
 
+### Tower fusion (`api_version: 2`)
+
+A `fusion` content edit lets a script fuse towers: one absorbs another and stays **one tower with
+one attack**. Every upgrade of the absorbed tower is compared with the tier before it, and what it
+changed is worked into the base's own attack: faster, more pierce, range, more shots, freezing,
+seeking, a burst on hit, an ability, an aura, income. Nothing is written per tower, so changed and
+custom towers fuse too. What doesn't fit the base as it is gets the closest thing (a ring of tacks
+on a tower that blasts comes out of the blast), and an upgrade nothing is found for gives a small
+bonus. The base can still be upgraded, can absorb again, and can be absorbed with all it has.
+
+```json
+{"op": "fusion", "shots_per_second": 120, "absorb_frames": 96,
+ "recipes": [{"absorb": "MonkeyAce", "path": 3, "tier": 4, "name": "Spectre Rider", "add": {"shots": 2}}]}
+```
+
+- `shots_per_second` (120): past it a fused tower makes fewer, stronger shots with the same damage in
+  all. It is for the frame rate; nothing limits how strong a tower gets.
+- `absorb_frames` (96): steps the absorb takes. Neither tower fires during it; selling either stops it.
+- `fly_tier` (3), `fly`: an absorbed plane or helicopter carries the base from this tier on any path;
+  `fly` lists upgrades that do it earlier, `["MonkeyAce", 3, 2]`.
+- `colors`: `{"IceMonkey": [0.6, 0.9, 1]}`, the glow and shot colour a tower gives.
+- `upgrades`: what each upgrade of an absorbed tower gives at the least: `{"IceMonkey": [[...], [...], [...]]}`, a list
+  for each path, tier 1 first. Only what the general merge did not find in the game's data is added, so the real
+  numbers win and nothing counts twice.
+- `recipes`: hand-made results for one upgrade of an absorbed tower (`absorb`, `path` 1-3, `tier`;
+  path 0 and tier 0: the tower itself), for one `base` or every one. `add` is on top of the general
+  merge, or replaces it with `instead: true`. `name` is what the tower is called; without one, a tier 3 or
+  higher names it ("Juggernaut Tack Shooter").
+- Both take the same fields. Numbers on the base's shots: `rate`, `damage`, `pierce`, `range`, `size`, `speed`, `life`,
+  `power`, `global`, `camo`, `walls`, `shots` (`around`). Building blocks, which fit any base:
+  `homing`, `chain` (bloons it jumps to), `burn` `[damage a second, seconds]`, `freeze`, `stun` (seconds; `holds_moabs`),
+  `slow` `[speed left, seconds]`, `brittle` `[damage, seconds]`, `knock`, `strip` `["camo", "regrow", "fortified", "lead"]`,
+  `extra` `{"Moabs": 10}`, `crit` `[every, times]`, `percent`, `pops_all`, `cash` (a round), and what comes out of a hit:
+  `blast`, `wave`, `field` (`{damage, radius, pierce, every, seconds}`), `shards`, `leave`, `hunters`, `bolt`
+  (`{count, damage, pierce, every, seconds}`). `every` is in seconds, 0 for every shot. For the rest: `shot` (any projectile
+  fields, such as `effects`) and `carry` (`{tower, tiers, every, count}`: that tower's main shot).
+- Several mods' edits add up: upgrades, recipes, colours and flights of all, numbers of the last.
+- `fuse_towers {base, absorb, player}` starts one. Rhai reads `fusion_preview(base, absorb)`
+  (`#{ok, why, base, absorb, name, gains, merges}`: tower ids in, `gains` a few plain words each) and
+  `fusion_of(tower)` (`#{tower, name, merging, parts, gains, shots}`, or nothing; `shots`: the share
+  of its shots the limit leaves, 1 when all).
+- Saved with the match and in the co-op checksum. Example: `tools/mod_examples/fusion/`.
+- `RRBTD6_FUSION_REPORT=fusion.md cargo test -p btd6-game fusion_report` writes how each upgrade
+  of the game's data is handled.
+
 ### Players and versus (`api_version: 2`)
 
 For mods where co-op players play against each other (a Battles-style versus over a private co-op
@@ -1445,7 +1500,8 @@ Synchronous read helpers inside callbacks also expose bounded track and entity q
 `query_bloons_near(x, y, radius, limit)`, `query_bloons(offset, limit)`,
 `query_towers(offset, limit)`, `query_tower(id)`, `has_mod_tag(bloon_id, tag)`,
 `ability(tower_id, index)` (`#{cooldown_left, cooldown, ready, uses}`: seconds, this round's uses),
-`hero_level_xp(tower_id, level)` and `next_upgrade(tower_id, path)` (its cost, or nothing). (Rhai. Wasm has the track, ability and hero ones as
+`hero_level_xp(tower_id, level)`, `next_upgrade(tower_id, path)` (its cost, or nothing), and
+`fusion_preview(base, absorb)` and `fusion_of(tower_id)` ("Tower fusion"). (Rhai. Wasm has the track, ability and hero ones as
 `helpers::...` by number, and entities through `Query` / `rows`.)
 
 Positions use native world coordinates. Projectile velocity is world units per step;

@@ -217,4 +217,5 @@ fields can be left out (each has a default).
 | 22 | `camera_reset` | 1 `player`: Option<u8> (optional) |  |
 | 23 | `pointer_lock` | 1 `on`: bool<br>2 `player`: Option<u8> (optional) |  |
 | 24 | `hero_xp` | 1 `tower`: u64<br>2 `amount`: f32 | Gives a hero xp as the game does (its xp scale and Monkey Knowledge bonus apply), levelling it up. |
+| 40 | `fuse_towers` | 1 `base`: u64<br>2 `absorb`: u64<br>3 `player`: Option<u8> (optional) | Fuses tower `absorb` into tower `base` (needs a `fusion` content edit; `fusion_preview` says whether they can be); `player`: only that player's own towers. |
 | 25 | `upgrade_tower` | 1 `tower`: u64<br>2 `path`: u8<br>3 `player`: Option<u8> (optional) | Buys a tower's next upgrade on `path` (0 top, 1 middle, 2 bottom; a hero's level: 0) as the player would; `player`: from that player's cash, their own tower only. |

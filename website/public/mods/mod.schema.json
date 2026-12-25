@@ -933,6 +933,193 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
+              "op",
+              "tower",
+              "field",
+              "to"
+            ],
+            "description": "Raises a limit in every state of a tower: a field to at least a number, wherever it is found. A higher one stays, and nothing found changes nothing.",
+            "properties": {
+              "op": {
+                "const": "raise"
+              },
+              "tower": {
+                "type": "string",
+                "description": "The tower (EngineerMonkey)."
+              },
+              "field": {
+                "type": "string",
+                "description": "The field to raise (max_stacks)."
+              },
+              "has": {
+                "type": "string",
+                "description": "Raise it in every object that has this field, also where `field` itself is missing; `field` when not given."
+              },
+              "to": {
+                "description": "At least this.",
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              },
+              "when": {
+                "description": "0 leaves everything as it is: put a setting here for a switch.",
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "$ref": "#/$defs/settingRef"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op"
+            ],
+            "description": "Lets towers be fused (the fuse_towers command) and says what is made by hand. Several mods' edits add up.",
+            "properties": {
+              "op": {
+                "const": "fusion"
+              },
+              "shots_per_second": {
+                "type": "number",
+                "minimum": 10,
+                "maximum": 1000,
+                "description": "Shots a second one fused tower may make (120 when not given); past it fewer, stronger shots with the same damage in all."
+              },
+              "absorb_frames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600,
+                "description": "Steps the absorb takes (96 when not given; 60 a second)."
+              },
+              "fly_tier": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20,
+                "description": "An absorbed plane or helicopter carries the base from this tier on any path (3 when not given)."
+              },
+              "fly": {
+                "type": "array",
+                "maxItems": 500,
+                "description": "Upgrades that carry the base earlier: [tower, path 1-3, tier].",
+                "items": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 3
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 20
+                    }
+                  ]
+                }
+              },
+              "colors": {
+                "type": "object",
+                "maxProperties": 500,
+                "description": "The colour an absorbed tower gives, by tower ID: [red, green, blue], 0-1.",
+                "additionalProperties": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              },
+              "upgrades": {
+                "type": "object",
+                "description": "What each upgrade of an absorbed tower gives at the least: {tower: [path 1, path 2, path 3]}, tier 1 first. Only what the general merge did not find is added, so the game's own numbers win.",
+                "additionalProperties": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "$ref": "#/$defs/fusionAdds"
+                    }
+                  }
+                }
+              },
+              "recipes": {
+                "type": "array",
+                "maxItems": 500,
+                "description": "Hand-made results for one upgrade of an absorbed tower, on top of (or with instead, in place of) the general merge.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "absorb",
+                    "path",
+                    "tier"
+                  ],
+                  "properties": {
+                    "base": {
+                      "type": "string",
+                      "description": "The base it is for (every one when not given)."
+                    },
+                    "absorb": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3,
+                      "description": "1 top, 2 middle, 3 bottom; 0 with tier 0 for the tower itself."
+                    },
+                    "tier": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 20
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "description": "What the fused tower is called from here on."
+                    },
+                    "instead": {
+                      "type": "boolean",
+                      "description": "Leaves out what the general merge makes of this upgrade."
+                    },
+                    "add": {
+                      "$ref": "#/$defs/fusionAdds"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
               "op"
             ],
             "description": "Builds the tier states towers lack (4-3-0, 5-5-5...) from the ones they have. Existing states are never replaced.",
@@ -1560,6 +1747,520 @@
     }
   },
   "$defs": {
+    "fusionAdds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rate": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 100,
+          "description": "Time between shots times this."
+        },
+        "damage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000,
+          "description": "Damage added."
+        },
+        "pierce": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000,
+          "description": "Pierce added."
+        },
+        "range": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 100,
+          "description": "Range times this."
+        },
+        "size": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 100,
+          "description": "Shot size times this."
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 100,
+          "description": "Shot speed times this."
+        },
+        "life": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 100,
+          "description": "Shot lifespan times this."
+        },
+        "power": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 100,
+          "description": "All damage times this."
+        },
+        "global": {
+          "type": "boolean"
+        },
+        "camo": {
+          "type": "boolean"
+        },
+        "walls": {
+          "type": "boolean"
+        },
+        "shots": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "More shots a throw."
+        },
+        "around": {
+          "type": "boolean",
+          "description": "The added shots go all round."
+        },
+        "shot": {
+          "type": "object",
+          "description": "Any fields of a projectile (effects, seek, retarget, on_contact...): what they do is added to the base's shots."
+        },
+        "carry": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tower",
+              "tiers"
+            ],
+            "properties": {
+              "tower": {
+                "type": "string"
+              },
+              "tiers": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20
+                }
+              },
+              "every": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 600,
+                "description": "Seconds between two of them (0: with every shot)."
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64,
+                "description": "How many at once, all round."
+              }
+            }
+          },
+          "description": "The main shot of a tower at these tiers, let go where the base's shots hit."
+        },
+        "homing": {
+          "type": "boolean",
+          "description": "Shots turn toward bloons."
+        },
+        "chain": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200,
+          "description": "Shots jump to this many more bloons."
+        },
+        "blast": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "damage",
+            "radius"
+          ],
+          "description": "An explosion where a shot hits.",
+          "properties": {
+            "damage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "Damage a hit."
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 400,
+              "description": "Its radius."
+            },
+            "pierce": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Bloons it hits (30 when not given)."
+            },
+            "every": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 600,
+              "description": "Seconds between two; 0 or left out: every shot."
+            },
+            "seconds": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 60,
+              "description": "How long a field lasts (3 when not given)."
+            }
+          }
+        },
+        "shards": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "damage"
+          ],
+          "description": "Pieces that fly out of what a shot hits.",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "damage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "Damage a hit."
+            },
+            "pierce": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Bloons each one hits (3 when not given)."
+            },
+            "every": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 600,
+              "description": "Seconds between two lots; 0 or left out: every shot."
+            },
+            "seconds": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 60,
+              "description": "How long each one lasts (3 when not given)."
+            }
+          }
+        },
+        "leave": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "damage"
+          ],
+          "description": "Spikes left where a shot hits.",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "damage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "Damage a hit."
+            },
+            "pierce": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Bloons each one hits (3 when not given)."
+            },
+            "every": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 600,
+              "description": "Seconds between two lots; 0 or left out: every shot."
+            },
+            "seconds": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 60,
+              "description": "How long each one lasts (3 when not given)."
+            }
+          }
+        },
+        "hunters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "damage"
+          ],
+          "description": "Small things that go after bloons by themselves.",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "damage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "Damage a hit."
+            },
+            "pierce": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Bloons each one hits (3 when not given)."
+            },
+            "every": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 600,
+              "description": "Seconds between two lots; 0 or left out: every shot."
+            },
+            "seconds": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 60,
+              "description": "How long each one lasts (3 when not given)."
+            }
+          }
+        },
+        "wave": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "damage",
+            "radius"
+          ],
+          "description": "One big slow shot that rolls through everything.",
+          "properties": {
+            "damage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "Damage a hit."
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 400,
+              "description": "Its radius."
+            },
+            "pierce": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Bloons it hits (30 when not given)."
+            },
+            "every": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 600,
+              "description": "Seconds between two; 0 or left out: every shot."
+            },
+            "seconds": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 60,
+              "description": "How long a field lasts (3 when not given)."
+            }
+          }
+        },
+        "bolt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "damage"
+          ],
+          "description": "Lightning that jumps from bloon to bloon; count is how many.",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "damage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "Damage a hit."
+            },
+            "pierce": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Bloons each one hits (3 when not given)."
+            },
+            "every": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 600,
+              "description": "Seconds between two lots; 0 or left out: every shot."
+            },
+            "seconds": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 60,
+              "description": "How long each one lasts (3 when not given)."
+            }
+          }
+        },
+        "field": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "damage",
+            "radius"
+          ],
+          "description": "A patch that keeps hurting what is in it.",
+          "properties": {
+            "damage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "Damage a hit."
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 400,
+              "description": "Its radius."
+            },
+            "pierce": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Bloons it hits (30 when not given)."
+            },
+            "every": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 600,
+              "description": "Seconds between two; 0 or left out: every shot."
+            },
+            "seconds": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 60,
+              "description": "How long a field lasts (3 when not given)."
+            }
+          }
+        },
+        "burn": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "description": "Damage a second, for how many seconds."
+        },
+        "freeze": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 60,
+          "description": "Seconds frozen."
+        },
+        "stun": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 60,
+          "description": "Seconds held in place."
+        },
+        "holds_moabs": {
+          "type": "boolean",
+          "description": "stun holds MOABs too."
+        },
+        "slow": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 60
+          },
+          "description": "The speed left (0 to 1), for how many seconds; MOABs too."
+        },
+        "brittle": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "description": "More damage from every hit by any tower, for how many seconds."
+        },
+        "knock": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 20,
+          "description": "How hard hits push bloons back."
+        },
+        "strip": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "camo",
+              "regrow",
+              "fortified",
+              "lead"
+            ]
+          },
+          "description": "What hits take off bloons."
+        },
+        "extra": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "description": "Extra damage by bloon tag: Moabs, Ceramic, Fortified, Lead, Camo, Bad."
+        },
+        "crit": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 1000000
+          },
+          "description": "Every this many shots, one that hits this many times as hard."
+        },
+        "percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Part of a MOAB's full health each hit takes as well."
+        },
+        "pops_all": {
+          "type": "boolean",
+          "description": "Pops every kind of bloon."
+        },
+        "cash": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000,
+          "description": "Cash each round."
+        }
+      },
+      "description": "What a hand-made fusion does; what is left out does nothing."
+    },
     "shaderFragmentHook": {
       "type": "object",
       "additionalProperties": false,

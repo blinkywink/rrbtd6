@@ -7,6 +7,8 @@ Each folder is a complete mod: copy it into your game's `mods/` folder and enabl
   right after the Dart Monkey, with its own display name.
 - `short-rounds`: a custom round set. The standard rounds copied, round 1 replaced with 25 Blue
   bloons, and a Short mode (Medium's settings) that plays them to round 20.
+- `limits-off`: things that already stack in the game, without their caps: Ultraboost, Alchemist brews (they add
+  up and stay), Beast Handler merging, the Necromancer's graveyard and Village buffs. A switch each (1 on, 0 off).
 - `night-theme`: a look-and-feel mod (`api_version: 2`). A purple accent and a night tint shader on
   the map and sprites; it changes no game data.
 

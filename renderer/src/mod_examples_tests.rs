@@ -117,6 +117,18 @@ fn key(g: &mut Game, key: &str) {
     let (g, _) = run(&d, false, 19 * 60, &|g: &mut Game, s: u32| if s == 0 { g.mod_event("on_match_start", None) });
     assert!(!g.mod_runtime.widgets.is_empty(), "its panels are up");
 }
+/// Tower Fusion on an empty map: its button, both picks refused, and the picking put away. Whole
+/// fusions on made-up towers: `game/fusion_mod_tests.rs`.
+#[test] fn fusion_rhai_runs() {
+    let d = def("fusion:fusion", "fusion/fusion.rhai", None, 30);
+    let (g, _) = run(&d, false, 600, &|g: &mut Game, s: u32| match s {
+        60 | 300 | 400 => g.mod_event("fuse", Some("fusion:fusion")),
+        120 | 180 => g.mod_map_pick("fusion:fusion", "keep", [s as f32, 0.0]),
+        _ => {}
+    });
+    assert!(g.mod_runtime.widgets.iter().any(|w| w.widget.id == "fuse0"), "its button is up");
+    assert_eq!(g.mod_runtime.picks.len(), 1, "opened, put away, opened again");
+}
 /// The presentation-only Rhai module of First Person (its sim side is a Wasm build): it compiles
 /// and has its `on_frame`.
 #[test] fn first_person_rhai_presentation_compiles() {

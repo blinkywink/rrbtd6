@@ -140,6 +140,9 @@ pub struct TowerSave {
     /// currentChargeCooldown.
     #[serde(default)]
     pub hover: Option<([f32; 2], f32, f32, i32)>,
+    /// The towers it absorbed (a mod's fusion; left out of other saves).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fused: Vec<crate::fusion::Part>,
 }
 
 /// A sub-tower (TowerSaveDataModel with parentTowerId: MapSaveLoader.LoadMapSaveData @0x1807b46a0
@@ -403,6 +406,7 @@ pub fn snapshot(g: &Game, map: &str, mode: &str, hero: Option<&str>, fingerprint
                 rotation: t.game_rot,
                 aim: t.aim,
                 hover: t.hover.as_ref().map(|h| (h.pos, h.heading, h.speed, h.charge_cd)),
+                fused: t.fusion.as_ref().map(|f| f.parts.clone()).unwrap_or_default(),
             }
         })
         .collect();
@@ -585,6 +589,7 @@ pub fn restore(g: &mut Game, s: &Save) -> Result<(), String> {
         {
             g.restore_hover(i, p, heading, speed, cd);
         }
+        g.fusion_set(i, t.fused.clone());
     }
     // P-SAVESUBS: the sub-towers again under their parents (LoadMapSaveData makes each saved tower
     // with a parentTowerId as a sub-tower of it). RRBTD6_NO_SAVESUBS: none (the parents make new ones).
