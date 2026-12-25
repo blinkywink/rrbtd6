@@ -107,8 +107,8 @@ fn army_step_times() {
         for _ in 0..60 { g.step(); }
         // Kept at `bloons` on the track, spread along it.
         let len = g.track.length();
-        let (mut worst, mut total, mut n, mut proj) = (0.0f64, 0.0f64, 0, 0);
-        for s in 0..if only.is_some() { 6000 } else { 240 } {
+        let (mut all, mut proj) = (Vec::new(), 0);
+        for s in 0..if only.is_some() { 1200 } else { 240 } {
             while g.bloons.len() < bloons {
                 let k = g.next_id;
                 g.spawn_emitted(blue, 0);
@@ -118,9 +118,14 @@ fn army_step_times() {
             let t = std::time::Instant::now();
             g.step();
             let ms = t.elapsed().as_secs_f64() * 1000.0;
-            if s >= 60 { worst = worst.max(ms); total += ms; n += 1; proj += g.projectiles.len(); }
+            if s >= 60 { all.push(ms); proj += g.projectiles.len(); }
         }
-        eprintln!("STEP {monkeys} monkeys, {bloons} bloons, {} projectiles: {:.2} ms average, {:.2} ms worst", proj / n, total / n as f64, worst);
+        // (Too slow: a step of a 60 a second game has 16.7 ms.)
+        let (n, slow) = (all.len(), all.iter().filter(|&&ms| ms > 16.7).count());
+        let average = all.iter().sum::<f64>() / n as f64;
+        if only.is_some() { eprintln!("the slowest, by step: {:?}", { let mut v: Vec<(usize, u32)> = all.iter().map(|&ms| ms as u32).enumerate().collect(); v.sort_by_key(|x| std::cmp::Reverse(x.1)); v.truncate(24); v }); }
+        all.sort_by(f64::total_cmp);
+        eprintln!("STEP {monkeys} monkeys, {bloons} bloons, {} projectiles: {average:.2} ms average, 99% under {:.2}, {:.2} worst, {slow} of {n} too slow", proj / n, all[n * 99 / 100], all[n - 1]);
     }
 }
 
@@ -297,16 +302,21 @@ fn a_saved_army_falls_in_again() {
     assert_eq!(was.len(), 24);
 }
 
+/// A made-up hero, "Quincy", with twenty levels.
+pub(super) fn add_hero(d: &mut Value) {
+    tower(d, "Quincy", 540, "straight", 1);
+    let level = d["tower_tiers"]["Quincy"]["tiers"]["000"].clone();
+    d["tower_tiers"]["Quincy"] = json!({"tiers": (1..=20).map(|l| (format!("{l}00"), level.clone())).chain([("000".to_string(), level.clone())]).collect::<serde_json::Map<_, _>>(), "upgrades": [],
+        "hero": {"xp_scale": 1.0, "cost_per_xp": 1.0, "levels": (2..=20).map(|l| json!({"level": l, "name": format!("Quincy {l}"), "xp": 1000 * (l - 1)})).collect::<Vec<_>>()}});
+    d["shop"].as_array_mut().unwrap().push(json!({"id": "Quincy", "cost": 540, "set": 1, "hero": true, "icon": null}));
+}
+
 /// With `shop_only`'s hero_share the hero and its levels cost a share of the game's, and it still
 /// levels up beside the squads.
 #[test]
 fn a_hero_can_cost_a_share() {
     let mut d = data();
-    tower(&mut d, "Quincy", 540, "straight", 1);
-    let level = d["tower_tiers"]["Quincy"]["tiers"]["000"].clone();
-    d["tower_tiers"]["Quincy"] = json!({"tiers": (1..=20).map(|l| (format!("{l}00"), level.clone())).chain([("000".to_string(), level.clone())]).collect::<serde_json::Map<_, _>>(), "upgrades": [],
-        "hero": {"xp_scale": 1.0, "cost_per_xp": 1.0, "levels": (2..=20).map(|l| json!({"level": l, "name": format!("Quincy {l}"), "xp": 1000 * (l - 1)})).collect::<Vec<_>>()}});
-    d["shop"].as_array_mut().unwrap().push(json!({"id": "Quincy", "cost": 540, "set": 1, "hero": true, "icon": null}));
+    add_hero(&mut d);
     let mut plain = d.clone();
     edit(&mut plain, json!({"op": "shop_only", "towers": ["DartMonkey"]}));
     edit(&mut d, json!({"op": "shop_only", "towers": ["DartMonkey"], "hero_share": 20, "hero_price": 200}));
