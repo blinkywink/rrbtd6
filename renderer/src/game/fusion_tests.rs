@@ -133,6 +133,31 @@ fn without_a_mod_nothing_can_be_fused() {
 }
 
 #[test]
+fn the_checksum_covers_merges_and_what_a_tower_absorbed() {
+    let make = || {
+        let mut g = test_data::game();
+        let a = put(&mut g, "DartMonkey", [0; 3], A);
+        let b = put(&mut g, "IceMonkey", [0; 3], B);
+        (g, a, b)
+    };
+    let ((mut g, a, b), (mut h, ..)) = (make(), make());
+    assert_eq!(g.coop_digest(), h.coop_digest());
+    g.fuse_towers(a, b, None);
+    h.fuse_towers(a, b, None);
+    run(&mut g, 30);
+    run(&mut h, 30);
+    assert_eq!(g.coop_digest(), h.coop_digest());
+    h.fusion.merging[0].left += 1;
+    assert_ne!(g.coop_digest(), h.coop_digest(), "a merge a step behind");
+    h.fusion.merging[0].left -= 1;
+    run(&mut g, 100);
+    run(&mut h, 100);
+    assert_eq!(g.coop_digest(), h.coop_digest());
+    h.towers[0].fusion.as_mut().unwrap().parts[0].tiers = [1, 0, 0];
+    assert_ne!(g.coop_digest(), h.coop_digest(), "other upgrades absorbed");
+}
+
+#[test]
 fn a_saved_match_keeps_its_fused_towers() {
     let mut g = test_data::game();
     let a = put(&mut g, "SniperMonkey", [0, 2, 3], A);
